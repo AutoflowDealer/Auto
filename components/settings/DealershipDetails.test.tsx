@@ -114,7 +114,7 @@ test.each([
   save();
   expect((await screen.findByRole("alert")).textContent).toBe(en[reason]);
   expect(server.sent).toEqual([]);
-  expect(document.activeElement).toBe(field(key));
+  await waitFor(() => expect(document.activeElement).toBe(field(key)));
 });
 
 test("a field a colleague changed meanwhile is not overwritten without knowing it", async () => {
@@ -129,6 +129,35 @@ test("a field a colleague changed meanwhile is not overwritten without knowing i
   save();
   await waitFor(() => expect(sent()).toEqual([{ dealershipPhone: "07 000" }]));
   await settled();
+});
+
+test("what a colleague chose is said by its name, never by its code", async () => {
+  const { rerender } = render(<GeneralPage />);
+  fireEvent.click(screen.getByLabelText(en.SetDetHow_cash));
+  fireEvent.click(screen.getByLabelText(en.SetDetColour_navy));
+  type("SetDetCurrency", "SAR");
+  type("SetDetCountry", "Kuwait");
+  server.settings = {
+    ...server.settings, enabledPaymentTypes: ["INSTALLMENT"], primaryColor: "#2C664C", currency: "AED", country: "United Arab Emirates", timezone: "Asia/Dubai",
+  };
+  rerender(<GeneralPage />);
+  save();
+  const said = (await screen.findAllByRole("alert")).map((alert) => alert.textContent).join("\n");
+  for (const name of [en.SetDetHow_finance, en.SetDetColour_green, en.SetDetCurrency_AED, `${en.SetDetCountry_AE}\u2069.`, `${en.SetDetCountry_AE} time`]) {
+    expect(said).toContain(name);
+  }
+  expect(said).not.toMatch(/: \u2068(finance|#2C664C|AED|United Arab Emirates|Asia\/Dubai)\u2069/);
+});
+
+test("another country and back again brings back the stored clock", async () => {
+  server.settings = { ...server.settings, timezone: "America/Lima" };
+  render(<GeneralPage />);
+  type("SetDetCountry", "Saudi Arabia");
+  type("SetDetCountry", "Jordan");
+  expect(field("SetDetClock").value).toBe("America/Lima");
+  save();
+  await settled();
+  expect(server.sent).toEqual([]);
 });
 
 test("a second press while it saves does nothing, and a refusal keeps what was typed", async () => {
@@ -156,6 +185,51 @@ describe("the currency", () => {
     confirm();
     await waitFor(() => expect(sent()).toEqual([{ currency: "SAR", currencySymbol: "ر.س", dealershipPhone: "07 000" }]));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+  /** Asks to change the currency and the phone; meanwhile a colleague saves `theirs`. */
+  function askedWhile(theirs: Record<string, unknown>) {
+    const { rerender } = render(<GeneralPage />);
+    type("SetDetCurrency", "SAR");
+    type("SetDetPhone", "07 000");
+    save();
+    const change = (more: Record<string, unknown>) => {
+      server.settings = { ...server.settings, ...more };
+      rerender(<GeneralPage />);
+    };
+    change(theirs);
+    return change;
+  }
+  const closedQuestion = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  test.each([
+    ["another changed field", { dealershipPhone: "06 999" }, "SetDetPhone", "06 999"],
+    ["the currency", { currency: "AED" }, "SetDetCurrency", "UAE dirham"],
+    ["the currency, to the one asked for", { currency: "SAR" }, "SetDetCurrency", "Saudi riyal"],
+  ])("%s moved while the question was open: nothing goes out, and the field says so", async (_name, theirs, key, now) => {
+    askedWhile(theirs);
+    confirm();
+    await closedQuestion();
+    expect(server.sent).toEqual([]);
+    expect(screen.getByRole("alert").textContent).toContain(now);
+    expect([field("SetDetCurrency").value, field("SetDetPhone").value]).toEqual(["SAR", "07 000"]);
+    await waitFor(() => expect(document.activeElement).toBe(field(key)));
+  });
+  test("a field nobody here touched moved: it still saves, without that field", async () => {
+    askedWhile({ dealershipAddress: "New street" });
+    confirm();
+    await waitFor(() => expect(sent()).toEqual([{ currency: "SAR", currencySymbol: "ر.س", dealershipPhone: "07 000" }]));
+    await closedQuestion();
+  });
+  test("a second try after a refusal looks again at what is stored", async () => {
+    server.answer = async () => { throw new ConvexError("Not today."); };
+    const change = askedWhile({});
+    confirm();
+    await dialog().findByRole("alert");
+    expect(server.sent).toHaveLength(1);
+    change({ dealershipPhone: "06 999" });
+    confirm();
+    await closedQuestion();
+    expect(server.sent).toHaveLength(1);
+    expect(screen.getByRole("alert").textContent).toContain("06 999");
   });
   test("refused: said in the dialog, and what was typed stays", async () => {
     server.answer = async () => {

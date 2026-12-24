@@ -7,6 +7,7 @@ import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { ColourField } from "./ColourField";
 import type { Field, Form } from "./detailsForm";
+import { clockName, countryName, currencyName } from "./detailWords";
 import { COUNTRIES, CURRENCIES } from "./places";
 
 type Choice = readonly [value: string, label: string];
@@ -65,12 +66,13 @@ export function NameFields({ stored, form, set, problemWith, logo }: Groups & Re
 
 export function PlaceFields({ stored, form, set, problemWith }: Groups) {
   const { t } = useLanguage();
-  const nameOf = (id: (typeof COUNTRIES)[number]["id"]) => t(`SetDetCountry_${id}`);
   const fallback = COUNTRIES.find(({ timeZone }) => timeZone === resolveOrgTimeZone(undefined));
+  /** A country brings its clock; the stored one brings back the stored clock, even when that is empty. */
   function chooseCountry(country: string) {
     set("country", country);
-    const timeZone = COUNTRIES.find((one) => one.stored === country)?.timeZone;
-    if (timeZone) set("timeZone", timeZone);
+    const offered = COUNTRIES.find((one) => one.stored === country)?.timeZone;
+    const timeZone = country === stored.country ? stored.timeZone : offered;
+    if (timeZone !== undefined) set("timeZone", timeZone);
   }
   return (
     <section aria-labelledby="details-place">
@@ -80,7 +82,7 @@ export function PlaceFields({ stored, form, set, problemWith }: Groups) {
           label={t("SetDetCountry")}
           value={form.country}
           onChange={chooseCountry}
-          options={withStored(stored.country, COUNTRIES.map((one) => [one.stored, nameOf(one.id)] as const), t("SetDetChoose"))}
+          options={withStored(stored.country, COUNTRIES.map((one) => [one.stored, countryName(t, one.id)] as const), t("SetDetChoose"))}
           error={problemWith("country")}
         />
         <SelectField
@@ -90,8 +92,8 @@ export function PlaceFields({ stored, form, set, problemWith }: Groups) {
           onChange={(text) => set("timeZone", text)}
           options={withStored(
             stored.timeZone,
-            COUNTRIES.map((one) => [one.timeZone, interpolate(t("SetDetClockOf"), { country: nameOf(one.id) })] as const),
-            fallback ? interpolate(t("SetDetClockUnset"), { country: nameOf(fallback.id) }) : t("SetDetChoose"),
+            COUNTRIES.map((one) => [one.timeZone, clockName(t, one.id)] as const),
+            fallback ? interpolate(t("SetDetClockUnset"), { country: countryName(t, fallback.id) }) : t("SetDetChoose"),
           )}
           error={problemWith("timeZone")}
         />
@@ -100,7 +102,7 @@ export function PlaceFields({ stored, form, set, problemWith }: Groups) {
           hint={t("SetDetCurrencyHint")}
           value={form.currency}
           onChange={(text) => set("currency", text)}
-          options={withStored(stored.currency, CURRENCIES.map((code) => [code, t(`SetDetCurrency_${code}`)] as const), t("SetDetChoose"))}
+          options={withStored(stored.currency, CURRENCIES.map((code) => [code, currencyName(t, code)] as const), t("SetDetChoose"))}
           error={problemWith("currency")}
         />
         <TextField

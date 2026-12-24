@@ -18,10 +18,12 @@ import {
   changedFields, knowing, readChanges, shownForm, storedForm, withEdit,
   type Changes, type Edits, type Field, type Problem, type Settings,
 } from "./detailsForm";
+import { currencyName, detailInWords } from "./detailWords";
 import { LogoField } from "./LogoField";
-import { CURRENCIES } from "./places";
 
 type OrgId = Id<"organizations">;
+/** The two currencies the question names. */
+type Asked = Readonly<{ from: string; to: string }>;
 
 /** One page and one save. There is no form before the stored details arrive, so none can be overwritten by blanks. */
 export function DealershipDetails({ orgId }: Readonly<{ orgId: OrgId }>) {
@@ -43,7 +45,7 @@ function DetailsForm({ orgId, settings }: Readonly<{ orgId: OrgId; settings: Set
   const [problems, setProblems] = useState<Partial<Record<Field, Problem>>>({});
   const [refused, setRefused] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [asked, setAsked] = useState<Changes | null>(null);
+  const [asked, setAsked] = useState<Asked | null>(null);
   const [failedTries, setFailedTries] = useState(0);
   const page = useRef<HTMLFormElement>(null);
   const stored = storedForm(settings);
@@ -51,10 +53,13 @@ function DetailsForm({ orgId, settings }: Readonly<{ orgId: OrgId; settings: Set
   const isChanged = changedFields(stored, edits).length > 0;
   const hasProblems = Object.keys(problems).length > 0;
 
-  // The keyboard goes to the first field that needs another answer, once its message is there.
+  // The keyboard goes to the first field that needs another answer, once its message is there and the
+  // question is closed. Radix gives the keyboard back in a timer of its own when it closes; this one runs after it.
   useEffect(() => {
-    if (failedTries) page.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
-  }, [failedTries]);
+    if (!failedTries || asked) return;
+    const timer = setTimeout(() => page.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus(), 0);
+    return () => clearTimeout(timer);
+  }, [failedTries, asked]);
 
   function set(field: Field, text: string) {
     setEdits((now) => withEdit(now, field, text, stored));
@@ -63,31 +68,41 @@ function DetailsForm({ orgId, settings }: Readonly<{ orgId: OrgId; settings: Set
   function problemWith(field: Field): string | undefined {
     const key = problems[field];
     if (key !== "SetDetMoved") return key && t(key);
-    return interpolate(t(key), { value: inText(stored[field] || t("SetDetEmpty")) });
+    return interpolate(t(key), { value: inText(detailInWords(t, field, stored[field])) });
+  }
+  /** What to send, read from what is stored at this moment; null when a field needs another look. */
+  function readNow(moved: Partial<Record<Field, Problem>> = {}): Changes | null {
+    const read = readChanges(stored, edits);
+    const found = { ...read.problems, ...moved };
+    setProblems(found);
+    if (Object.keys(found).length === 0) return read.changes;
+    setEdits((now) => knowing(now, stored));
+    setFailedTries((count) => count + 1);
+    return null;
   }
   async function send(changes: Changes) {
     await upsert({ orgId, ...changes });
     setEdits({});
   }
+  /** Each press in the question reads again: the stored details can move while it is open. */
+  async function sendAnswered({ from }: Asked): Promise<boolean> {
+    const changes = readNow(stored.currency === from ? {} : { currency: "SetDetMoved" });
+    if (changes) await send(changes);
+    return changes !== null;
+  }
   async function save(event: FormEvent) {
     event.preventDefault();
     if (isSaving) return;
     setRefused(null);
-    const read = readChanges(stored, edits);
-    setProblems(read.problems);
-    if (Object.keys(read.problems).length > 0) {
-      setEdits((now) => knowing(now, stored));
-      setFailedTries((count) => count + 1);
-      return;
-    }
-    if (Object.keys(read.changes).length === 0) return;
-    if (read.changes.currency !== undefined) {
-      setAsked(read.changes);
+    const changes = readNow();
+    if (!changes || Object.keys(changes).length === 0) return;
+    if (changes.currency !== undefined) {
+      setAsked({ from: stored.currency, to: changes.currency });
       return;
     }
     setIsSaving(true);
     try {
-      await send(read.changes);
+      await send(changes);
       toast.success(t("SetDetSaved"));
     } catch (error) {
       setRefused(refusalWords(error));
@@ -119,38 +134,38 @@ function DetailsForm({ orgId, settings }: Readonly<{ orgId: OrgId; settings: Set
           </button>
         </div>
       </form>
-      {asked && <CurrencyDialog from={stored.currency} changes={asked} onSend={send} onClose={() => setAsked(null)} />}
+      {asked && (
+        <CurrencyDialog
+          {...asked}
+          hasMore={changedFields(stored, edits).some((field) => field !== "currency")}
+          onSend={() => sendAnswered(asked)}
+          onClose={() => setAsked(null)}
+        />
+      )}
     </>
   );
 }
 
 /** The currency cannot be changed back once amounts are recorded, so it asks before the save goes out. */
-function CurrencyDialog({ from, changes, onSend, onClose }: Readonly<{
-  from: string;
-  changes: Changes;
-  onSend: (changes: Changes) => Promise<void>;
+function CurrencyDialog({ from, to, hasMore, onSend, onClose }: Asked & Readonly<{
+  /** Whether other changes go out with it. */
+  hasMore: boolean;
+  /** False when nothing was sent because the stored details moved: the form says where. */
+  onSend: () => Promise<boolean>;
   onClose: () => void;
 }>) {
   const { t } = useLanguage();
-  // The page moves on to the new currency before the dialog closes.
-  const [opened] = useState(from);
-  const nameOf = (code: string | undefined) => {
-    const offered = CURRENCIES.find((one) => one === code);
-    return offered ? t(`SetDetCurrency_${offered}`) : (code ?? "");
-  };
-  const hasMore = Object.keys(changes).some((key) => key !== "currency" && key !== "currencySymbol");
   async function save(): Promise<SaveAnswer> {
     try {
-      await onSend(changes);
+      return (await onSend()) ? t("SetDetSaved") : null;
     } catch (error) {
       throw inOurWords(error, { [CURRENCY_LOCKED]: t("SetDetCurrencyLocked") });
     }
-    return t("SetDetSaved");
   }
   return (
     <SettingsDialog
       title={t("SetDetCurrencyTitle")}
-      name={interpolate(t("SetDetCurrencyFromTo"), { from: nameOf(opened), to: nameOf(changes.currency) })}
+      name={interpolate(t("SetDetCurrencyFromTo"), { from: currencyName(t, from), to: currencyName(t, to) })}
       note={hasMore ? `${t("SetDetCurrencyAsk")} ${t("SetDetCurrencyAlso")}` : t("SetDetCurrencyAsk")}
       ok={t("SetDetCurrencyOk")}
       onSave={save}
