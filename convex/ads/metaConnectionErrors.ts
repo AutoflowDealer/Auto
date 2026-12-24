@@ -11,6 +11,7 @@ export const META_ADS_MESSAGES = {
   metaUnavailable: "Meta could not be reached. Please try again later.",
   stale: "The connection changed while this was running. Please try again.",
   badSelection: "The selected ad accounts are not valid for this connection.",
+  accountLimit: "This organization has reached the limit of stored ad accounts.",
 } as const;
 
 /** Logs the error class only: a validator error message can carry its argument object, secrets included. */

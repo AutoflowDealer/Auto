@@ -15,7 +15,8 @@ import type { DiscoveredAdAccount, MetaAdsReasonCode } from "./metaGraph";
  * connect action seals it first, so a mutation argument holds only ciphertext, iv and key version.
  */
 
-const MAX_ACCOUNT_ROWS = 2000;
+/** `selectAccounts`, the only inserter, refuses to pass this, so `orgAccounts` always reads every row. */
+export const MAX_ACCOUNT_ROWS = 2000;
 
 const discoveredAccountValidator = v.object({
   accountId: v.string(),

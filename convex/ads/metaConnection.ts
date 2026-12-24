@@ -13,7 +13,7 @@ import { PERMISSIONS, isSystemOwnerRole } from "../utils/permissions";
 import { checkReadOnlyPermissions, enumerateAdAccounts } from "./metaGraph";
 import { isMetaAdsEncryptionConfigured, sealMetaAdsToken } from "./metaAdsCrypto";
 import { META_ADS_MESSAGES, logMetaAdsFailure, throwBadSelection } from "./metaConnectionErrors";
-import { auditConnection, findConnection, orgAccounts, toPendingAccounts } from "./metaConnectionInternal";
+import { MAX_ACCOUNT_ROWS, auditConnection, findConnection, orgAccounts, toPendingAccounts } from "./metaConnectionInternal";
 import { requireMetaAdsPilotOrg } from "./metaPilot";
 
 /**
@@ -120,6 +120,9 @@ export const selectAccounts = mutation({
       const now = Date.now();
       const existing = await orgAccounts(ctx, args.orgId);
       const byMeta = new Map(existing.map((a) => [a.metaAccountId, a]));
+      // Refused before any write: a row past the limit would be invisible to later reads.
+      const added = wanted.filter((id) => !byMeta.has(id)).length;
+      if (existing.length + added > MAX_ACCOUNT_ROWS) throw new ConvexError(META_ADS_MESSAGES.accountLimit);
       for (const id of wanted) {
         const found = pending.get(id)!;
         const have = byMeta.get(id);
