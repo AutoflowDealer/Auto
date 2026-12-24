@@ -4,7 +4,7 @@ import type { FunctionArgs } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { LEAD_STAGES } from "@/convex/constants";
-import { useSaveCustomFieldValues } from "@/components/custom-fields/CustomFieldsSection";
+import { useSaveCustomFieldValues, type OwnFieldsDraft } from "@/components/custom-fields/CustomFieldsSection";
 import { counted } from "@/components/dashboard/showroom/wording";
 import { toast } from "@/components/ui/sonner";
 import { getCodedErrorMessage, getErrorMessage } from "@/lib/errors";
@@ -33,6 +33,7 @@ export function refusalText(error: unknown, t: (key: string) => string): string 
   return getCodedErrorMessage(error, t) ?? t(known ? known[1] : "ProspectSaveFailed");
 }
 
+type OwnEdits = OwnFieldsDraft["edits"];
 type Update = Omit<FunctionArgs<typeof api.leads.update>, "orgId" | "leadId">;
 export type NewLead = Readonly<{
   /** Someone on file, or the name and phone of someone who is not. */
@@ -118,7 +119,7 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">,
     createTask({ orgId, status: "PENDING", title, dueDate, assignedTo, leadId: lead.id, customerId: lead.customerId, vehicleId: lead.car?.id });
 
   /** The dealership's own fields, which are a second write: when only they fail, that is what is said. */
-  async function saveDetails(leadId: Id<"leads">, customFields: Record<string, string>, done: string): Promise<boolean> {
+  async function saveDetails(leadId: Id<"leads">, customFields: OwnEdits, done: string): Promise<boolean> {
     try {
       await saveCustomFields(orgId, "lead", leadId, customFields);
     } catch (error) {
@@ -180,7 +181,7 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">,
      */
     async add(
       lead: NewLead,
-      customFields: Record<string, string>,
+      customFields: OwnEdits,
       { onCustomer, onAddedWithout }: { onCustomer: (id: Id<"customers">) => void; onAddedWithout: (id: Id<"leads">) => void },
     ): Promise<boolean> {
       const { customer, vehicleId, assignedUserId, source, notes } = lead;
@@ -202,9 +203,9 @@ export function useLeadEditor({ orgId, said }: Pick<LeadPage, "orgId" | "said">,
       if (!saved) onAddedWithout(leadId);
       return saved;
     },
-    details: (leadId: Id<"leads">, customFields: Record<string, string>) => saveDetails(leadId, customFields, "ProspectSaidSaved"),
+    details: (leadId: Id<"leads">, customFields: OwnEdits) => saveDetails(leadId, customFields, "ProspectSaidSaved"),
     /** `onLead` hears that the lead itself was saved, whatever happens to its extra details. */
-    async edit(lead: Lead, changed: Update, customFields: Record<string, string>, onLead: () => void): Promise<boolean> {
+    async edit(lead: Lead, changed: Update, customFields: OwnEdits, onLead: () => void): Promise<boolean> {
       try {
         if (Object.values(changed).some((value) => value !== undefined)) await update(lead, changed);
       } catch (error) {

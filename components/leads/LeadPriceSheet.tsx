@@ -37,6 +37,8 @@ export function LeadPriceSheet({ page: { orgId, said }, lead, price }: Readonly<
     }
   }
 
+  if (price === null) return <p className="self-center text-muted-foreground">{t("PriceSheetNeedsPrice")}</p>;
+
   return (
     <>
       <button type="button" disabled={!ready || printing} onClick={save} className={outlineButton}>
@@ -53,6 +55,8 @@ export function LeadPriceSheet({ page: { orgId, said }, lead, price }: Readonly<
             legalName: settings?.legalCompanyName,
             logoUrl,
             primaryColor: settings?.primaryColor,
+            address: settings?.dealershipAddress,
+            phone: settings?.dealershipPhone,
             currencySymbol: settings?.currencySymbol,
           }}
         />

@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import SalesPage from "@/app/(dashboard)/[orgId]/sales/sales/page";
+import DealsPage from "@/app/(dashboard)/[orgId]/deals/page";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
@@ -26,8 +26,8 @@ vi.mock("convex/react", async () => {
     useMutation: () => vi.fn(),
   };
 });
-vi.mock("next/navigation", () => ({ useParams: () => ({ orgId: "org-a" }), usePathname: () => "/org-a/sales/sales",
-  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useParams: () => ({ orgId: "org-a" }), usePathname: () => "/org-a/deals",
+  useSearchParams: () => new URLSearchParams("view=sold"), useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
 beforeEach(() => { vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -37,6 +37,6 @@ test.each(["ACCOUNTANT", "SENIOR_ACCOUNTANT"])("%s can read sales without mounti
   expect(role?.permissions).toContain("view:sales");
   expect(role?.permissions).not.toContain("view:settings");
   expect(role?.permissions).toContain("view:finance_applications");
-  expect(() => render(<OrgProvider><LanguageProvider><SalesPage /></LanguageProvider></OrgProvider>)).not.toThrow();
+  expect(() => render(<OrgProvider><LanguageProvider><DealsPage /></LanguageProvider></OrgProvider>)).not.toThrow();
   expect(screen.getAllByText(/No sales found/i).length).toBeGreaterThan(0);
 });

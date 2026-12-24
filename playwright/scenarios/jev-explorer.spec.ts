@@ -66,7 +66,6 @@ const JEV_MAX_BATCHES = 8;
 /** First-visit tours that cover the screen and swallow the walk's clicks. */
 const TOUR_KEYS = [
   "messenger_onboarding_seen_v1",
-  "global_search_onboarding_seen_v1",
   "feature_spotlight_seen_v3",
   "dealer_website_onboarding_seen_v1",
 ];

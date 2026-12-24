@@ -17,6 +17,7 @@ import { hookSupplierReceivableCollected } from "./accounting/workflowHooks";
 import { auditLog } from "./financialAudit";
 import { postingStateForKey } from "./accounting/supplierCostRecoveryPosting";
 import { listEligibleBanks, requireActiveBankInCurrency } from "./utils/bankAccountGuards";
+import { requireSupplierReceiptInput } from "./utils/supplierReceiptInput";
 import { assertSupplierSettlementMethodAllowed } from "./utils/supplierSettlementContainment";
 import { AppErrorCode, throwAppError } from "./utils/errors";
 
@@ -372,32 +373,10 @@ export const recordReceipt = mutation({
           throw new ConvexError("This supplier collection does not post to a bank account; remove the bank selection.");
         }
 
-        if (!Number.isFinite(args.amount) || args.amount <= 0) {
-          throw new ConvexError("A receipt must be greater than zero.");
-        }
-        // The amount must be representable in the claim's currency. JOD carries
-        // three decimals, so a half-fils receipt cannot be posted: the subledger
-        // would store it verbatim while the journal rounded, and two receipts of
-        // 0.0005 would mark a 0.001 claim PAID while crediting two fils against
-        // a one-fils receivable. Checked here rather than in the dialog, because
-        // this mutation is now reachable from a browser.
-        if (fromMinorUnits(toMinorUnits(args.amount, row.currency), row.currency) !== args.amount) {
-          throw new ConvexError(
-            `A receipt in ${row.currency} cannot be finer than the currency allows. Round ${args.amount} to the nearest representable amount.`
-          );
-        }
-        // `receivedAt` reaches `settledAt` and the accounting event. A skewed
-        // clock, a modified client or a direct call could otherwise mark a large
-        // claim paid against a journal dated in the future — or NaN, which every
-        // comparison guard silently passes.
-        if (args.receivedAt !== undefined) {
-          if (!Number.isSafeInteger(args.receivedAt) || args.receivedAt <= 0) {
-            throw new ConvexError("The receipt date is not a valid instant.");
-          }
-          if (args.receivedAt > Date.now()) {
-            throw new ConvexError("A receipt cannot be dated in the future.");
-          }
-        }
+        await requireSupplierReceiptInput(ctx, {
+          orgId: args.orgId, amount: args.amount, currency: row.currency,
+          receivedAt: args.receivedAt, receiptAccountId: args.receiptAccountId,
+        });
         if (row.status === "CANCELLED") {
           throw new ConvexError("This claim was cancelled with its sale.");
         }

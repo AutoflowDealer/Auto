@@ -6,7 +6,7 @@ import {
 } from "@/components/applications/cockpit/DealStagePresentation";
 import { orderStagesForDisplay } from "@/components/applications/cockpit/dealStageDisplayOrder";
 import { applicationReason, type ApplicationQueueFacts } from "@/lib/deals/applicationReason";
-import type { DealReason, DealRow, DealWaitingOn } from "./DealsListView";
+import type { DealReason, DealRow, DealWaitingOn } from "./dealTypes";
 
 export { applicationReason, type ApplicationQueueFacts };
 
@@ -93,6 +93,7 @@ export function applicationRow(
     reason,
     waitingOn,
     since: app.updatedAt ?? app.createdAt,
+    sinceKind: app.updatedAt === undefined ? "CREATED" : "UPDATED",
     salespersonName: app.salespersonName ?? "",
     // The selling price of a financed deal is the cockpit's customer sale price, served per row by
     // `dealListRow.figures` to a caller who may see it; the financed amount is not a selling price.
@@ -141,7 +142,9 @@ export function saleRow(
     statusTone: sale.status === "COMPLETED" ? "done" : sale.status === "CANCELLED" ? "stopped" : "active",
     reason: queue.reason,
     waitingOn: queue.waitingOn,
+    applicationUnread: sale.applicationId !== undefined && sale.linkedApplication === undefined,
     since: sale.saleDate,
+    sinceKind: "SALE_DATE",
     salespersonName: sale.salespersonName,
     amountLabel: formatAmount(sale.salePrice),
     source: { kind: "SALE", id: sale._id },

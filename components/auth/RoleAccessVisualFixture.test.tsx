@@ -9,14 +9,14 @@ import { OrgProvider } from "@/components/providers/OrgProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import ExpensesPage from "@/app/(dashboard)/[orgId]/expenses/page";
 import ApprovalsPage from "@/app/(dashboard)/[orgId]/approvals/page";
-import SalesPage from "@/app/(dashboard)/[orgId]/sales/sales/page";
+import DealsPage from "@/app/(dashboard)/[orgId]/deals/page";
 import LeadsPage from "@/app/(dashboard)/[orgId]/leads/page";
 import LeadWorkspacePage from "@/app/(dashboard)/[orgId]/leads/[leadId]/page";
 import { MarketplaceRequestsClient } from "@/app/(dashboard)/[orgId]/marketplace/requests/client";
 import { QuoteDialog } from "@/components/sales/QuoteDialog";
 import Step1QuoteSetup from "@/components/sales/wizard/steps/Step1QuoteSetup";
 
-const state = vi.hoisted(() => ({ role: "SALES", locale: "en", overridePermissions: undefined as string[] | undefined,
+const state = vi.hoisted(() => ({ role: "SALES", locale: "en", search: "", overridePermissions: undefined as string[] | undefined,
   values: new Map<string, unknown>() }));
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
@@ -46,11 +46,12 @@ vi.mock("convex/react", async () => {
   };
 });
 vi.mock("next/navigation", () => ({ useParams: () => ({ orgId: "org-a", leadId: "lead-a" }),
-  usePathname: () => "/org-a/expenses", useSearchParams: () => new URLSearchParams(),
+  usePathname: () => "/org-a/expenses", useSearchParams: () => new URLSearchParams(state.search),
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
 
 beforeEach(() => {
   state.values.clear();
+  state.search = "";
   state.overridePermissions = undefined;
   vi.stubGlobal("localStorage", { getItem: () => state.locale, setItem: () => {} });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -141,10 +142,12 @@ test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
   state.role = "ACCOUNTANT";
   for (const name of ["finance:listCompanies", "documents:listRules", "sales:list"]) state.values.set(name, []);
   state.values.set("orgCustomerStatuses:listForQuotes", [{ _id: "status-a", label: "Synthetic eligibility" }]);
-  mount(<SalesPage />);
+  state.search = "view=sold";
+  mountInShell(<DealsPage />);
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.getAllByText(locale === "en" ? /No sales found/i : /لم يتم العثور/).length).toBeGreaterThan(0);
+  expect(screen.getByText(locale === "en" ? "No sales found." : "ما في بيوع مسجلة.")).toBeTruthy();
   capture("sales-empty");
+  state.search = "";
 
   state.values.set("approvals:profitApprovalStatus", { status: "NOT_REQUIRED", margin: 1, minimumProfit: 0 });
   mount(<Step1QuoteSetup paymentType="INSTALLMENT" initialData={{ vehicleId: "", vehiclePrice: 0, desiredProfit: 0, downPayment: 0, termMonths: 60 }} onNext={vi.fn()} />);

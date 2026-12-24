@@ -3,28 +3,17 @@ import { afterEach, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
 import { dictionaries, type Locale } from "@/lib/i18n/dictionaries";
-import { DealRowFiguresContext, DealsListView, type DealRow, type RowFigures, type UseDealRowFigures } from "./DealsListView";
+import { DealRowFiguresContext, type UseDealRowFigures } from "./dealFigures";
+import { DealsListView } from "./DealsListView";
+import { dealRowFor, servedFigures, WHOLE } from "./dealTestRows";
 
-const goodFigures: NonNullable<RowFigures> = {
-  photoUrl: null,
-  consigned: false,
-  stages: [{ key: "APPLICATION", state: "CURRENT" }],
-  sellingPriceMinor: 15_000_000,
-  sellingPriceReason: null,
-  netProfitMinor: 640_500,
-  netProfitReason: null,
-  currency: "JOD",
-};
+const goodFigures = servedFigures({ stages: [{ key: "APPLICATION", state: "CURRENT" }] });
 
-function deal(key: string, org = "org1"): DealRow {
-  return {
-    key, href: `/${org}/applications/${key}/deal`, kind: "FINANCED",
-    customerName: key, vehicleDesc: "2024 Kia Sportage", financierLabel: "Finance company",
-    statusLabel: "Approved", statusTone: "active", reason: "READY_FOR_HANDOVER",
-    waitingOn: "DEALERSHIP", since: Date.UTC(2026, 8, 1), salespersonName: "Sales One",
-    amountLabel: null, dealNumber: key === "affected" ? 123 : 124,
-    source: { kind: "APPLICATION", id: key },
-  };
+function deal(key: string, org: string) {
+  return dealRowFor({
+    key, href: `/${org}/applications/${key}/deal`, customerName: key, amountLabel: null,
+    dealNumber: key === "affected" ? 123 : 124, source: { kind: "APPLICATION", id: key },
+  });
 }
 
 function list(useFigures: UseDealRowFigures, locale: Locale, org = "org1") {
@@ -33,14 +22,21 @@ function list(useFigures: UseDealRowFigures, locale: Locale, org = "org1") {
     <MoneySurfaceErrorBoundary fallback={<p data-testid="dashboard-error">Dashboard failed</p>}>
       <DealRowFiguresContext.Provider value={useFigures}>
         <div dir={locale === "ar" ? "rtl" : "ltr"}>
-          <DealsListView rows={[deal("affected", org), deal("healthy", org)]} loading={false}
-            canLoadMore={false} loadingMore={false} complete onLoadMore={vi.fn()}
-            newDealHref={null} t={(key) => dictionary[key] ?? key} locale={locale} />
+          <DealsListView rows={[deal("affected", org), deal("healthy", org)]} paging={WHOLE}
+            t={(key) => dictionary[key] ?? key} locale={locale} />
         </div>
       </DealRowFiguresContext.Provider>
     </MoneySurfaceErrorBoundary>
   );
 }
+
+function openRow(key: string) {
+  const row = screen.getByTestId(`deal-row-${key}`);
+  fireEvent.click(within(row).getByRole("button"));
+  return row;
+}
+const profitOf = (row: HTMLElement) => row.querySelector('[data-fact="net-profit"] dd')?.textContent ?? "";
+const priceOf = (row: HTMLElement) => row.querySelector('[data-fact="price"]')?.textContent ?? "";
 
 afterEach(() => {
   cleanup();
@@ -50,7 +46,7 @@ afterEach(() => {
 
 const states = ["missing endpoint", "ordinary error", "loading", "null", "success"] as const;
 test.each((["en", "ar"] as const).flatMap((locale) => states.map((state) => ({ locale, state }))))(
-  "SCRUM-917 $locale: $state affects only its row, in cards and table",
+  "SCRUM-917 $locale: $state affects only its row",
   ({ locale, state }) => {
     // The injected hook is the subscription seam. Thrown query errors happen
     // during render, before a backend handler can return its null fallback.
@@ -65,29 +61,23 @@ test.each((["en", "ar"] as const).flatMap((locale) => states.map((state) => ({ l
     };
     render(list(useFigures, locale));
     expect(screen.queryByTestId("dashboard-error")).toBeNull();
-    for (const layout of ["card", "row"]) {
-      const affected = screen.getByTestId(`deal-${layout}-affected`);
-      const healthy = screen.getByTestId(`deal-${layout}-healthy`);
-      expect(within(healthy).getAllByText("640.500").length).toBeGreaterThan(0);
-      expect(within(healthy).getAllByText("15,000").length).toBeGreaterThan(0);
-      expect(within(affected).getByTestId("deal-row-number").textContent).toBe("D-000123");
-      expect(affected.querySelector('bdi[dir="ltr"]')).not.toBeNull();
-      expect(within(affected).getByRole("link").getAttribute("href")).toBe("/org1/applications/affected/deal");
-      if (state === "loading") {
-        expect(affected.querySelector('[data-fact="step-loading"]')).not.toBeNull();
-        expect(within(affected).queryByText(dictionaries[locale].DealsRowDetailsUnavailable)).toBeNull();
-      } else if (state === "success") {
-        expect(within(affected).getAllByText("640.500").length).toBeGreaterThan(0);
-      } else {
-        expect(within(affected).getAllByText(dictionaries[locale].DealsRowDetailsUnavailable).length).toBeGreaterThan(0);
-        expect(within(affected).queryByText("640.500")).toBeNull();
-        expect(affected.textContent).not.toContain("Could not find");
-        expect(affected.textContent).not.toContain("Synthetic authorization");
-        for (const profit of affected.querySelectorAll('[data-fact="net-profit"]')) {
-          expect(profit.textContent).toContain("—");
-          expect(profit.textContent).not.toMatch(/\d/);
-        }
-      }
+    const affected = openRow("affected");
+    const healthy = openRow("healthy");
+    expect(profitOf(healthy)).toContain("640.500");
+    expect(priceOf(healthy)).toContain("15,000");
+    expect(within(affected).getByTestId("deal-row-number").textContent).toBe("D-000123");
+    expect(within(affected).getByRole("link").getAttribute("href")).toBe("/org1/applications/affected/deal");
+    const unread = dictionaries[locale].WorkTurnUnknown;
+    if (state === "loading") {
+      expect(priceOf(affected)).toContain(dictionaries[locale].DealsFigureLoading);
+      expect(affected.textContent).not.toContain(unread);
+    } else if (state === "success") {
+      expect(profitOf(affected)).toContain("640.500");
+    } else {
+      expect(priceOf(affected)).toContain(unread);
+      expect(profitOf(affected)).toBe(unread);
+      expect(affected.textContent).not.toContain("Could not find");
+      expect(affected.textContent).not.toContain("Synthetic authorization");
     }
     fireEvent.change(screen.getByRole("textbox", { name: dictionaries[locale].SearchDeals }), { target: { value: "healthy" } });
     expect(screen.queryByTestId("deal-row-affected")).toBeNull();
@@ -102,13 +92,9 @@ test("SCRUM-917: switching org with the same row key clears a failed row", () =>
     return goodFigures;
   };
   const view = render(list(useFigures, "en"));
-  expect(within(screen.getByTestId("deal-row-affected")).getAllByText("Deal details unavailable").length).toBeGreaterThan(0);
+  expect(priceOf(screen.getByTestId("deal-row-affected"))).toContain(dictionaries.en.WorkTurnUnknown);
   view.rerender(list(useFigures, "en", "org2"));
-  for (const layout of ["card", "row"]) {
-    const affected = screen.getByTestId(`deal-${layout}-affected`);
-    expect(within(affected).queryByText("Deal details unavailable")).toBeNull();
-    expect(within(affected).getAllByText("640.500").length).toBeGreaterThan(0);
-  }
+  expect(priceOf(screen.getByTestId("deal-row-affected"))).toContain("15,000");
 });
 
 test("SCRUM-917: unmounting unseen rows disconnects their viewport observers", () => {
@@ -119,7 +105,7 @@ test("SCRUM-917: unmounting unseen rows disconnects their viewport observers", (
     constructor() { observers.push(this); }
   });
   const view = render(list(() => undefined, "en"));
-  expect(observers).toHaveLength(4);
+  expect(observers).toHaveLength(2);
   expect(observers.every((observer) => observer.observe.mock.calls.length === 1)).toBe(true);
   view.unmount();
   expect(observers.every((observer) => observer.disconnect.mock.calls.length > 0)).toBe(true);
