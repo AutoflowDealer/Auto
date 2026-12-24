@@ -78,10 +78,11 @@ text, alone or after the sentence, and each text named the arguments of its own 
   the same side chain has the id. A path with one bad link holds nothing. The path must end at a record that names no
   parent, as all real ones do: tests "a link that no earlier record, or more than one record, answers holds nothing", "is
   empty unless every link holds" and "a reminder or a reload with %s belongs to another chain".
-- One answer can start several calls, and Claude Code then puts the text of one call beside the path. Such a text counts
-  only when its call has the same `message.id` as the next record of the path, and when it came before the next answer:
-  test "the text of a %s on another branch counts only for a call of the same answer" and the tests under "a text beside
-  the path".
+- One answer can start several calls, and Claude Code then puts the text of all but one call beside the path. The links do
+  not prove that the calls ran together, so a text beside the path stops the record, although the session may have held
+  it: tests "the text of a %s on another branch is refused, also when the call's answer goes on beside it" and "two newer
+  loads that ran together stop a repeated call, in either order". This rule stops the script on 3 of the 460 real calls
+  read on 2026-12-24, all in one session. To make a record there, invoke the skills in a new session.
 - The result of a call must be the direct child of the call, and the loaded text or the repeat note must be the direct
   child of the result. The 267 repeated calls and 1,141 loaded texts read on 2026-12-24 have no exception. A call with two
   results stops the record: tests "a repeated call must have one result, and its result and texts must follow it", "a

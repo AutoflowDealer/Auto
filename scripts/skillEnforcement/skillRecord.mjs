@@ -253,7 +253,7 @@ function isPlainRepeat({ records, results, clashing, paths }, start) {
 /**
  * The text of a repeated call's skill that the session still held, read from the call's own parent path (`recordPath.mjs`).
  * The last text of that skill that a call below the nearest invoked-skills reminder loaded decides. It stops when that
- * call failed, has no result or has two, when a text does not follow its own call or was not sent with the repeated one, or when a reload names no directory.
+ * call failed, has no result or has two, when a text does not follow its own call or lies beside the path, or when a reload names no directory.
  * Without such a text it stops unless a reminder has one text for the skill. A listed text without a directory must be the built-in's.
  */
 function heldSourceOf(context, start) {
@@ -265,7 +265,7 @@ function heldSourceOf(context, start) {
   const loads = starts.filter((s) => newer.has(s.record) && normSkill(s.name) === name)
     .map((s) => loadOf(records, s) ?? reloadOf(records, s) ?? builtInLoadOf(records, s)).filter(Boolean)
     .map((load) => ({ ...load, at: records.indexOf(load.record) })).sort((a, b) => a.at - b.at);
-  if (loads.some((load) => !paths.follows(load, results) || !paths.wasSent(load.record, load.start.record, start.record))) throw unknown("user sourceToolUseID");
+  if (loads.some((load) => !paths.follows(load, results) || !newer.has(load.record))) throw unknown("user sourceToolUseID");
   const last = loads.at(-1);
   if (last && (last.source === null || clashing.has(last.start.id) || !succeeded(last.start, results))) throw unknown("user sourceToolUseID");
   if (last) return last.source;

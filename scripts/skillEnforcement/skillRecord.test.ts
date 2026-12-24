@@ -163,7 +163,7 @@ describe("buildRecord", () => {
     }
     expect(names(join(heldSkill("tdd"), call, failed, reloadedRun("tdd", "c2")))).toEqual(["tdd"]);
   });
-  test("of two newer loads, the one whose text arrived last decides", () => {
+  test("two newer loads that ran together stop a repeated call, in either order", () => {
     // Two calls in one answer: the second is the child of the first, and each text follows its own call's result.
     const link = (line: string, fields: object) => JSON.stringify({ ...JSON.parse(line), ...fields });
     const [callA, resultA, textA] = skillRun("tdd", "c1", undefined, { body: "# Changed" }).split("\n");
@@ -173,9 +173,9 @@ describe("buildRecord", () => {
     const [changed, same] = [link(textA, { uuid: "tA", parentUuid: "rA" }), link(textB, { uuid: "tB", parentUuid: "rB" })];
     const [call, ...rest] = reloadedRun("tdd", "c9", "2026-12-23T02:00:00.000Z").split("\n");
     const after = { notBefore: Date.parse("2026-12-23T01:30:00.000Z") };
-    const again = (...texts: string[]) => names(join(...start, ...texts, link(call, { parentUuid: "tB" }), ...rest), after);
-    expect(again(same, changed)).toEqual([]);
-    expect(again(changed, same)).toEqual(["tdd"]);
+    const again = (...texts: string[]) => () => names(join(...start, ...texts, link(call, { parentUuid: "tB" }), ...rest), after);
+    expect(again(same, changed)).toThrow('"user sourceToolUseID"');
+    expect(again(changed, same)).toThrow('"user sourceToolUseID"');
   });
   test("a load of another skill with the same short name does not replace the reminder", () => {
     const other = skillRun("tdd", "c1", undefined, { name: "other:tdd", body: "# Changed" });

@@ -264,11 +264,15 @@ describe("a compaction that leaves some texts to reload", () => {
     refuses(join(callLine, set(resultLine, { uuid: "r1" }), textLine, set(again, { parentUuid: "r1" })), AFTER_T1);
     refuses(join(held, callLine, set(resultLine, { uuid: "r1" }), set(textLine, { uuid: "t1", parentUuid: "u-c1" }), set(again, { parentUuid: "t1" })), AFTER_T1);
   });
-  test.each([["load", skillRun("tdd", "c1", T1)], ["reload", reloadCall("tdd", "c1", T1)]])("the text of a %s on another branch counts only for a call of the same answer", (_, first) => {
-    // Two calls in one answer: the second call is the child of the first, and the repeated call follows the second.
-    const beside = (id: string) => join(first, set(skillRun("unslop", "c2", T2).replace("msg-c2", id), { parentUuid: "u-c1" }), again);
-    expect(calls(beside("msg-c1"), AFTER_T1)).toEqual(expect.arrayContaining(["c3"]));
-    refuses(beside("msg-c2"), AFTER_T1);
+  test.each([["load", skillRun("tdd", "c1", T1)], ["reload", reloadCall("tdd", "c1", T1)]])("the text of a %s on another branch is refused, also when the call's answer goes on beside it", (_, first) => {
+    // The record after the first call is that call's child, so the first call's result and text lie on another branch.
+    const second = skillRun("unslop", "c2", T2);
+    const prose = JSON.stringify({ type: "assistant", timestamp: T2, message: { id: "msg-c1", role: "assistant", content: [{ type: "text", text: "Next." }] } });
+    expect(calls(join(first, second, again), AFTER_T1)).toContain("c3");
+    for (const next of [second, second.replace("msg-c2", "msg-c1"), prose]) {
+      const [head, ...rest] = next.split("\n");
+      refuses(join(first, set(head, { parentUuid: "u-c1" }), ...rest, again), AFTER_T1);
+    }
   });
   test("a loaded text after the repeated call, or of a call with two results, does not decide", () => {
     const [callLine, resultLine, textLine] = skillRun("tdd", "c1", T1).split("\n");

@@ -50,38 +50,3 @@ test("records are a line when each is the direct parent of the next", () => {
   expect([isLine([a, b, c]), isLine([a, b]), isLine([b, c])]).toEqual([true, true, true]);
   expect([isLine([a, c]), isLine([a, b, x]), isLine([c, b]), isLine([a, a]), isLine([a, undefined]), isLine([undefined, a])]).toEqual(Array(6).fill(false));
 });
-
-describe("a text beside the path", () => {
-  const say = (uuid: string, parentUuid: string | null, id?: string) => ({ type: "assistant", uuid, parentUuid, message: { id } });
-  const user = (uuid: string, parentUuid: string, id?: string) => ({ type: "user", uuid, parentUuid, message: { id } });
-  /** The call c1 loads the text t1. The path of c3 goes through c2, the child of c1, and leaves t1 beside it. */
-  const parts = (first?: string, second?: string) =>
-    [say("c1", null, first), user("t1", "c1"), say("c2", "c1", second), user("t2", "c2"), say("c3", "t2", "m2")];
-  const sent = (records: ReturnType<typeof say>[], text = "t1", from = "c3") => {
-    const [held, call, record] = [text, "c1", from].map((id) => records.find((r) => r.uuid === id));
-    return recordPaths(records).wasSent(held, call, record);
-  };
-
-  test("was sent when its call ran together with the next call of the path", () => {
-    expect(sent(parts("m1", "m1"))).toBe(true);
-  });
-  test("was not sent when the calls are of two answers, or their answer is not known", () => {
-    expect(sent(parts("m1", "m9"))).toBe(false);
-    expect(sent(parts())).toBe(false);
-  });
-  test("was not sent when it came after the next answer", () => {
-    const [c1, t1, ...rest] = parts("m1", "m1");
-    expect(sent([c1, ...rest, t1])).toBe(false);
-  });
-  test("was not sent with a call of its own answer, or with the call that loaded it", () => {
-    expect(sent(parts("m1", "m1"), "t1", "c2")).toBe(false);
-    expect(sent(parts("m1", "m1"), "t1", "c1")).toBe(false);
-  });
-  test("was not sent when the path goes on with a record that is no answer", () => {
-    const [c1, t1, , ...rest] = parts("m1", "m1");
-    expect(sent([c1, t1, user("c2", "c1", "m1"), ...rest])).toBe(false);
-  });
-  test("on the path itself was sent", () => {
-    expect(sent(parts("m1", "m9"), "t2")).toBe(true);
-  });
-});
