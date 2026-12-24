@@ -337,6 +337,7 @@
     "scripts/reviewActionParity.test.ts",
     "scripts/runVitestCoverageShards.test.ts",
     "scripts/runVitestCoverageShardsOnce.test.ts",
+    "scripts/runVitestCoverageShardsSelection.test.ts",
     "scripts/secretScanWorkflow.test.ts",
     "scripts/security/verifyPicomatchBackport.test.ts",
     "scripts/securityWorkflowSchedule.test.ts",
