@@ -228,19 +228,33 @@ const reloadNote = (name) =>
 /** The text that a reload brought back, with the record that carries it, or undefined when the start is not a reload. */
 function reloadOf(records, start) {
   const note = reloadNote(start.name);
-  const record = linkedTo(records, start).find((r) => r.type === "user" && textOf(r.message?.content).startsWith(note));
+  const record = linkedTo(records, start).find((r) => r.type === "user" && sameChain(r, start.record) && textOf(r.message?.content).startsWith(note));
   return record && { start, record, source: parseSource(textOf(record.message.content).slice(note.length)) ?? null };
 }
 
-const isReminder = (record) => record?.type === "attachment" && record.attachment?.type === "invoked_skills";
-const isReloadList = ({ attachment }) =>
-  Array.isArray(attachment.skills) && attachment.skills.length === 0 && Array.isArray(attachment.skillsToReload);
+/** True when a text part of the call's result, or of a record that names the call, starts as a reload answer does. */
+const mentionsReload = (records, start, results) =>
+  [results.get(start.id)?.block.content, ...linkedTo(records, start).map((r) => r.message?.content)]
+    .some((content) => /^[^\S\n]*\(Reload of /m.test(textOf(content)));
 
-/** The skills that the reminder at `at` lists. A list of skills to reload holds no text: the reminder that is its parent does. */
-function listedAt(records, at) {
+/** True when both records belong to the same session, and both or neither to a side chain. */
+const sameChain = (a, b) => a.sessionId === b.sessionId && Boolean(a.isSidechain) === Boolean(b.isSidechain);
+
+const isReminder = (record) => record?.type === "attachment" && record.attachment?.type === "invoked_skills";
+const isReloadList = ({ attachment: { skills, skillsToReload: names } }) =>
+  Array.isArray(skills) && skills.length === 0 && Array.isArray(names) && names.every((name) => typeof name === "string" && name.trim());
+
+/**
+ * The place of the reminder that decides on this skill, or -1. A list of skills to reload holds no text. When it does not
+ * name the skill and its parent is the reminder just before it, that reminder decides.
+ */
+function reminderFor(records, name) {
+  const at = records.findLastIndex(isReminder);
   const last = records[at];
-  const parent = isReloadList(last) && last.parentUuid ? records.find((r) => r.uuid === last.parentUuid && isReminder(r)) : undefined;
-  return (parent ?? last).attachment.skills;
+  if (at < 0 || !isReloadList(last) || last.attachment.skillsToReload.some((listed) => normSkill(listed) === name)) return at;
+  const before = records.slice(0, at).findLastIndex(isReminder);
+  const parent = records[before];
+  return parent?.uuid && parent.uuid === last.parentUuid && sameChain(parent, last) ? before : at;
 }
 
 /**
@@ -252,7 +266,7 @@ function listedAt(records, at) {
 function heldSourceOf(records, start, results) {
   const name = normSkill(start.name);
   const before = records.slice(0, records.indexOf(start.record));
-  const at = before.findLastIndex(isReminder);
+  const at = reminderFor(before, name);
   const newer = before.slice(at + 1);
   const last = skillStarts(newer).starts.filter((s) => normSkill(s.name) === name)
     .map((s) => loadOf(newer, s) ?? reloadOf(newer, s) ?? builtInLoadOf(newer, s)).filter(Boolean)
@@ -260,7 +274,7 @@ function heldSourceOf(records, start, results) {
   if (last && (last.source === null || !succeeded(last.start, results))) throw unknown("user sourceToolUseID");
   if (last) return last.source;
   if (at < 0) throw unknown("user sourceToolUseID");
-  const listed = listedAt(before, at);
+  const listed = before[at].attachment.skills;
   const [held, ...others] = Array.isArray(listed) ? listed.filter((s) => typeof s?.name === "string" && normSkill(s.name) === name) : [];
   const source = typeof held?.content === "string" && held.content.trim() ? parseSource(held.content) : null;
   if (source === null || others.length > 0 || (!source && held.path !== `bundled:${name}`)) throw unknown("user sourceToolUseID");
@@ -274,7 +288,7 @@ function heldSourceOf(records, start, results) {
 function sourceOf(records, start, results) {
   const loaded = loadOf(records, start)?.source;
   if (loaded || start.typed) return loaded;
-  if (isRepeat(records, start)) return heldSourceOf(records, start, results);
+  if (isRepeat(records, start) && !mentionsReload(records, start, results)) return heldSourceOf(records, start, results);
   if (builtInLoadOf(records, start)) return undefined;
   throw unknown("user sourceToolUseID");
 }

@@ -55,15 +55,24 @@ text, alone or after the sentence, and each text named the arguments of its own 
   no earlier call of that name loaded a text that succeeded" and test "of /simplify is refused when the first call linked
   nothing, failed or is not there".
 - Claude Code 2.1.354 can write a second list after the list of invoked skills. The second list names the skills whose
-  text the compaction dropped, and it holds no text that counts. Its `parentUuid` names the first list, and the first list still decides: test "the parent
-  reminder of a reload list still holds its texts". Without that parent the second list decides alone, and it holds
-  nothing: test "a reload list without its parent reminder holds nothing". A skill that only the second list names is not
-  held: test "a text that is on the reload list is not held".
+  text the compaction dropped, and it holds no text that counts. Its `parentUuid` names the first list, and the first
+  list still decides: test "the parent reminder of a reload list still holds its texts". Without that parent the second
+  list decides alone, and it holds nothing: test "a reload list without its parent reminder holds nothing".
+- The first list decides only when it is the list just before the second one, in the same session and chain: tests "a
+  reload list does not bring back a reminder that a newer one replaced" and "a reminder or a reload with %s belongs to
+  another chain". Every name on the second list must be text: test "a reload list with a name that is not text holds
+  nothing". A text that was loaded between the two lists decides instead: test "a text loaded between the reminder and
+  the reload list decides".
+- A skill that the second list names is not held, even when the first list holds a text of it: tests "a text that is on
+  the reload list is not held" and "a skill that both the reminder and the reload list name is not held". In the 39 real
+  cases read on 2026-12-24, that text was cut short.
 - A `Skill` call for a dropped text answers "Reload of … nothing was run", with the text after it. The script does not
   count that call as a run: test "a reload is not a run and does not stop the record". A later repeated call is judged by
   that text: test "a repeated call after a reload is judged by the text that the reload brought back". The script refuses
   a repeated call after a reload whose text names no folder, also of the built-in `/simplify`: test "a repeated call of
-  /simplify after a reload whose text names no folder is refused". No transcript read so far has that case.
+  /simplify after a reload whose text names no folder is refused". No transcript read so far has that case. A reload
+  answer that arrives together with one of the three sentences stops the record: test "a repeat note does not hide a
+  reload answer in the call's result or in a later part".
 - A copy of `/simplify` that is called again with one of the three sentences does not count as the built-in: test "of a
   copy of /simplify does not count as the built-in". With an unknown sentence the script refuses it, also when the
   built-in's text follows: test "of a copy of /simplify is refused when the sentence differs, with the built-in's text

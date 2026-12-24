@@ -170,6 +170,41 @@ describe("a compaction that leaves some texts to reload", () => {
   test("a reminder without a list of skills is refused, with a reload list after it too", () => {
     for (const skills of [undefined, null, "tdd", {}]) refuses(join(reminder(skills), reloadList("unslop"), again), AFTER_T1);
   });
+  test("a reload list does not bring back a reminder that a newer one replaced", () => {
+    const newer = reminder([heldEntry("unslop")]).replace("reminder-1", "reminder-2");
+    refuses(join(held, newer, reloadList("unslop"), again), AFTER_T1);
+    refuses(join(held, newer.replace("reminder-2", "reminder-1"), reloadList("unslop"), again), AFTER_T1);
+  });
+  test("a text loaded between the reminder and the reload list decides", () => {
+    const between = skillRun("tdd", "c1", T1, { body: "# Changed" });
+    expect(calls(join(held, between, reloadList("unslop"), again), AFTER_T1)).toEqual([]);
+    refuses(join(reminder([]), skillRun("tdd", "c1", T1), reloadList("tdd"), again), AFTER_T1);
+  });
+  test("a skill that both the reminder and the reload list name is not held", () => {
+    refuses(join(held, reloadList("tdd"), again), AFTER_T1);
+    refuses(join(held, reloadList("/tdd"), again), AFTER_T1);
+  });
+  test("a reload list with a name that is not text holds nothing", () => {
+    for (const names of ["[null,{}]", '["unslop",null]', '[""]']) {
+      refuses(join(held, reloadList("unslop").replace('"skillsToReload":["unslop"]', `"skillsToReload":${names}`), again), AFTER_T1);
+    }
+  });
+  test.each(['"isSidechain":true,', '"sessionId":"other",'])("a reminder or a reload with %s belongs to another chain", (mark) => {
+    refuses(join(held.replace('"uuid"', `${mark}"uuid"`), reloadList("unslop"), again), AFTER_T1);
+    const reload = reloadCall("tdd", "c2", T2).replace('"isMeta":true,', `"isMeta":true,${mark}`);
+    expect(reload).toContain(mark);
+    refuses(join(reminder([]), reloadList("tdd"), reload, again), AFTER_T1);
+  });
+  test("a repeat note does not hide a reload answer in the call's result or in a later part", () => {
+    const answer = "(Reload of /tdd: no work was done.)";
+    const inResult = again.replace('"Launching skill"', JSON.stringify([{ type: "text", text: answer }]));
+    const [callLine, resultLine, noteLine] = again.split("\n");
+    const inPart = join(callLine, resultLine, noteLine.replace("}]}}", `},${JSON.stringify({ type: "text", text: answer })}]}}`));
+    for (const run of [inResult, inPart]) {
+      expect(run).toContain(answer);
+      refuses(join(held, reloadList("unslop"), run), AFTER_T1);
+    }
+  });
   test("a reload is not a run and does not stop the record", () => {
     expect(calls(join(reminder([]), reloadList("tdd"), reloadCall("tdd", "c2", T2)), AFTER_T1)).toEqual([]);
     expect(calls(join(skillRun("tdd", "c1", T1), reloadCall("tdd", "c2", T2)), { notBefore: 0 })).toEqual(["c1"]);
