@@ -14,7 +14,7 @@ import { parseRecord, RECORD_REQUIRED_FROM, renderRecord } from "./skillRecordFo
 import { linesOf } from "./transcriptLines.mjs";
 import { check } from "./checkPrSkillEvidence.mjs";
 import { fillSigned, SEAT2_REVIEW_URL, SEAT2_UUID, SHA40 } from "./skillEvidenceFixtures";
-import { agentCall, asyncAgentCall, BODY, heldEntry, heldSkill, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
+import { agentCall, asyncAgentCall, BODY, chain, heldEntry, heldSkill, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 // The real functions, except that a test can have the session's own file refused: chmod cannot do that on Windows.
@@ -31,7 +31,7 @@ afterEach(() => {
   refused.code = "";
 });
 const build = (text: string, extra: Record<string, unknown> = {}) =>
-  buildRecord({ transcripts: [{ session: SESSION, agent: "-", records: readRecords(text.split("\n")) }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
+  buildRecord({ transcripts: [{ session: SESSION, agent: "-", records: readRecords(chain(text).split("\n")) }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
 const names = (text: string, extra: Record<string, unknown> = {}) => build(text, extra).lines.map((l) => l.skill).sort();
 const join = (...parts: string[]) => parts.join("\n");
 const simplified = join(simplifyCall("s1", "2026-12-23T01:00:00.000Z"), agentCall("a1", "m1", "Reuse: no findings."), agentCall("a2", "m1", "Efficiency: no changes needed."));
@@ -163,14 +163,19 @@ describe("buildRecord", () => {
     }
     expect(names(join(heldSkill("tdd"), call, failed, reloadedRun("tdd", "c2")))).toEqual(["tdd"]);
   });
-  test("of two newer loads, the one whose text arrived last decides", () => {
-    const [callA, resultA, changed] = skillRun("tdd", "c1", undefined, { body: "# Changed" }).split("\n");
-    const [callB, resultB, same] = skillRun("tdd", "c2").split("\n");
+  test("two newer loads that ran together stop a repeated call, in either order", () => {
+    // Two calls in one answer: the second is the child of the first, and each text follows its own call's result.
+    const link = (line: string, fields: object) => JSON.stringify({ ...JSON.parse(line), ...fields });
+    const [callA, resultA, textA] = skillRun("tdd", "c1", undefined, { body: "# Changed" }).split("\n");
+    const [callB, resultB, textB] = skillRun("tdd", "c2").replace("msg-c2", "msg-c1").split("\n");
+    const start = [heldSkill("tdd"), callA, link(callB, { parentUuid: "u-c1" }),
+      link(resultA, { uuid: "rA", parentUuid: "u-c1" }), link(resultB, { uuid: "rB", parentUuid: "u-c2" })];
+    const [changed, same] = [link(textA, { uuid: "tA", parentUuid: "rA" }), link(textB, { uuid: "tB", parentUuid: "rB" })];
+    const [call, ...rest] = reloadedRun("tdd", "c9", "2026-12-23T02:00:00.000Z").split("\n");
     const after = { notBefore: Date.parse("2026-12-23T01:30:00.000Z") };
-    const again = (...texts: string[]) =>
-      names(join(heldSkill("tdd"), callA, callB, resultA, resultB, ...texts, reloadedRun("tdd", "c9", "2026-12-23T02:00:00.000Z")), after);
-    expect(again(same, changed)).toEqual([]);
-    expect(again(changed, same)).toEqual(["tdd"]);
+    const again = (...texts: string[]) => () => names(join(...start, ...texts, link(call, { parentUuid: "tB" }), ...rest), after);
+    expect(again(same, changed)).toThrow('"user sourceToolUseID"');
+    expect(again(changed, same)).toThrow('"user sourceToolUseID"');
   });
   test("a load of another skill with the same short name does not replace the reminder", () => {
     const other = skillRun("tdd", "c1", undefined, { name: "other:tdd", body: "# Changed" });

@@ -1,204 +1,199 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery, useMutation } from "convex/react";
-import { api } from "@/convex/_generated/api";
-import { useOrg } from "@/components/providers/OrgProvider";
+import { useMutation, useQuery } from "convex/react";
+import { PersonShape } from "@/components/page-kit/CarShape";
+import { PageHead } from "@/components/page-kit/PageFrame";
+import { outlineButton } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { toast } from "@/components/ui/sonner";
-import { ChevronUp, ChevronDown, Loader2 } from "lucide-react";
-import { Doc, Id } from "@/convex/_generated/dataModel";
+import { useOrg } from "@/components/providers/OrgProvider";
+import { ReadyListButton } from "@/components/settings/ReadyListButton";
+import { MoveDialog, NameDialog, SettingsDialog } from "@/components/settings/SettingsDialog";
+import { SettingsFrame } from "@/components/settings/SettingsFrame";
+import { EmptyList, ListBones, RowActions, SettingsList, SettingsRow } from "@/components/settings/SettingsList";
+import { ShowHideButton } from "@/components/settings/ShowHideButton";
+import { StageColourDialog, StageDot } from "@/components/settings/StageColourDialog";
+import { inText, withGroupReordered } from "@/components/settings/settingsChange";
+import { api } from "@/convex/_generated/api";
+import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { translatePipelineStageLabel } from "@/lib/i18n/defaultLabels";
-import { getErrorMessage } from "@/lib/errors";
+import { interpolate } from "@/lib/i18n/interpolate";
+
+type Stage = Doc<"orgPipelineStages">;
+type Asking = { about: Id<"orgPipelineStages">; what: "name" | "colour" | "move" | "hide" };
+
+const isFinished = (stage: Stage) => stage.stageKey === "WON" || stage.stageKey === "LOST";
+/** New leads start in one and finished leads end in the others, hidden or not: hiding them is not offered. */
+const isFixed = (stage: Stage) => stage.stageKey === "NEW" || isFinished(stage);
+/** Stages the system itself can still put leads in, hidden or not. */
+const STILL_FILLED: readonly string[] = ["CONTACTED", "TEST_DRIVE", "NEGOTIATION"];
 
 export default function PipelineSettingsPage() {
-  const { activeOrgId } = useOrg();
-  const { t, locale } = useLanguage();
-
-  const stages = useQuery(
-    api.orgPipelineStages.list,
-    activeOrgId ? { orgId: activeOrgId } : "skip"
+  const { t } = useLanguage();
+  return (
+    <SettingsFrame title={t("SetStagesTitle")} failed={t("SetStagesFailed")}>
+      <PageHead title={t("SetStagesTitle")} note={t("SetStagesNote")} />
+      <Stages />
+    </SettingsFrame>
   );
-  const seedStages = useMutation(api.orgPipelineStages.seed);
-  const updateStage = useMutation(api.orgPipelineStages.update);
-  const reorderStages = useMutation(api.orgPipelineStages.reorder);
+}
 
-  const [editingLabel, setEditingLabel] = useState<Record<string, string>>({});
+function Stages() {
+  const { activeOrgId: orgId } = useOrg();
+  const { t } = useLanguage();
+  const stages = useQuery(api.orgPipelineStages.list, orgId ? { orgId } : "skip");
+  const update = useMutation(api.orgPipelineStages.update);
+  const reorder = useMutation(api.orgPipelineStages.reorder);
+  const [asking, setAsking] = useState<Asking | null>(null);
 
-  const handleSeed = async () => {
-    if (!activeOrgId) return;
-    try {
-      await seedStages({ orgId: activeOrgId });
-      toast.success(t("DefaultStagesLoaded" as any));
-    } catch (error) {
-      toast.error(getErrorMessage(error));
-    }
+  if (!orgId || !stages) return <ListBones />;
+  if (stages.length === 0) return <NoStages orgId={orgId} />;
+
+  /** The same name the leads pages show: the dealer's own, or the ready one in this language. */
+  const nameOf = (stage: Stage) => {
+    const label = stage.label.trim();
+    const isOwn = label !== "" && translatePipelineStageLabel(label, "ar") === label;
+    return isOwn ? label : t(`ProspectStage_${stage.stageKey}`);
   };
+  const open = stages.filter((stage) => !isFinished(stage));
+  const about = stages.find((stage) => stage._id === asking?.about);
+  const row = (stage: Stage) => (
+    <StageRow
+      key={stage._id}
+      stage={stage}
+      name={nameOf(stage)}
+      canMove={!isFinished(stage) && open.length > 1}
+      onAsk={(what) => setAsking({ about: stage._id, what })}
+      onShow={() => update({ orgId, stageId: stage._id, isActive: true })}
+    />
+  );
 
-  const handleToggleActive = async (stageId: Id<"orgPipelineStages">, isActive: boolean) => {
-    if (!activeOrgId) return;
-    try {
-      await updateStage({ orgId: activeOrgId, stageId, isActive });
-    } catch (error) {
-      toast.error(getErrorMessage(error));
-    }
-  };
-
-  const handleColorChange = async (stageId: Id<"orgPipelineStages">, color: string) => {
-    if (!activeOrgId) return;
-    try {
-      await updateStage({ orgId: activeOrgId, stageId, color });
-    } catch (error) {
-      toast.error(getErrorMessage(error));
-    }
-  };
-
-  const handleLabelSave = async (stageId: Id<"orgPipelineStages">) => {
-    if (!activeOrgId) return;
-    const label = editingLabel[stageId]?.trim();
-    if (!label) return;
-    try {
-      await updateStage({ orgId: activeOrgId, stageId, label });
-      setEditingLabel((prev) => {
-        const next = { ...prev };
-        delete next[stageId];
-        return next;
-      });
-      toast.success(t("PipelineLabelUpdated" as any));
-    } catch (error) {
-      toast.error(getErrorMessage(error));
-    }
-  };
-
-  const handleMoveUp = async (index: number) => {
-    if (!activeOrgId || !stages || index === 0) return;
-    const orderedIds = stages.map((s: Doc<"orgPipelineStages">) => s._id);
-    [orderedIds[index - 1], orderedIds[index]] = [orderedIds[index], orderedIds[index - 1]];
-    try {
-      await reorderStages({ orgId: activeOrgId, orderedIds });
-    } catch (error) {
-      toast.error(getErrorMessage(error));
-    }
-  };
-
-  const handleMoveDown = async (index: number) => {
-    if (!activeOrgId || !stages || index === stages.length - 1) return;
-    const orderedIds = stages.map((s: Doc<"orgPipelineStages">) => s._id);
-    [orderedIds[index], orderedIds[index + 1]] = [orderedIds[index + 1], orderedIds[index]];
-    try {
-      await reorderStages({ orgId: activeOrgId, orderedIds });
-    } catch (error) {
-      toast.error(getErrorMessage(error));
+  const close = () => setAsking(null);
+  const dialog = () => {
+    if (!asking || !about) return null;
+    const stageId = about._id;
+    const name = nameOf(about);
+    switch (asking.what) {
+      case "name":
+        return (
+          <NameDialog
+            title={t("SetStageRenameTitle")}
+            name={name}
+            note={t("SetStageRenameNote")}
+            label={t("SetListNewName")}
+            ok={t("SetListRenameOk")}
+            taken={stages.filter((stage) => stage._id !== stageId).map(nameOf)}
+            refuse={(label) => (nameOf({ ...about, label }) === label ? undefined : t("SetStageReadyName"))}
+            onSave={async (label) => {
+              await update({ orgId, stageId, label });
+              return interpolate(t("SetListRenamed"), { name: inText(label) });
+            }}
+            onClose={close}
+          />
+        );
+      case "colour":
+        return <StageColourDialog name={name} colour={about.color} onSave={(color) => update({ orgId, stageId, color })} onClose={close} />;
+      case "move":
+        return (
+          <MoveDialog
+            rows={open.map((stage) => ({ id: stage._id, name: nameOf(stage) }))}
+            id={stageId}
+            note={t("SetStageMoveNote")}
+            onMove={(ordered) => reorder({ orgId, orderedIds: withGroupReordered(stages.map((stage) => stage._id), ordered) })}
+            onClose={close}
+          />
+        );
+      case "hide":
+        return (
+          <SettingsDialog
+            title={t("SetStageHideTitle")}
+            name={name}
+            note={[t("SetStageHideNote"), stillFilled(about, t)].filter(Boolean).join(" ")}
+            ok={t("SetListHide")}
+            onSave={async () => {
+              await update({ orgId, stageId, isActive: false });
+              return interpolate(t("SetListHid"), { name: inText(name) });
+            }}
+            onClose={close}
+          />
+        );
     }
   };
 
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">{t("PipelineStagesPage" as any)}</h1>
-          <p className="text-muted-foreground text-sm mt-1">{t("PipelineStagesDesc" as any)}</p>
-        </div>
-        {stages !== undefined && stages.length === 0 && (
-          <Button variant="outline" onClick={handleSeed}>
-            {t("LoadDefaults" as any)}
-          </Button>
+    <>
+      <SettingsList title={t("SetStagesOpen")}>{open.map(row)}</SettingsList>
+      <SettingsList title={t("SetStagesFinished")}>{stages.filter(isFinished).map(row)}</SettingsList>
+      <p className="text-[0.9375rem] text-muted-foreground">{t("SetStagesNoAdding")}</p>
+      {dialog()}
+    </>
+  );
+}
+
+const stillFilled = (stage: Stage, t: (key: string) => string) =>
+  STILL_FILLED.includes(stage.stageKey) ? t(`SetStageStill_${stage.stageKey}`) : "";
+
+function StageRow({ stage, name, canMove, onAsk, onShow }: Readonly<{
+  stage: Stage;
+  name: string;
+  canMove: boolean;
+  onAsk: (what: Asking["what"]) => void;
+  onShow: () => Promise<unknown>;
+}>) {
+  const { t } = useLanguage();
+  const fixed = isFixed(stage);
+
+  function status() {
+    if (!stage.isActive) return { tone: fixed ? "warning" : "quiet", text: t("SetListHidden") } as const;
+    return fixed ? ({ tone: "quiet", text: t("SetStagesFixed") } as const) : ({ tone: "good", text: t("SetListShown") } as const);
+  }
+  function words() {
+    if (fixed) return [t(`SetStageFixed_${stage.stageKey}`), stage.isActive ? "" : t("SetStageFixedHidden")];
+    return stage.isActive ? [] : [t("SetStageHiddenNow"), stillFilled(stage, t)];
+  }
+  const said = words().filter(Boolean).join(" ");
+  return (
+    <SettingsRow name={name} mark={<StageDot colour={stage.color} />} status={status()}>
+      {said && <p className="text-muted-foreground">{said}</p>}
+      <RowActions>
+        <button type="button" onClick={() => onAsk("name")} className={outlineButton}>
+          {t("SetListRename")}
+        </button>
+        <button type="button" onClick={() => onAsk("colour")} className={outlineButton}>
+          {t("SetStageColour")}
+        </button>
+        {canMove && (
+          <button type="button" onClick={() => onAsk("move")} className={outlineButton}>
+            {t("SetListMove")}
+          </button>
         )}
-      </div>
+        <ShowHideButton
+          name={name}
+          shown={stage.isActive}
+          onHide={fixed ? undefined : () => onAsk("hide")}
+          onShow={onShow}
+        />
+      </RowActions>
+    </SettingsRow>
+  );
+}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("Stages" as any)}</CardTitle>
-          <CardDescription>{t("StagesDesc" as any)}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          {stages === undefined ? (
-            <div className="flex items-center justify-center py-8 text-muted-foreground">
-              <Loader2 className="h-5 w-5 animate-spin mr-2" />
-              {t("Loading" as any)}
-            </div>
-          ) : stages.length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground text-sm">
-              {t("NoStagesYet" as any)}
-            </div>
-          ) : (
-            stages.map((stage: Doc<"orgPipelineStages">, index: number) => {
-              const currentLabel = editingLabel[stage._id] ?? translatePipelineStageLabel(stage.label, locale);
-
-              return (
-                <div
-                  key={stage._id}
-                  className="flex items-center gap-3 rounded-lg border border-border bg-card px-4 py-3"
-                >
-                  <div className="flex flex-col gap-0.5">
-                    <button
-                      onClick={() => handleMoveUp(index)}
-                      disabled={index === 0}
-                      className="p-0.5 rounded hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
-                    >
-                      <ChevronUp className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      onClick={() => handleMoveDown(index)}
-                      disabled={index === stages.length - 1}
-                      className="p-0.5 rounded hover:bg-muted disabled:opacity-30 disabled:cursor-not-allowed"
-                    >
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-
-                  <input
-                    type="color"
-                    value={stage.color ?? "#6b7280"}
-                    onChange={(e) => handleColorChange(stage._id, e.target.value)}
-                    className="h-8 w-8 cursor-pointer rounded border border-input p-0.5 shrink-0"
-                  />
-
-                  <span className="text-xs font-mono text-muted-foreground w-24 shrink-0">
-                    {stage.stageKey}
-                  </span>
-
-                  <div className="flex items-center gap-2 flex-1 min-w-0">
-                    <Input
-                      value={currentLabel}
-                      onChange={(e) =>
-                        setEditingLabel((prev) => ({ ...prev, [stage._id]: e.target.value }))
-                      }
-                      onBlur={() => {
-                        if (editingLabel[stage._id] !== undefined) handleLabelSave(stage._id);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") handleLabelSave(stage._id);
-                        if (e.key === "Escape") {
-                          setEditingLabel((prev) => {
-                            const next = { ...prev };
-                            delete next[stage._id];
-                            return next;
-                          });
-                        }
-                      }}
-                      className="h-8 text-sm"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <Label className="text-xs text-muted-foreground">{t("ActiveStage" as any)}</Label>
-                    <Switch
-                      checked={stage.isActive}
-                      onCheckedChange={(checked) => handleToggleActive(stage._id, checked)}
-                    />
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </CardContent>
-      </Card>
-    </div>
+function NoStages({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
+  const { t } = useLanguage();
+  const seed = useMutation(api.orgPipelineStages.seed);
+  return (
+    <EmptyList
+      picture={
+        <>
+          <PersonShape tone="idle" />
+          <PersonShape tone="accent" />
+          <PersonShape tone="idle" />
+        </>
+      }
+      title={t("SetStagesEmptyTitle")}
+      note={t("SetStagesEmptyNote")}
+    >
+      <ReadyListButton onUse={() => seed({ orgId })}>{t("SetStagesUseReady")}</ReadyListButton>
+    </EmptyList>
   );
 }

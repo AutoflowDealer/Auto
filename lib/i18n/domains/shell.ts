@@ -21,7 +21,6 @@ export const shellMessages = defineBilingualMessages({
   NavExpenses: ["Expenses", "المصاريف"],
   NavTeam: ["Team", "الفريق"],
 
-  ShellSearch: ["Search vehicles, customers, deals...", "ابحث عن سيارة أو عميل أو صفقة"],
   ShellFeedback: ["Send Feedback", "ابعت ملاحظة"],
   ShellWhatsNew: ["What's New", "شو الجديد"],
 
@@ -53,7 +52,7 @@ export const shellMessages = defineBilingualMessages({
   DoorWebsiteHint: ["Address, design and what visitors see", "العنوان والشكل وشو بيشوف الزائر"],
   DoorMarketplace: ["AutoFlow dealer network", "شبكة معارض أوتوفلو"],
   DoorMarketplaceHint: ["Joining, your areas and your brands", "الاشتراك ومناطقك وماركاتك"],
-  DoorBilling: ["Plan and billing", "الخطة والفواتير"],
+  DoorBilling: ["Plan and billing", "الباقة والفواتير"],
   DoorBillingHint: ["Your plan, what you have used and upgrades", "باقتك، وقديش استعملت منها، والترقية"],
   DoorFeedback: ["What you told us", "ملاحظاتك إلنا"],
   DoorFeedbackHint: ["The notes you sent and our replies", "الملاحظات اللي بعتتها وردودنا عليها"],

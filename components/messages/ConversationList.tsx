@@ -11,8 +11,10 @@ import { useNow, When } from "@/components/page-kit/When";
 import { outlineButton, panel, skeletonBar } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { cn } from "@/lib/utils";
+import { FIRST_CHATS } from "./chatLimits";
+import { useOlderChats } from "./useOlderChats";
 
-type Chat = FunctionReturnType<typeof api.directMessages.listConversations>[number];
+type Chat = FunctionReturnType<typeof api.directMessages.listMyConversations>["conversations"][number];
 
 /** Shown at once, so that the list keeps its place beside a long chat without a scroller of its own. */
 const SHOWN_CHATS = 8;
@@ -106,20 +108,29 @@ export function ConversationList({ orgId, me, openId }: Readonly<{
 }>) {
   const { t, locale } = useLanguage();
   const now = useNow();
-  const chats = useQuery(api.directMessages.listConversations, { orgId });
   const [words, setWords] = useState("");
   const [only, setOnly] = useState<keyof typeof FILTERS>("all");
   const [whole, setWhole] = useState(false);
+  const [older, setOlder] = useState(false);
+  const term = words.trim().toLocaleLowerCase();
+  const first = useQuery(api.directMessages.listMyConversations, { orgId, limit: FIRST_CHATS });
+  // `hasMore` on a shorter list means that the server stopped early, and a higher limit brings nothing.
+  const olderToGet = first?.hasMore === true && first.conversations.length >= FIRST_CHATS;
+  // A search or a filter looks through the older ones too, or it would say that a chat is not there.
+  const wantsOlder = olderToGet && (older || term !== "" || only !== "all");
+  const { answer: all, failed: olderFailed, tryAgain } = useOlderChats(orgId, wantsOlder);
+  const chats = (all ?? first)?.conversations;
+  const gettingOlder = wantsOlder && !all && !olderFailed;
+  const someUnlisted = all ? all.hasMore : first?.hasMore === true && !olderToGet;
   if (chats === undefined) return <ListSkeleton />;
   if (chats.length === 0)
     return (
       <div className={cn(panel, "px-[18px] py-[22px]")}>
-        <p className="text-lg font-bold">{t("TalkNone")}</p>
+        <p className="text-lg font-bold">{t(someUnlisted ? "TalkSomeUnlisted" : "TalkNone")}</p>
         <p className="text-muted-foreground">{t("TalkNoneNote")}</p>
       </div>
     );
 
-  const term = words.trim().toLocaleLowerCase();
   const matching = chats.filter(
     (chat) =>
       (only !== "new" || chat.hasUnread) &&
@@ -133,9 +144,11 @@ export function ConversationList({ orgId, me, openId }: Readonly<{
   const withNew = shown.filter((chat) => chat.hasUnread).length;
   return (
     <div className="space-y-4">
-      <p role="status" className={cn("text-lg font-bold", withNew > 0 && "text-(--show-accent-text)")}>
-        {withNew > 0 ? counted({ t, locale }, "TalkWithNew", withNew) : t("TalkNothingNew")}
-      </p>
+      {shown.length > 0 && (
+        <p role="status" className={cn("text-lg font-bold", withNew > 0 && "text-(--show-accent-text)")}>
+          {withNew > 0 ? counted({ t, locale }, "TalkWithNew", withNew) : t("TalkNothingNew")}
+        </p>
+      )}
       {chats.length > 1 && (
         <>
           <input
@@ -161,7 +174,7 @@ export function ConversationList({ orgId, me, openId }: Readonly<{
           </div>
         </>
       )}
-      {matching.length === 0 ? (
+      {matching.length === 0 && !gettingOlder && !olderFailed && (
         <div>
           <p role="status" className="text-muted-foreground">
             {t("TalkNoMatch")}
@@ -177,17 +190,38 @@ export function ConversationList({ orgId, me, openId }: Readonly<{
             {t("TalkShowAll")}
           </button>
         </div>
-      ) : (
+      )}
+      {matching.length > 0 && (
         <ul aria-label={t("TalkChats")} className="border-t">
           {shown.map((chat) => (
             <ChatRow key={chat._id} orgId={orgId} chat={chat} me={me} open={chat._id === openId} now={now} />
           ))}
         </ul>
       )}
-      {shown.length < matching.length && (
-        <button type="button" onClick={() => setWhole(true)} className={cn(outlineButton, "w-full")}>
+      {gettingOlder && (
+        <p role="status" className="text-muted-foreground">
+          {t("TalkGettingOlder")}
+        </p>
+      )}
+      {olderFailed && (
+        <div role="alert">
+          <p className="font-bold">{t("TalkOlderFailed")}</p>
+          <button type="button" onClick={tryAgain} className={cn(outlineButton, "mt-3")}>
+            {t("WorkRetry")}
+          </button>
+        </div>
+      )}
+      {!gettingOlder && (shown.length < matching.length || (olderToGet && !wantsOlder)) && (
+        <button
+          type="button"
+          onClick={() => (shown.length < matching.length ? setWhole(true) : setOlder(true))}
+          className={cn(outlineButton, "w-full")}
+        >
           {t("TalkMore")}
         </button>
+      )}
+      {someUnlisted && shown.length === matching.length && (
+        <p className="text-muted-foreground">{t("TalkSomeUnlisted")}</p>
       )}
     </div>
   );

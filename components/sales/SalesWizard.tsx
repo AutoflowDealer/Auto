@@ -289,7 +289,7 @@ function SaleInProgress({ opening, seed: openedSeed, onClose }: Readonly<{
         setStep((now) => (now === 4 ? 3 : now));
       }}
     >
-      <CustomerRecordRead orgId={orgId} customerId={customerId as Id<"customers">} onRead={setRecord} />
+      <CustomerRecordRead orgId={orgId} customerId={customerId} onRead={setRecord} />
     </MoneySurfaceErrorBoundary>
   );
 

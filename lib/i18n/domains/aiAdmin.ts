@@ -148,6 +148,120 @@ const aiAdminMessages = defineBilingualMessages({
   AiAdminOrgSwitchManage: ["Platform AI settings", "إعدادات الذكاء الاصطناعي للمنصة"],
   AiAdminOrgSwitchTurnedOn: ["AI drafts are now on for this dealership.", "أصبحت مسودات الذكاء الاصطناعي مفعّلة لهذا المعرض."],
   AiAdminOrgSwitchTurnedOff: ["AI drafts are now off for this dealership.", "أصبحت مسودات الذكاء الاصطناعي متوقفة لهذا المعرض."],
+
+  // Lead agent shadow mode: the dealership switch (SCRUM-1181)
+  AiAdminShadowSwitchLabel: ["Lead agent shadow mode", "التجربة الصامتة لمساعد الرد على العملاء"],
+  AiAdminShadowSwitchHint: [
+    "Records what the lead agent would have replied. Nothing is sent to customers. Works only while the platform switch is on and an Anthropic key is saved.",
+    "تسجّل الردود التي كان المساعد سيرسلها، ولا يُرسَل أي شيء إلى العملاء. لا تعمل إلا عند تفعيل المفتاح العام للمنصة ووجود مفتاح Anthropic محفوظ.",
+  ],
+  AiAdminShadowSwitchReview: ["Rate the replies", "تقييم الردود"],
+  AiAdminShadowSwitchTurnedOn: ["Shadow mode is now on for this dealership.", "أصبحت التجربة الصامتة مفعّلة لهذا المعرض."],
+  AiAdminShadowSwitchTurnedOff: ["Shadow mode is now off for this dealership.", "أصبحت التجربة الصامتة متوقفة لهذا المعرض."],
+
+  // Lead agent shadow replies: the rating page
+  AiAdminShadowTitle: ["Lead agent replies", "ردود المساعد على العملاء"],
+  AiAdminShadowDescription: [
+    "What the lead agent would have replied. None of these replies was sent.",
+    "الردود التي كان المساعد سيرسلها. لم يُرسَل أي رد منها.",
+  ],
+  AiAdminShadowBack: ["Back to the dealership", "العودة إلى صفحة المعرض"],
+  AiAdminShadowMessageNote: [
+    "The customer's message is not shown here. To check a reply against it, open the conversation through an impersonation session.",
+    "لا تظهر رسالة العميل هنا. لمقارنة الرد بها، افتح المحادثة من خلال جلسة دخول باسم أحد المستخدمين.",
+  ],
+  AiAdminShadowOpenUsers: ["Go to Users", "الانتقال إلى المستخدمين"],
+  AiAdminShadowFilterLabel: ["Show replies", "عرض الردود"],
+  AiAdminShadowFilterUnrated: ["To rate", "بانتظار التقييم"],
+  AiAdminShadowVerdict_correct: ["Correct", "صحيح"],
+  AiAdminShadowVerdict_wrong_fact: ["Wrong fact", "معلومة خاطئة"],
+  AiAdminShadowVerdict_wrong_reply: ["Wrong reply", "رد غير مناسب"],
+  AiAdminShadowMeaning_correct: ["The reply could have been sent.", "كان يمكن إرسال الرد كما هو."],
+  AiAdminShadowMeaning_wrong_fact: [
+    "It states a wrong availability, specification or other fact.",
+    "يذكر الرد معلومة خاطئة عن توفّر السيارة أو مواصفاتها أو غير ذلك.",
+  ],
+  AiAdminShadowMeaning_wrong_reply: [
+    "The facts are right, but it does not answer the message.",
+    "المعلومات صحيحة، لكن الرد لا يجيب عن رسالة العميل.",
+  ],
+  AiAdminShadowLoadFailed: ["The replies could not be loaded.", "تعذّر تحميل الردود."],
+
+  // One reply
+  AiAdminShadowNoName: ["Name not available", "الاسم غير متاح"],
+  AiAdminShadowPlatform_instagram: ["Instagram", "إنستغرام"],
+  AiAdminShadowPlatform_facebook: ["Facebook", "فيسبوك"],
+  AiAdminShadowReplyLabel: ["The reply it would have sent", "الرد الذي كان سيُرسَل"],
+  AiAdminShadowNoReplyText: ["It would have sent nothing.", "لم يكن المساعد سيرسل أي رد."],
+  AiAdminShadowUnderstood: ["What it understood", "ما فهمه المساعد"],
+  AiAdminShadowIntent_greeting: ["Greeting", "تحية"],
+  AiAdminShadowIntent_availability: ["Is the car available", "توفّر السيارة"],
+  AiAdminShadowIntent_specs: ["Specifications", "المواصفات"],
+  AiAdminShadowIntent_location: ["Showroom location", "موقع المعرض"],
+  AiAdminShadowIntent_book_visit: ["Book a visit", "حجز زيارة"],
+  AiAdminShadowIntent_price: ["Price", "السعر"],
+  AiAdminShadowIntent_financing: ["Financing", "التمويل"],
+  AiAdminShadowIntent_discount: ["Discount", "الخصم"],
+  AiAdminShadowIntent_trade_in: ["Trade-in", "استبدال سيارة"],
+  AiAdminShadowIntent_complaint: ["Complaint", "شكوى"],
+  AiAdminShadowIntent_wants_person: ["Wants to talk to a person", "يريد التحدث مع موظف"],
+  AiAdminShadowIntent_other: ["Something else", "أمر آخر"],
+  AiAdminShadowHandover: ["Would hand over to a person", "كان سيحوّل المحادثة إلى موظف"],
+  AiAdminShadowVisit: ["Visit requested for", "طلب زيارة بتاريخ"],
+  AiAdminShadowFacts: ["Car facts it used", "بيانات السيارة التي اعتمد عليها"],
+  AiAdminShadowFactsMissing: [
+    "The car's facts were not recorded with this reply.",
+    "لم تُسجَّل بيانات السيارة مع هذا الرد.",
+  ],
+  AiAdminShadowTransmission_automatic: ["Automatic", "أوتوماتيك"],
+  AiAdminShadowTransmission_manual: ["Manual", "يدوي"],
+  AiAdminShadowInspection: ["Inspection", "الفحص"],
+  AiAdminShadowInspectionPassed: ["Passed", "ناجح"],
+  AiAdminShadowInspectionNotPassed: ["No verified pass", "لا يوجد فحص ناجح موثّق"],
+  AiAdminShadowRateLabel: ["Rate this reply", "تقييم هذا الرد"],
+  AiAdminShadowRatedOn: ["Rated on {date}", "تاريخ التقييم: {date}"],
+  AiAdminShadowRated: ["Rating saved.", "تم حفظ التقييم."],
+  AiAdminShadowRateFailed: ["The rating was not saved. Try again.", "لم يُحفظ التقييم. حاول مرة أخرى."],
+
+  // Why no reply was produced (one per failure reason)
+  AiAdminShadowFailed: ["No reply was produced", "لم يُنتَج أي رد"],
+  AiAdminShadowFailure_timeout: ["The AI provider did not answer in time.", "لم يستجب مزوّد الذكاء الاصطناعي في الوقت المحدد."],
+  AiAdminShadowFailure_provider_error: ["The AI provider returned an error.", "حدث خطأ لدى مزوّد الذكاء الاصطناعي."],
+  AiAdminShadowFailure_provider_auth: ["The AI provider rejected the saved key.", "رفض مزوّد الذكاء الاصطناعي المفتاح المحفوظ."],
+  AiAdminShadowFailure_provider_rate_limited: [
+    "The AI provider refused because of too many requests.",
+    "رفض مزوّد الذكاء الاصطناعي الطلب بسبب كثرة الطلبات.",
+  ],
+  AiAdminShadowFailure_refusal: ["The AI model declined to answer.", "امتنع نموذج الذكاء الاصطناعي عن الإجابة."],
+  AiAdminShadowFailure_truncated: ["The AI answer was cut off.", "انقطعت إجابة الذكاء الاصطناعي قبل اكتمالها."],
+  AiAdminShadowFailure_invalid_output: ["The AI answer could not be read.", "تعذّرت قراءة إجابة الذكاء الاصطناعي."],
+  AiAdminShadowFailure_key_unavailable: ["The saved key could not be opened.", "تعذّر فتح المفتاح المحفوظ."],
+  AiAdminShadowFailure_egress_sunk: [
+    "Outgoing AI connections are switched off on this deployment.",
+    "اتصالات الذكاء الاصطناعي الخارجية متوقفة على هذا الخادم.",
+  ],
+  AiAdminShadowFailure_not_enabled: ["AI was not turned on.", "لم يكن الذكاء الاصطناعي مفعّلاً."],
+  AiAdminShadowFailureUnknown: ["The reason was not recorded.", "لم يُسجَّل السبب."],
+
+  // Empty lists
+  AiAdminShadowNoneYet: ["No replies yet.", "لا توجد ردود بعد."],
+  AiAdminShadowNoneYetHint: [
+    "Replies appear here once shadow mode is on and a customer writes on Instagram or Facebook.",
+    "تظهر الردود هنا بعد تفعيل التجربة الصامتة ووصول رسالة من عميل على إنستغرام أو فيسبوك.",
+  ],
+  AiAdminShadowNoneWaiting: ["No reply is waiting for a rating.", "لا يوجد رد بانتظار التقييم."],
+  AiAdminShadowNoneWaitingHint: [
+    'Rated replies and failed attempts are under "All".',
+    "الردود التي قُيّمت والمحاولات التي لم تنجح موجودة ضمن «الكل».",
+  ],
+  AiAdminShadowNone_correct: ["No reply is rated correct.", "لا يوجد رد تقييمه «صحيح»."],
+  AiAdminShadowNone_wrong_fact: ["No reply is rated wrong fact.", "لا يوجد رد تقييمه «معلومة خاطئة»."],
+  AiAdminShadowNone_wrong_reply: ["No reply is rated wrong reply.", "لا يوجد رد تقييمه «رد غير مناسب»."],
+  AiAdminShadowNoneProvesNothing: [
+    'This proves nothing while replies still wait under "To rate".',
+    "هذا لا يثبت شيئاً ما دامت هناك ردود بانتظار التقييم.",
+  ],
+  AiAdminShadowNoneLoaded: ["Nothing left here. Load more to continue.", "لم يبقَ شيء هنا. حمّل المزيد للمتابعة."],
 });
 
 export const aiAdminEn = aiAdminMessages.en;

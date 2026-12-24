@@ -1,5 +1,6 @@
 import { commonEn, commonAr } from "./domains/common";
 import { shellMessages } from "./domains/shell";
+import { searchEn, searchAr } from "./domains/search";
 import { dashboardEn, dashboardAr } from "./domains/dashboard";
 import { vehiclesEn, vehiclesAr } from "./domains/vehicles";
 import { customersEn, customersAr } from "./domains/customers";
@@ -7,6 +8,9 @@ import { leadsEn, leadsAr } from "./domains/leads";
 import { salesEn, salesAr } from "./domains/sales";
 import { financeCockpitErrors } from "./domains/financeCockpitErrors";
 import { settingsEn, settingsAr } from "./domains/settings";
+import { settingsListsEn, settingsListsAr } from "./domains/settingsLists";
+import { settingsAccountEn, settingsAccountAr } from "./domains/settingsAccount";
+import { settingsRecordsEn, settingsRecordsAr } from "./domains/settingsRecords";
 import { expensesEn, expensesAr } from "./domains/expenses";
 import { reportsEn, reportsAr } from "./domains/reports";
 import { chatEn, chatAr } from "./domains/chat";
@@ -40,19 +44,24 @@ import { cashDealBalanceEn, cashDealBalanceAr } from "./domains/cashDealBalance"
 import { adsEn, adsAr } from "./domains/ads";
 import { tasksEn, tasksAr } from "./domains/tasks";
 import { quotesEn, quotesAr } from "./domains/quotes";
+import { printsEn, printsAr } from "./domains/prints";
 import { vehicleLotEn, vehicleLotAr } from "./domains/vehicleLot";
 import { vehiclePageEn, vehiclePageAr } from "./domains/vehiclePage";
 import { teamChatEn, teamChatAr } from "./domains/teamChat";
 import { alertsEn, alertsAr } from "./domains/alerts";
+import { dealsDeskEn, dealsDeskAr } from "./domains/dealsDesk";
 import { leadsDeskEn, leadsDeskAr } from "./domains/leadsDesk";
 import { leadDeskEn, leadDeskAr } from "./domains/leadDesk";
+import { customerDeskEn, customerDeskAr } from "./domains/customerDesk";
 import { socialDeskEn, socialDeskAr } from "./domains/socialDesk";
+import { customerPageEn, customerPageAr } from "./domains/customerPage";
 
 export type Locale = "en" | "ar";
 
 const en = {
   ...commonEn,
   ...shellMessages.en,
+  ...searchEn,
   ...dashboardEn,
   ...vehiclesEn,
   ...customersEn,
@@ -60,6 +69,9 @@ const en = {
   ...salesEn,
   ...financeCockpitErrors.en,
   ...settingsEn,
+  ...settingsListsEn,
+  ...settingsAccountEn,
+  ...settingsRecordsEn,
   ...expensesEn,
   ...reportsEn,
   ...chatEn,
@@ -93,13 +105,17 @@ const en = {
   ...adsEn,
   ...tasksEn,
   ...quotesEn,
+  ...printsEn,
   ...vehicleLotEn,
   ...vehiclePageEn,
   ...teamChatEn,
   ...alertsEn,
+  ...dealsDeskEn,
   ...leadsDeskEn,
   ...leadDeskEn,
+  ...customerDeskEn,
   ...socialDeskEn,
+  ...customerPageEn,
 };
 
 /**
@@ -125,6 +141,7 @@ const en = {
 const ar: Record<keyof typeof en, string> = {
   ...commonAr,
   ...shellMessages.ar,
+  ...searchAr,
   ...dashboardAr,
   ...vehiclesAr,
   ...customersAr,
@@ -132,6 +149,9 @@ const ar: Record<keyof typeof en, string> = {
   ...salesAr,
   ...financeCockpitErrors.ar,
   ...settingsAr,
+  ...settingsListsAr,
+  ...settingsAccountAr,
+  ...settingsRecordsAr,
   ...expensesAr,
   ...reportsAr,
   ...chatAr,
@@ -165,13 +185,17 @@ const ar: Record<keyof typeof en, string> = {
   ...adsAr,
   ...tasksAr,
   ...quotesAr,
+  ...printsAr,
   ...vehicleLotAr,
   ...vehiclePageAr,
   ...teamChatAr,
   ...alertsAr,
+  ...dealsDeskAr,
   ...leadsDeskAr,
   ...leadDeskAr,
+  ...customerDeskAr,
   ...socialDeskAr,
+  ...customerPageAr,
 };
 
 export const dictionaries = {

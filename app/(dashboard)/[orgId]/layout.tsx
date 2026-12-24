@@ -18,7 +18,6 @@ import { hexToHslString } from "@/lib/colorUtils";
 import { MessengerProvider } from "@/components/messages/MessengerContext";
 import { FloatingMessenger } from "@/components/messages/FloatingMessenger";
 import { MessengerOnboarding } from "@/components/messages/MessengerOnboarding";
-import { GlobalSearchOnboarding } from "@/components/search/GlobalSearchOnboarding";
 import { WebsiteOnboarding } from "@/components/website/WebsiteOnboarding";
 import { FeatureSpotlight } from "@/components/layout/FeatureSpotlight";
 
@@ -72,7 +71,6 @@ function DashboardWrapper({ children }: { children: React.ReactNode }) {
         </OptionalWidgetBoundary>
         <FloatingMessenger orgId={activeOrgId} />
         <MessengerOnboarding />
-        <GlobalSearchOnboarding />
         <WebsiteOnboarding />
         <FeatureSpotlight />
       </div>

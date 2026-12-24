@@ -62,8 +62,8 @@
         },
         {
           "kind": "link",
-          "from": "components/customers/CustomerDetailsDialog.tsx",
-          "note": ""
+          "from": "components/customers/page/CustomerPage.tsx",
+          "note": "?customerId"
         },
         {
           "kind": "link",
@@ -113,13 +113,21 @@
       "sources": [
         "app/(dashboard)/[orgId]/deals/**",
         "components/deals/**",
+        "components/sales/**",
         "components/accounting/MoneySurfaceErrorBoundary.tsx",
         "convex/applications.ts",
+        "convex/approvals.ts",
+        "convex/customers.ts",
         "convex/dealListRow.ts",
+        "convex/documents.ts",
+        "convex/finance.ts",
         "convex/memberships.ts",
+        "convex/orgCustomerStatuses.ts",
         "convex/orgSettings.ts",
         "convex/organizations.ts",
-        "convex/sales.ts"
+        "convex/quotes.ts",
+        "convex/sales.ts",
+        "convex/vehicles.ts"
       ],
       "entryPoints": [
         {
@@ -138,9 +146,9 @@
           "note": "backHref"
         },
         {
-          "kind": "link",
+          "kind": "redirect",
           "from": "app/(dashboard)/[orgId]/sales/sales/page.tsx",
-          "note": ""
+          "note": "view=sold"
         }
       ],
       "access": {
@@ -158,7 +166,7 @@
           "RECEPTION"
         ]
       },
-      "primaryTask": "Find a deal and open it",
+      "primaryTask": "See which deal needs whom and open it; look up a sold car, its papers and its quote",
       "languages": [
         "en",
         "ar"
@@ -166,6 +174,11 @@
       "money": true,
       "readyMarker": null,
       "proof": [
+        {
+          "covers": "access",
+          "file": "components/sales/SalesListAuthority.test.tsx",
+          "testName": "%s can read sales without mounting a closed quote's protected subscriptions"
+        },
         {
           "covers": "render",
           "file": "playwright/tests/audit-role-access.spec.ts",
@@ -175,6 +188,16 @@
           "covers": "interaction",
           "file": "playwright/tests/audit-role-access.spec.ts",
           "testName": "pilot Deals opens owned and SOURCED cash and configured financed detail screens"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "sales quote picker respects audited role and tenant choice authority"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario saves a quote or sale, or edits or deletes one, from the sold cars"
         }
       ]
     },
@@ -546,11 +569,13 @@
         "app/(dashboard)/[orgId]/customers/page.tsx",
         "components/customers/**",
         "components/accounting/ReceiptBankSelect.tsx",
+        "components/print/Paper.tsx",
         "components/sales/QuotePrintTemplate.tsx",
         "components/sales/wizard/types.ts",
         "components/sales/wizard/components/DepositAllocationPanel.tsx",
         "convex/applications.ts",
         "convex/collections.ts",
+        "convex/customerFacts.ts",
         "convex/customers.ts",
         "convex/deposits.ts",
         "convex/guarantors.ts",
@@ -561,7 +586,8 @@
         "convex/orgCustomFields.ts",
         "convex/orgSettings.ts",
         "convex/organizations.ts",
-        "convex/sales.ts"
+        "convex/sales.ts",
+        "convex/suppliers.ts"
       ],
       "entryPoints": [
         {
@@ -577,7 +603,7 @@
         {
           "kind": "notification",
           "from": "convex/customers.ts",
-          "note": "?highlightId"
+          "note": "?highlightId, which leads to the page of that customer"
         }
       ],
       "access": {
@@ -612,11 +638,121 @@
           "covers": "interaction",
           "file": "playwright/tests/customers.spec.ts",
           "testName": "can create a new customer and see it in the list"
+        }
+      ]
+    },
+    {
+      "id": "customer",
+      "route": "/[orgId]/customers/[customerId]",
+      "pageFile": "app/(dashboard)/[orgId]/customers/[customerId]/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/customers/[customerId]/**",
+        "components/customers/**",
+        "components/accounting/ReceiptBankSelect.tsx",
+        "components/deposits/QuoteDepositManager.tsx",
+        "components/print/Paper.tsx",
+        "components/sales/QuotePrintTemplate.tsx",
+        "components/sales/wizard/types.ts",
+        "components/sales/wizard/components/DepositAllocationPanel.tsx",
+        "convex/applications.ts",
+        "convex/collections.ts",
+        "convex/customerFacts.ts",
+        "convex/customers.ts",
+        "convex/deposits.ts",
+        "convex/guarantors.ts",
+        "convex/importMappings.ts",
+        "convex/memberships.ts",
+        "convex/openingDepositRefunds.ts",
+        "convex/openingRefundCustody.ts",
+        "convex/orgCustomFields.ts",
+        "convex/orgSettings.ts",
+        "convex/organizations.ts",
+        "convex/quotes.ts",
+        "convex/sales.ts",
+        "convex/suppliers.ts",
+        "convex/vehicleEdits.ts",
+        "convex/vehicleRequests.ts",
+        "convex/vehicleStock.ts",
+        "convex/vehicles.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "components/customers/CustomerRow.tsx",
+          "note": ""
+        },
+        {
+          "kind": "link",
+          "from": "components/customers/CustomerNow.tsx",
+          "note": ""
+        },
+        {
+          "kind": "redirect",
+          "from": "components/customers/CustomerDesk.tsx",
+          "note": "?highlightId on the list"
+        },
+        {
+          "kind": "link",
+          "from": "components/approvals/RequestParts.tsx",
+          "note": ""
+        },
+        {
+          "kind": "link",
+          "from": "components/leads/LeadDetails.tsx",
+          "note": ""
+        },
+        {
+          "kind": "link",
+          "from": "components/leads/LeadNow.tsx",
+          "note": ""
+        },
+        {
+          "kind": "link",
+          "from": "components/messages/RecordLink.tsx",
+          "note": ""
+        },
+        {
+          "kind": "link",
+          "from": "components/tasks/TaskList.tsx",
+          "note": ""
+        },
+        {
+          "kind": "link",
+          "from": "components/tasks/TaskStatus.tsx",
+          "note": ""
+        }
+      ],
+      "access": {
+        "all": [
+          "view:customers"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": []
+      },
+      "primaryTask": "See what one customer needs now and whose turn it is",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "access",
+          "file": "components/customers/page/CustomerPageDeposits.test.tsx",
+          "testName": "a customer reader WITHOUT the sales permission sees no deposit section and no amount, even if the payload carried rows"
         },
         {
           "covers": "interaction",
           "testName": null,
-          "gap": "no browser scenario takes, releases or refunds a deposit from this screen"
+          "gap": "no browser scenario opens the page of one customer; its deposit, refund, guarantor and quote actions are component tests"
         }
       ]
     },
@@ -723,7 +859,7 @@
         },
         {
           "kind": "link",
-          "from": "components/customers/CustomerDetailsDialog.tsx",
+          "from": "components/customers/page/CustomerPage.tsx",
           "note": "?customerId"
         },
         {
@@ -1185,7 +1321,7 @@
         },
         {
           "kind": "link",
-          "from": "components/search/GlobalSearchModal.tsx",
+          "from": "components/search/searchView.ts",
           "note": ""
         },
         {
@@ -1274,6 +1410,63 @@
         "ar"
       ],
       "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "playwright/role-audit/roles.spec.ts",
+          "testName": null,
+          "gap": "role matrix only (nightly, and pull requests that qualify)"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser interaction scenario tests this screen"
+        }
+      ]
+    },
+    {
+      "id": "settings-feedback",
+      "route": "/[orgId]/settings/feedback",
+      "pageFile": "app/(dashboard)/[orgId]/settings/feedback/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/settings/feedback/page.tsx",
+        "app/(dashboard)/[orgId]/settings/layout.tsx",
+        "convex/feedback.ts",
+        "convex/memberships.ts",
+        "convex/organizations.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "components/settings/SettingsDoors.tsx",
+          "note": "FeedbackInbox door on the Settings page"
+        },
+        {
+          "kind": "notification",
+          "from": "convex/feedback.ts",
+          "note": "feedback.replied and feedback.resolved"
+        }
+      ],
+      "access": {
+        "ownerOnly": true,
+        "allowed": [
+          "OWNER"
+        ],
+        "denied": [
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ]
+      },
+      "primaryTask": "Read the status of and replies to the bug reports and feature requests you sent",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": false,
       "readyMarker": null,
       "proof": [
         {
@@ -1415,19 +1608,7 @@
       "route": "/[orgId]/sales/sales",
       "pageFile": "app/(dashboard)/[orgId]/sales/sales/page.tsx",
       "sources": [
-        "app/(dashboard)/[orgId]/sales/sales/**",
-        "components/sales/**",
-        "convex/approvals.ts",
-        "convex/customers.ts",
-        "convex/documents.ts",
-        "convex/finance.ts",
-        "convex/memberships.ts",
-        "convex/orgCustomerStatuses.ts",
-        "convex/orgSettings.ts",
-        "convex/organizations.ts",
-        "convex/quotes.ts",
-        "convex/sales.ts",
-        "convex/vehicles.ts"
+        "app/(dashboard)/[orgId]/sales/sales/**"
       ],
       "entryPoints": [
         {
@@ -1451,33 +1632,18 @@
           "RECEPTION"
         ]
       },
-      "primaryTask": "Review sales and quotes and create a quote",
+      "primaryTask": "Forward an old link to the sold cars on the Deals page",
       "languages": [
         "en",
         "ar"
       ],
-      "money": true,
+      "money": false,
       "readyMarker": null,
       "proof": [
         {
-          "covers": "access",
-          "file": "components/sales/SalesListAuthority.test.tsx",
-          "testName": "%s can read sales without mounting a closed quote's protected subscriptions"
-        },
-        {
-          "covers": "render",
-          "file": "playwright/tests/audit-role-access.spec.ts",
-          "testName": "protected role routes render actual authority across audited pages"
-        },
-        {
           "covers": "interaction",
-          "file": "playwright/tests/audit-role-access.spec.ts",
-          "testName": "sales quote picker respects audited role and tenant choice authority"
-        },
-        {
-          "covers": "interaction",
-          "testName": null,
-          "gap": "no browser scenario saves a quote or sale, or edits or voids one, on this screen"
+          "file": "app/(dashboard)/[orgId]/sales/sales/legacyRedirect.test.tsx",
+          "testName": "a saved link to the old sales list opens the sold cars of the same org (SCRUM-1249)"
         }
       ]
     },
@@ -1654,30 +1820,10 @@
         "app/(dashboard)/[orgId]/tasks/page.tsx",
         "components/tasks/**",
         "components/accounting/MoneySurfaceErrorBoundary.tsx",
-        "components/accounting/ReceiptBankSelect.tsx",
-        "components/customers/CustomerActivityTimeline.tsx",
-        "components/customers/CustomerDepositsSection.tsx",
-        "components/customers/CustomerDetailsDialog.tsx",
-        "components/customers/CustomerFinancialsTab.tsx",
-        "components/customers/CustomerQuoteCard.tsx",
-        "components/customers/GuarantorDialog.tsx",
-        "components/customers/OpeningDepositRefundDialog.tsx",
-        "components/customers/customerDepositsPresentation.ts",
-        "components/customers/customerQuotePresentation.ts",
-        "components/sales/QuotePrintTemplate.tsx",
-        "components/sales/wizard/types.ts",
-        "components/sales/wizard/components/DepositAllocationPanel.tsx",
-        "convex/applications.ts",
-        "convex/collections.ts",
         "convex/customers.ts",
-        "convex/deposits.ts",
-        "convex/guarantors.ts",
         "convex/memberships.ts",
-        "convex/openingDepositRefunds.ts",
-        "convex/openingRefundCustody.ts",
         "convex/orgSettings.ts",
         "convex/organizations.ts",
-        "convex/sales.ts",
         "convex/tasks.ts",
         "convex/vehicles.ts"
       ],
@@ -1808,7 +1954,6 @@
     "app/(dashboard)/[orgId]/settings/billing/page.tsx",
     "app/(dashboard)/[orgId]/settings/branches/page.tsx",
     "app/(dashboard)/[orgId]/settings/custom-fields/page.tsx",
-    "app/(dashboard)/[orgId]/settings/feedback/page.tsx",
     "app/(dashboard)/[orgId]/settings/general/page.tsx",
     "app/(dashboard)/[orgId]/settings/integrations/page.tsx",
     "app/(dashboard)/[orgId]/settings/lead-sources/page.tsx",
@@ -1829,6 +1974,7 @@
     "app/admin/marketplace-listings/page.tsx",
     "app/admin/marketplace/page.tsx",
     "app/admin/notifications/page.tsx",
+    "app/admin/organizations/[orgId]/lead-agent/page.tsx",
     "app/admin/organizations/[orgId]/page.tsx",
     "app/admin/organizations/page.tsx",
     "app/admin/page.tsx",

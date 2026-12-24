@@ -15,6 +15,11 @@ const state = vi.hoisted(() => ({
   resized: () => {},
   membership: { userId: "me" } as { userId: string } | null | undefined,
   endInView: true,
+  olderPending: false,
+  olderFails: false,
+  olderHeld: false,
+  stoppedEarly: false,
+  olderReads: [] as boolean[],
   looked: (() => {}) as (inView: boolean) => void,
 }));
 
@@ -27,10 +32,25 @@ vi.mock("convex/react", async () => {
     if (name === "memberships:getMyMembership") return state.membership && { ...state.membership, permissions: state.permissions };
     const answer = state.answers[name];
     if (answer instanceof Error) throw answer;
+    if (name === "directMessages:listMyConversations" && Array.isArray(answer)) {
+      const limit = args.limit as number;
+      if (limit > 100 && state.olderPending) return undefined;
+      const hasMore = answer.length > limit || state.stoppedEarly;
+      return { conversations: answer.slice(0, limit), hasMore, unreadCount: 0, unreadIsExact: !state.stoppedEarly };
+    }
     return answer;
   };
   return {
     useQuery: read,
+    // As the real one: a failure is handed back, and kept until a render lets the read go.
+    useQueries: (queries: Record<string, { query: never; args: Record<string, unknown> }>) => {
+      const asked = "older" in queries;
+      state.olderReads.push(asked);
+      state.olderHeld = asked && (state.olderHeld || state.olderFails);
+      return Object.fromEntries(
+        Object.entries(queries).map(([key, { query, args }]) => [key, state.olderHeld ? new Error("down") : read(query, args)]),
+      );
+    },
     usePaginatedQuery: (ref: never, args: never) => {
       const rows = read(ref, args) as unknown[] | undefined;
       return { results: rows ?? [], status: rows ? "Exhausted" : "LoadingFirstPage", loadMore: () => {} };
@@ -79,6 +99,7 @@ beforeEach(() => {
   forgetUnsent();
   state.membership = { userId: "me" };
   state.endInView = true;
+  Object.assign(state, { olderPending: false, olderFails: false, olderHeld: false, stoppedEarly: false, olderReads: [] });
   vi.stubGlobal("IntersectionObserver", class {
     constructor(private readonly changed: (seen: { isIntersecting: boolean }[]) => void) {}
     observe() {
@@ -99,7 +120,7 @@ beforeEach(() => {
   state.refuse = [];
   state.went = [];
   state.answers = {
-    "directMessages:listConversations": [
+    "directMessages:listMyConversations": [
       chat("c1", { hasUnread: true }),
       chat("c2", { type: "GROUP", name: "Sales team", members: people, lastMessageSenderId: "me" }),
     ],
@@ -131,13 +152,13 @@ test("what is new is counted for the chats shown here only, since older ones may
   const { unmount } = mount();
   expect(screen.getByText("1 of these chats has something new")).toBeTruthy();
   unmount();
-  state.answers["directMessages:listConversations"] = [chat("c1")];
+  state.answers["directMessages:listMyConversations"] = [chat("c1")];
   mount();
   expect(screen.getByText("Nothing new in these chats")).toBeTruthy();
 });
 
 test("a chat with something new is shown even when it is an older one, and the count is of what is shown", () => {
-  state.answers["directMessages:listConversations"] = [
+  state.answers["directMessages:listMyConversations"] = [
     ...Array.from({ length: 9 }, (_, index) => chat(`read${index}`)),
     chat("old", { hasUnread: true }),
   ];
@@ -152,14 +173,88 @@ test("a chat with something new is shown even when it is an older one, and the c
   expect(screen.getByText("Nothing new in these chats")).toBeTruthy();
 });
 
+const manyChats = (count: number) => Array.from({ length: count }, (_, index) => chat(`chat${index}`, { name: `Group ${index}`, type: "GROUP" }));
+const listed = () => screen.queryAllByRole("listitem").length;
+const someUnlisted = "Some of your chats may not be listed here.";
+const showMore = () => fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+
+test("the older chats come after the first hundred, and the list keeps its place while they do", () => {
+  state.answers["directMessages:listMyConversations"] = manyChats(120);
+  state.olderPending = true;
+  const { rerender } = mount();
+  expect(listed()).toBe(8);
+  showMore();
+  expect(listed()).toBe(100);
+  showMore();
+  expect(listed()).toBe(100);
+  expect(screen.getByText("Getting the older chats")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+  state.olderPending = false;
+  rerender(<MessagesPageClient orgId={"org1" as Id<"organizations">} />);
+  expect(listed()).toBe(120);
+  expect(screen.queryByText("Getting the older chats")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  expect(screen.queryByText(/Only your newest/)).toBeNull();
+});
+
+test("a search looks through the older chats, and says there is no match only after they came", () => {
+  state.answers["directMessages:listMyConversations"] = manyChats(120);
+  state.olderPending = true;
+  const { rerender } = mount();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Group 119" } });
+  expect(screen.queryByText("No chat matches.")).toBeNull();
+  expect(screen.queryByText("Nothing new in these chats")).toBeNull();
+  expect(screen.getByText("Getting the older chats")).toBeTruthy();
+  state.olderPending = false;
+  rerender(<MessagesPageClient orgId={"org1" as Id<"organizations">} />);
+  expect(screen.getByText("Group 119")).toBeTruthy();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Group 555" } });
+  expect(screen.getByText("No chat matches.")).toBeTruthy();
+});
+
+test("more chats than the server lists are not passed over in silence", () => {
+  state.answers["directMessages:listMyConversations"] = manyChats(310);
+  mount();
+  showMore();
+  showMore();
+  expect(listed()).toBe(300);
+  expect(screen.getByText(someUnlisted)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+});
+
+test.each([[0, null], [1, null], [2, "Group 9"]])("a list of %i that the server cut short is not called whole", (count, search) => {
+  state.answers["directMessages:listMyConversations"] = manyChats(count);
+  state.stoppedEarly = true;
+  mount();
+  if (search) fireEvent.change(screen.getByRole("searchbox"), { target: { value: search } });
+  expect(screen.getByText(someUnlisted)).toBeTruthy();
+  expect(screen.queryByText("No chats yet")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+  expect(state.olderReads).not.toContain(true);
+});
+
+test("when only the older chats fail, the rest stay and trying again asks for them anew", () => {
+  state.answers["directMessages:listMyConversations"] = manyChats(120);
+  state.olderFails = true;
+  mount();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Group 11" } });
+  expect(screen.getByText("The older chats could not be loaded.")).toBeTruthy();
+  expect(listed()).toBe(1);
+  state.olderFails = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(screen.queryByText("The older chats could not be loaded.")).toBeNull();
+  expect(listed()).toBe(8);
+});
+
 test("chats that could not be loaded are never shown as no chats", () => {
-  state.answers["directMessages:listConversations"] = new Error("down");
+  state.answers["directMessages:listMyConversations"] = new Error("down");
   mount();
   expect(screen.getByText("The chats could not be loaded.")).toBeTruthy();
   expect(screen.queryByText("No chats yet")).toBeNull();
   expect(screen.queryByText("Nothing new in these chats")).toBeNull();
 
-  state.answers["directMessages:listConversations"] = [];
+  state.answers["directMessages:listMyConversations"] = [];
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(screen.getByText("No chats yet")).toBeTruthy();
 });
@@ -180,7 +275,7 @@ test("an open chat is marked as read once its messages are there", () => {
   expect(sentAs("markRead")).toEqual([]);
   state.answers["directMessages:listMessages"] = [message("m1")];
   rerender(<MessagesPageClient orgId={"org1" as Id<"organizations">} />);
-  expect(sentAs("markRead")).toEqual([{ conversationId: "c1" }]);
+  expect(sentAs("markRead")).toEqual([{ conversationId: "c1", seenMessageId: "m1" }]);
 });
 
 test("a message is read only with the end of the chat in view and the tab in front", () => {
@@ -195,19 +290,20 @@ test("a message is read only with the end of the chat in view and the tab in fro
   expect(sentAs("markRead")).toEqual([]);
   tab.mockReturnValue("visible");
   fireEvent(document, new Event("visibilitychange"));
-  expect(sentAs("markRead")).toEqual([{ conversationId: "c1" }]);
+  expect(sentAs("markRead")).toEqual([{ conversationId: "c1", seenMessageId: "m1" }]);
 });
 
 test("a message that arrives while the reader is further up is not read", () => {
   state.chat = "c1";
   const { rerender } = mount();
   expect(sentAs("markRead")).toHaveLength(1);
-  state.looked(false);
+  // The end is pushed out of view by the new message itself: nothing said so before it came.
+  state.endInView = false;
   state.answers["directMessages:listMessages"] = [message("m2"), message("m1")];
   rerender(<MessagesPageClient orgId={"org1" as Id<"organizations">} />);
   expect(sentAs("markRead")).toHaveLength(1);
   state.looked(true);
-  expect(sentAs("markRead")).toHaveLength(2);
+  expect(sentAs("markRead").slice(1)).toEqual([{ conversationId: "c1", seenMessageId: "m2" }]);
 });
 
 test("a chat of another dealership is not opened, read or written to from this one", () => {
@@ -289,7 +385,7 @@ test("a message links to its car, customer or deal, and carries nothing when the
   const log = screen.getByRole("log");
   expect(within(log).getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
     ["2021 Hyundai Tucson", "/org1/vehicles?highlightId=v1"],
-    ["Customer B", "/org1/customers?highlightId=k1"],
+    ["Customer B", "/org1/customers/k1"],
     ["Deal D-000026", "/org1/sales/s1/deal"],
     ["Deal", "/org1/applications/a1/deal"],
   ]);

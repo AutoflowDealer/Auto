@@ -12,7 +12,7 @@ export type NamedRecord = NonNullable<FunctionReturnType<typeof api.directMessag
 
 const PLACE: Record<NamedRecord["kind"], (id: string) => string> = {
   vehicle: (id) => `vehicles?highlightId=${id}`,
-  customer: (id) => `customers?highlightId=${id}`,
+  customer: (id) => `customers/${id}`,
   sale: (id) => `sales/${id}/deal`,
   application: (id) => `applications/${id}/deal`,
 };

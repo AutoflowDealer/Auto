@@ -30,6 +30,7 @@ vi.mock("@/components/suppliers/SupplierSelect", () => ({
 }));
 
 import { toast } from "@/components/ui/sonner";
+import { SourceCarForm } from "../components/SourceCarForm";
 import { useSaleFacts } from "../hooks/useSaleFacts";
 import { readiness } from "../readiness";
 import { fromStored, saleDraftReducer, toStored } from "../saleDraft";
@@ -365,26 +366,140 @@ describe("a car we do not have", () => {
     expect(held.vehicleItems).toBeUndefined();
   });
 
-  test.each([
-    ["its own row is removed: the reply adds nothing", () => { press(words("BackToList")); press("Cancel"); }, { vehicleId: "car_1", vehiclePrice: 14_000 }],
-    ["the other car is removed: the reply still lands in its row", () => press(/^Remove: .*Changan/), { vehicleId: "car_new", vehiclePrice: 12_500 }],
-  ])("while a car is being sourced, %s", async (_case, remove, left) => {
-    const done = pending();
-    render(step({ vehicleItems: [
-      { vehicleId: "car_1" as Id<"vehicles">, unitPrice: 14_000 },
-      { vehicleId: "" as Id<"vehicles">, unitPrice: 0 },
-    ] }));
+  const TWO = [
+    { vehicleId: "car_1" as Id<"vehicles">, unitPrice: 30_000 },
+    { vehicleId: "car_2" as Id<"vehicles">, unitPrice: 10_000 },
+  ];
+  const removers = () => screen.getAllByRole<HTMLButtonElement>("button", { name: /^Remove: / });
+  const sumOfCars = () => held.vehicleItems?.reduce((sum, line) => sum + line.unitPrice, 0);
+  /** Fills and submits one open source form; the reply stays pending. */
+  function send(open: HTMLElement, sellingPrice: string) {
+    const scope = within(open);
+    const write = (label: TranslationKey, value: string) =>
+      fireEvent.change(scope.getByLabelText(new RegExp(`^${words(label)}`)), { target: { value } });
+    write("Make", "Kia");
+    write("Model", "K5");
+    write("Color", "White");
+    write("SupplierCostLabel", "8000");
+    write("SellingPriceLabel", sellingPrice);
+    fireEvent.click(scope.getByRole("button", { name: "pick supplier" }));
+    fireEvent.click(scope.getByRole("button", { name: words("CreateAndSelectVehicle") }));
+  }
+  function addBySourcing(sellingPrice: string) {
     press(words("WizSourceCar"));
-    fill("Make", "Kia");
-    fill("Model", "K5");
-    fill("Color", "White");
-    complete();
-    fireEvent.click(create());
-    remove();
+    send(form()!, sellingPrice);
+  }
+
+  test("rows cannot be added or removed while the request is in flight, the screen says why, and can afterwards", async () => {
+    const done = pending();
+    render(step({ vehicleItems: TWO }));
+    expect(screen.queryByText(words("CreatingSourcingVehicle"))).toBeNull();
+    addBySourcing("12000");
+    expect(removers().map((remover) => remover.disabled)).toEqual([true, true]);
+    fireEvent.click(removers()[1]);
+    expect(removers()).toHaveLength(2);
+
+    // Closing the form does not end the request: the list is back, and picking from it would add a row.
+    press(words("BackToList"));
+    press(/Honda/);
+    expect(held.vehicleItems).toHaveLength(2);
+    press("Cancel");
+    expect(button(words("WizAddCar")).disabled).toBe(true);
+    expect(button(words("WizSourceCar")).disabled).toBe(true);
+    expect(removers().map((remover) => remover.disabled)).toEqual([true, true]);
+    expect(screen.getByRole("status").textContent).toBe(words("CreatingSourcingVehicle"));
+
     await done("car_new");
-    // The total is only the cars left.
-    expect(held).toMatchObject(left);
-    expect(held.vehicleItems).toBeUndefined();
+    expect(button(words("WizAddCar")).disabled).toBe(false);
+    expect(button(words("WizSourceCar")).disabled).toBe(false);
+    expect(removers().map((remover) => remover.disabled)).toEqual([false, false]);
+    expect(screen.queryByText(words("CreatingSourcingVehicle"))).toBeNull();
+  });
+
+  test("an empty row cannot be removed while a car is being sourced for it", async () => {
+    const done = pending();
+    render(step({ vehicleItems: [TWO[0], { vehicleId: "" as Id<"vehicles">, unitPrice: 0 }] }));
+    addBySourcing("12000");
+    press(words("BackToList"));
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    await done("car_new");
+    expect(button("Cancel")).toBeTruthy();
+    // Its form was closed: the car is in stock, not on this sale.
+    expect(held.vehicleItems?.map((line) => line.vehicleId)).toEqual(["car_1", ""]);
+  });
+
+  test("after an attempted row removal and a price change, the shown and saved total is the sum of the cars", async () => {
+    const done = pending();
+    render(step({ vehicleItems: TWO }));
+    addBySourcing("12000");
+    fireEvent.click(removers()[0]);
+    fireEvent.change(price(), { target: { value: "32000" } });
+    await done("car_new");
+
+    expect([price(0).value, price(1).value, price(2).value]).toEqual(["32000", "10000", "12000"]);
+    expect(held.vehiclePrice).toBe(54_000);
+    expect(sumOfCars()).toBe(54_000);
+    expect(screen.getByTestId("cars-total").textContent).toContain("54,000");
+  });
+
+  test.each([[[0, 1]], [[1, 0]]])("two replies before one commit (order %j) both stay on their rows", async (order) => {
+    const resolvers: ((id: string) => void)[] = [];
+    saleServer.mutations["vehicles:createSourced"] = () => new Promise<string>((resolve) => { resolvers.push(resolve); });
+    render(step({ vehicleItems: [TWO[0], { vehicleId: "" as Id<"vehicles">, unitPrice: 0 }] }));
+    press(/^Change: /);
+    const rows = () => screen.getAllByRole("region", { name: words("WizChooseCar") });
+    fireEvent.click(within(rows()[0]).getByRole("button", { name: words("WizSourceCar") }));
+    fireEvent.click(within(rows()[1]).getByRole("button", { name: words("WizSourceCar") }));
+    send(within(rows()[0]).getByTestId("source-car-form"), "32000");
+    send(within(rows()[1]).getByTestId("source-car-form"), "12000");
+    expect(resolvers).toHaveLength(2);
+
+    await act(async () => { for (const row of order) resolvers[row](`car_new_${row}`); });
+
+    expect(held.vehicleItems).toEqual([
+      expect.objectContaining({ vehicleId: "car_new_0", unitPrice: 32_000 }),
+      expect.objectContaining({ vehicleId: "car_new_1", unitPrice: 12_000 }),
+    ]);
+    expect(held).toMatchObject({ vehicleId: "car_new_0", vehiclePrice: 44_000 });
+  });
+
+  test("the saved price is the sum of the cars even when the stored total disagrees", () => {
+    render(step({ vehiclePrice: 1, vehicleItems: TWO }));
+    expect(screen.getByTestId("cars-total").textContent).toContain("40,000");
+    expect(held).toMatchObject({ vehicleId: "car_1", vehiclePrice: 40_000 });
+  });
+
+  describe("the form's late reply", () => {
+    function submitted(onCreated: (line: unknown) => void) {
+      const done = pending();
+      const onPending = vi.fn();
+      const element = (created: (line: unknown) => void) => (
+        <SourceCarForm seed={SEED} onCreated={created} onPending={onPending} onCancel={vi.fn()} />
+      );
+      const view = render(element(onCreated));
+      send(form()!, "10000");
+      return { ...view, done, element, onPending };
+    }
+
+    test("goes to the callback of the latest render, not the one captured at submit", async () => {
+      const atSubmit = vi.fn();
+      const latest = vi.fn();
+      const { rerender, element, done, onPending } = submitted(atSubmit);
+      rerender(element(latest));
+      await done("car_new");
+      expect(atSubmit).not.toHaveBeenCalled();
+      expect(latest).toHaveBeenCalledExactlyOnceWith({ vehicleId: "car_new", unitPrice: 10_000 });
+      expect(onPending.mock.calls).toEqual([[1], [-1]]);
+    });
+
+    test("is ignored once the form has unmounted, and the request is still counted as over", async () => {
+      const onCreated = vi.fn();
+      const { unmount, done, onPending } = submitted(onCreated);
+      unmount();
+      await done("car_new");
+      expect(onCreated).not.toHaveBeenCalled();
+      expect(onPending.mock.calls).toEqual([[1], [-1]]);
+    });
   });
 
   test("a refusal is told in the form, which keeps what was written", async () => {

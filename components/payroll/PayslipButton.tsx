@@ -195,7 +195,7 @@ function Payslip({
   ] as const;
   return (
     <article className="payslip-page bg-white p-4 text-sm text-slate-900 [overflow-wrap:anywhere] sm:p-9">
-      <DocumentLetterhead variant="legal" orgBranding={branding} />
+      <DocumentLetterhead orgBranding={branding} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <header>
           <h2 className="text-2xl font-bold">{t("SlipTitle")}</h2>

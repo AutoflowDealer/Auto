@@ -2483,3 +2483,15 @@ stored (`docs/adr/2026-12-24-scrum1210-stored-dates.md`). Serial `convex-test` e
 | Replace a cheque | Refused, old cheque unchanged | "replaceCheque refuses it and leaves the old cheque as it was" |
 | Request a reschedule | Refused, nothing stored | "requestApproval refuses it for a reschedule and stores nothing" |
 | Approve a reschedule stored before the rule | Refused, receivable and request unchanged; rejecting works | "respondToApproval refuses to approve a stored reschedule that has it, and still rejects it" |
+
+## SCRUM776-receipt-account
+
+A supplier receipt names only an account of its own organization
+(`docs/adr/2026-12-24-scrum776-receipt-account-owner.md`), and the reservation expiry notification names no vehicle or
+customer of another organization (SCRUM-206). Serial `convex-test` evidence only, in
+`convex/tenancyStoredLinks.scrum776.test.ts`.
+
+| Scenario | Expected result | Bound serial Convex harness test |
+| --- | --- | --- |
+| Supplier receipt with another organization's account, or a missing one | Same refusal; claim, journal and audit log unchanged | "a receipt naming another organization's account is refused and nothing is stored" |
+| Reservation expiry pointing at another organization's vehicle and customer | Expired; the notification carries the neutral labels and no foreign id | "expireReservations never names another organization's vehicle or customer in the notification" |

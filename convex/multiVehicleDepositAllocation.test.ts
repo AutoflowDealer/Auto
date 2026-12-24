@@ -2034,11 +2034,11 @@ describe("the lifecycle has somewhere to happen", () => {
     // Asserting the mutations appear SOMEWHERE across both files let the mount
     // be deleted while the test stayed green — which is the defect, not the
     // component's existence.
-    const dialog = readFileSync(
-      join(process.cwd(), "components/customers/CustomerDetailsDialog.tsx"),
+    const quotesOfCustomer = readFileSync(
+      join(process.cwd(), "components/customers/page/QuotesRow.tsx"),
       "utf8"
     );
-    expect(dialog).toContain("<QuoteDepositManager");
+    expect(quotesOfCustomer).toContain("<QuoteDepositManager");
   });
 
   test("a released share can be decided from a shipped screen", async () => {
@@ -2048,7 +2048,7 @@ describe("the lifecycle has somewhere to happen", () => {
     // the money is real, on the books, and untouchable by any member of staff.
     const clientSources = [
       "components/deposits/QuoteDepositManager.tsx",
-      "components/customers/CustomerDetailsDialog.tsx",
+      "components/customers/page/QuotesRow.tsx",
     ]
       .map((relative) => {
         try {

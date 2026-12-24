@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -11,6 +11,7 @@ import { outlineButton, panel } from "@/components/page-kit/styles";
 import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { GENERIC_ERROR_MESSAGE, getLocalizedErrorMessage } from "@/lib/errors";
 import { cn } from "@/lib/utils";
+import { useReplyRef } from "../hooks/useReplyRef";
 import type { VehicleLineItem, WizardLaunchSeed } from "../types";
 import { FieldError, fieldControl } from "./NumberField";
 
@@ -60,10 +61,12 @@ function Labelled({ label, children }: Readonly<{ label: string; children: (id: 
 }
 
 /** A car we do not have: its details, whom it comes from, and its cost and price. */
-export function SourceCarForm({ seed, onCreated, onCancel }: Readonly<{
+export function SourceCarForm({ seed, onCreated, onPending, onCancel }: Readonly<{
   seed?: SourceSeed;
   /** The new car at the price written here. */
   onCreated: (line: VehicleLineItem) => void;
+  /** +1 when the request leaves, -1 when it answers, also after this form is closed. */
+  onPending: (change: 1 | -1) => void;
   onCancel: () => void;
 }>) {
   const { t } = useLanguage();
@@ -73,13 +76,7 @@ export function SourceCarForm({ seed, onCreated, onCancel }: Readonly<{
   const [car, setCar] = useState<SourcedCar>(() => ({ ...emptyCar(), ...seed }));
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const open = useRef(false);
-  useEffect(() => {
-    open.current = true;
-    return () => {
-      open.current = false;
-    };
-  }, []);
+  const createdRef = useReplyRef(onCreated);
   const change = (part: Partial<SourcedCar>) => setCar((held) => ({ ...held, ...part }));
   const complete = Boolean(
     car.make && car.model && car.color && car.sourcedSupplierId && car.sourceCost && car.sellingPrice
@@ -90,16 +87,18 @@ export function SourceCarForm({ seed, onCreated, onCancel }: Readonly<{
     if (!activeOrgId || !sourcedSupplierId || !complete || saving) return;
     setSaving(true);
     setFailure(null);
+    onPending(1);
     try {
       const vehicleId = await createSourced({ orgId: activeOrgId as Id<"organizations">, ...vehicle, sourcedSupplierId });
       // Cancelled, or its row was removed, while the car was being made: it is in stock, not on this sale.
-      if (open.current) onCreated({ vehicleId, unitPrice: car.sellingPrice });
+      createdRef.current?.({ vehicleId, unitPrice: car.sellingPrice });
     } catch (error) {
       console.error("createSourced failed", error);
       const message = getLocalizedErrorMessage(error, t);
       setFailure(message === GENERIC_ERROR_MESSAGE ? t("WizSourceFailed") : message);
     } finally {
       setSaving(false);
+      onPending(-1);
     }
   }
 

@@ -278,11 +278,38 @@ describe("refused without a record: every form a review got through or tried", (
     // The scan cannot read the quoted helper; the command still starts as a push.
     "git -C repo[1] -c credential.helper='!gh auth git-credential' push origin HEAD",
     "cd . && git -c credential.helper='!gh auth git-credential' push origin HEAD; echo done",
+    "git status; git -c credential.helper='!f x' push",
     "git -C repo[1] \\\n  -c credential.helper='!gh auth git-credential' \\\n  push origin HEAD",
   ])("a passing record does not help, and the refusal says what to do: %j", (command) => {
     const dir = repo();
     record(dir);
     expect(reason(dir, command)).toMatch(OWN_COMMAND);
+  });
+});
+
+// The value can be read in more than one way, and only one of the readings reaches the push. Bash runs each of them.
+describe("a push that only another reading of an option value reaches", () => {
+  const forms = [
+    String.raw`bash -c 'git -C '\''/r'\'' push origin HEAD'`,
+    String.raw`bash -c 'cd /r && git -C '\''sub'\'' push'`,
+    String.raw`bash -c "git -C /r"' push'; echo "done"`,
+    String.raw`git status; git -c user.name=$'O\'Neil' push origin HEAD && echo 'it is done'`,
+    String.raw`cd repo && timeout 60 git -c user.name=$'O\'Neil' push origin HEAD; echo 'it is done'`,
+    String.raw`eval true; bash -c 'git -C '\''/r'\'' push'`,
+  ];
+  test.each(forms)("needs a record: %s", (command) => {
+    expect(needsPreflight(repo(), command)).toBe(true);
+  });
+  test.each([
+    String.raw`git log --grep="git -C 'a b' push"`,
+    String.raw`git log --grep="git -c a=\"x\" push"`,
+    "eval true",
+    "git frobnicate",
+  ])("is not seen in %s", (command) => {
+    expect(reason(repo(), command)).not.toContain("push preflight");
+  });
+  test("in a command with a comment, the mention counts", () => {
+    expect(needsPreflight(repo(), `git log --grep="git -c a='x' push" # history`)).toBe(true);
   });
 });
 
@@ -349,6 +376,8 @@ describe("a command that only mentions a push", () => {
     "sed -n '/git push/p' notes",
     'gh api repos/{owner}/{repo}/issues/1/comments -f body="then git push it"',
     'git log --grep="git commit" && sed -n \'/git push/p\' notes',
+    // Only the count finds this one, in a folder it cannot read.
+    String.raw`sed -n 's/git -C a\ b push/x/p' notes`,
   ])("is allowed: %s", (command) => {
     expect(reason(repo(), command)).not.toContain("push preflight");
   });

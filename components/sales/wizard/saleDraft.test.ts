@@ -35,26 +35,35 @@ describe("choosing a car that is already chosen", () => {
 
   test("one car: its price and the company stay", () => {
     const draft = chosen({ ...base, vehiclePrice: 32_000, desiredProfit: 0 });
-    const next = saleDraftReducer(draft, { type: "replaceCar", from: "a", line: { vehicleId: "a", unitPrice: 30_000 } });
-    expect(next.lines).toEqual([{ vehicleId: "a", unitPrice: 32_000 }]);
-    expect(next.selectedCompanyId).toBe("company_1");
+    const next = saleDraftReducer(draft, { type: "setLine", index: 0, line: { vehicleId: "a", unitPrice: 30_000 } });
+    expect(next).toBe(draft);
   });
 
   test("a car that came without a price takes its list price when picked", () => {
     const draft = chosen({ ...base, vehiclePrice: 0, desiredProfit: 0 });
-    const next = saleDraftReducer(draft, { type: "replaceCar", from: "a", line: { vehicleId: "a", unitPrice: 30_000 } });
+    const next = saleDraftReducer(draft, { type: "setLine", index: 0, line: { vehicleId: "a", unitPrice: 30_000 } });
     expect(next.lines).toEqual([{ vehicleId: "a", unitPrice: 30_000 }]);
+  });
+
+  test("the list price of a car a link named never replaces a price already there", () => {
+    const asked = { type: "setAskingPrice", vehicleId: "a", price: 30_000 } as const;
+    const written = chosen({ ...base, vehiclePrice: 32_000, desiredProfit: 0 });
+    expect(saleDraftReducer(written, asked)).toBe(written);
+    const unpriced = chosen({ ...base, vehiclePrice: 0, desiredProfit: 0 });
+    expect(saleDraftReducer(unpriced, asked).lines).toEqual([{ vehicleId: "a", unitPrice: 30_000 }]);
+    const other = chosen({ ...base, vehicleId: "z" as WizardData["vehicleId"], vehiclePrice: 0 });
+    expect(saleDraftReducer(other, asked)).toBe(other);
   });
 
   test("a car that is on another row is never added twice", () => {
     const draft = chosen({ ...base, vehiclePrice: 31_000, vehicleItems: rows });
     const line = { vehicleId: "b", unitPrice: 15_000 };
     expect(saleDraftReducer(draft, { type: "addCar", line })).toBe(draft);
-    expect(saleDraftReducer(draft, { type: "replaceCar", from: "a", line })).toBe(draft);
+    expect(saleDraftReducer(draft, { type: "setLine", index: 0, line })).toBe(draft);
   });
 
   test("another car takes its own price and clears the company", () => {
-    const next = saleDraftReducer(chosen(base), { type: "replaceCar", from: "a", line: { vehicleId: "z", unitPrice: 9_000 } });
+    const next = saleDraftReducer(chosen(base), { type: "setLine", index: 0, line: { vehicleId: "z", unitPrice: 9_000 } });
     expect(next.lines).toEqual([{ vehicleId: "z", unitPrice: 9_000 }]);
     expect(next.selectedCompanyId).toBeUndefined();
     expect(next.companyCleared).toBe(true);
@@ -64,14 +73,30 @@ describe("choosing a car that is already chosen", () => {
 describe("the rows of cars", () => {
   const several = toDraft({ ...base, vehiclePrice: 31_000, vehicleItems: rows });
 
-  test("an answer for a row that was removed changes nothing", () => {
-    const left = saleDraftReducer(several, { type: "removeCar", index: 1 });
-    expect(saleDraftReducer(left, { type: "replaceCar", from: "b", line: { vehicleId: "new", unitPrice: 7_000 } })).toBe(left);
-    expect(saleTotal(left)).toBe(19_000);
+  test.each([2, -1])("a row that does not exist (%i) changes nothing", (index) => {
+    const chosen = { ...several, selectedCompanyId: "company_1" };
+    expect(saleDraftReducer(chosen, { type: "setLine", index, line: { vehicleId: "new", unitPrice: 7_000 } })).toBe(chosen);
+    expect(saleDraftReducer(chosen, { type: "removeCar", index })).toBe(chosen);
+  });
+
+  test("changes to two rows are applied one after another, so neither undoes the other", () => {
+    const changes: SaleDraftAction[] = [
+      { type: "setLine", index: 0, line: { vehicleId: "c", unitPrice: 32_000 } },
+      { type: "setLine", index: 1, line: { vehicleId: "d", unitPrice: 12_000 } },
+    ];
+    const next = changes.reduce(saleDraftReducer, { ...several, selectedCompanyId: "company_1" });
+    expect(next.lines).toEqual([{ vehicleId: "c", unitPrice: 32_000 }, { vehicleId: "d", unitPrice: 12_000 }]);
+    expect(saleTotal(next)).toBe(44_000);
+    expect(next.selectedCompanyId).toBeUndefined();
+  });
+
+  test("a price typed for a car that is no longer on the sale changes nothing", () => {
+    const chosen = { ...several, selectedCompanyId: "company_1" };
+    expect(saleDraftReducer(chosen, { type: "setPrice", vehicleId: "gone", price: 1 })).toBe(chosen);
   });
 
   test("each car has its own price, and the total follows the rows that are left", () => {
-    const dearer = saleDraftReducer(several, { type: "setPrice", index: 1, price: 12_500 });
+    const dearer = saleDraftReducer(several, { type: "setPrice", vehicleId: "b", price: 12_500 });
     expect(dearer.lines.map((line) => line.unitPrice)).toEqual([19_000, 12_500]);
     expect(saleTotal(dearer)).toBe(31_500);
     const added = saleDraftReducer(dearer, { type: "addCar", line: { vehicleId: "c", unitPrice: 1_000 } });
@@ -84,19 +109,23 @@ describe("the rows of cars", () => {
     expect(empty.lines).toEqual([{ vehicleId: "", unitPrice: 0 }]);
   });
 
-  test("the same price again is not an edit", () => {
+  test.each<SaleDraftAction>([
+    { type: "setPrice", vehicleId: "a", price: 20_000 },
+    { type: "setDownPayment", downPayment: 1_000 },
+    { type: "setTermMonths", termMonths: 60 },
+  ])("the same value again is not an edit ($type)", (action) => {
     const chosen = toDraft({ ...base, selectedCompanyId: "company_1" });
-    expect(saleDraftReducer(chosen, { type: "setPrice", index: 0, price: 20_000 })).toBe(chosen);
+    expect(saleDraftReducer(chosen, action)).toBe(chosen);
   });
 });
 
 describe("an edit clears the chosen company", () => {
   const chosen = toDraft({ ...base, selectedCompanyId: "company_1" });
   const edits: SaleDraftAction[] = [
-    { type: "replaceCar", from: "a", line: rows[1] },
+    { type: "setLine", index: 0, line: rows[1] },
     { type: "addCar", line: rows[1] },
     { type: "removeCar", index: 0 },
-    { type: "setPrice", index: 0, price: 18_000 },
+    { type: "setPrice", vehicleId: "a", price: 18_000 },
     { type: "setDownPayment", downPayment: 2_000 },
     { type: "setTermMonths", termMonths: 48 },
     { type: "toggleStatus", statusId: "status_1" },

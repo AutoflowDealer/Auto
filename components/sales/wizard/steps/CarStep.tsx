@@ -22,25 +22,33 @@ import type { PaymentType, VehicleLineItem } from "../types";
 import { useOrg } from "@/components/providers/OrgProvider";
 import type { Id } from "@/convex/_generated/dataModel";
 
+const held = "disabled:cursor-not-allowed disabled:opacity-50";
+
 /** Which row is choosing its car. An empty row always is. */
 type Choosing = { from: string; form?: boolean } | { add: true; form?: boolean } | null;
 
 /** The list of cars, or the form for one we do not have. */
-function CarChooser({ picker, taken, startWithForm, seed, onChoose, onCancel }: Readonly<{
+function CarChooser({ picker, taken, startWithForm, seed, noPick, onChoose, onSourcing, onCancel }: Readonly<{
   picker: PickerCars;
   taken: readonly string[];
   startWithForm?: boolean;
   seed?: SourceSeed;
+  /** A pick from the list would add a row while a car is being sourced. */
+  noPick?: boolean;
   onChoose: (line: VehicleLineItem) => void;
+  onSourcing: (change: 1 | -1) => void;
   onCancel?: () => void;
 }>) {
   const [form, setForm] = useState<{ seed?: SourceSeed } | null>(() => (startWithForm || seed ? { seed } : null));
-  if (form) return <SourceCarForm seed={form.seed} onCreated={onChoose} onCancel={() => setForm(null)} />;
+  if (form)
+    return <SourceCarForm seed={form.seed} onCreated={onChoose} onPending={onSourcing} onCancel={() => setForm(null)} />;
   return (
     <CarPicker
       picker={picker}
       taken={taken}
-      onPick={(car) => onChoose({ vehicleId: car._id, unitPrice: car.sellingPrice })}
+      onPick={(car) => {
+        if (!noPick) onChoose({ vehicleId: car._id, unitPrice: car.sellingPrice });
+      }}
       onSource={() => setForm({})}
       onSourceLike={({ make, model, year, trim, color, fuelType, transmission }) =>
         setForm({ seed: { make, model, year, trim, color, fuelType, transmission } })
@@ -51,12 +59,13 @@ function CarChooser({ picker, taken, startWithForm, seed, onChoose, onCancel }: 
 }
 
 /** The chosen car in one line, and what the server says about using it. */
-function ChosenCar({ car, loading, availability, onChange, onRemove }: Readonly<{
+function ChosenCar({ car, loading, availability, onChange, onRemove, removeDisabled }: Readonly<{
   car: PickerCar | undefined;
   loading: boolean;
   availability: ReturnType<typeof availabilityOf> | null;
   onChange: () => void;
   onRemove?: () => void;
+  removeDisabled: boolean;
 }>) {
   const { t } = useLanguage();
   const money = useMoneyDisplay();
@@ -85,7 +94,13 @@ function ChosenCar({ car, loading, availability, onChange, onRemove }: Readonly<
             {t("WizChangeCar")}
           </button>
           {onRemove && (
-            <button type="button" onClick={onRemove} aria-label={`${t("WizRemoveCar")}: ${name}`} className={cn(outlineButton, "grow")}>
+            <button
+              type="button"
+              onClick={onRemove}
+              disabled={removeDisabled}
+              aria-label={`${t("WizRemoveCar")}: ${name}`}
+              className={cn(outlineButton, held, "grow")}
+            >
               {t("WizRemoveCar")}
             </button>
           )}
@@ -133,6 +148,10 @@ export function CarStep({ draft, dispatch, onAskingPrice, payment, verdicts, blo
   const picker = usePickerCars(activeOrgId as Id<"organizations"> | null);
   const [choosing, setChoosing] = useState<Choosing>(null);
   const [attempted, setAttempted] = useState(false);
+  // While a car is being sourced no row is added or removed: its reply names a row.
+  const [pendingSources, setPendingSources] = useState(0);
+  const isSourcing = pendingSources > 0;
+  const countSources = (change: 1 | -1) => setPendingSources((count) => count + change);
   const page = useRef<HTMLDivElement>(null);
   // After choosing, the keyboard goes on to the car's price: the list it was in is gone.
   const [chosenId, setChosenId] = useState<string | null>(null);
@@ -148,7 +167,7 @@ export function CarStep({ draft, dispatch, onAskingPrice, payment, verdicts, blo
     if (!unpriced.current || !cars) return;
     const car = cars.find((candidate) => candidate._id === unpriced.current);
     unpriced.current = "";
-    if (car) onAskingPrice({ type: "replaceCar", from: car._id, line: { vehicleId: car._id, unitPrice: car.sellingPrice } });
+    if (car) onAskingPrice({ type: "setAskingPrice", vehicleId: car._id, price: car.sellingPrice });
   }, [cars, onAskingPrice]);
 
   const several = isSeveralCars(draft);
@@ -158,7 +177,7 @@ export function CarStep({ draft, dispatch, onAskingPrice, payment, verdicts, blo
   const total = saleTotal(draft);
   const priced = draft.lines.every((line) => line.unitPrice > 0);
 
-  function choose(action: SaleDraftAction & { type: "replaceCar" | "addCar" }) {
+  function choose(action: SaleDraftAction & { type: "setLine" | "addCar" }) {
     dispatch(action);
     setChoosing(null);
     setChosenId(action.line.vehicleId);
@@ -192,8 +211,9 @@ export function CarStep({ draft, dispatch, onAskingPrice, payment, verdicts, blo
                   taken={taken}
                   startWithForm={choosing?.form}
                   seed={line.vehicleId ? undefined : seed}
-                  onChoose={(chosen) => choose({ type: "replaceCar", from: line.vehicleId, line: chosen })}
-                  onCancel={line.vehicleId ? () => setChoosing(null) : remove}
+                  onChoose={(chosen) => choose({ type: "setLine", index, line: chosen })}
+                  onSourcing={countSources}
+                  onCancel={line.vehicleId ? () => setChoosing(null) : isSourcing ? undefined : remove}
                 />
                 {error && <FieldError>{error.words}</FieldError>}
               </section>
@@ -213,6 +233,7 @@ export function CarStep({ draft, dispatch, onAskingPrice, payment, verdicts, blo
                 availability={picker.cars ? availabilityOf(picker.availability, line.vehicleId) : null}
                 onChange={() => setChoosing({ from: line.vehicleId })}
                 onRemove={remove}
+                removeDisabled={isSourcing}
               />
               {error && !priceError && <FieldError>{error.words}</FieldError>}
               <div className="@min-[640px]:max-w-[50%]">
@@ -220,7 +241,7 @@ export function CarStep({ draft, dispatch, onAskingPrice, payment, verdicts, blo
                   label={`${t("SalePrice")} (${money.label})`}
                   name={index === 0 ? "vehiclePrice" : `vehiclePrice-${index}`}
                   value={line.unitPrice}
-                  onChange={(price) => dispatch({ type: "setPrice", index, price })}
+                  onChange={(price) => dispatch({ type: "setPrice", vehicleId: line.vehicleId, price })}
                   hint={t("WizPriceHint")}
                   error={priceError ? error.words : null}
                 />
@@ -245,6 +266,8 @@ export function CarStep({ draft, dispatch, onAskingPrice, payment, verdicts, blo
               taken={taken}
               startWithForm={adding.form}
               onChoose={(line) => choose({ type: "addCar", line })}
+              onSourcing={countSources}
+              noPick={isSourcing}
               onCancel={() => setChoosing(null)}
             />
           </section>
@@ -256,17 +279,24 @@ export function CarStep({ draft, dispatch, onAskingPrice, payment, verdicts, blo
             <span>{money.format(total)}</span>
           </p>
         )}
+        {/* Says why cars cannot be added or removed, also after the form was closed. */}
+        {isSourcing && (
+          <p role="status" className="text-[0.9375rem] text-muted-foreground">
+            {t("CreatingSourcingVehicle")}
+          </p>
+        )}
       </div>
 
       {!hasEmptyRow && !choosing && (
         <div className="mt-4 flex flex-wrap gap-x-6">
-          <button type="button" onClick={() => setChoosing({ add: true })} className={quietLink}>
+          <button type="button" onClick={() => setChoosing({ add: true })} disabled={isSourcing} className={cn(quietLink, held)}>
             {t("WizAddCar")}
           </button>
           <button
             type="button"
             onClick={() => setChoosing(several ? { add: true, form: true } : { from: taken[0] ?? "", form: true })}
-            className={cn(quietLink, "text-start")}
+            disabled={several && isSourcing}
+            className={cn(quietLink, held, "text-start")}
           >
             {t("WizSourceCar")}
           </button>

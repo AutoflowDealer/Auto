@@ -43,7 +43,7 @@ async function visit(page: Page, baseURL: string | undefined, route: typeof SCRE
 test("protected role routes render actual authority across audited pages", async ({ page, baseURL }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
-  for (const route of ["expenses", "payroll", "reports", "commissions", "sales", "sales/sales", "tasks", "marketplace/requests", "leads", "social-inbox", "sourcing", "suppliers"] as const) {
+  for (const route of ["expenses", "payroll", "reports", "commissions", "sales", "deals", "tasks", "marketplace/requests", "leads", "social-inbox", "sourcing", "suppliers"] as const) {
     await visit(page, baseURL, route);
   }
   expect(errors).toEqual([]);
@@ -87,9 +87,11 @@ test("approval screen renders authorized queue or explicit role refusal", async 
 test("sales quote picker respects audited role and tenant choice authority", async ({ page, baseURL }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
-  const { allowed, client, orgId } = await visit(page, baseURL, "sales/sales");
+  const { allowed, client, orgId } = await visit(page, baseURL, "deals");
   const create = page.getByRole("button", { name: /^(Create Quote|إنشاء عرض سعر)$/ });
   if (allowed) {
+    // Quotes are made beside the sold cars, the second view of the Deals page.
+    await page.locator("main").getByRole("link", { name: /^(Sold|اللي انباعت)$/ }).click();
     const choices = await client.query(api.orgCustomerStatuses.listForQuotes, { orgId });
     await create.click();
     await expect(page.getByRole("dialog")).toBeVisible();
@@ -252,9 +254,7 @@ test("pilot Deals opens owned and SOURCED cash and configured financed detail sc
           if (allowed) {
             // Follow the actual row link: a direct URL alone misses list/cockpit integration.
             await openHuntPage(page, baseURL, `/${orgId}/deals`);
-            // The list paints every deal twice, a card (`@3xl:hidden`) before a
-            // table row (`hidden @3xl:block`), so the first anchor in document order is
-            // display:none at the 1440px cell. Keep only the displayed one, and require
+            // One line per deal, with one link. Keep only a displayed one, and require
             // exactly one: a deal missing from the list, or painted twice, still fails.
             // (locator.filter({ visible: true }): Playwright >= 1.51, repo is on 1.61.)
             const link = page.locator(`main a[href="${path}"]`).filter({ visible: true });

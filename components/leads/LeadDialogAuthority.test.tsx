@@ -21,7 +21,9 @@ const state = vi.hoisted(() => ({
   closed: 0,
   said: [] as string[],
   fields: [] as unknown[],
-  values: [] as { fieldId: string; value: string }[],
+  fieldsFail: false,
+  /** Null while they have not answered. */
+  values: [] as { fieldId: string; value: string }[] | null,
 }));
 vi.mock("@/components/ui/sonner", () => {
   const say = (text: string) => void state.said.push(text);
@@ -44,8 +46,10 @@ vi.mock("convex/react", async () => {
           { _id: "v1", year: 2021, make: "Kia", model: "K5", status: "AVAILABLE" },
           { _id: "v2", year: 2020, make: "Kia", model: "Rio", status: "SOLD" },
         ];
-        case "orgCustomFields:list": return state.fields;
-        case "orgCustomFields:getValues": return state.values;
+        case "orgCustomFields:list":
+          if (state.fieldsFail) throw new Error("Synthetic failed read");
+          return state.fields;
+        case "orgCustomFields:getValues": return state.values ?? undefined;
         default: return null;
       }
     },
@@ -82,7 +86,7 @@ const options = (label: string) => within(screen.getByLabelText(label)).getAllBy
 beforeEach(() => {
   Object.assign(state, {
     permissions: ["view:leads", "create:leads", "edit:leads", "view:customers", "create:customers", "view:vehicles", "view:users"],
-    sources: null, open: null, sent: [], fail: "", closed: 0, said: [], fields: [], values: [],
+    sources: null, open: null, sent: [], fail: "", closed: 0, said: [], fields: [], fieldsFail: false, values: [],
   });
   vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -204,6 +208,78 @@ test("an edit whose extra details were refused says so and keeps the form with w
   expect(state.closed).toBe(0);
   expect(state.said).toEqual(["The extra details were not saved. Try again."]);
   expect(box("Colour").value).toBe("Red");
+});
+
+const NOT_SAVED = "The extra details were not saved. Try again.";
+
+test("extra details of an edit outlive a failed read, and no save passes them by meanwhile", async () => {
+  state.fields = [ownField("Colour")];
+  const view = show(lead);
+  fill("Colour", "Red");
+  state.fieldsFail = true;
+  view.rerender(ui(lead));
+  expect(screen.queryByPlaceholderText("Colour")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("The extra fields cannot be shown now.");
+  write(/Note/, "New note");
+  press("Save");
+  await waitFor(() => expect(state.said).toEqual([NOT_SAVED]));
+  await again("Save");
+  expect(state.closed).toBe(0);
+  state.fieldsFail = false;
+  press("Show them again");
+  expect(box("Colour").value).toBe("Red");
+  press("Save");
+  await waitFor(() => expect(state.closed).toBe(1));
+  expect(state.sent.map(({ name }) => name)).toEqual(["leads:update", "orgCustomFields:setValues"]);
+  expect(state.sent[1]).toEqual(details(["Colour", "Red"]));
+});
+
+test("a new lead added while its extra details cannot be shown is said to be without them, until they are back", async () => {
+  state.fields = [ownField("Colour")];
+  const view = show();
+  write("Customer", "Dana");
+  fireEvent.click(await screen.findByRole("button", { name: /Dana Omar/ }));
+  write("How they reached us", "Phone");
+  fill("Colour", "Red");
+  state.fieldsFail = true;
+  view.rerender(ui());
+  press("Add");
+  expect(await screen.findByText(/The lead was added, but the extra details were not saved/)).toBeTruthy();
+  expect(state.said).toEqual([NOT_SAVED]);
+  state.fieldsFail = false;
+  press("Show them again");
+  await again("Save the details");
+  press("Save the details");
+  await waitFor(() => expect(state.closed).toBe(1));
+  expect(state.sent.map(({ name }) => name)).toEqual(["leads:create", "orgCustomFields:setValues"]);
+  expect(state.sent[1]).toEqual(details(["Colour", "Red"]));
+});
+
+test("an extra detail turned off after it was written is not sent, and the save is a whole one", async () => {
+  state.fields = [ownField("Colour")];
+  const view = show(lead);
+  fill("Colour", "Red");
+  state.fields = [{ ...ownField("Colour"), isActive: false }];
+  view.rerender(ui(lead));
+  press("Save");
+  await waitFor(() => expect(state.closed).toBe(1));
+  expect(state.sent).toEqual([]);
+  expect(state.said).not.toContain(NOT_SAVED);
+});
+
+test("extra details written before the stored ones arrive are not passed by either", async () => {
+  state.fields = [ownField("Colour")];
+  state.values = null;
+  const view = show(lead);
+  fill("Colour", "Red");
+  press("Save");
+  await waitFor(() => expect(state.said).toEqual([NOT_SAVED]));
+  await again("Save");
+  state.values = [];
+  view.rerender(ui(lead));
+  press("Save");
+  await waitFor(() => expect(state.closed).toBe(1));
+  expect(state.sent).toEqual([details(["Colour", "Red"])]);
 });
 
 test("a colleague's change does not replace what is being typed, and only what was typed is sent", async () => {
