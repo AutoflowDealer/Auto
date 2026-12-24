@@ -122,6 +122,20 @@ describe("plan and billing", () => {
     expect(screen.getByText("20 of 15")).toBeTruthy();
   });
 
+  test.each(["past_due", "cancelled", "expired"])("a dealer whose paid plan is %s can still ask to be moved to Free", async (status) => {
+    dealer("professional", { status });
+    render(<BillingPage />);
+    expect(row("Free").getByText("What works now")).toBeTruthy();
+    press(row("Free"), /^Ask for it/);
+    expect(dialog().getByRole("heading", { name: "Ask for the Free plan" })).toBeTruthy();
+    fireEvent.change(dialog().getByRole("textbox", { name: /number to call/ }), { target: { value: "0790000100" } });
+    press(dialog(), "Send the request");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(server.sent).toEqual([
+      ["subscriptions:requestUpgrade", { orgId: "org-a", targetPlan: "free", phone: "0790000100", message: undefined }],
+    ]);
+  });
+
   test("over a limit, the page says by how much and what is refused", () => {
     dealer("starter", { cars: 61, people: 5 });
     render(<BillingPage />);
@@ -152,7 +166,7 @@ describe("plan and billing", () => {
   test("prices show only when the server allows it, and the yearly one says how it is billed", () => {
     render(<BillingPage />);
     expect(row("Starter").getByText("15 JOD")).toBeTruthy();
-    expect(row("Starter").getByText(/12 a month if billed for a year/)).toBeTruthy();
+    expect(row("Starter").getByText("12 JOD").closest("p")?.textContent).toMatch(/or 12\sJOD a month if billed for a year/);
     cleanup();
     server.rows["subscriptions:getShowPricing"] = false;
     render(<BillingPage />);

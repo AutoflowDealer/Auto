@@ -82,15 +82,22 @@ function PlanState({ plan, subscription, onAsk }: Readonly<{
     ) : (
       <Mark className="text-[#2c664c] dark:text-[#93d3b2]">{t("BillNow")}</Mark>
     );
-  // What a dealer has while their own plan is stopped. There is nothing to ask for.
-  if (stopped && plan.id === subscription.planDetails.id)
-    return <Mark className="text-[#2c664c] dark:text-[#93d3b2]">{t("BillWorksNow")}</Mark>;
-  return (
+  const ask = (
     <button type="button" onClick={() => onAsk([plan])} className={cn(outlineButton, "justify-self-start whitespace-nowrap")}>
       {t("BillAsk")}
       <span className="sr-only">: {interpolate(t("BillPlanName"), { plan: planName(t, plan.id) })}</span>
     </button>
   );
+  // While their own plan is stopped, a dealer has the limits of this one, but the recorded plan is
+  // still the paid one: they can ask to be moved here for good.
+  if (stopped && plan.id === subscription.planDetails.id)
+    return (
+      <div className="flex flex-col items-start gap-2">
+        <Mark className="min-h-0 text-[#2c664c] dark:text-[#93d3b2]">{t("BillWorksNow")}</Mark>
+        {ask}
+      </div>
+    );
+  return ask;
 }
 
 function Mark({ className, children }: Readonly<{ className: string; children: string }>) {
@@ -106,13 +113,16 @@ function Mark({ className, children }: Readonly<{ className: string; children: s
 function PlanPrice({ plan }: Readonly<{ plan: Plan }>) {
   const { t, locale } = useLanguage();
   if (plan.priceJod === 0) return <p className="text-end text-lg font-extrabold @min-[600px]:text-start">{t("BillFree")}</p>;
+  const [before, after] = t("BillYearly").split("{price}");
   return (
     <p className="max-w-[10.5rem] justify-self-end text-balance text-end @min-[600px]:justify-self-start @min-[600px]:text-start">
       <span className="block text-lg font-extrabold">
         <bdi>{formatMoneyDisplay(plan.priceJod, PRICE_CURRENCY, locale)}</bdi>
       </span>
       <span className="block text-sm leading-snug text-muted-foreground">
-        {interpolate(t("BillYearly"), { price: plan.annualPriceJod })}
+        {before}
+        <bdi className="whitespace-nowrap">{formatMoneyDisplay(plan.annualPriceJod, PRICE_CURRENCY, locale)}</bdi>
+        {after}
       </span>
     </p>
   );

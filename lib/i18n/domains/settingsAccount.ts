@@ -69,8 +69,8 @@ const settingsAccountMessages = defineBilingualMessages({
   BillYearly: ["or {price} a month if billed for a year", "أو {price} بالشهر إذا الدفع عن سنة"],
   BillIncludes: ["What each plan has", "شو في بكل باقة"],
   BillHowItWorks: [
-    "You do not pay inside AutoFlow. A plan changes only when the AutoFlow team changes it. To stop your plan, or for any question, write to",
-    "ما في دفع من داخل النظام. والباقة ما بتتغيّر إلا لما يغيّرها فريق أوتوفلو. لتوقف باقتك أو لأي سؤال، اكتب على",
+    "You do not pay inside AutoFlow. A plan changes when the AutoFlow team changes it, or when a paid plan reaches its end date. To stop your plan, or for any question, write to",
+    "ما في دفع من داخل النظام. الباقة بتتغيّر لما يغيّرها فريق أوتوفلو، أو لما تخلص مدة الباقة المدفوعة. لتوقف باقتك أو لأي سؤال، اكتب على",
   ],
 
   // Asking for a plan
