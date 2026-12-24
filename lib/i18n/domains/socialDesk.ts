@@ -118,7 +118,7 @@ const socialDeskMessages = defineBilingualMessages({
   SocSend: ["Send", "ابعت"],
   SocSendPublic: ["Post", "انشر"],
   SocSending: ["Sending…", "عم نبعت…"],
-  SocPrivate: ["Private: only {name} sees this reply.", "خاص: بس {name} بيشوف هالرد."],
+  SocPrivate: ["Private: only {name} sees this reply.", "خاص: ما حدا بيشوف هالرد غير {name}."],
   SocPublic: ["Careful: everyone can see this reply.", "انتبه: الكل بيشوف هالرد."],
   SocFrom: ["It goes out on {platform}.", "بينبعت على {platform}."],
   SocFromAccount: ["It goes out on {platform} from {account}.", "بينبعت على {platform} من حساب {account}."],

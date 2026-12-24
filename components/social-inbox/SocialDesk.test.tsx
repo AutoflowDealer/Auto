@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { en } from "@/lib/i18n/dictionaries";
+import { dictionaries } from "@/lib/i18n/dictionaries";
 import { SocialQueueView } from "./SocialQueueView";
 
 type Row = Record<string, unknown>;
@@ -57,7 +57,7 @@ vi.mock("next/link", () => ({
   ),
 }));
 vi.mock("@/components/providers/LanguageProvider", () => {
-  const language = { t: (key: string) => (en as Record<string, string>)[key] ?? key, locale: "en", isRtl: false };
+  const language = { t: (key: string) => (dictionaries.en as Record<string, string>)[key] ?? key, locale: "en", isRtl: false };
   return { useLanguage: () => language };
 });
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org" }) }));
