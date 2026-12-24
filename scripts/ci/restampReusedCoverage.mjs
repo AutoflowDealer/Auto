@@ -21,11 +21,25 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+/** The manifest beside a report, only if it has every `expected` field and the bytes and SHA-256 of `lcov`. `label` names the report in a refusal. */
+export function readMatchingManifest({ dir, lcov, expected, label }) {
+  const manifest = JSON.parse(readFileSync(path.join(dir, "coverage-provenance.json"), "utf8"));
+  const wanted = {
+    ...expected,
+    lcovBytes: Buffer.byteLength(lcov),
+    lcovSha256: createHash("sha256").update(lcov).digest("hex"),
+  };
+  for (const [field, value] of Object.entries(wanted)) {
+    const actual = field === "run_id" || field === "run_attempt" ? String(manifest?.[field]) : manifest?.[field];
+    if (!value || actual !== value) throw new Error(`${label} coverage manifest field '${field}' does not match`);
+  }
+  return manifest;
+}
+
 /** Refuses a queued report whose own manifest does not show it is the merge queue's full run of this commit. */
 function assertQueueManifest({ dir, lcov, baseSha, baseRunId, baseAttempt, env }) {
   if (baseSha !== env.GITHUB_SHA) throw new Error("queue-reuse needs the queue run's commit to be the pushed commit");
   if (!/^[1-9]\d*$/.test(baseAttempt ?? "")) throw new Error("base run attempt must be a positive integer");
-  const manifest = JSON.parse(readFileSync(path.join(dir, "coverage-provenance.json"), "utf8"));
   const expected = {
     sha: baseSha,
     run_id: baseRunId,
@@ -34,13 +48,14 @@ function assertQueueManifest({ dir, lcov, baseSha, baseRunId, baseAttempt, env }
     repository: env.GITHUB_REPOSITORY,
     event_name: "merge_group",
     mode: "full",
-    lcovBytes: Buffer.byteLength(lcov),
-    lcovSha256: createHash("sha256").update(lcov).digest("hex"),
   };
-  for (const [field, value] of Object.entries(expected)) {
-    const actual = field === "run_id" || field === "run_attempt" ? String(manifest?.[field]) : manifest?.[field];
-    if (!value || actual !== value) throw new Error(`queued coverage manifest field '${field}' does not match`);
-  }
+  readMatchingManifest({ dir, lcov, expected, label: "queued" });
+}
+
+/** Writes the two files that bind a report to its tested commit for the trusted Sonar workflow. */
+export function writeStamp(dir, provenance) {
+  writeFileSync(path.join(dir, "tested-merge-sha.txt"), `${provenance.sha}\n`);
+  writeFileSync(path.join(dir, "coverage-provenance.json"), JSON.stringify(provenance, null, 2));
 }
 
 export function buildProvenance({ env, lcov, baseSha, baseRunId, mode = "docs-only" }) {
@@ -74,11 +89,7 @@ export function restamp({ dir, baseSha, baseRunId, baseAttempt, env, mode = "doc
   const lcov = readFileSync(lcovPath, "utf8");
   if (!/^SF:/m.test(lcov)) throw new Error("re-used lcov.info has no source records");
   if (mode === "queue-reuse") assertQueueManifest({ dir, lcov, baseSha, baseRunId, baseAttempt, env });
-  writeFileSync(path.join(dir, "tested-merge-sha.txt"), `${env.GITHUB_SHA}\n`);
-  writeFileSync(
-    path.join(dir, "coverage-provenance.json"),
-    JSON.stringify(buildProvenance({ env, lcov, baseSha, baseRunId, mode }), null, 2),
-  );
+  writeStamp(dir, buildProvenance({ env, lcov, baseSha, baseRunId, mode }));
 }
 
 /**

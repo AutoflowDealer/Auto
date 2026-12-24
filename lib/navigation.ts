@@ -279,6 +279,16 @@ export function isNavPathActive(pathname: string, href: string): boolean {
 }
 
 /**
+ * Whether a stored link of this organization opens for a member, by the rule of the page it leads to.
+ * A page that is not in the navigation has no rule here, and its own guard answers.
+ */
+export function mayOpen(link: string, orgId: string, permissions: readonly string[], isOwner: boolean): boolean {
+  const [pathname] = link.split(/[?#]/);
+  const page = [...mainNavigation, ...settingsNavigation].find((item) => isNavPathActive(pathname, `/${orgId}${item.href}`));
+  return !page || isNavItemVisible(page, permissions, isOwner);
+}
+
+/**
  * Routes nested under a nav section that are a different kind of page and
  * export their own title: a sale's deal page lives under /sales but is a deal.
  */

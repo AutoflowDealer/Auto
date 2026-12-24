@@ -4,12 +4,12 @@
  * processes replaced; each mocked process leaves a real-format blob.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 import config from "../vitest.config";
+import { fileCoverage } from "./ci/coverageBlobFixture";
 import { COVERAGE_INCLUDE } from "./ci/coverageInclude.mjs";
+import * as harness from "./ci/coverageRunnerHarness";
 import { expectedVitestCensus } from "./ci/vitestCensusFixture";
 import { compareKeys } from "./coverageSlicePlan.mjs";
 
@@ -19,74 +19,28 @@ const childBoundary = vi.hoisted(() => ({
   leave: (() => {}) as (args: string[]) => void,
 }));
 
-vi.mock("node:child_process", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:child_process")>();
-  const interceptedSpawnSync = (_file: string, args: readonly string[]) => {
-    childBoundary.calls.push(args.slice(1));
-    childBoundary.leave(args.slice(1));
-    return { status: 0, signal: null };
-  };
-  return {
-    ...actual,
-    default: { ...actual, spawnSync: interceptedSpawnSync },
-    spawnSync: interceptedSpawnSync,
-  };
-});
+vi.mock("node:child_process", async (importOriginal) =>
+  (await import("./ci/coverageRunnerHarness")).interceptedChildProcess(await importOriginal(), childBoundary),
+);
 
-const AUTHORITY = "convex/unifiedDealFeeAuthority.test.ts";
-const DIRECTORIES = { blobs: ".vitest-reports-once-test", coverage: ".coverage-once-test", maps: ".coverage-maps-once-test" };
-const KEYS = [
-  "VITEST_SONAR_BATCH_SIZE",
-  "VITEST_COVERAGE_BATCH_SIZE",
-  "VITEST_COVERAGE_CONCURRENCY",
-  "AUTOFLOW_COVERAGE_WORKLOAD",
-  "AUTOFLOW_COVERAGE_TIMINGS",
-  "AUTOFLOW_COVERAGE_DISCOVERY_ROOT",
-  "AUTOFLOW_COVERAGE_PHASE",
-  "AUTOFLOW_COVERAGE_SLICE",
-  "AUTOFLOW_COVERAGE_SLICE_COUNT",
-  "AUTOFLOW_COVERAGE_MERGE_REPORTERS",
-];
-const ORIGINAL_ARGV = [...process.argv];
-const ORIGINAL_ENV = { ...process.env };
-const scratch: string[] = [];
+const { AUTHORITY, inRoot } = harness;
+const DIRECTORIES = harness.runnerDirectories("once");
+const run = (mode: string, env: Record<string, string> = {}) => harness.runCoverageRunner(DIRECTORIES, mode, env);
 
-async function run(mode: string, env: Record<string, string> = {}) {
-  for (const key of KEYS) delete process.env[key];
-  process.env.AUTOFLOW_COVERAGE_BLOB_DIR = DIRECTORIES.blobs;
-  process.env.AUTOFLOW_COVERAGE_REPORTS_DIR = DIRECTORIES.coverage;
-  process.env.AUTOFLOW_COVERAGE_MAP_DIR = DIRECTORIES.maps;
-  process.env.AUTOFLOW_COVERAGE_LOCAL_IDENTITY = "1";
-  Object.assign(process.env, env);
-  process.argv = ["node", "scripts/runVitestCoverageShards.mjs", mode];
-  vi.resetModules();
-  return await import("./runVitestCoverageShards.mjs");
-}
-
-const inRoot = (file: string) => path.join(process.cwd(), ...file.split("/"));
 const isVitestRun = (args: string[]) => args[0] === "run";
 const testFilesOf = (args: string[]) => args.slice(1, args.indexOf("--reporter=blob"));
 
 /** A blob whose process measured these repo files (absolute keys, as V8 reports them). */
-async function blobWriter(filesFor: (args: string[]) => string[]) {
-  const { fileCoverage, leaveBlob, mapOf } = await import("./ci/coverageBlobFixture");
-  return (args: string[]) => leaveBlob(args, 0, mapOf(...filesFor(args).map((file) => fileCoverage(inRoot(file), [1], 1, [1, 1]))));
-}
+const blobWriter = (filesFor: (args: string[]) => string[]) =>
+  harness.blobWriter((args) => filesFor(args).map((file) => fileCoverage(inRoot(file), [1], 1, [1, 1])));
 
-beforeEach(async () => {
+beforeEach(() => {
   childBoundary.calls.length = 0;
-  childBoundary.leave = await blobWriter(() => ["lib/commission.ts", "convex/orgSettings.ts"]);
+  childBoundary.leave = blobWriter(() => ["lib/commission.ts", "convex/orgSettings.ts"]);
   vi.spyOn(process.stdout, "write").mockImplementation((() => true) as never);
 });
 
-afterEach(() => {
-  process.argv = [...ORIGINAL_ARGV];
-  for (const key of Object.keys(process.env)) if (!(key in ORIGINAL_ENV)) delete process.env[key];
-  Object.assign(process.env, ORIGINAL_ENV);
-  for (const directory of Object.values(DIRECTORIES)) rmSync(path.join(process.cwd(), directory), { recursive: true, force: true });
-  for (const directory of scratch.splice(0)) rmSync(directory, { recursive: true, force: true });
-  vi.restoreAllMocks();
-});
+afterEach(() => harness.restoreRunnerProcess(DIRECTORIES));
 
 /** The runner commands the Tests workflow's slice step really runs. */
 function workflowSliceModes(): string[] {
@@ -119,19 +73,8 @@ const BOTH = "convex/orgSettings.ts"; // on the unit list and in the Sonar scope
 const SONAR_ONLY = "convex/sonarOnly.ts";
 const isUnitBatch = (name: string) => /unit-batch-\d+\.json$/.test(name);
 
-/** A small census: unit-mode files under lib/, Sonar files under convex/. */
-function discoveryRoot(): string {
-  const directory = mkdtempSync(path.join(os.tmpdir(), "autoflow-coverage-once-"));
-  scratch.push(directory);
-  for (const file of ["lib/a.test.ts", "lib/b.test.ts", "lib/c.test.ts", "convex/d.test.ts", "convex/e.test.ts"]) {
-    mkdirSync(path.join(directory, path.dirname(file)), { recursive: true });
-    writeFileSync(path.join(directory, file), "");
-  }
-  return directory;
-}
-
 const smallEnv = () => ({
-  AUTOFLOW_COVERAGE_DISCOVERY_ROOT: discoveryRoot(),
+  AUTOFLOW_COVERAGE_DISCOVERY_ROOT: harness.discoveryRoot(),
   VITEST_COVERAGE_BATCH_SIZE: "2",
   VITEST_SONAR_BATCH_SIZE: "2",
 });
@@ -159,7 +102,7 @@ describe("run phase: arguments and slice maps", () => {
   });
 
   test("each map keeps only its report's files, and the unit-mode blobs stay out of the Sonar map", async () => {
-    childBoundary.leave = await realisticWriter();
+    childBoundary.leave = realisticWriter();
     await run("once", { ...smallEnv(), AUTOFLOW_COVERAGE_PHASE: "run", AUTOFLOW_COVERAGE_SLICE: "1/2" });
     const mapOfMode = (mode: string) =>
       JSON.parse(readFileSync(inRoot(`${DIRECTORIES.maps}/${mode}/slice-1.json`), "utf8")) as {
@@ -179,7 +122,7 @@ describe("run phase: arguments and slice maps", () => {
   });
 
   test("a blob the plan does not own still refuses the slice", async () => {
-    const write = await realisticWriter();
+    const write = realisticWriter();
     childBoundary.leave = (args) => {
       write(args);
       if (isVitestRun(args)) writeFileSync(inRoot(`${DIRECTORIES.blobs}/stray.json`), "{}");
@@ -190,18 +133,9 @@ describe("run phase: arguments and slice maps", () => {
   });
 
   test("run then merge: both reports come out of the maps of one run per slice", async () => {
-    childBoundary.leave = await realisticWriter();
+    childBoundary.leave = realisticWriter();
     const env = smallEnv();
-    for (const slice of [1, 2]) {
-      await run("once", { ...env, AUTOFLOW_COVERAGE_PHASE: "run", AUTOFLOW_COVERAGE_SLICE: `${slice}/2` });
-      // As the downloaded artifacts lie: one directory per slice.
-      for (const mode of ["unit", "sonar"]) {
-        const target = inRoot(`${DIRECTORIES.maps}/coverage-maps-${slice}/${mode}`);
-        mkdirSync(target, { recursive: true });
-        renameSync(inRoot(`${DIRECTORIES.maps}/${mode}/slice-${slice}.json`), path.join(target, `slice-${slice}.json`));
-      }
-    }
-    for (const mode of ["unit", "sonar"]) rmSync(inRoot(`${DIRECTORIES.maps}/${mode}`), { recursive: true });
+    await harness.runAllSlices(DIRECTORIES, env);
     const merged = async (mode: string) => {
       await run(mode, {
         ...env,

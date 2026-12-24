@@ -24,7 +24,7 @@ type StatusProps = Readonly<{
 }>;
 
 /** A new status for one car or several. Someone who may not change it asks the manager, and may say why. */
-export function StatusDialog({ cars,page, changes, onSomeFailed, onClose }: StatusProps) {
+export function StatusDialog({ cars, page, changes, onSomeFailed, onClose }: StatusProps) {
   const { access, said } = page;
   const { t } = said;
   const [status, setStatus] = useState<StatusChoice | "">("");

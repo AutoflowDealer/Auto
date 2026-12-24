@@ -1340,6 +1340,7 @@
       "sources": [
         "app/(dashboard)/[orgId]/notifications/page.tsx",
         "components/notifications/**",
+        "convex/memberships.ts",
         "convex/notificationPreferences.ts",
         "convex/notifications.ts",
         "convex/organizations.ts",

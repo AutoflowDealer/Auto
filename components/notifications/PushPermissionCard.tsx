@@ -1,81 +1,74 @@
 "use client";
-
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { Id } from "@/convex/_generated/dataModel";
+import type { Id } from "@/convex/_generated/dataModel";
+import { outlineButton, skeletonBar } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { toast } from "@/components/ui/sonner";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { BellRing } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Toggle } from "./Toggle";
+
+const isIphone = () => typeof navigator !== "undefined" && /iphone|ipad|ipod/i.test(navigator.userAgent);
+
+function CannotReach({ title, note }: { title: string; note?: string }) {
+  return (
+    <div>
+      <p className="font-bold">{title}</p>
+      {note && <p className="text-[0.9375rem] text-muted-foreground">{note}</p>}
+    </div>
+  );
+}
 
 /**
- * Lets the user opt this specific device into Web Push. Deliberately
- * separate from the per-category Push toggles below it: those control
- * *which* notifications get pushed once a device is enabled, this controls
- * whether the device receives push at all (the browser permission prompt +
- * subscription).
+ * Whether this device receives notifications at all. What it receives is chosen by topic.
+ * The browser asks its own question only after the person turned the switch on.
  */
-export function PushPermissionCard({ orgId }: { orgId: Id<"organizations"> }) {
+export function PushPermissionCard({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { t } = useLanguage();
-  const { state, busy, enable, disable } = usePushNotifications(orgId);
+  const { state, on, busy, enable, disable, retry } = usePushNotifications(orgId);
   const devices = useQuery(api.pushSubscriptions.listMyDevices, { orgId });
-
-  const isIos = typeof navigator !== "undefined" && /iphone|ipad|ipod/i.test(navigator.userAgent);
-
-  const stateLabel =
-    state === "granted"
-      ? t("NotificationsPushStateGranted" as any)
-      : state === "denied"
-        ? t("NotificationsPushStateDenied" as any)
-        : state === "unsupported"
-          ? t("NotificationsPushStateUnsupported" as any)
-          : state === "no-vapid-key"
-            ? t("NotificationsPushStateNoVapidKey" as any)
-            : null;
-
+  async function change(next: boolean) {
+    try {
+      await (next ? enable() : disable());
+    } catch (error) {
+      console.error(error);
+      toast.error(t("WorkSaveFailed"));
+    }
+  }
+  const checking = state === "checking" || (state === "granted" && on === undefined && !busy);
+  const failed = state === "granted" && on === "failed";
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <BellRing className="h-4 w-4" />
-          {t("NotificationsPushTitle" as any)}
-        </CardTitle>
-        <CardDescription>{t("NotificationsPushDescription" as any)}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        {state === "granted" ? (
-          <Button size="sm" variant="outline" disabled={busy} onClick={disable}>
-            {t("NotificationsPushDisableButton" as any)}
-          </Button>
-        ) : state === "default" ? (
-          <Button size="sm" disabled={busy} onClick={enable}>
-            {t("NotificationsPushEnableButton" as any)}
-          </Button>
-        ) : null}
-
-        {stateLabel && state !== "default" && (
-          <p className="text-xs text-muted-foreground">{stateLabel}</p>
-        )}
-
-        {isIos && state !== "granted" && (
-          <p className="text-xs text-muted-foreground">{t("NotificationsPushIosHint" as any)}</p>
-        )}
-
-        {devices && devices.length > 0 && (
-          <div className="pt-2 border-t">
-            <p className="text-xs font-medium mb-1.5">{t("NotificationsPushDevicesTitle" as any)}</p>
-            <ul className="space-y-1">
-              {devices.map((d) => (
-                <li key={d._id} className="text-xs text-muted-foreground flex items-center justify-between gap-2">
-                  <span className="truncate">{d.deviceName || d.userAgent || d._id}</span>
-                  <span>{d.enabled ? "✓" : "—"}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+    <div className="space-y-4">
+      {checking && <div aria-hidden className={cn(skeletonBar, "h-12")} />}
+      {state === "denied" && <CannotReach title={t("TellBlocked")} note={t("TellBlockedNote")} />}
+      {state === "unsupported" && <CannotReach title={t("TellCannot")} note={isIphone() ? t("TellIphone") : undefined} />}
+      {state === "no-vapid-key" && <CannotReach title={t("TellNotSetUp")} />}
+      {failed && (
+        <div role="alert">
+          <CannotReach title={t("TellCheckFailed")} />
+          <button type="button" disabled={busy} onClick={retry} className={cn(outlineButton, "mt-3")}>
+            {t("WorkRetry")}
+          </button>
+        </div>
+      )}
+      {!checking && !failed && (state === "granted" || state === "default") && (
+        <Toggle label={t("TellDevice")} note={t("TellDeviceNote")} on={state === "granted" && on === true} disabled={busy} onChange={change} />
+      )}
+      {/* Where nothing can be sent to a device, no device is called on. */}
+      {state !== "no-vapid-key" && devices && devices.length > 0 && (
+        <div>
+          <p className="font-bold">{t("TellDevices")}</p>
+          <ul className="text-[0.9375rem] text-muted-foreground">
+            {devices.map((device) => (
+              <li key={device._id} className="flex justify-between gap-4 [overflow-wrap:anywhere]">
+                <bdi className="min-w-0">{device.deviceName || device.userAgent || t("TellDeviceNoName")}</bdi>
+                <span className="shrink-0">{t(device.enabled ? "TellOn" : "TellOff")}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }

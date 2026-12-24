@@ -135,7 +135,6 @@
     "convex/vehicleEdits.ts": 930,
     "convex/vehicles.ts": 5569,
     "convex/websites.ts": 1704,
-    "lib/i18n/domains/notifications.ts": 614,
     "packages/shared/src/financingEconomics.ts": 1516
   },
   "importGrandfather": [

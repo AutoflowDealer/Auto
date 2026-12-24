@@ -19,7 +19,7 @@ import { attest, convexDeploymentOf, servedDeployments } from "./formExplorer/at
  * settled screen: a screen can render 0 while its query is still loading, so
  * "0" is only trusted after the value held steady.
  *
- * Bound to the markup as of main 857eba9db. Not yet exercised against a
+ * Bound to the markup of the redesigned notifications page (SCRUM-1207). Not yet exercised against a
  * signed-in preview from this branch.
  */
 
@@ -58,42 +58,46 @@ const text = (l: Locator) => l.textContent({ timeout: 2_000 }).catch(() => null)
 
 /**
  * Bell badge and Notifications rows are read from the same page load, so both
- * come from one settled snapshot. The bell shows no badge at zero, which is
- * indistinguishable from "still loading" until the feed itself has rendered.
+ * come from one settled snapshot. The bell shows no badge at zero and none while
+ * it loads, so it says which of the two it is (`data-bell`).
  */
 async function readNotifications(page: Page, orgId: string): Promise<Reading[]> {
   await open(page, orgId, "/notifications");
-  const feed = page.locator("div.border.rounded-md.divide-y").first();
-  const feedVisible = await feed.waitFor({ state: "visible", timeout: 15_000 }).then(() => true, () => false);
-  const more = page.getByRole("button", { name: /load more|المزيد/i });
-  const rowCount = () => feed.locator("> *").count();
-  // The feed div exists while the first page is still loading; wait for a row or the empty state.
-  if (feedVisible) await expect.poll(rowCount, { timeout: 15_000 }).toBeGreaterThan(0).catch(() => undefined);
+  // The page says how far its list has loaded, and of each row whether it was read (NotificationsFeed.tsx).
+  const feed = page.locator("[data-notices]");
+  const rows = feed.locator("[data-notice]");
+  const loaded = page.locator('[data-notices="CanLoadMore"], [data-notices="Exhausted"]');
+  const isLoaded = () => loaded.waitFor({ state: "visible", timeout: 15_000 }).then(() => true, () => false);
+  let feedLoaded = await isLoaded();
   // Only the newest 50 rows are compared, so load until 50 are present or no more pages arrive.
-  for (let i = 0; feedVisible && i < 20; i++) {
-    const before = await rowCount();
-    if (before >= 50) break;
-    // Load more disappears while a page is in flight: wait briefly for it, else the feed is complete.
-    const appeared = await more.waitFor({ state: "visible", timeout: 3_000 }).then(() => true, () => false);
-    if (!appeared) break;
-    await more.click();
-    await expect.poll(rowCount, { timeout: 10_000 }).toBeGreaterThan(before).catch(() => undefined);
+  for (let i = 0; feedLoaded && i < 20; i++) {
+    const before = await rows.count();
+    if (before >= 50 || (await feed.getAttribute("data-notices")) === "Exhausted") break;
+    await feed.locator("> button").click();
+    await expect.poll(() => rows.count(), { timeout: 10_000 }).toBeGreaterThan(before).catch(() => undefined);
+    feedLoaded = await isLoaded();
   }
-  const snapshot = feedVisible
+  const snapshot = feedLoaded
     ? await settled(async () => {
-        const rows = feed.locator("> *");
-        if ((await rows.count()) === 0) return null;
-        // Self-check: every inbox row carries an Archive control; a lone child without one is the empty state.
-        // Anything else means these selectors no longer describe the screen: UNREADABLE, not zero.
-        const inbox = await rows.evaluateAll((els) => {
-          const withArchive = els.filter((el) => el.querySelector("svg.lucide-archive") !== null);
-          if (withArchive.length !== els.length) return els.length === 1 && withArchive.length === 0 ? { unread: 0 } : null;
-          // The bell shows the newest 50 non-archived rows (convex/notifications.ts list).
-          return { unread: els.slice(0, 50).filter((el) => el.querySelector("svg.lucide-check") !== null).length };
+        const inbox = await feed.evaluate((el) => {
+          const found = [...el.querySelectorAll("[data-notice]")].map((row) => ({
+            unread: row.getAttribute("data-notice") === "unread",
+            at: Date.parse(row.querySelector("time")?.dateTime ?? ""),
+          }));
+          // Self-check: the page says how many notices it lists, so no marked rows is zero only when it lists none.
+          // Fewer than 50 rows is only an answer when the list is complete, and every row has its time.
+          // Anything else means this no longer describes the screen: UNREADABLE, not zero.
+          if (el.getAttribute("data-notices-listed") !== String(found.length)) return null;
+          if (found.length < 50 && el.getAttribute("data-notices") !== "Exhausted") return null;
+          if (found.some((row) => Number.isNaN(row.at))) return null;
+          // The page puts what needs this person first; the bell counts in the newest 50 (convex/notifications.ts list).
+          return { unread: found.sort((a, b) => b.at - a.at).slice(0, 50).filter((row) => row.unread).length };
         });
         if (inbox === null) return null;
         const bellButton = page.locator("button:has(svg.lucide-bell)");
         if ((await bellButton.count()) !== 1) return null;
+        // While it loads, the bell shows no badge, as it does at zero.
+        if ((await bellButton.getAttribute("data-bell")) !== "loaded") return null;
         // The button holds an icon and the badge, so its whole text is the badge whatever element draws it.
         const label = await text(bellButton);
         const bell = label === null ? null : label.trim() === "" ? 0 : num(label);

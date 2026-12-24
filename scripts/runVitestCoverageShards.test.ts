@@ -32,11 +32,7 @@ const childBoundary = vi.hoisted(() => ({
 // launch Vitest recursively when it imports the runner in-process.
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
-  const interceptedSpawnSync = (
-    file: string,
-    args: readonly string[],
-    options: Record<string, unknown>,
-  ) => {
+  const interceptedSpawnSync = (file: string, args: readonly string[], options: Record<string, unknown>) => {
     childBoundary.calls.push({ file, args: [...args], options });
     childBoundary.events.push(`sync with ${childBoundary.active} running`);
     const result = childBoundary.results.shift() ?? { status: 0, signal: null };
@@ -158,6 +154,7 @@ async function run(mode: string, env: Record<string, string | undefined> = {}) {
     "AUTOFLOW_COVERAGE_SLICE_COUNT",
     "AUTOFLOW_COVERAGE_MAP_DIR",
     "AUTOFLOW_COVERAGE_MERGE_REPORTERS",
+    "AUTOFLOW_UNIT_SELECTION",
   ]) {
     delete process.env[key];
   }
