@@ -15,7 +15,9 @@ import {
 } from "@/components/messages/MessengerContext";
 import { barBadge, barButton, drawerRow } from "@/components/layout/shellStyles";
 import { LanguageSwitcher } from "@/components/layout/LanguageSwitcher";
-import GlobalSearchModal from "@/components/search/GlobalSearchModal";
+import { SEARCH_KEYS, useKeyHint } from "@/components/search/searchKeys";
+import { findsAnything, searchAccess, searchLabel } from "@/components/search/searchView";
+import { SearchWindow } from "@/components/search/SearchWindow";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useWaitingCount } from "@/components/approvals/useApprovalReads";
 import { useOrg } from "@/components/providers/OrgProvider";
@@ -50,7 +52,7 @@ import {
 const navigation = [...mainNavigation, ...settingsNavigation, settingsEntry];
 
 export function TopNav() {
-  const { t } = useLanguage();
+  const { t, locale } = useLanguage();
   const { activeOrgId } = useOrg();
   const pathname = usePathname();
   const drawerTitle = useRef<HTMLHeadingElement>(null);
@@ -59,6 +61,9 @@ export function TopNav() {
   const sideBarShows = useMediaQuery(SIDE_BAR_SHOWS) === true;
   if (sideBarShows && isMobileMenuOpen) setIsMobileMenuOpen(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const searchBoxRef = useRef<HTMLButtonElement>(null);
+  const searchIconRef = useRef<HTMLButtonElement>(null);
+  const searchKeyHint = useKeyHint();
   // Panels opened from the drawer return focus here: the drawer row is gone by then.
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
 
@@ -81,6 +86,12 @@ export function TopNav() {
   );
   const permissions = myMembership?.permissions || [];
   const isOwner = myMembership?.isSystemOwnerRole === true;
+  // Null while the permissions load: the search is there, and names no kind yet.
+  const findable = myMembership === undefined ? null : searchAccess(isOwner, permissions);
+  const canSearch = findable === null || findsAnything(findable);
+  // Getting the permission back must not open the window by itself.
+  if (!canSearch && searchOpen) setSearchOpen(false);
+  const searchName = searchLabel({ t, locale }, findable);
   const logoUrl = useQuery(
     api.orgSettings.getLogoUrl,
     activeOrgId ? { orgId: activeOrgId } : "skip",
@@ -96,7 +107,15 @@ export function TopNav() {
 
   return (
     <header className="warm-shell sticky top-0 z-30 w-full shrink-0 border-b bg-(--shell-page)">
-      <GlobalSearchModal open={searchOpen} onOpenChange={setSearchOpen} />
+      {activeOrgId && canSearch && (
+        <SearchWindow
+          orgId={activeOrgId}
+          access={findable}
+          open={searchOpen}
+          onOpenChange={setSearchOpen}
+          buttons={[searchBoxRef, searchIconRef]}
+        />
+      )}
       {/* Main nav bar */}
       <div className="flex min-h-14 w-full items-center gap-1 px-2 md:min-h-[63px] md:gap-1.5 md:px-4 lg:px-9">
         {/* Start: phone menu, or the page title and search */}
@@ -199,22 +218,23 @@ export function TopNav() {
               </h1>
             )}
             {/* Beside the side bar on a tablet there is room for the icon only. */}
-            <div className="relative hidden min-w-0 max-w-md flex-1 lg:block">
-              <input
-                type="text"
-                aria-label={t("ShellSearch")}
-                placeholder={t("ShellSearch")}
+            {canSearch && (
+              <button
+                ref={searchBoxRef}
+                type="button"
+                aria-haspopup="dialog"
+                aria-keyshortcuts={SEARCH_KEYS}
                 onClick={() => setSearchOpen(true)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") setSearchOpen(true);
-                }}
-                readOnly
-                className="min-h-11 w-full cursor-pointer rounded-xl bg-(--shell-panel) px-4 text-sm text-ellipsis outline-none placeholder:text-muted-foreground placeholder:opacity-100 focus-visible:ring-2 focus-visible:ring-ring lg:pe-14"
-              />
-              <span className="absolute end-3 top-1/2 hidden -translate-y-1/2 text-xs font-medium text-muted-foreground lg:inline">
-                ⌘K
-              </span>
-            </div>
+                className="hidden min-h-11 min-w-0 max-w-md flex-1 items-center gap-3 rounded-xl bg-(--shell-panel) px-4 text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring lg:flex"
+              >
+                <span className="min-w-0 flex-1 truncate text-start">{searchName}</span>
+                {searchKeyHint && (
+                  <kbd dir="ltr" aria-hidden="true" className="hidden shrink-0 font-sans text-xs font-medium xl:inline">
+                    {searchKeyHint}
+                  </kbd>
+                )}
+              </button>
+            )}
           </div>
         </div>
 
@@ -222,14 +242,19 @@ export function TopNav() {
 
         {/* End: search below lg, language, updates, feedback, assistant, messages, bell, account */}
         <div className="ms-auto flex shrink-0 items-center md:ms-0">
-          <button
-            type="button"
-            className={`${barButton} lg:hidden`}
-            aria-label={t("ShellSearch")}
-            onClick={() => setSearchOpen(true)}
-          >
-            <Search className="size-[21px]" aria-hidden="true" />
-          </button>
+          {canSearch && (
+            <button
+              ref={searchIconRef}
+              type="button"
+              className={`${barButton} lg:hidden`}
+              aria-label={searchName}
+              aria-haspopup="dialog"
+              aria-keyshortcuts={SEARCH_KEYS}
+              onClick={() => setSearchOpen(true)}
+            >
+              <Search className="size-[21px]" aria-hidden="true" />
+            </button>
+          )}
           <LanguageSwitcher />
           <OptionalWidgetBoundary widget="whats-new">
             <WhatsNewButton />

@@ -1,5 +1,6 @@
 import { commonEn, commonAr } from "./domains/common";
 import { shellMessages } from "./domains/shell";
+import { searchEn, searchAr } from "./domains/search";
 import { dashboardEn, dashboardAr } from "./domains/dashboard";
 import { vehiclesEn, vehiclesAr } from "./domains/vehicles";
 import { customersEn, customersAr } from "./domains/customers";
@@ -7,6 +8,7 @@ import { leadsEn, leadsAr } from "./domains/leads";
 import { salesEn, salesAr } from "./domains/sales";
 import { financeCockpitErrors } from "./domains/financeCockpitErrors";
 import { settingsEn, settingsAr } from "./domains/settings";
+import { settingsListsEn, settingsListsAr } from "./domains/settingsLists";
 import { expensesEn, expensesAr } from "./domains/expenses";
 import { reportsEn, reportsAr } from "./domains/reports";
 import { chatEn, chatAr } from "./domains/chat";
@@ -44,9 +46,10 @@ import { vehicleLotEn, vehicleLotAr } from "./domains/vehicleLot";
 import { vehiclePageEn, vehiclePageAr } from "./domains/vehiclePage";
 import { teamChatEn, teamChatAr } from "./domains/teamChat";
 import { alertsEn, alertsAr } from "./domains/alerts";
+import { dealsDeskEn, dealsDeskAr } from "./domains/dealsDesk";
 import { leadsDeskEn, leadsDeskAr } from "./domains/leadsDesk";
 import { leadDeskEn, leadDeskAr } from "./domains/leadDesk";
-import { settingsListsEn, settingsListsAr } from "./domains/settingsLists";
+import { customerDeskEn, customerDeskAr } from "./domains/customerDesk";
 import { socialDeskEn, socialDeskAr } from "./domains/socialDesk";
 
 export type Locale = "en" | "ar";
@@ -54,6 +57,7 @@ export type Locale = "en" | "ar";
 const en = {
   ...commonEn,
   ...shellMessages.en,
+  ...searchEn,
   ...dashboardEn,
   ...vehiclesEn,
   ...customersEn,
@@ -61,6 +65,7 @@ const en = {
   ...salesEn,
   ...financeCockpitErrors.en,
   ...settingsEn,
+  ...settingsListsEn,
   ...expensesEn,
   ...reportsEn,
   ...chatEn,
@@ -98,9 +103,10 @@ const en = {
   ...vehiclePageEn,
   ...teamChatEn,
   ...alertsEn,
+  ...dealsDeskEn,
   ...leadsDeskEn,
   ...leadDeskEn,
-  ...settingsListsEn,
+  ...customerDeskEn,
   ...socialDeskEn,
 };
 
@@ -127,6 +133,7 @@ const en = {
 const ar: Record<keyof typeof en, string> = {
   ...commonAr,
   ...shellMessages.ar,
+  ...searchAr,
   ...dashboardAr,
   ...vehiclesAr,
   ...customersAr,
@@ -134,6 +141,7 @@ const ar: Record<keyof typeof en, string> = {
   ...salesAr,
   ...financeCockpitErrors.ar,
   ...settingsAr,
+  ...settingsListsAr,
   ...expensesAr,
   ...reportsAr,
   ...chatAr,
@@ -171,9 +179,10 @@ const ar: Record<keyof typeof en, string> = {
   ...vehiclePageAr,
   ...teamChatAr,
   ...alertsAr,
+  ...dealsDeskAr,
   ...leadsDeskAr,
   ...leadDeskAr,
-  ...settingsListsAr,
+  ...customerDeskAr,
   ...socialDeskAr,
 };
 

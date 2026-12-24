@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { CustomFieldsSection } from "@/components/custom-fields/CustomFieldsSection";
+import { NO_OWN_FIELDS } from "@/components/custom-fields/CustomFieldsSection";
+import { OwnFields } from "@/components/custom-fields/OwnFields";
 import { OptionalWidgetBoundary } from "@/components/layout/OptionalWidgetBoundary";
 import { outlineButton } from "@/components/page-kit/styles";
 import { NoteField, SelectField, TextField } from "@/components/tasks/TaskFields";
@@ -77,21 +78,6 @@ function SellerField({ said, value, onChange, people, failed }: Pick<LeadPage, "
   );
 }
 
-/** The dealership's own fields. The rest of the form saves without them. */
-function OwnFields({ orgId, leadId, onChange }: Readonly<{
-  orgId: Id<"organizations">;
-  leadId?: Id<"leads">;
-  onChange: (values: Record<string, string>) => void;
-}>) {
-  return (
-    <OptionalWidgetBoundary widget="lead-custom-fields">
-      <div className="empty:hidden sm:col-span-full">
-        <CustomFieldsSection onlyEdits orgId={orgId} entityType="lead" entityId={leadId} onChange={onChange} />
-      </div>
-    </OptionalWidgetBoundary>
-  );
-}
-
 function AddLead({ page, editor, onClose, known }: Shared & Readonly<{ known: Known }>) {
   const { orgId, access, said } = page;
   const { t } = said;
@@ -106,7 +92,7 @@ function AddLead({ page, editor, onClose, known }: Shared & Readonly<{ known: Kn
   const [source, setSource] = useState("");
   const [seller, setSeller] = useState("");
   const [note, setNote] = useState("");
-  const [customFields, setCustomFields] = useState<Record<string, string>>({});
+  const [ownFields, setOwnFields] = useState(NO_OWN_FIELDS);
   const [tried, setTried] = useState(false);
   /** The lead, once it is on the list and only its extra details are still to be saved. */
   const [added, setAdded] = useState<Id<"leads"> | null>(null);
@@ -114,7 +100,7 @@ function AddLead({ page, editor, onClose, known }: Shared & Readonly<{ known: Kn
   const missing = (value: string, key: string) => (tried && !value.trim() ? t(key) : undefined);
 
   async function submit(people: readonly Person[]) {
-    if (added) return editor.details(added, customFields);
+    if (added) return editor.details(added, ownFields.edits);
     setTried(true);
     const checked = newLeadSchema.safeParse({
       customer: writing
@@ -132,7 +118,7 @@ function AddLead({ page, editor, onClose, known }: Shared & Readonly<{ known: Kn
         source: checked.data.source,
         notes: note.trim() || undefined,
       },
-      customFields,
+      ownFields.edits,
       { onCustomer: (id) => setCustomer({ id, name: `${firstName} ${lastName}`.trim() }), onAddedWithout: setAdded },
     );
   }
@@ -179,7 +165,7 @@ function AddLead({ page, editor, onClose, known }: Shared & Readonly<{ known: Kn
               <NoteField optional label={t("ProspectNote")} value={note} onChange={setNote} />
             </>
           )}
-          <OwnFields orgId={orgId} onChange={setCustomFields} />
+          <OwnFields orgId={orgId} entityType="lead" draft={ownFields} setDraft={setOwnFields} />
         </WorkDialog>
       )}
     </Team>
@@ -220,7 +206,7 @@ export function EditLeadDialog({ lead: given, page, editor, onClose }: Shared & 
   const [source, setSource] = useState(lead.source);
   const [seller, setSeller] = useState<string>(lead.seller?.id ?? "");
   const [note, setNote] = useState(lead.note);
-  const [customFields, setCustomFields] = useState<Record<string, string>>({});
+  const [ownFields, setOwnFields] = useState(NO_OWN_FIELDS);
   const [tried, setTried] = useState(false);
 
   async function submit(people: readonly Person[]) {
@@ -235,7 +221,7 @@ export function EditLeadDialog({ lead: given, page, editor, onClose }: Shared & 
         assignedUserId: seller === saved.seller ? undefined : people.find(({ id }) => id === seller)?.id,
         notes: note === saved.note ? undefined : note.trim(),
       },
-      customFields,
+      ownFields.edits,
       () => setSaved({ customerId: customer.id, source, seller, note }),
     );
   }
@@ -250,7 +236,7 @@ export function EditLeadDialog({ lead: given, page, editor, onClose }: Shared & 
           <SourceField orgId={orgId} value={source} onChange={setSource} kept={lead.source} error={tried && !source ? t("ProspectNeedSource") : undefined} />
           {access.people && <SellerField said={said} value={seller} onChange={setSeller} people={people} failed={failed} />}
           <NoteField optional label={t("ProspectNote")} value={note} onChange={setNote} />
-          <OwnFields orgId={orgId} leadId={lead.id} onChange={setCustomFields} />
+          <OwnFields orgId={orgId} entityType="lead" entityId={lead.id} draft={ownFields} setDraft={setOwnFields} />
         </WorkDialog>
       )}
     </Team>

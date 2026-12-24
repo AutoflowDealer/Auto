@@ -25,7 +25,6 @@ vi.mock("@/components/layout/UpdateBanner", () => ({ UpdateBanner: () => null })
 vi.mock("@/components/messages/MessengerContext", () => ({ MessengerProvider: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
 vi.mock("@/components/messages/FloatingMessenger", () => ({ FloatingMessenger: () => null }));
 vi.mock("@/components/messages/MessengerOnboarding", () => ({ MessengerOnboarding: () => null }));
-vi.mock("@/components/search/GlobalSearchOnboarding", () => ({ GlobalSearchOnboarding: () => null }));
 vi.mock("@/components/website/WebsiteOnboarding", () => ({ WebsiteOnboarding: () => null }));
 vi.mock("@/components/layout/FeatureSpotlight", () => ({ FeatureSpotlight: () => null }));
 vi.mock("@sentry/nextjs", () => ({ captureException: vi.fn() }));
