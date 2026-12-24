@@ -1,19 +1,17 @@
 "use client";
 import { useState, type ReactNode } from "react";
-import { useSearchParams } from "next/navigation";
 import { usePaginatedQuery } from "convex/react";
 import { counted, type Wording } from "@/components/dashboard/showroom/wording";
 import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
 import { mainButton, outlineButton, panel } from "@/components/page-kit/styles";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useHighlightRow } from "@/hooks/useHighlightRow";
 import { cn } from "@/lib/utils";
 import { RowBones } from "./CustomerBoundary";
 import { CustomerRows, OwingRows, type ListShared } from "./CustomerList";
 import { CustomerNow } from "./CustomerNow";
 import { CustomerTools, showsFor, type Show } from "./CustomerTools";
-import { useAsOf, useCustomerSearch, useOneCustomer, useTotals } from "./customerReads";
+import { useAsOf, useCustomerSearch, useTotals } from "./customerReads";
 import type { RowActions } from "./CustomerRow";
 import type { Access } from "./customerView";
 
@@ -65,17 +63,6 @@ export function CustomerBook({ orgId, access, said, actions, onAdd, onImport }: 
   const shows = showsFor(access, Boolean(owing));
   const show = shows.includes(chosen) ? chosen : "all";
   const loading = status === "LoadingFirstPage";
-  const plain = !search.on && show === "all";
-
-  const linked = useSearchParams().get("highlightId");
-  const away = Boolean(linked) && !loading && !results.some(({ _id }) => _id === linked);
-  const one = useOneCustomer(orgId, away ? linked : null);
-  const pinned = plain && away && one.customer !== "failed" ? (one.customer ?? null) : null;
-  const highlightedId = useHighlightRow({
-    // Only rows that are on the page can be scrolled to.
-    rows: plain ? [...(pinned ? [pinned] : []), ...results] : [],
-    getId: ({ _id }) => _id,
-  });
 
   // A page of the list can come back empty with more behind it, so only the end of the book proves it empty.
   const empty = status === "Exhausted" && results.length === 0;
@@ -88,9 +75,7 @@ export function CustomerBook({ orgId, access, said, actions, onAdd, onImport }: 
     <CustomerRows
       {...shared}
       customers={results}
-      pinned={pinned}
       show={show}
-      highlightedId={highlightedId}
       total={book?.customers}
       more={status === "Exhausted" ? null : { busy: status === "LoadingMore", load: () => loadMore(PAGE) }}
     />
@@ -113,10 +98,8 @@ export function CustomerBook({ orgId, access, said, actions, onAdd, onImport }: 
         <CustomerRows
           {...shared}
           customers={search.found}
-          pinned={null}
           show={show}
           searching={search.settled ? "found" : "looking"}
-          highlightedId={null}
           total={undefined}
           more={null}
         />
@@ -129,7 +112,6 @@ export function CustomerBook({ orgId, access, said, actions, onAdd, onImport }: 
       <div data-testid="customers-results" data-customers-status={search.on ? search.status : status} className="space-y-7">
         {totals.reader}
         {search.reader}
-        {one.reader}
         <PageHead
           title={t("FolkTitle")}
           note={!access.money && book && !empty ? counted(said, "FolkHave", book.customers) : t("FolkNote")}
@@ -137,16 +119,13 @@ export function CustomerBook({ orgId, access, said, actions, onAdd, onImport }: 
         />
         {loading && <p role="status" className="sr-only">{t("FolkLoading")}</p>}
         {now && (
-          <CustomerNow totals={totals} orgId={orgId} asOf={asOf} said={said} onOpen={actions.open} onShowAll={() => { search.setTyped(""); setChosen("owe"); }} />
+          <CustomerNow totals={totals} orgId={orgId} asOf={asOf} said={said} onShowAll={() => { search.setTyped(""); setChosen("owe"); }} />
         )}
         {empty ? (
           <EmptyBook add={access.add} said={said}>{add(true)}</EmptyBook>
         ) : (
           <div className="space-y-5">
             <CustomerTools search={search} shows={shows} show={show} onShow={setChosen} said={said} />
-            {plain && away && one.customer === "failed" && (
-              <p role="alert" className="font-bold text-(--show-amber-text)">{t("FolkLinkFailed")}</p>
-            )}
             {list}
           </div>
         )}

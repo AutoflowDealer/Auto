@@ -1,6 +1,6 @@
 {
   "id": "customer-dialog-shows-no-deposit-section-without-the-sales-permission",
-  "fingerprint": "02c5ac5ae979ae0f314a821b80a4e8db6f81cf2f933750701995b04a1c1037d9",
+  "fingerprint": "df274417a557331aa2a868ff6be6c2d764589c4da9f468945f5dd794be10839a",
   "domain": "permission",
   "level": "backend",
   "status": "active",
@@ -15,7 +15,7 @@
         "role": "customerReader",
         "org": "A"
       },
-      "action": "CustomerDetailsDialog.dealsTab",
+      "action": "CustomerPage.moneyRow",
       "input": {
         "payloadCarriesDepositRows": true
       }
@@ -42,7 +42,7 @@
     }
   ],
   "impl": {
-    "file": "components/customers/CustomerDetailsDialog.deposits.test.tsx",
+    "file": "components/customers/page/CustomerPageDeposits.test.tsx",
     "testName": "a customer reader WITHOUT the sales permission sees no deposit section and no amount, even if the payload carried rows"
   },
   "matrixRow": "OB-B12"

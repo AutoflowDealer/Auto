@@ -9,10 +9,14 @@ import { toast } from "@/components/ui/sonner";
 import { customerRefusal } from "./customerRefusal";
 import { nameOf, type Customer } from "./customerView";
 
+export type Going = "going" | "gone" | "stayed";
+
 /** Asks before a customer leaves the list. The server decides whether they may, and its reason is shown here. */
-export function RemoveCustomerDialog({ orgId, customer, onClose }: Readonly<{
+export function RemoveCustomerDialog({ orgId, customer, onGoing, onClose }: Readonly<{
   orgId: Id<"organizations">;
   customer: Customer;
+  /** Hears that the customer is being removed, and then whether they were: their own page has to be left. */
+  onGoing?: (state: Going) => void;
   onClose: () => void;
 }>) {
   const { t } = useLanguage();
@@ -21,12 +25,15 @@ export function RemoveCustomerDialog({ orgId, customer, onClose }: Readonly<{
 
   async function submit() {
     setRefusal(null);
+    onGoing?.("going");
     try {
       await remove({ orgId, customerId: customer._id });
     } catch (error) {
+      onGoing?.("stayed");
       setRefusal(customerRefusal(error, t));
       return false;
     }
+    onGoing?.("gone");
     toast.success(t("CustomerRemovedSuccess"));
     return true;
   }

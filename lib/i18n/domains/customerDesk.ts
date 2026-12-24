@@ -64,10 +64,6 @@ const customerDeskMessages = defineBilingualMessages({
   FolkEdit: ["Edit", "عدّل"],
   FolkRemove: ["Remove", "شيله"],
   FolkOneFailed: ["Their details could not be opened.", "ما قدرنا نفتح معلوماته."],
-  FolkLinkFailed: [
-    "We could not open the customer in this link. They may have been removed.",
-    "ما قدرنا نفتح العميل اللي بالرابط. ممكن يكون انشال.",
-  ],
 
   // Under the list
   FolkShowing: [

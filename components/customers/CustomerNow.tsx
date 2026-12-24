@@ -9,7 +9,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { formatMoneyDisplay } from "@/lib/moneyDisplay";
 import { cn } from "@/lib/utils";
 import { useFacts, type AsOf, type TotalsRead } from "./customerReads";
-import { moneyText, owingHeadline, type CustomerId, type Owing } from "./customerView";
+import { moneyText, owingHeadline, type Owing } from "./customerView";
 
 /** People drawn at the top. The button beside them lists the rest. */
 const DRAWN = 6;
@@ -21,13 +21,12 @@ type Shared = Readonly<{
   orgId: Id<"organizations">;
   asOf: AsOf | null;
   said: Wording;
-  onOpen: (id: CustomerId) => void;
 }>;
 
 /** The most late, each with their figure. From a whole read of the totals only. */
-function Owers({ top, currency, orgId, asOf, said: { t, locale }, onOpen }: Shared & Readonly<{ top: Owing["top"]; currency: string }>) {
+function Owers({ top, currency, orgId, asOf, said: { t, locale } }: Shared & Readonly<{ top: Owing["top"]; currency: string }>) {
   const drawn = top.slice(0, DRAWN);
-  // Someone who was removed can still owe, but their details do not open. The server answers only for who is still here.
+  // Someone who was removed can still owe, but their page does not open. The server answers only for who is still here.
   const { facts, reader } = useFacts(orgId, [drawn.map(({ customerId }) => customerId)], asOf);
   const place = "block w-full rounded-lg px-1 py-1 [overflow-wrap:anywhere]";
   return (
@@ -53,14 +52,13 @@ function Owers({ top, currency, orgId, asOf, said: { t, locale }, onOpen }: Shar
           return (
             <li key={customerId} className="min-w-0 text-center text-sm leading-[1.4]">
               {fact && fact !== "unchecked" ? (
-                <button
-                  type="button"
-                  aria-haspopup="dialog"
-                  onClick={() => onOpen(customerId)}
+                <Link
+                  prefetch={false}
+                  href={`/${orgId}/customers/${customerId}`}
                   className={cn(place, "hover:underline focus-visible:outline-2 focus-visible:outline-(--show-accent-text)")}
                 >
                   {shown}
-                </button>
+                </Link>
               ) : (
                 <div className={place}>{shown}</div>
               )}

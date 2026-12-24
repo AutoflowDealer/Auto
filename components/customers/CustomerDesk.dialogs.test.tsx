@@ -1,6 +1,6 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { ALL, asked, customer, id, ORG, resetServer, server, written } from "./__fixtures__/customersServer";
+import { ALL, asked, customer, id, ORG, resetServer, router, server, written } from "./__fixtures__/customersServer";
 import { choose, openCustomers, press, settle, type } from "./__fixtures__/openCustomers";
 
 vi.mock("convex/react", async () => (await import("./__fixtures__/customersServer")).convexReact);
@@ -160,10 +160,10 @@ describe("adding", () => {
     expect(dialog()?.textContent).toContain("What you wrote here is not saved and will be lost.");
     press("Keep writing");
     expect(field("First Name").value).toBe(" Dana ");
-    expect(asked("customers:get")).toEqual([]);
+    expect(router.push).not.toHaveBeenCalled();
     open();
     fireEvent.click(screen.getByRole("button", { name: /^Leave it and open .*Aida/ }));
-    expect(asked("customers:get")).toEqual([{ orgId: ORG, customerId: "Aida" }]);
+    expect(router.push.mock.calls).toEqual([[`/${ORG}/customers/Aida`]]);
   });
 
   test("closes when the permission is withdrawn", () => {
@@ -306,20 +306,4 @@ describe("removing", () => {
     page.changed(() => { server.permissions = ALL.filter((one) => one !== "delete:customers"); });
     expect(dialog()).toBeNull();
   });
-});
-
-test("someone who may not edit still finds the national ID in the details", () => {
-  server.permissions = ALL.filter((one) => one !== "edit:customers");
-  server.answers["customers:get"] = () => customer("Aida", { nationalId: "0000000001" });
-  server.answers["customers:getRelations"] = () => ({ sales: [], leads: [], tasks: [], quotes: [], deposits: [], depositsTruncated: false });
-  openCustomers();
-  press("Aida Synthetic");
-  expect(dialog()?.textContent).toContain("0000000001");
-});
-
-test("the name opens the customer, and one who cannot be opened says so", () => {
-  server.answers["customers:get"] = () => new Error("synthetic failure");
-  openCustomers();
-  press("Aida Synthetic");
-  expect(dialog()?.textContent).toContain("Their details could not be opened.");
 });

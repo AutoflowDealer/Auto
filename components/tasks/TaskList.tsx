@@ -122,9 +122,9 @@ function Details({ task, context, actions }: {
       {method && <p className="mb-3">{method}</p>}
       <div className="flex flex-wrap gap-2.5">
         {access.customers && task.customerId && task.customerName && (
-          <button type="button" aria-haspopup="dialog" onClick={() => open({ kind: "contact", task })} className={outlineButton}>
+          <Link prefetch={false} href={`/${orgId}/customers/${task.customerId}`} className={outlineButton}>
             {t("WorkContact")}
-          </button>
+          </Link>
         )}
         {task.canOpenLead && task.leadId && (
           <Link prefetch={false} href={`/${orgId}/leads/${task.leadId}`} className={outlineButton}>
