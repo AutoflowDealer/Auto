@@ -15,13 +15,14 @@ const modules = import.meta.glob("./**/*.ts");
 
 // Like socialContactProvenance, warm lazy UDF/component modules in suite setup.
 // The source-parity scan and a cold seed take seconds on a loaded Windows host;
-// allow 30s for this one-time work, retaining the default 5s test deadline.
+// and under coverage on a busy CI runner they can take more than 30s. Allow 120s
+// for this one-time work, retaining the default 5s test deadline.
 // No fixture escapes setup: every test still seeds its own complete database.
 beforeAll(async () => {
   assertPilotCertifyingConfig();
   await seed();
   await import("./openingDepositRefunds");
-}, 30_000);
+}, 120_000);
 
 async function seed() {
   const t = convexTestWithComponents(schema, modules);

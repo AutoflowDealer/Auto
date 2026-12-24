@@ -1,0 +1,22 @@
+{
+  "id": "reservation-expiry-never-names-another-organizations-vehicle-or-customer",
+  "fingerprint": "0fd47454750c2e22a6ca3620d13a03e55042dcb19b7b82825f1519c4ef57e54e",
+  "domain": "tenancy",
+  "level": "backend",
+  "status": "active",
+  "source": { "hunter": "scripted", "runId": "scrum206-expiry-notification", "firstSeen": "2026-12-24" },
+  "steps": [
+    { "actor": { "role": "SYSTEM", "org": "A" }, "action": "vehicles.expireReservations", "input": { "vehicleOfOrg": "B", "customerOfOrg": "B" } }
+  ],
+  "expected": [
+    { "observable": "reservation.status", "value": "EXPIRED" },
+    { "observable": "notification.vehicleLabel", "value": "Vehicle" },
+    { "observable": "notification.customerLabel", "value": "Customer" }
+  ],
+  "rulings": [ { "id": "SCRUM-760#description", "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69" } ],
+  "impl": {
+    "file": "convex/tenancyStoredLinks.scrum776.test.ts",
+    "testName": "expireReservations never names another organization's vehicle or customer in the notification"
+  },
+  "matrixRow": "SCRUM776-receipt-account"
+}

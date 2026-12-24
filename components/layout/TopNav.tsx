@@ -1,6 +1,7 @@
 "use client";
 
-import { Menu, Search, MessagesSquare, MessageSquarePlus } from "lucide-react";
+import { Bell, Menu, Search, MessagesSquare, MessageSquarePlus } from "lucide-react";
+import Link from "next/link";
 import { openFeedbackPanel } from "@/components/feedback/feedbackWidgetStore";
 import { ExpenseAssistantButton } from "@/components/assistant/ExpenseAssistantButton";
 import { OptionalWidgetBoundary } from "@/components/layout/OptionalWidgetBoundary";
@@ -50,6 +51,20 @@ import {
 // Flat list (main + settings) used only to resolve the current page title —
 // the drawer renders the grouped sections through the same NavSections as the desktop Sidebar.
 const navigation = [...mainNavigation, ...settingsNavigation, settingsEntry];
+
+/** Stands in for a bell whose read failed: no number, so it never reads as "nothing new". */
+function NotificationsFallbackLink({ orgId }: { orgId: string | null }) {
+  const { t } = useLanguage();
+  return (
+    <Link
+      href={orgId ? `/${orgId}/notifications` : "/"}
+      className={barButton}
+      aria-label={t("Notifications")}
+    >
+      <Bell className="size-[21px]" aria-hidden="true" />
+    </Link>
+  );
+}
 
 export function TopNav() {
   const { t, locale } = useLanguage();
@@ -289,7 +304,12 @@ export function TopNav() {
               </span>
             )}
           </button>
-          <NotificationsBell />
+          <OptionalWidgetBoundary
+            widget="notifications-bell"
+            fallback={<NotificationsFallbackLink orgId={activeOrgId} />}
+          >
+            <NotificationsBell />
+          </OptionalWidgetBoundary>
           <div className="grid h-11 w-9 place-items-center min-[350px]:w-10 min-[390px]:w-11">
             <UserButton />
           </div>

@@ -85,14 +85,13 @@ describe("SCRUM-1030: print templates only use colours html2canvas can parse", (
 
   test("child components rendered inside the captured elements are discovered", () => {
     const names = [...scanned.keys()].map((file) => relative(ROOT, file).replaceAll("\\", "/"));
-    expect(names).toContain("components/print/DocumentLetterhead.tsx");
+    expect(names).toContain("components/print/Paper.tsx");
   });
 
-  // html2canvas disconnects letter-spaced Arabic; DocumentLetterhead is the one place that may track, and only Latin text.
+  // html2canvas disconnects letter-spaced Arabic.
   test.each([...scanned.keys()].map((file) => [relative(ROOT, file).replaceAll("\\", "/"), file]))(
-    "%s has no unconditional letter-spacing",
-    (name, file) => {
-      if (name === "components/print/DocumentLetterhead.tsx") return;
+    "%s has no letter-spacing",
+    (_name, file) => {
       expect(readFileSync(file, "utf8").match(/\btracking-|letterSpacing|letter-spacing/g) ?? []).toEqual([]);
     }
   );

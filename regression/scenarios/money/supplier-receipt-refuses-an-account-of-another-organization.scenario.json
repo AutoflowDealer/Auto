@@ -1,0 +1,21 @@
+{
+  "id": "supplier-receipt-refuses-an-account-of-another-organization",
+  "fingerprint": "03b508d47ba5d807bdd78ee27e0045bac22cdd24beb9226f39136576e9230f2f",
+  "domain": "tenancy",
+  "level": "backend",
+  "status": "active",
+  "source": { "hunter": "scripted", "runId": "scrum776-receipt-account", "firstSeen": "2026-12-24" },
+  "steps": [
+    { "actor": { "role": "OWNER", "org": "A" }, "action": "supplierReceivables.recordReceipt", "input": { "receiptAccountId": "THE_ORG_B_ROW" } }
+  ],
+  "expected": [
+    { "observable": "step1.refused", "value": true },
+    { "observable": "step1.writes.rowCount", "value": 0 }
+  ],
+  "rulings": [ { "id": "SCRUM-760#description", "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69" } ],
+  "impl": {
+    "file": "convex/tenancyStoredLinks.scrum776.test.ts",
+    "testName": "a receipt naming another organization's account is refused and nothing is stored"
+  },
+  "matrixRow": "SCRUM776-receipt-account"
+}
