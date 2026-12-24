@@ -124,8 +124,38 @@ describe("running a plan", () => {
       expect.stringContaining("OWNER en desktop ready: failed"),
       expect.stringContaining("SALES en desktop ready: failed"),
       "deals-list /[orgId]/deals MANAGER en desktop ready: no result",
-      "the run reached its time budget of 1 minutes, so it did not drive every cell",
+      expect.stringMatching(/^the run reached its time budget of 1 minutes: /),
     ]);
+  });
+
+  test("starts nothing after its time budget, and lets nothing run past one hard end", () => {
+    const runner = fakeRunner();
+    // Seating the first role takes until 1 s after the 60 s.
+    let clock = 0;
+    const ends: number[] = [];
+    const exec = (command: string, args: string[], options: Options) => {
+      ends.push(clock + (options.timeout ?? Infinity));
+      clock += args.includes("--set-role") ? 61_000 : 0;
+      return runner.exec(command, args, options);
+    };
+    const verdict = runVerify({ plan, out: path.join(root, "late-seat"), root, env: ci, exec, budgetMs: 60_000, now: () => clock });
+    expect(runner.calls).toEqual(["set OWNER"]);
+    expect(ends).toEqual([60_000 + KILL_AFTER_MS]);
+    expect(verdict).toMatchObject({ verdict: "CANNOT_RUN", executed: 0 });
+  });
+
+  test("gives a program that starts late no more time than one that starts early", () => {
+    const runner = fakeRunner();
+    let clock = 0;
+    const ends = new Set<number>();
+    const exec = (command: string, args: string[], options: Options) => {
+      ends.add(clock + (options.timeout ?? Infinity));
+      clock += 9_000;
+      return runner.exec(command, args, options);
+    };
+    runVerify({ plan, out: path.join(root, "one-end"), root, env: ci, exec, budgetMs: 60_000, now: () => clock });
+    expect(runner.calls).toHaveLength(6);
+    expect([...ends]).toEqual([60_000 + KILL_AFTER_MS]);
   });
 
   test("the budget ends before the workflow step does", () => {

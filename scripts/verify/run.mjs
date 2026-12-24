@@ -20,7 +20,7 @@ const SIMPLE_NAME = /^[A-Za-z0-9_-]+$/;
  * failed cell adds up to 15 seconds.
  */
 export const BUDGET_MS = 14 * 60_000;
-/** For a Playwright that does not stop by itself at the budget. */
+/** After the budget nothing starts, and what still runs is killed this much later. The rest is for the verdict. */
 export const KILL_AFTER_MS = 20_000;
 const NAMED_FIELDS = ["feature", "role", "language", "viewport", "expect"];
 
@@ -55,7 +55,7 @@ function refusal(cells, env) {
 }
 
 const lateReason = (budgetMs) =>
-  `the run reached its time budget of ${budgetMs / 60_000} minutes, so it did not drive every cell`;
+  `the run reached its time budget of ${budgetMs / 60_000} minutes: a role it did not finish may show passed cells as no result`;
 
 /** The approver seat as the role audit's backend check attests it for this role, or null. */
 function seatFrom(text, role) {
@@ -78,8 +78,11 @@ function driveRole(role, { root, out, env, exec, left }) {
   // all of it goes to private/, never to the public job log.
   const log = openSync(path.join(out, "private", `${role}.log`), "w");
   try {
-    const node = (args, extra = {}, stdio = ["ignore", log, log]) =>
-      exec(process.execPath, args, { cwd: root, env: { ...childEnv(env), ...extra }, stdio, encoding: "utf8", timeout: Math.max(left(), 0) + KILL_AFTER_MS });
+    const node = (args, extra = {}, stdio = ["ignore", log, log]) => {
+      const rest = left();
+      if (rest <= 0) return { status: null };
+      return exec(process.execPath, args, { cwd: root, env: { ...childEnv(env), ...extra }, stdio, encoding: "utf8", timeout: rest + KILL_AFTER_MS, killSignal: "SIGKILL" });
+    };
     const bootstrap = path.join(root, "scripts/e2ePreviewBootstrap.mjs");
     if (node([bootstrap, "--set-role", "approver", role]).status !== 0) return null;
     const attested = node([bootstrap, "--assert-hunt", "OWNER", role], {}, ["ignore", "pipe", log]);
