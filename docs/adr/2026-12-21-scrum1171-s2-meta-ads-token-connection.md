@@ -19,12 +19,14 @@ No mutation argument, row, log line, error or public response carries the plaint
 **Invariants.**
 - **I1 Tenancy.** Every public entry calls `requireOwner` (the status query allows holders of `view:ads_performance` too). Rows are read through the `by_org` indexes only.
 - **I2 No plaintext.**
-  - `connect` takes `v.any()` arguments and parses them by hand, because the platform's validation error prints the whole argument object (the `keyStore.ts` precedent).
+  - `connect` declares `args: v.any()` for the whole request, not an object of `v.any()` fields. An object validator still rejects a missing or extra field, and that platform error prints the whole argument object, token included. The request is parsed by hand: a plain object with exactly `orgId` and `token` (the `keyStore.ts` `parseSealRequest` precedent).
+  - Caught errors are logged by class name only, because a validator error message can carry its argument object.
   - Graph calls send `Authorization: Bearer` ([RFC 6750](https://www.rfc-editor.org/rfc/rfc6750.html) section 2.1), never a query parameter, and `paging.next` URLs are accepted only on the fixed Graph origin with `access_token` stripped.
   - Every error is a fixed string.
   - The status query returns an explicit allowlist.
 - **I3 Read-only.**
-  - `/me/permissions` must grant `ads_read` and nothing outside `ads_read`, `business_management`, `public_profile`. A token with `ads_management` (or any other permission) is refused.
+  - `/me/permissions` must grant `ads_read` and nothing outside `ads_read`, `public_profile`. A token with `ads_management`, `business_management` (it can write to the Business Manager API) or any other permission is refused.
+  - The permission list is read to its last page. An incomplete, broken or malformed list refuses the token, so a write permission on a later page cannot be missed.
   - Only GET exists in the client.
 - **I4 Encryption.**
   - New module `convex/ads/metaAdsCrypto.ts`: AES-256-GCM, a fresh 96-bit IV per seal ([NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final)), master key `META_ADS_ENCRYPTION_KEY` (base64, 32 bytes), AAD `meta-ads:v1:<orgId>`.
@@ -32,7 +34,7 @@ No mutation argument, row, log line, error or public response carries the plaint
   - A separate key keeps AI and ads rotation and incident response independent.
 - **I5 Pilot gate.** `META_ADS_PILOT_ORG_IDS` (comma-separated org ids) is checked on every entry with one fixed refusal. Unset admits nobody. The health cron skips non-pilot orgs.
 - **I6 Generation fence.**
-  - The `metaAdConnections` row carries `generation`. `connect` writes generation+1. `disconnect` clears the ciphertext, sets `disconnected` and bumps it.
+  - The `metaAdConnections` row carries `generation`. `connect` writes generation+1. `disconnect` clears the ciphertext, sets `disconnected` and bumps it. With no row yet, `disconnect` inserts a `disconnected` row at generation 1, so a first connect still in flight is refused as stale.
   - A connect, a health result or a selection carries the generation it started from. The writing mutation drops it if the generation moved.
   - A request already admitted can finish its Graph call; its result is discarded. This is the admitted-request boundary the design attack A4 asked to be explicit (Convex actions cannot be cancelled mid-flight: <https://docs.convex.dev/functions/actions>).
 - **I7 Honest health.**
@@ -42,10 +44,14 @@ No mutation argument, row, log line, error or public response carries the plaint
   - Per-account presence is judged only on a complete enumeration of `/me/adaccounts` (cursor paging, bounded at 10 pages of 100; [Meta paging](https://developers.facebook.com/docs/graph-api/results/)). An incomplete read leaves accounts unchanged.
   - Meta's `account_status` is stored apart from our status.
   - A failure never touches campaigns, insights or the two sync clocks.
+  - The mutation that writes a health result re-checks the pilot list and that the org exists and is not suspended, because the check at the start of the action may be stale.
+  - A complete enumeration also replaces `pendingAccounts`, so the picker never offers an account the token can no longer read. A `paging` value that is present but not an object is malformed, not the last page.
 
-**Accounts.** `connect` stores discovered accounts as `pendingAccounts` on the connection row (bounded by the 1,000-account page cap; no secret, no money). `selectAccounts` requires every chosen id to be in the pending list of the current generation, or it writes nothing. It upserts by `by_org_metaAccount` so row ids, and with them history, stay valid. Accounts left out become `lost` with reason `deselected`. A zero selection is refused (use `disconnect`).
+**Accounts.** `connect` stores discovered accounts as `pendingAccounts` on the connection row (bounded by the 1,000-account page cap; no secret, no money). `selectAccounts` requires every chosen id to be in the pending list of the current generation, or it writes nothing. The connection must be `healthy`: on `lost` the owner reconnects, on `failed` the owner reconnects or waits for the next good check. It upserts by `by_org_metaAccount` so row ids, and with them history, stay valid. Accounts left out become `lost` with reason `deselected`. A zero selection is refused (use `disconnect`).
 
 **Health cron.** A daily cron calls `checkAll`, which only lists live connections and schedules one `healthCheckOrg` per org, so one org's failure or timeout cannot stop the others ([Convex scheduled functions](https://docs.convex.dev/scheduling/scheduled-functions)). The check decrypts in memory and writes through the generation-checked mutation.
+
+**Audit.** Connect, reconnect, select and disconnect each write one `adminAuditLog` row in the same transaction, with the actor, the org, the status, the generation and the account ids or count. The row never holds the token, the ciphertext, the iv or any part of them.
 
 **Deletion.** `metaAdConnections` is `NOT_APPLICABLE` in `PURGE_IMPACT_MAP` (no ledger, deal or application reference) and is appended to `ORGANIZATION_DELETION_STEPS` next to the other ads tables, so org hard delete removes the sealed token. Disconnect keeps the row (without secret) and the account, campaign and insight history.
 
