@@ -4,7 +4,7 @@ import { cleanup, render } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { Id } from "@/convex/_generated/dataModel";
 
-type Client = { closed: boolean; waiting: number };
+type Client = { closed: boolean };
 const state = vi.hoisted(() => ({
   auth: { isLoaded: true, userId: "first" as string | null },
   inUse: null as unknown,
@@ -21,11 +21,6 @@ vi.mock("@clerk/nextjs", () => ({
 vi.mock("convex/react", () => ({
   ConvexReactClient: class {
     closed = false;
-    waiting = 0;
-    connectionState() {
-      if (this.closed) throw new Error("ConvexReactClient has already been closed.");
-      return { inflightMutations: this.waiting };
-    }
     async close() {
       this.closed = true;
     }
@@ -71,22 +66,20 @@ afterEach(cleanup);
 test.each([
   ["signs out", null],
   ["is replaced by another", "second"],
-])("when a person %s, a write still waiting goes with their connection", (_name, next) => {
+])("when a person %s, their connection goes with them, also when nothing is waiting on it yet", (_name, next) => {
   const become = open();
   const old = inUse();
-  old.waiting = 1;
   write();
   become(next);
   expect(unsentOf(SHELF)).toEqual({});
   expect(old.closed).toBe(true);
   expect(state.given).not.toContainEqual([old, next]);
   expect(inUse()).not.toBe(old);
-  expect(inUse()).toMatchObject({ closed: false, waiting: 0 });
+  expect(inUse().closed).toBe(false);
 });
 
 test("a connection never gets the token of the next person", async () => {
   const become = open();
-  inUse().waiting = 1;
   const oldAsks = state.askToken;
   expect(await oldAsks({})).toBe(tokenOf("first"));
   // Clerk has changed the person and the page has not heard of it yet.
@@ -100,7 +93,7 @@ test("a connection never gets the token of the next person", async () => {
   expect(await state.askToken({})).toBe(tokenOf("second"));
 });
 
-test("a person who signs in on a connection with nothing waiting gets their token there", async () => {
+test("a person who signs in on a connection nobody had gets their token there", async () => {
   state.auth = { isLoaded: true, userId: null };
   const become = open();
   const first = inUse();
@@ -112,21 +105,11 @@ test("a person who signs in on a connection with nothing waiting gets their toke
   expect(await asks({})).toBe(tokenOf("first"));
 });
 
-test("signing out with nothing waiting keeps the connection", () => {
+test("while the same person is signed in, their connection and a draft stay", () => {
   const become = open();
   const old = inUse();
-  become(null);
-  expect(inUse()).toBe(old);
-  expect(old.closed).toBe(false);
-});
-
-test("while the same person is signed in, a waiting write and a draft stay", () => {
-  const become = open();
-  const old = inUse();
-  old.waiting = 1;
   write();
   become("first");
   expect(inUse()).toBe(old);
   expect(unsentOf(SHELF)).not.toEqual({});
-  old.waiting = 0;
 });

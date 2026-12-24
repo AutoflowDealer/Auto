@@ -19,12 +19,13 @@ type Connection = Readonly<{
 const firstConnection = (): Connection => ({ client: connect(), person: null, retired: null, count: 0 });
 
 /**
- * A client keeps a write it could not send and sends it as whoever is signed in by then. So a client with
- * such a write is not handed on: when its person signs out or is replaced, the page gets a new one.
+ * A client keeps a write it could not send and sends it as whoever is signed in by then, and a page that is
+ * closing can still add one. So a person's client is never handed on: when they sign out or are replaced,
+ * the page gets a new one.
  */
 function connectionFor(now: Connection, person: string | null): Connection {
-  const waiting = now.person !== null && now.client.connectionState().inflightMutations > 0;
-  return waiting ? { client: connect(), person, retired: now.client, count: now.count + 1 } : { ...now, person };
+  if (now.person === null) return { ...now, person };
+  return { client: connect(), person, retired: now.client, count: now.count + 1 };
 }
 
 export default function ConvexClientProvider({
