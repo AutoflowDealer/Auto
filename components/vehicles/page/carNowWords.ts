@@ -3,7 +3,7 @@ import { daysHere } from "@/components/vehicles/list/lotView";
 import { isolated, waitingLines, type Line } from "@/components/vehicles/list/lotWords";
 import { LONG_DAYS } from "@/components/vehicles/list/useLotQueue";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { customerText, dateText, dealLink, holdOf, isCut, isOpenOrder, live, ready, saleOf, type CarPageProps } from "./carPage";
+import { customerText, dateText, dealLink, holdOf, isOpenOrder, isOver, live, ready, reserving, saleOf, type CarPageProps } from "./carPage";
 
 /** The one thing to do next. The component turns each into a link or a button. */
 export type NowStep =
@@ -67,12 +67,12 @@ function held(props: Props): Now {
   const { t, now } = said;
   // Only the hold says who the car is held for. A sale of this car may be another customer's.
   const holds = ready(parts.holds);
-  const hold = holdOf(holds);
+  const hold = holdOf(holds, now);
   const asks = waiting(props);
   const see: NowStep[] = [{ kind: "hold", words: "CarSeeHold" }];
 
-  // A deposit holds the car for as long as it is with us, whatever its date says.
-  if (hold && hold.origin !== "DEPOSIT" && hold.expiresAt !== undefined && hold.expiresAt < now)
+  // Nothing else that was read still holds the car.
+  if (hold?.expiresAt !== undefined && isOver(hold, now))
     return {
       sentence: t("CarNowHoldOver"),
       values: { date: dateText(said, hold.expiresAt) },
@@ -84,9 +84,11 @@ function held(props: Props): Now {
   const customer = access.customers && hold?.customerName && hold.customerName !== "Unknown" ? hold.customerName : null;
   const lines: Line[] = [];
   if (hold?.expiresAt) lines.push({ text: interpolate(t("CarHeldUntil"), { date: dateText(said, hold.expiresAt) }) });
+  const over = holds?.find((one) => one.status === "ACTIVE" && isOver(one, now));
+  if (over?.expiresAt !== undefined) lines.push({ text: interpolate(t("CarHoldOverStill"), { date: dateText(said, over.expiresAt) }) });
   if (parts.holds.state === "loading") lines.push({ text: t("CarChecking") });
-  if (parts.holds.state === "failed") lines.push({ text: t("CarHeldUnsure"), unsure: true });
-  if (holds && !hold && !isCut("holds", holds)) lines.push({ text: t("CarHeldNoRow") });
+  // The server may leave a hold out of its answer without saying so, so its absence proves nothing.
+  if (parts.holds.state === "failed" || (holds && !hold)) lines.push({ text: t("CarHeldUnsure"), unsure: true });
   return {
     sentence: t(customer ? "CarNowHeldFor" : "CarNowHeld"),
     values: customer ? { customer } : undefined,
@@ -117,7 +119,7 @@ function away(props: Props, status: "IN_REPAIR" | "IN_INSPECTION"): Now {
     turn: t(repair ? "CarTurnWorkshop" : "CarTurnInspection"),
     lines: [...lines, ...asks.lines],
     steps: [
-      ...(access.edit || access.askEdit ? [{ kind: "status", words: repair ? "CarRepairDone" : "CarInspectionDone" } as const] : []),
+      ...(access.edit || access.askEdit ? [{ kind: "status", words: access.edit ? "CarNewStatus" : "CarAskStatus" } as const] : []),
       ...asks.steps,
     ],
   };
@@ -128,7 +130,7 @@ function onSale(props: Props): Now {
   const { t } = said;
   const sell: NowStep[] = [
     ...(access.sell ? [{ kind: "link", words: "CarQuote", href: `/${orgId}/sales?vehicleId=${car._id}` } as const] : []),
-    ...(access.edit && access.customers ? [{ kind: "hold", words: "CarReserve" } as const] : []),
+    ...(reserving(access, car) === "open" ? [{ kind: "hold", words: "CarReserve" } as const] : []),
   ];
   const price = (words: string): NowStep[] =>
     access.edit ? [{ kind: "edit", words }] : access.askEdit ? [{ kind: "edit", words: "CarAskPrice" }] : [];

@@ -74,7 +74,21 @@ export const COMMITTED: ReadonlySet<string> = new Set(["RESERVED", "SOLD"]);
 /** The sale the car was sold with, or null when it is not among those that were read. */
 export const saleOf = (relations: CarRelations | null, car: CarRow) =>
   (car.soldBySaleId && relations?.sales?.find((sale) => sale._id === car.soldBySaleId)) || null;
-export const holdOf = (holds: CarHolds | null) => holds?.find((hold) => hold.status === "ACTIVE") ?? null;
+/** A reservation past its date. A deposit holds the car for as long as it is with us, whatever its date says. */
+export const isOver = (hold: CarHolds[number], now: number) =>
+  hold.origin !== "DEPOSIT" && hold.expiresAt !== undefined && hold.expiresAt < now;
+/** What holds the car: one that still counts, before one that is past its date. */
+export function holdOf(holds: CarHolds | null, now: number) {
+  const active = holds?.filter((hold) => hold.status === "ACTIVE") ?? [];
+  return active.find((hold) => !isOver(hold, now)) ?? active[0] ?? null;
+}
+
+const CAN_BE_RESERVED: ReadonlySet<string> = new Set(["AVAILABLE", "SOURCING", "RESERVED"]);
+/** Whether the form for reserving the car is there: "closed" when only the car's status is in the way. */
+export function reserving(access: CarAccess, car: CarRow): "open" | "closed" | "refused" {
+  if (!access.edit || !access.customers || !access.holds) return "refused";
+  return CAN_BE_RESERVED.has(car.status) ? "open" : "closed";
+}
 export const isOpenOrder = (order: WorkOrder) => order.status !== "COMPLETED";
 
 export const dealLink = (orgId: string, saleId: string) => `/${orgId}/sales/${saleId}/deal`;

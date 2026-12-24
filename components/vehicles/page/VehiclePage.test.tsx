@@ -248,20 +248,20 @@ test("who a car is held for is not called missing while the answer is on its way
   state.answers["vehicles:getReservationHistory"] = undefined;
   const { rerender } = render(page());
   expect(panel()).toContain("Checking");
-  expect(panel()).not.toContain("not recorded");
+  expect(panel()).not.toContain("Could not check");
   state.answers["vehicles:getReservationHistory"] = new Error("down");
   rerender(page());
   expect(panel()).toContain("Could not check who it is held for.");
   state.answers["vehicles:getReservationHistory"] = [];
   rerender(page());
-  expect(panel()).toContain("Who it is held for is not recorded.");
+  expect(panel()).toContain("Could not check who it is held for.");
 });
 
 test("a reservation past its date asks for a decision; a deposit keeps the car whatever its date says", () => {
   state.answers["vehicleLinks:getSupplierTarget"] = car({ status: "RESERVED" });
   state.answers["vehicles:getReservationHistory"] = [hold({ expiresAt: NOW - DAY })];
   const { rerender } = render(page());
-  expect(panel()).toContain("Its hold ended on");
+  expect(panel()).toContain("A hold on it ended on");
   expect(panel()).toContain("Your decision");
   state.answers["vehicles:getReservationHistory"] = [hold({ origin: "DEPOSIT", expiresAt: NOW - DAY })];
   rerender(page());
@@ -357,7 +357,7 @@ test("no part says 'none' while its answer is on its way or after it failed", ()
   const { rerender } = render(page());
   const rows = ["Who asked about it", "Reservation and deposit", "Costs", "Repairs and tasks", "What happened to it"];
   rows.forEach(openRow);
-  const none = /\bNo \w+.* (is|are) recorded|never been reserved|Nobody|Not held|no tasks/;
+  const none = /\bNo \w+.* (is|are) recorded|No reservation was found|Nobody|Not held|no tasks/;
   expect(text()).not.toMatch(none);
   for (const name of ["vehicles:getRelations", "vehicles:getReservationHistory", "vehicles:getPricingHistory", "deposits:listByVehicle"]) state.answers[name] = new Error("down");
   rerender(page());
@@ -365,8 +365,10 @@ test("no part says 'none' while its answer is on its way or after it failed", ()
   expect(screen.getAllByText("Could not load this part.").length).toBeGreaterThanOrEqual(5);
 });
 
+/** The browser tells a row that it was opened only after the press, so its form comes a moment later. */
+const customerField = () => screen.findByLabelText<HTMLSelectElement>(dictionaries.en.SelectCustomer);
 async function reserve() {
-  fireEvent.change(screen.getByLabelText(dictionaries.en.SelectCustomer), { target: { value: "cust1" } });
+  fireEvent.change(await customerField(), { target: { value: "cust1" } });
   await act(async () => press("Create Reservation"));
 }
 
@@ -379,13 +381,13 @@ test("a reservation that got no answer is sent under the same key, also after an
   state.link = { vehicleId: "car2" };
   rerender(page("car2"));
   press("Reserve it for a customer");
-  expect((screen.getByLabelText(dictionaries.en.SelectCustomer) as HTMLSelectElement).value).toBe("");
+  expect((await customerField()).value).toBe("");
   await reserve();
   state.answers["vehicleLinks:getSupplierTarget"] = car();
   state.link = { vehicleId: "car1" };
   rerender(page());
   press("Reserve it for a customer");
-  expect((screen.getByLabelText(dictionaries.en.SelectCustomer) as HTMLSelectElement).value).toBe("cust1");
+  expect((await customerField()).value).toBe("cust1");
   await act(async () => press("Create Reservation"));
   const [first, other, again] = sentAs("vehicles:createReservation").map(({ args }) => args);
   expect(again).toEqual(first);
@@ -395,7 +397,7 @@ test("a reservation that got no answer is sent under the same key, also after an
 test("a deposit is taken only by someone who may, with a way of paying that was chosen", async () => {
   render(page());
   press("Reserve it for a customer");
-  fireEvent.change(screen.getByLabelText(dictionaries.en.SelectCustomer), { target: { value: "cust1" } });
+  fireEvent.change(await customerField(), { target: { value: "cust1" } });
   fireEvent.change(screen.getByLabelText("Deposit Amount"), { target: { value: "500" } });
   expect((button("Create Reservation") as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(within(openRow("Reservation and deposit")).getByRole("combobox", { name: /method/i }), { target: { value: "CASH" } });
@@ -405,7 +407,7 @@ test("a deposit is taken only by someone who may, with a way of paying that was 
   state.permissions = MANAGER.filter((one) => one !== "confirm:finance_disbursement");
   render(page());
   press("Reserve it for a customer");
-  fireEvent.change(screen.getByLabelText("Deposit Amount"), { target: { value: "500" } });
+  fireEvent.change(await screen.findByLabelText("Deposit Amount"), { target: { value: "500" } });
   expect(screen.getByTestId("reservation-deposit-needs-manager")).toBeTruthy();
 });
 

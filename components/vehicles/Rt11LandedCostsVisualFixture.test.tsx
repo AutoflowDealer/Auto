@@ -29,6 +29,7 @@ vi.mock("convex/react", async () => {
       case "memberships:getMyMembership": return { permissions: [PERMISSIONS.VIEW_VEHICLES, PERMISSIONS.EDIT_VEHICLES,
         PERMISSIONS.VIEW_COST_PRICE, PERMISSIONS.VIEW_VEHICLE_INFO, PERMISSIONS.VIEW_SETTINGS] };
       case "orgSettings:get": return { currency: "JOD" };
+      case "subscriptions:getMySubscription": return { planDetails: { gates: { socialInbox: false } } };
       case "vehicleLinks:getSupplierTarget": return car;
       case "vehicleStock:rows": return facts;
       case "vehicles:getRelations": return relations;

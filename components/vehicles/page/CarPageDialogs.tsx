@@ -76,6 +76,7 @@ export function CarPageDialogs({ orgId, access, said, car, fresh, parts, opened,
   const keptOrder = useCarForm<WorkOrderFormValues>(`order/${car._id}`);
   const statusTyped = useKept(`status/${car._id}`, NO_STATUS);
   const [statusSending, setStatusSending] = useKept(`sending/status/${car._id}`, false);
+  const [archiving, setArchiving] = useKept(`sending/archive/${car._id}`, false);
 
   /**
    * Someone may have sold or moved the car while the window was open. Then nothing is sent, and the window shows the car
@@ -151,9 +152,12 @@ export function CarPageDialogs({ orgId, access, said, car, fresh, parts, opened,
           said={said}
           changes={{
             archive: async (one) => {
-              if (!stillSame()) return false;
+              if (archiving) toast.error(t("CarStillSending"));
+              if (archiving || !stillSame()) return false;
+              setArchiving(true);
               archived("going");
               const done = await changes.archive(one);
+              setArchiving(false);
               archived(done ? "gone" : "stayed");
               return done;
             },

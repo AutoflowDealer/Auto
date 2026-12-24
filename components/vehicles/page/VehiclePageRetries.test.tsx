@@ -1,7 +1,8 @@
 /** What must survive on the page of one car: attempts without an answer, typing, and what a person may no longer see. */
 import type { ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import { CarAttempts } from "./CarAttempts";
 import { VehiclePage } from "./VehiclePage";
@@ -88,6 +89,8 @@ const car = (more: object = {}) => ({
   _id: "car1", _creationTime: NOW - 10 * DAY, orgId: "org1", make: "Kia", model: "Cerato", year: 2021, status: "AVAILABLE",
   sourceType: "STOCK", sellingPrice: 14_500, purchasePrice: 7_123, vin: "VIN1", imageUrls: [], ...more,
 });
+/** The same object for every read, as Convex answers: the page compares it with the one it had. */
+const cars: Readonly<Record<string, unknown>> = { car1: car(), car2: car({ _id: "car2" }) };
 const relations = (more: object = {}) => ({ sales: [], leads: [], expenses: [], tasks: [], testDrives: [], workOrders: [], ...more });
 const deposit = (more: object = {}) => ({ _id: "dep1", _creationTime: NOW - DAY, orgId: "org1", amount: 500, status: "HELD", releaseCount: 0, ...more });
 const order = (more: object = {}) => ({
@@ -142,7 +145,7 @@ beforeEach(() => {
     answers: {
       "memberships:getMyMembership": () => ({ userId: "me", permissions: state.permissions, isSystemOwnerRole: false }),
       "orgSettings:get": { timezone: "Asia/Amman", currency: "JOD", reservationHoldDays: 3 },
-      "vehicleLinks:getSupplierTarget": () => car({ _id: state.link.vehicleId }),
+      "vehicleLinks:getSupplierTarget": () => cars[state.link.vehicleId!],
       "vehicleStock:rows": { cars: [], notRead: [], waitingComplete: true },
       "vehicles:getRelations": relations(),
       "vehicles:getReservationHistory": [],
@@ -440,19 +443,122 @@ test("a full list says that it may miss some, and nothing is counted or called n
   render(page());
   const hold = openRow(en.CarRowHold);
   expect(hold.textContent).toContain(en.CarNewestShown);
-  expect(hold.querySelector("summary")!.textContent).not.toContain(en.CarNotHeld);
   const repairs = openRow(en.CarRowRepairs);
   expect(repairs.textContent).toContain(en.CarNotAllShown);
-  expect(repairs.querySelector("summary")!.textContent).not.toMatch(/200|task/);
+  expect(repairs.querySelector("summary")!.textContent).not.toMatch(/\d/);
   const costs = openRow(en.CarRowCosts);
   expect(costs.textContent).toContain(en.CarNotAllShown);
   expect(costs.textContent!.replace(/[\u2066-\u2069]/g, "")).not.toMatch(/\b200\b/);
 });
 
-test("a held car whose hold may be missing from a full list is not said to have none", () => {
+const reservation = (more: object = {}) => ({ _id: "hold1", _creationTime: NOW, origin: "RESERVATION", status: "ACTIVE", customerName: "Omar Haddad", reservedAt: NOW - DAY, ...more });
+
+test.each([0, 1, 100])("a list of %i holds that are over does not prove that nobody holds the car: only its status says so", (count) => {
+  state.answers["vehicles:getReservationHistory"] = filled(count, () => ({ origin: "RESERVATION", status: "RELEASED", reservedAt: NOW, customerName: "Omar" }));
   state.answers["vehicleLinks:getSupplierTarget"] = car({ status: "RESERVED" });
-  state.answers["vehicles:getReservationHistory"] = filled(100, () => ({ origin: "RESERVATION", status: "RELEASED", reservedAt: NOW, customerName: "Omar" }));
-  render(page());
-  expect(panel()).not.toContain(en.CarHeldNoRow);
+  const { rerender } = render(page());
+  expect(panel()).toContain("Could not check who it is held for.");
   expect(panel()).not.toContain("Omar");
+  const summary = () => openRow(en.CarRowHold).querySelector("summary")!.textContent;
+  expect(summary()).toContain(en.CarHeldNow);
+  state.answers["vehicleLinks:getSupplierTarget"] = car({ status: "IN_REPAIR" });
+  rerender(page());
+  expect(summary()).toContain("Could not check if it is held");
+  expect(text()).not.toContain("It has never been reserved.");
+  state.answers["vehicleLinks:getSupplierTarget"] = car();
+  rerender(page());
+  expect(summary()).toContain(en.CarNotHeld);
+});
+
+test.each([
+  ["a deposit", { origin: "DEPOSIT" }],
+  ["a reservation without a date", {}],
+  ["a reservation that still runs", { expiresAt: NOW + DAY }],
+])("a car with a reservation that ended is still held by %s", (_, live) => {
+  state.answers["vehicleLinks:getSupplierTarget"] = car({ status: "RESERVED" });
+  state.answers["vehicles:getReservationHistory"] = [reservation({ expiresAt: NOW - DAY }), reservation({ _id: "hold2", customerName: "Lina Aziz", ...live })];
+  render(page());
+  const now = panel().replace(/[\u2066-\u2069]/g, "");
+  expect(now).toContain("held for Lina Aziz");
+  expect(now).toContain("but the car is still held.");
+  expect(now).not.toContain("Release it, or sell it");
+});
+
+test("reserving is offered only to someone who gets the form", async () => {
+  state.permissions = ["view:vehicles", "edit:vehicles", "view:customers"];
+  const { rerender } = render(page());
+  expect(button(en.CarReserve)).toBeNull();
+  state.permissions = [...state.permissions, "view:vehicle_info"];
+  rerender(page());
+  press(en.CarReserve);
+  expect(await screen.findByRole("button", { name: en.CreateReservation })).toBeTruthy();
+});
+
+test("a payout nobody confirmed has no buttons once the approval right is taken away, and is not forgotten", async () => {
+  state.reply = noAnswer;
+  const { rerender } = render(page());
+  const row = openRow(en.CarRowHold);
+  await act(async () => press(en.Forfeit, row));
+  expect(button(en.PayoutUnconfirmedRetry)).toBeTruthy();
+  state.permissions = MANAGER.filter((one) => one !== "approve:requests");
+  rerender(page());
+  expect(button(en.PayoutUnconfirmedRetry)).toBeNull();
+  expect(button(en.PayoutUnconfirmedDismiss)).toBeNull();
+  expect(row.textContent).toContain("Nobody knows yet if the last payout of this deposit went through.");
+  state.permissions = MANAGER;
+  rerender(page());
+  expect(button(en.PayoutUnconfirmedRetry)).toBeTruthy();
+});
+
+test("an archive that is being sent is not sent again by going to another car and back", async () => {
+  const { promise, answer } = pending();
+  state.reply = () => promise;
+  const { rerender } = render(page());
+  press(en.LotArchive);
+  await submit();
+  goTo(rerender, "car2");
+  goTo(rerender, "car1");
+  press(en.LotArchive);
+  await submit();
+  expect(state.said).toEqual([en.CarStillSending]);
+  await answer();
+  expect(sentAs("vehicles:softDelete")).toHaveLength(1);
+});
+
+test("the button on a car in repair is named after the choice it opens", () => {
+  state.answers["vehicleLinks:getSupplierTarget"] = car({ status: "IN_REPAIR" });
+  render(page());
+  press("Choose its new status");
+  expect(within(dialog()).getByRole("combobox")).toBeTruthy();
+});
+
+test.each(["view:vehicle_tasks", "view:vehicle_test_drives"])("%s without view:vehicle_info still shows a held deposit, with its actions for an approver", (permission) => {
+  state.permissions = ["view:vehicles", permission, "approve:requests"];
+  render(page());
+  const row = openRow(en.CarRowHold);
+  for (const name of [en.Refund, en.Forfeit]) expect(within(row).getByRole("button", { name })).toBeTruthy();
+});
+
+describe("the page of a car, by default role", () => {
+  const plan = (socialInbox: boolean) => ({ planDetails: { gates: { socialInbox } } });
+  const marketing = () => text().includes(en.CarRowMarketing);
+
+  test.each(DEFAULT_ROLE_TEMPLATES.map(({ name, permissions }) => [name, permissions] as const))("%s can open it; advertising needs view:settings, and a test drive what the server accepts", (_, permissions) => {
+    state.permissions = [...permissions];
+    state.answers["subscriptions:getMySubscription"] = plan(true);
+    state.answers["vehicles:getRelations"] = relations({ testDrives: [drive()] });
+    render(page());
+    openRow(en.CarRowAsked);
+    expect(panel()).toContain("on sale");
+    expect(marketing()).toBe(state.permissions.includes("view:settings"));
+    expect(button(en.LogTestDrive) !== null).toBe(state.permissions.includes("create:sales"));
+    expect(button(en.CompleteDrive) !== null).toBe(state.permissions.includes("edit:sales"));
+  });
+
+  test.each([["a plan without it", plan(false)], ["a refused plan read", new Error("refused")]])("%s opens the car without advertising", (_, answer) => {
+    state.answers["subscriptions:getMySubscription"] = answer;
+    render(page());
+    expect(panel()).toContain("on sale");
+    expect(marketing()).toBe(false);
+  });
 });

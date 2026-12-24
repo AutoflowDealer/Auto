@@ -16,13 +16,12 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { useKept } from "./CarAttempts";
 import { Part } from "./CarBones";
-import { customerText, dateText, holdOf, isCut, ready, wordFor, type CarPageProps } from "./carPage";
+import { customerText, dateText, holdOf, isCut, ready, reserving, wordFor, type CarPageProps } from "./carPage";
 import { Record, RecordList, Records } from "./Records";
 import { ReserveForm } from "./ReserveForm";
 import type { CarDeposits, CarHolds } from "./useCarReads";
 import { useHeldDeposits, type HeldDeposits } from "./useHeldDeposits";
 
-const CAN_BE_RESERVED = new Set(["AVAILABLE", "SOURCING", "RESERVED"]);
 const HOLD_WORDS: Readonly<Record<CarHolds[number]["status"], string>> = {
   ACTIVE: "ReservationStatusActive",
   RELEASED: "ReservationStatusReleased",
@@ -119,7 +118,8 @@ function Deposits({ orgId, access, said, deposits, held }: CarPageProps & Readon
                 </div>
               )}
               {/* It may have gone through, and then the deposit is no longer with us: it still has to be settled. */}
-              {unconfirmed && (
+              {unconfirmed && !access.releaseDeposit && <p className="mt-2 text-[0.9375rem] text-muted-foreground">{t("CarPayoutUnsure")}</p>}
+              {unconfirmed && access.releaseDeposit && (
                 <div className="mt-2 [&_button]:min-h-11">
                   <UnconfirmedPayoutNotice t={t} pending={unconfirmed} busy={busy} onRetry={() => held.retry(deposit)} onDismiss={() => held.dismiss(deposit)} />
                 </div>
@@ -166,23 +166,27 @@ export function HoldRow({ asked, ...props }: CarPageProps & Readonly<{
   const holds = ready(parts.holds);
   const deposits = ready(parts.deposits);
   const here = deposits?.filter(({ status }) => status === "HELD").length ?? 0;
+  /** The server may leave a hold out of the list without saying so. Only the car's own status can say that there is none. */
+  function heldWord(): string | null {
+    if (car.status === "RESERVED" || holdOf(holds, said.now)) return "CarHeldNow";
+    if (!holds || car.status === "SOLD" || car.status === "ARCHIVED") return null;
+    return car.status === "AVAILABLE" ? "CarNotHeld" : "CarHeldMaybe";
+  }
+  const word = heldWord();
   const summary = [
-    // An older hold may be missing from a full list, so only a list with room left can say that there is none.
-    ...(car.status === "RESERVED" || holdOf(holds) ? [t("CarHeldNow")] : holds && !isCut("holds", holds) ? [t("CarNotHeld")] : []),
+    ...(word ? [t(word)] : []),
     ...(here > 0 && !isCut("deposits", deposits) ? [counted(said, "CarDepositsHere", here)] : []),
   ].join(said.locale === "ar" ? "، " : ", ");
-  const mayReserve = access.edit && access.customers && access.holds;
+  const form = reserving(access, car);
   return (
     <div ref={place}>
       <ClosedRow keepOnceOpened title={t("CarRowHold")} summary={summary}>
-        {mayReserve &&
-          (CAN_BE_RESERVED.has(car.status) ? (
-            <LoadBoundary failed={t("CarPartFailed")}>
-              <ReserveForm {...props} />
-            </LoadBoundary>
-          ) : (
-            <p className="text-muted-foreground">{interpolate(t("CarReserveClosed"), { status: stateWord(said, car.status) })}</p>
-          ))}
+        {form === "open" && (
+          <LoadBoundary failed={t("CarPartFailed")}>
+            <ReserveForm {...props} />
+          </LoadBoundary>
+        )}
+        {form === "closed" && <p className="text-muted-foreground">{interpolate(t("CarReserveClosed"), { status: stateWord(said, car.status) })}</p>}
         <Part read={parts.deposits}>{(data) => <Deposits {...props} deposits={data} held={held} />}</Part>
         <Part read={parts.holds}>{(data) => <Holds {...props} holds={data} busy={releasing} release={(id) => void release(id)} />}</Part>
       </ClosedRow>
