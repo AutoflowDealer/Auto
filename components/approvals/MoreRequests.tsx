@@ -53,6 +53,7 @@ const noCostsOf = (row: NoCosts): Request => ({
   subject: row.dealReference,
   // This list does not say who declared it or when; <AskedBy> leaves the line out.
   askedAt: 0,
+  askedByName: undefined,
   waitsForOther: false,
 });
 
