@@ -19,7 +19,8 @@ claim, the journal and the audit log unchanged.
 
 ## Decision
 
-Call `requireOwnedRow` for `receiptAccountId` before the first write of `recordReceipt`, as the two payable commands do.
+Call `requireOwnedRow` for `receiptAccountId` before the claim, the journal or the audit log is written, as the two
+payable commands do; the refusal also rolls back the idempotency record.
 An account of another organization and an account that does not exist get the same refusal, so the answer does not
 reveal that the other account exists.
 

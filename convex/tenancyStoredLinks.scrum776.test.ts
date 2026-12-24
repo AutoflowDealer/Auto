@@ -6,6 +6,7 @@
  */
 import { convexTestWithComponents } from "../test-utils/convexTest";
 import { describe, expect, test, vi } from "vitest";
+import { ConvexError } from "convex/values";
 import schema from "./schema";
 import { api, internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
@@ -96,10 +97,20 @@ describe("supplier receipt account", () => {
     }));
     const before = await snapshot();
 
-    for (const receiptAccountId of [foreignAccountId, missingAccountId]) {
-      await expect(s.recordReceipt(receiptAccountId)).rejects.toThrow("Receipt account not found.");
-    }
+    // The whole client-visible payload, not a substring: any difference would reveal that the account exists.
+    const refusalOf = (receiptAccountId: Id<"chartOfAccounts">) =>
+      s.recordReceipt(receiptAccountId).then(
+        () => expect.fail("the receipt was recorded"),
+        (error: unknown) => {
+          expect(error).toBeInstanceOf(ConvexError);
+          return (error as ConvexError<string>).data;
+        }
+      );
+    const foreignRefusal = await refusalOf(foreignAccountId);
+    const missingRefusal = await refusalOf(missingAccountId);
 
+    expect(foreignRefusal).toStrictEqual(missingRefusal);
+    expect(foreignRefusal).toBe("Receipt account not found.");
     expect(await snapshot()).toEqual(before);
   });
 
