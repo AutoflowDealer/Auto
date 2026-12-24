@@ -18,6 +18,7 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({ t: (key: string) => key, isRtl: false, locale: "en" }),
 }));
 vi.mock("@/lib/messageSounds", () => ({ playSound: vi.fn() }));
+vi.mock("@/components/ui/sonner", () => ({ toast: { error: vi.fn() } }));
 vi.mock("./MessengerContext", () => ({
   useMessenger: () => ({ closeChat: vi.fn(), toggleMinimize: vi.fn(), minimizedChats: [] }),
 }));
