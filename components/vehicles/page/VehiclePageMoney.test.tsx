@@ -19,12 +19,18 @@ const MANAGER = [
 
 const state = vi.hoisted(() => ({
   answers: {} as Record<string, unknown>,
+  asked: new Set<string>(),
   sent: [] as { name: string; args: Record<string, unknown> }[],
   reply: (() => undefined) as () => unknown,
+  toasted: [] as string[],
 }));
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
-  const read = (ref: never, args: unknown) => (args === "skip" ? undefined : state.answers[getFunctionName(ref)]);
+  const read = (ref: never, args: unknown) => {
+    if (args === "skip") return undefined;
+    state.asked.add(getFunctionName(ref));
+    return state.answers[getFunctionName(ref)];
+  };
   return {
     useQuery: read,
     usePaginatedQuery: () => ({ results: [], status: "Exhausted", loadMore: () => {} }),
@@ -41,7 +47,7 @@ vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOr
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({ locale: "en", isRtl: false, t: (key: keyof typeof dictionaries.en) => dictionaries.en[key] ?? key }),
 }));
-vi.mock("@/components/ui/sonner", () => ({ toast: { success: () => {}, error: () => {} } }));
+vi.mock("@/components/ui/sonner", () => ({ toast: { success: () => {}, error: (said: string) => state.toasted.push(said) } }));
 vi.mock("@/components/payments/PaymentMethodSelect", () => ({
   PaymentMethodSelect: ({ value, onValueChange, ariaLabel, disabled }: { value?: string; onValueChange: (value: string) => void; ariaLabel?: string; disabled?: boolean }) => (
     <select aria-label={ariaLabel ?? "method"} value={value ?? ""} disabled={disabled} onChange={(event) => onValueChange(event.target.value)}>
@@ -76,7 +82,9 @@ const refundMethod = () => within(openRow(en.CarRowHold)).getByRole("combobox", 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   vi.spyOn(console, "error").mockImplementation(() => {});
+  state.asked.clear();
   state.sent = [];
+  state.toasted = [];
   state.reply = () => undefined;
   state.answers = {
     "memberships:getMyMembership": { userId: "me", permissions: MANAGER, isSystemOwnerRole: false },
@@ -174,6 +182,39 @@ test("a deposit from the opening balances is marked, and can be neither refunded
   for (const button of row.queryAllByRole("button", { name: new RegExp(`^(${en.Refund}|${en.Forfeit})$`) })) {
     expect((button as HTMLButtonElement).disabled).toBe(true);
   }
+});
+
+test("without the cost permission the landed costs are never asked for", () => {
+  state.answers["memberships:getMyMembership"] = { userId: "me", permissions: MANAGER.filter((one) => one !== "view:cost_price"), isSystemOwnerRole: false };
+  render(page());
+  openRow(en.CarExpenses);
+  expect(state.asked.has("vehicles:getLandedCosts")).toBe(false);
+});
+
+test("a reservation keeps its key until the server takes it, and the next one is a new command", async () => {
+  state.answers["customers:list"] = { page: [{ _id: "cust1", firstName: "Rami", lastName: "Saleh" }], isDone: true, continueCursor: "" };
+  const refusals: Error[] = [
+    new Error("Idempotency key reused with different request content. Use a new key for a different operation."),
+    new ConvexError({ code: "RESERVATION_EXPIRY_INVALID", message: "Reservation expiry must be a finite time in the future." }),
+  ];
+  state.reply = () => {
+    const refusal = refusals.shift();
+    if (refusal) throw refusal;
+  };
+  render(page());
+  const reserve = async () => {
+    if (!screen.queryByLabelText(en.SelectCustomer)) press("Reserve it for a customer");
+    fireEvent.change(await screen.findByLabelText(en.SelectCustomer), { target: { value: "cust1" } });
+    await act(async () => press("Create Reservation"));
+  };
+  await reserve();
+  await reserve();
+  await reserve();
+  await reserve();
+  const [first, second, taken, next] = sentAs("vehicles:createReservation").map(({ idempotencyKey }) => idempotencyKey);
+  expect([second, taken]).toEqual([first, first]);
+  expect(next).not.toBe(first);
+  expect(state.toasted).toEqual([en.ReservationAttemptChanged, en.ServerError_RESERVATION_EXPIRY_INVALID]);
 });
 
 test("a reservation's last day starts at the dealership's hold period", async () => {
