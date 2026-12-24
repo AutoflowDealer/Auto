@@ -83,9 +83,6 @@ vi.mock("@/components/vehicles/VehicleDialog", async () => {
     },
   };
 });
-vi.mock("@/components/vehicles/VehicleDetailsDialog", () => ({
-  VehicleDetailsDialog: (told: Record<string, unknown>) => { state.opened.details = told; return null; },
-}));
 vi.mock("@/components/vehicles/VehicleImportDialog", () => ({
   VehicleImportDialog: (told: Record<string, unknown>) => { state.opened.import = told; return null; },
 }));
@@ -220,8 +217,11 @@ test("someone who may not see costs meets none, in the list, the requests, the o
   expect(text()).toContain("Would change: colour");
   expect(text()).not.toMatch(/cost|profit|commission|7,123|6,500/i);
   for (const option of screen.getAllByRole("option")) expect(option.textContent).not.toMatch(/cost|profit|commission/i);
-  press(/^Make Old/, row("Old"));
-  expect(state.opened.details).toMatchObject({ canViewPurchasePrice: false });
+});
+
+test("a car's name leads to its own page", () => {
+  render(<VehiclesPage />);
+  expect(within(row("Old")).getByRole("link", { name: /^Make Old/ }).getAttribute("href")).toBe("/org1/vehicles/Old");
 });
 
 test("a missing cost is pointed out to someone who may see costs", () => {

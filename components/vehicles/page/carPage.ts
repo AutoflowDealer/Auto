@@ -74,6 +74,13 @@ export const dateText = ({ locale, timeZone, now }: LotSaid, at: number) => {
   return isolated(year(at) === year(now) ? day : `${day} ${year(at)}`);
 };
 
+/** A choice from one of the forms in the reader's language, or the text as it was written when it is not one of them. */
+export function choiceText({ t }: Pick<LotSaid, "t">, family: string, value: string): string {
+  const key = `${family}_${value}`;
+  const word = t(key);
+  return word === key ? isolated(value) : word;
+}
+
 /** The word for a stored state, or the page's own "unknown" for one it has no word for. */
 export function wordFor({ t }: Pick<LotSaid, "t">, family: string, state: string): string {
   const key = `${family}_${state}`;

@@ -9,7 +9,7 @@ import { useVehicleMarketingAccess } from "@/hooks/useVehicleMarketingAccess";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { Part } from "./CarBones";
-import { dateText, ready, type CarPageProps } from "./carPage";
+import { choiceText, dateText, ready, type CarPageProps } from "./carPage";
 import { Record, RecordList, Records } from "./Records";
 
 export function DetailsRow({ access, said, car, open }: CarPageProps) {
@@ -25,8 +25,8 @@ export function DetailsRow({ access, said, car, open }: CarPageProps) {
     ["CarColour", car.color],
     // A car with no reading is stored as 0, which is not the same as a car that never moved.
     ["CarMileage", car.mileage ? `${car.mileage.toLocaleString("en-US")} ${t("KilometersShort")}` : null],
-    ["CarGear", car.transmission],
-    ["CarFuel", car.fuelType],
+    ["CarGear", car.transmission && choiceText(said, "CarGear", car.transmission)],
+    ["CarFuel", car.fuelType && choiceText(said, "CarFuel", car.fuelType)],
     ...(access.cost && car.minimumProfit !== undefined ? [["CarMinProfit", money(said, car.minimumProfit)] as const] : []),
     ["CarNotes", car.notes],
   ];

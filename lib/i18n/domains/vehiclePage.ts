@@ -82,7 +82,7 @@ const vehiclePageMessages = defineBilingualMessages({
   CarNoCost: ["Not written yet", "لسا مش مكتوبة"],
   CarOpeningCost: ["From the opening balance", "من الرصيد الافتتاحي"],
   CarDays: ["Time here", "من متى عنا"],
-  CarPeople: ["Customers asked about it", "سألوا عنها"],
+  CarPeople: ["Asked about it", "سألوا عنها"],
   CarPeople_zero: ["Nobody yet", "ولا حدا لسا"],
   CarPeople_one: ["Once", "مرة وحدة"],
   CarPeople_two: ["Twice", "مرتين"],
@@ -208,6 +208,25 @@ const vehiclePageMessages = defineBilingualMessages({
   CarDeposit_VOIDED: ["Voided", "انلغى"],
   CarDrive_OUT: ["Out now", "برّا هلأ"],
   CarDrive_BACK: ["Back", "رجعت"],
+
+  // The choices of the forms. Anything else is shown as it was written.
+  CarFuel_Gasoline: ["Gasoline", "بنزين"],
+  CarFuel_Diesel: ["Diesel", "ديزل"],
+  CarFuel_Hybrid: ["Hybrid", "هايبرد"],
+  CarFuel_Electric: ["Electric", "كهربا"],
+  CarGear_Automatic: ["Automatic", "أوتوماتيك"],
+  CarGear_Manual: ["Manual", "عادي"],
+  CarCategory_REPAIR: ["Repair", "تصليح"],
+  CarCategory_MAINTENANCE: ["Maintenance", "صيانة"],
+  CarCategory_DETAILING: ["Cleaning and polish", "غسيل وتلميع"],
+  CarCategory_TRANSPORT: ["Transport", "نقل"],
+  CarCategory_MARKETING: ["Advertising", "إعلان"],
+  CarCategory_OFFICE: ["Office", "مكتب"],
+  CarCategory_RENT: ["Rent", "إيجار"],
+  CarCategory_UTILITIES: ["Water and electricity", "مي وكهربا"],
+  CarCategory_SALARIES: ["Salaries", "رواتب"],
+  CarCategory_FEES: ["Professional fees", "أتعاب"],
+  CarCategory_OTHER: ["Something else", "غير هيك"],
 });
 
 export const vehiclePageEn = vehiclePageMessages.en;

@@ -6,7 +6,7 @@ import { isolated, money } from "@/components/vehicles/list/lotWords";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { Part } from "./CarBones";
-import { dateText, live, ready, wordFor, type CarPageProps } from "./carPage";
+import { choiceText, dateText, live, ready, wordFor, type CarPageProps } from "./carPage";
 import { LandedCosts, type CostsDraft } from "./LandedCosts";
 import { Record, RecordList, Records } from "./Records";
 import type { CarRelations } from "./useCarReads";
@@ -26,7 +26,7 @@ function Expenses({ said, relations }: CarPageProps & Readonly<{ relations: CarR
             about={[
               wordFor(said, "CarExpense", expense.status),
               dateText(said, expense.date),
-              t(expense.category),
+              choiceText(said, "CarCategory", expense.category),
               expense.vendor && interpolate(t("CarVendor"), { vendor: isolated(expense.vendor) }),
               expense.payerName && expense.payerName !== "Unknown" && interpolate(t("CarPaidBy"), { who: isolated(expense.payerName) }),
               expense.notes,

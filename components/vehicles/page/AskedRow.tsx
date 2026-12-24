@@ -4,6 +4,7 @@ import { ClosedRow } from "@/components/page-kit/ClosedRow";
 import { outlineButton } from "@/components/page-kit/styles";
 import { CompleteDriveButton, LogTestDriveButton } from "@/components/test_drives/TestDriveButtons";
 import { isolated, money } from "@/components/vehicles/list/lotWords";
+import { translateLeadSourceLabel } from "@/lib/i18n/defaultLabels";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { Part } from "./CarBones";
@@ -30,7 +31,7 @@ function Leads({ access, said, relations }: RowProps) {
               lead.assignedUserName && lead.assignedUserName !== "Unassigned" && lead.assignedUserName !== "Unknown"
                 ? interpolate(t("CarWith"), { who: isolated(lead.assignedUserName) })
                 : !lead.assignedUserId && t("CarNobody"),
-              lead.source && interpolate(t("CarFrom"), { source: isolated(lead.source) }),
+              lead.source && interpolate(t("CarFrom"), { source: isolated(translateLeadSourceLabel(lead.source, said.locale)) }),
               dateText(said, lead._creationTime),
             ]}
           />
@@ -46,7 +47,11 @@ function Drives({ access, said, relations, open }: RowProps) {
   return (
     <Records
       title={t("CarDrives")}
-      action={<LogTestDriveButton onClick={() => open({ kind: "drive", testDrive: null })} />}
+      action={
+        <div className="[&_button]:min-h-11">
+          <LogTestDriveButton onClick={() => open({ kind: "drive", testDrive: null })} />
+        </div>
+      }
       empty={drives.length === 0 ? t("CarNoDrives") : undefined}
     >
       <RecordList>
@@ -62,7 +67,11 @@ function Drives({ access, said, relations, open }: RowProps) {
               drive.notes,
             ]}
           >
-            {!drive.endTime && <CompleteDriveButton onClick={() => open({ kind: "drive", testDrive: drive })} />}
+            {!drive.endTime && (
+              <div className="[&_button]:min-h-11">
+                <CompleteDriveButton onClick={() => open({ kind: "drive", testDrive: drive })} />
+              </div>
+            )}
           </Record>
         ))}
       </RecordList>

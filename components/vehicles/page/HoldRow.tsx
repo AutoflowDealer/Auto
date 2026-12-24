@@ -103,7 +103,7 @@ function Deposits({ orgId, access, said, deposits, held }: CarPageProps & Readon
             >
               {isHeld && opening && <OpeningDepositActionsDisabled />}
               {isHeld && !opening && access.releaseDeposit && (
-                <div className="mt-2">
+                <div className="mt-2 [&_.text-destructive]:text-(--show-accent-text) [&_button]:min-h-11">
                   <HeldDepositActions
                     t={t}
                     orgId={orgId}

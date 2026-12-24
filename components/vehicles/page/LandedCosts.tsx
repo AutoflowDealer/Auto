@@ -131,7 +131,7 @@ export function LandedCosts({ orgId, access, said, car, draft, setDraft }: CarPa
                     className={field}
                   />
                 </label>
-                <div className="min-w-0">
+                <div className="min-w-0 [&_button]:min-h-11">
                   <p className="mb-1.5 font-bold">{t("PaymentMethodLabel")}</p>
                   <PaymentMethodSelect
                     t={t}
