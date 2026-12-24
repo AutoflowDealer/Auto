@@ -223,12 +223,13 @@ describe("read-only token (I3)", () => {
     await expect(owner.action(api.ads.metaConnection.connect, { orgId, token: SYNTHETIC_TOKEN })).resolves.toMatchObject({ accountCount: 2 });
     expect(calls.every((c) => !c.url.searchParams.has("access_token"))).toBe(true);
 
-    mockGraph((call) =>
+    const offOrigin = mockGraph((call) =>
       call.url.pathname.endsWith("/me/permissions")
         ? { body: granted("ads_read") }
-        : { body: { data: [acct("1001")], paging: { next: "https://evil.example/steal?x=1" } } }
+        : { body: { data: [acct("1001")], paging: { next: "https://evil.example/v25.0/me/adaccounts?x=1" } } }
     );
     await expect(owner.action(api.ads.metaConnection.connect, { orgId, token: SYNTHETIC_TOKEN })).rejects.toThrow(/could not be reached/);
+    expect(offOrigin.filter((c) => c.url.hostname === "evil.example")).toEqual([]);
   });
 });
 

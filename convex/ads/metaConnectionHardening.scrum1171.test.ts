@@ -166,7 +166,7 @@ describe("the permission list is read to its last page (I3)", () => {
   test("a permission page pointing off the Graph origin refuses, and the token is not sent there", async () => {
     const { t, orgId, owner } = await setup();
     const calls = mockGraph(
-      graphWithPermissions(() => ({ body: { ...granted("ads_read"), paging: { next: "https://evil.example/p?x=1" } } }))
+      graphWithPermissions(() => ({ body: { ...granted("ads_read"), paging: { next: "https://evil.example/v25.0/me/permissions?x=1" } } }))
     );
     await expect(owner.action(api.ads.metaConnection.connect, { orgId, token: SYNTHETIC_TOKEN })).rejects.toThrow(/could not be reached/);
     expect(calls.filter((c) => c.url.origin !== GRAPH)).toEqual([]);
@@ -178,7 +178,7 @@ describe("the permission list is read to its last page (I3)", () => {
     const calls = mockGraph((call) =>
       call.url.pathname.endsWith("/me/permissions")
         ? { body: granted("ads_read") }
-        : { body: { data: ACCOUNTS, paging: { next: "https://evil.example/steal" } } }
+        : { body: { data: ACCOUNTS, paging: { next: "https://evil.example/v25.0/me/adaccounts" } } }
     );
     await expect(owner.action(api.ads.metaConnection.connect, { orgId, token: SYNTHETIC_TOKEN })).rejects.toThrow(/could not be reached/);
     expect(calls.filter((c) => c.url.origin !== GRAPH)).toEqual([]);
@@ -511,6 +511,14 @@ describe("the daily fan-out", () => {
     const jobs = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
     expect(jobs.map((job) => job.args)).toEqual([[{ orgId }]]);
     await t.finishAllScheduledFunctions(vi.runAllTimers);
+  });
+
+  test("a connection whose last check failed is still checked", async () => {
+    const { t, orgId } = await connected();
+    mockGraph(() => ({ status: 500, body: {} }));
+    await runCheck(t, orgId);
+    expect(await connection(t)).toMatchObject({ status: "failed" });
+    await expect(t.query(internal.ads.metaConnectionInternal.listOrgsToCheck, {})).resolves.toEqual([orgId]);
   });
 
   test("an invalid or repeated id in the pilot list neither throws nor schedules an org twice", async () => {
