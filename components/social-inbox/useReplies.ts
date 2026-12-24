@@ -217,7 +217,7 @@ export function useReplies(orgId: Id<"organizations">, openId: string | null) {
   const itArrived = useCallback(
     (key: string) =>
       change(key, ({ failure, ...now }) => ({
-        text: now.text.trim() === failure?.text.trim() ? "" : now.text, at: now.at, asking: now.asking,
+        text: now.text === failure?.text ? "" : now.text, at: now.at, asking: now.asking,
       })),
     [change],
   );

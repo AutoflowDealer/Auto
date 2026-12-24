@@ -192,6 +192,18 @@ test("a send without an answer is over once the messages show that reply, and no
   expect(box().value).toBe("");
 });
 
+test("text changed after a send without an answer stays when that reply shows up, spaces included", async () => {
+  server.write.mockRejectedValue(new Error("Connection lost while action was in flight"));
+  const { again } = show(LAYAN);
+  write("Yes");
+  await press("Send");
+  write("    Yes");
+  server.events.layan = [event("e1", "Layan", { manualRepliedAt: Date.now() + 1000, manualReplyText: "Yes" })];
+  again();
+  expect(screen.queryByText(/We do not know if/)).toBeNull();
+  expect(box().value).toBe("    Yes");
+});
+
 test("a send without an answer that ends after the reader left says to look first", async () => {
   const end = slowSend();
   const { go } = show(LAYAN);
