@@ -43,6 +43,7 @@ import { teamChatEn, teamChatAr } from "./domains/teamChat";
 import { alertsEn, alertsAr } from "./domains/alerts";
 import { leadsDeskEn, leadsDeskAr } from "./domains/leadsDesk";
 import { leadDeskEn, leadDeskAr } from "./domains/leadDesk";
+import { settingsListsEn, settingsListsAr } from "./domains/settingsLists";
 
 export type Locale = "en" | "ar";
 
@@ -92,6 +93,7 @@ const en = {
   ...alertsEn,
   ...leadsDeskEn,
   ...leadDeskEn,
+  ...settingsListsEn,
 };
 
 /**
@@ -160,6 +162,7 @@ const ar: Record<keyof typeof en, string> = {
   ...alertsAr,
   ...leadsDeskAr,
   ...leadDeskAr,
+  ...settingsListsAr,
 };
 
 export const dictionaries = {

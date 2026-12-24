@@ -1,0 +1,150 @@
+"use client";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLanguage } from "@/components/providers/LanguageProvider";
+import { SelectField, TextField } from "@/components/tasks/TaskFields";
+import { WorkDialog } from "@/components/tasks/WorkDialog";
+import { toast } from "@/components/ui/sonner";
+import { interpolate } from "@/lib/i18n/interpolate";
+import { inText, movedAfter, useRefusalWords } from "./settingsChange";
+
+/** What to say once it is saved; null when nothing had to change; false when a field still needs an answer. */
+export type SaveAnswer = string | null | false;
+
+/**
+ * "Are you sure?", or a few fields. While it saves, the button is busy and the dialog stays. When the
+ * server refuses, it says why here and what was typed stays. Closing it gives the keyboard back.
+ */
+export function SettingsDialog({ title, name, note, ok, onSave, onClose, children }: Readonly<{
+  title: string;
+  /** The row it is about, by its name. */
+  name?: string;
+  /** What will happen. */
+  note?: ReactNode;
+  ok: string;
+  onSave: () => Promise<SaveAnswer>;
+  onClose: () => void;
+  children?: ReactNode;
+}>) {
+  const refusalWords = useRefusalWords();
+  const [refused, setRefused] = useState<string | null>(null);
+  const reason = useRef<HTMLParagraphElement>(null);
+  // Saving switched the fields off, and the keyboard with them: it goes on from the reason.
+  useEffect(() => {
+    if (refused) reason.current?.focus();
+  }, [refused]);
+  async function submit(): Promise<boolean> {
+    setRefused(null);
+    try {
+      const answer = await onSave();
+      if (answer) toast.success(answer);
+      return answer !== false;
+    } catch (error) {
+      setRefused(refusalWords(error));
+      return false;
+    }
+  }
+  return (
+    <WorkDialog title={title} about={name && <bdi className="font-bold">{name}</bdi>} note={note} ok={ok} onSubmit={submit} onClose={onClose}>
+      {children}
+      {refused && (
+        <p ref={reason} role="alert" tabIndex={-1} className="font-bold text-(--show-accent-text) outline-none sm:col-span-full">
+          {refused}
+        </p>
+      )}
+    </WorkDialog>
+  );
+}
+
+const sameName = (one: string, other: string) => one.trim().toLowerCase() === other.trim().toLowerCase();
+
+/** Asks for a name: a new one, or another one for `name`. */
+export function NameDialog({ title, name, note, label, ok, taken, onSave, onClose }: Readonly<{
+  title: string;
+  /** What it is called now, as the page shows it. */
+  name?: string;
+  note?: ReactNode;
+  label: string;
+  ok: string;
+  /** The other names on the list, as the page shows them: two alike could not be told apart. */
+  taken: readonly string[];
+  /** Saves the name, and answers what to say. Not called when the name stays as it was. */
+  onSave: (name: string) => Promise<string>;
+  onClose: () => void;
+}>) {
+  const { t } = useLanguage();
+  const [typed, setTyped] = useState(name ?? "");
+  const [problem, setProblem] = useState<string>();
+  const field = useRef<HTMLDivElement>(null);
+  // After the dialog has noted what opened it, which it does as it takes the keyboard.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => field.current?.querySelector("input")?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  function problemWith(wanted: string) {
+    if (!wanted) return t("SetListNeedName");
+    return taken.some((other) => sameName(other, wanted)) ? t("SetListTakenName") : undefined;
+  }
+  async function save(): Promise<SaveAnswer> {
+    const wanted = typed.trim();
+    // Checked on the press only: once saved, the name is on the list and would look taken by itself.
+    const found = problemWith(wanted);
+    setProblem(found);
+    if (found) return false;
+    return wanted === name ? null : onSave(wanted);
+  }
+  return (
+    <SettingsDialog title={title} name={name} note={note} ok={ok} onSave={save} onClose={onClose}>
+      <div ref={field} className="sm:col-span-full">
+        <TextField label={label} value={typed} onChange={setTyped} error={problem} />
+      </div>
+    </SettingsDialog>
+  );
+}
+
+/** Stands for "before all the others" among the ids a row can go after. */
+const FIRST = "first";
+
+/** Asks where a row goes among `rows`, by name: the same with a keyboard and on a phone. */
+export function MoveDialog<Id extends string>({ rows, id, note, onMove, onClose }: Readonly<{
+  /** The rows it can move among, in their order now, as the page shows them. */
+  rows: readonly { id: Id; name: string }[];
+  id: Id;
+  note?: ReactNode;
+  /** Saves the new order of these rows. */
+  onMove: (ordered: Id[]) => Promise<unknown>;
+  onClose: () => void;
+}>) {
+  const { t } = useLanguage();
+  const [choice, setChoice] = useState("");
+  const [tried, setTried] = useState(false);
+  const at = rows.findIndex((row) => row.id === id);
+  const name = rows[at]?.name ?? "";
+  // Where it already is, is not a choice.
+  const before = rows[at - 1]?.id;
+  const places = rows.filter((row) => row.id !== id && row.id !== before);
+  const after = places.find((row) => row.id === choice);
+  const first = choice === FIRST && at > 0;
+  async function save(): Promise<SaveAnswer> {
+    setTried(true);
+    if (!first && !after) return false;
+    const ordered = movedAfter(rows.map((row) => row.id), id, after?.id ?? null);
+    await onMove(ordered);
+    return interpolate(t("SetListMoved"), { name: inText(name), place: ordered.indexOf(id) + 1, all: ordered.length });
+  }
+  return (
+    <SettingsDialog title={t("SetListMove")} name={name} note={note} ok={t("SetListMoveOk")} onSave={save} onClose={onClose}>
+      <SelectField
+        wide
+        label={t("SetListMoveWhere")}
+        value={first || after ? choice : ""}
+        onChange={setChoice}
+        options={[
+          ["", t("SetListMoveChoose")],
+          ...(at > 0 ? [[FIRST, t("SetListMoveFirst")] as const] : []),
+          ...places.map((row) => [row.id, interpolate(t("SetListMoveAfter"), { name: inText(row.name) })] as const),
+        ]}
+        error={tried && !first && !after ? t("SetListMoveNeed") : undefined}
+      />
+    </SettingsDialog>
+  );
+}
