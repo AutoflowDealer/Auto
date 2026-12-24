@@ -81,6 +81,17 @@ describe("what is needed now, the most pressing first", () => {
     expect(screen.queryByRole("button", { name: /refund/i })).toBeNull();
   });
 
+  test("a cut list of deposits is never called clear, nor counted as if it were whole", () => {
+    server.answers[RELATIONS] = () => relations({ depositsTruncated: true });
+    const page = openCustomer();
+    expect(now()).toContain("We could not read all their deposits.");
+    expect(now()).not.toContain("Nothing is needed");
+    page.changed(() => { server.answers[RELATIONS] = () => relations({ deposits: [deposit()], depositsTruncated: true }); });
+    expect(now()).toMatch(/We hold a deposit of 100\.000 JOD for them.*There may be more/);
+    page.changed(() => { server.answers[RELATIONS] = () => relations({ deposits: [deposit()] }); });
+    expect(now()).not.toContain("There may be more");
+  });
+
   test("the button for the deposits opens their row and gives it the keyboard, as often as it is pressed", () => {
     server.answers[RELATIONS] = () => relations({ deposits: [deposit()] });
     openCustomer();
@@ -134,7 +145,7 @@ describe("nothing is said to be none, clear or missing before it was read", () =
     openCustomer();
     expect(now()).toBe("");
     openAll();
-    expect(text()).not.toMatch(/Nothing is needed|No deposit|has no deposits|No sales yet|No quotes yet|Nothing recorded|Nothing yet/);
+    expect(text()).not.toMatch(/Nothing is needed|No deposit|has no deposits|No deals yet|No sales yet|No quotes yet|Nothing recorded|Nothing yet/);
   });
 
   test("while only their guarantors are pending", () => {
@@ -159,7 +170,7 @@ describe("nothing is said to be none, clear or missing before it was read", () =
     openCustomer();
     expect(now()).toContain("We could not read their deposits.");
     openAll();
-    expect(text()).not.toMatch(/Nothing is needed|No deposit|has no deposits|No sales yet|No quotes yet|Nothing recorded|Nothing yet/);
+    expect(text()).not.toMatch(/Nothing is needed|No deposit|has no deposits|No deals yet|No sales yet|No quotes yet|Nothing recorded|Nothing yet/);
     expect(screen.getAllByRole("alert").length).toBeGreaterThan(0);
   });
 
@@ -263,6 +274,12 @@ describe("who may see what", () => {
     page.changed(() => { server.permissions = [...without("create:sales", "create:leads"), "create:sales:request", "create:leads:request"]; });
     expect(screen.getAllByRole("link", { name: "Make a quote" })[0].getAttribute("href")).toBe(`/${ORG}/sales?customerId=Aida`);
     expect(linkTo("Add a lead")).toBe(`/${ORG}/leads?customerId=Aida`);
+  });
+
+  test("what was written about a lead is shown with it", () => {
+    server.answers[RELATIONS] = () => relations({ leads: [lead({ notes: "Wants it before the holiday" })] });
+    openCustomer();
+    expect(textOf(openRow("What they asked about"))).toContain("Wants it before the holiday");
   });
 
   test("what they asked about is a link only for who may see leads", () => {

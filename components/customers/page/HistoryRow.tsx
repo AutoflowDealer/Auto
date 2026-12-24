@@ -59,13 +59,13 @@ function eventsOf({ access, said }: Pick<CustomerPageProps, "access" | "said">, 
 export function HistoryRow({ access, said, parts }: CustomerPageProps) {
   const { t } = said;
   const relations = ready(parts.relations);
-  const last = relations && eventsOf({ access, said }, relations)[0];
+  const events = relations ? eventsOf({ access, said }, relations) : [];
+  const last = events[0];
   const summary = relations && (last ? interpolate(t("OneFolkLast"), { day: dateText(said, last.at) }) : t("OneFolkNoHistory"));
   return (
     <ClosedRow title={t("OneFolkRowHistory")} summary={summary}>
       <Part read={parts.relations}>
-        {(read) => {
-          const events = eventsOf({ access, said }, read);
+        {() => {
           if (events.length === 0) return <p className="text-muted-foreground">{t("OneFolkNoHistory")}</p>;
           return (
             <RecordList>

@@ -30,6 +30,7 @@ const customerPageMessages = defineBilingualMessages({
   OneFolkDealsUnread: ["We could not read [their deals].", "ما قدرنا نقرأ [صفقاته]."],
   OneFolkDealsPartUnread: ["We could not read [all their deals].", "ما قدرنا نقرأ [كل صفقاته]."],
   OneFolkRestUnread: ["We could not read [their deposits].", "ما قدرنا نقرأ [العربون اللي إله]."],
+  OneFolkDepositsPartUnread: ["We could not read [all their deposits].", "ما قدرنا نقرأ [كل العربون اللي إله]."],
   OneFolkTurnMoney: ["Needed from accounting", "مطلوب من المحاسبة"],
   OneFolkAllLate: ["They owe us {amount}, [and all of it is late].", "عليه إلنا {amount}، [وكلها متأخرة]."],
   OneFolkPartLate: ["They owe us {amount}. [{late} of it is late].", "عليه إلنا {amount}. [منها {late} متأخرة]."],

@@ -58,6 +58,14 @@ function answer(name: string, args: Args) {
 
 export const convexReact = {
   useConvexAuth: () => ({ isAuthenticated: true }),
+  /** A read that is asked for once, when a button is pressed. */
+  useConvex: () => ({
+    query: async (ref: never, args: Args) => {
+      const said = await readOf(ref, args);
+      if (said instanceof Error) throw said;
+      return said;
+    },
+  }),
   useQuery: (ref: never, args: Args | "skip") => {
     if (args === "skip") return undefined;
     const said = readOf(ref, args);

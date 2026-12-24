@@ -75,13 +75,17 @@ function dealNow({ orgId, said }: Asked, deals: NonNullable<CustomerFacts["deals
 
 function heldNow({ said, access, parts }: Asked): Now | null {
   const relations = access.deals && ready(parts.relations);
-  const held = relations ? heldOf(relations) : [];
-  if (held.length === 0) return null;
+  if (!relations) return null;
+  const held = heldOf(relations);
+  // The deposits left out of a cut list may be held too.
+  const cut = relations.depositsTruncated;
+  if (held.length === 0) return cut ? unread(said, "OneFolkDepositsPartUnread") : null;
   const { t } = said;
   return {
     turn: t("OneFolkTurnHeld"),
     sentence: counted(said, "OneFolkHeld", held.length),
     values: { amount: depositMoney(said, held[0]) },
+    note: cut ? t("OneFolkMaybeMore") : undefined,
     action: { words: t("OneFolkHeldShow"), act: "showDeposits" },
   };
 }

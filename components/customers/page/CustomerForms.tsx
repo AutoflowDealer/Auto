@@ -128,7 +128,7 @@ export function DropGuarantor({ orgId, said: { t }, guarantor, stillThere, onClo
   return (
     <WorkDialog
       title={t("OneFolkGuarantorRemove")}
-      about={<bdi className="font-bold">{`${guarantor.firstName ?? ""} ${guarantor.lastName ?? ""}`.trim()}</bdi>}
+      about={<bdi className="font-bold">{nameOf(guarantor)}</bdi>}
       note={t("OneFolkGuarantorRemoveNote")}
       ok={t("FolkRemove")}
       onSubmit={submit}

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { nameOf } from "@/components/customers/customerView";
 import { counted } from "@/components/dashboard/showroom/wording";
 import { ClosedRow } from "@/components/page-kit/ClosedRow";
 import { outlineButton } from "@/components/page-kit/styles";
@@ -54,7 +55,13 @@ export function AskedRow({ orgId, access, said, parts }: CustomerPageProps) {
                     }
                     side={translateLeadStage(lead.stage, t)}
                     about={about(lead)}
-                  />
+                  >
+                    {lead.notes && (
+                      <p className="mt-1 whitespace-pre-line break-words">
+                        <bdi>{lead.notes}</bdi>
+                      </p>
+                    )}
+                  </Record>
                 );
               })}
             </RecordList>
@@ -106,14 +113,12 @@ export function WorkRow({ access, said, customer, open }: CustomerPageProps) {
   );
 }
 
-const guarantorName = ({ firstName, lastName }: Guarantor) => `${firstName ?? ""} ${lastName ?? ""}`.trim();
-
 export function GuarantorRow({ access, said, parts, open }: CustomerPageProps) {
   const { t } = said;
   const read = ready(parts.guarantors);
   const summary =
     read &&
-    (read.length === 0 ? t("OneFolkNoGuarantor") : read.length === 1 ? <bdi>{guarantorName(read[0])}</bdi> : counted(said, "OneFolkGuarantors", read.length));
+    (read.length === 0 ? t("OneFolkNoGuarantor") : read.length === 1 ? <bdi>{nameOf(read[0])}</bdi> : counted(said, "OneFolkGuarantors", read.length));
   return (
     <ClosedRow title={t("OneFolkRowGuarantor")} summary={summary}>
       <Part read={parts.guarantors}>
@@ -123,7 +128,7 @@ export function GuarantorRow({ access, said, parts, open }: CustomerPageProps) {
           ) : (
             <RecordList>
               {guarantors.map((guarantor) => {
-                const name = guarantorName(guarantor);
+                const name = nameOf(guarantor);
                 return (
                   <Record
                     key={guarantor._id}

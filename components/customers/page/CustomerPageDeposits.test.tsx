@@ -19,8 +19,8 @@ vi.mock("@/components/deposits/QuoteDepositManager", () => ({
   QuoteDepositManager: ({ quoteId }: { quoteId: string }) => <p>{`deposit manager of ${quoteId}`}</p>,
 }));
 vi.mock("@/components/sales/QuotePrintTemplate", () => ({
-  QuotePrintTemplate: ({ selectedResult, orgBranding }: { selectedResult: unknown; orgBranding: { logoUrl: unknown } }) => (
-    <p>{`printed ${JSON.stringify(selectedResult)} ${String(orgBranding.logoUrl)}`}</p>
+  QuotePrintTemplate: ({ selectedResult, selectedVehicles, orgBranding }: { selectedResult: unknown; selectedVehicles: unknown; orgBranding: { logoUrl: unknown } }) => (
+    <p>{`printed ${JSON.stringify(selectedResult)} ${JSON.stringify(selectedVehicles)} ${String(orgBranding.logoUrl)}`}</p>
   ),
 }));
 const file = vi.hoisted(() => ({ make: vi.fn() }));
@@ -204,16 +204,27 @@ describe("a quote", () => {
     }
   });
 
-  test("is printed with the logo only while its file is made, and says when no file came", async () => {
-    server.answers["orgSettings:getLogoUrl"] = () => "https://example.test/logo.png";
+  test("is printed with every car and the logo only while its file is made, and says when no file came", async () => {
+    let logoCame = (_: string) => {};
+    server.answers["orgSettings:getLogoUrl"] = () => new Promise<string>((resolve) => { logoCame = resolve; });
+    server.answers["quotes:get"] = () => ({
+      ...quote(),
+      vehicleId: "car-1",
+      vehicleItems: [{ vehicleId: "car-1", unitPrice: 5_000 }, { vehicleId: "car-2", unitPrice: 7_500 }],
+    });
+    server.answers["vehicles:get"] = ({ vehicleId }) => ({ _id: vehicleId, make: `Make of ${String(vehicleId)}` });
     let finish = (_: boolean) => {};
     file.make.mockImplementation(() => new Promise<boolean>((resolve) => { finish = resolve; }));
     openCustomer();
     const row = openRow("Quotes");
     expect(asked("orgSettings:getLogoUrl")).toEqual([]);
     pressIn(row, "Download PDF");
+    await vi.waitFor(() => expect(asked("orgSettings:getLogoUrl")).toHaveLength(1));
+    await settle();
+    expect(file.make).not.toHaveBeenCalled();
+    await act(async () => logoCame("https://example.test/logo.png"));
     await vi.waitFor(() => expect(file.make).toHaveBeenCalledWith("pdf-quote-content", "Quote_Aida.pdf"));
-    expect(text()).toMatch(/printed .*Aida Synthetic.*logo\.png/);
+    expect(text()).toMatch(/printed .*Aida Synthetic.*Make of car-1.*Make of car-2.*logo\.png/);
     await act(async () => finish(true));
     await settle();
     expect(said.good).toEqual([dictionaries.en.QuotePDFGenerated]);
@@ -221,6 +232,6 @@ describe("a quote", () => {
 
     file.make.mockResolvedValue(false);
     pressIn(row, "Download PDF");
-    await vi.waitFor(() => expect(said.bad).toEqual([dictionaries.en.FailedGeneratePDF]));
+    await vi.waitFor(() => expect(said.bad).toEqual([dictionaries.en.QuoPrintFailed]));
   });
 });

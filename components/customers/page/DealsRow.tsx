@@ -42,7 +42,8 @@ export function DealsRow({ orgId, access, said, parts }: CustomerPageProps) {
         {({ deals: read }) => {
           if (!read) return null;
           const rows = besides(read, sales);
-          if (rows.length === 0 && read.complete && sales?.length) return null;
+          // "No deals yet" waits for the sales under this part: a sale is a deal too.
+          if (rows.length === 0 && read.complete && sales?.length !== 0) return null;
           return (
             <Records title={t("OneFolkRowDeals")} empty={rows.length === 0 ? t("OneFolkNoDeals") : undefined} note={!read.complete && t("OneFolkDealsCut")}>
               <RecordList>

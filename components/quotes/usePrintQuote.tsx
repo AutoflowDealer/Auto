@@ -13,7 +13,8 @@ import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { downloadElementAsPdf } from "@/lib/htmlToPdf";
 import type { OpenQuote } from "./quoteWords";
 
-type Sheet = Omit<Parameters<typeof QuotePrintTemplate>[0], "orgBranding" | "wizardData"> & { logoUrl: string | null };
+type Asked = Pick<OpenQuote, "quoteId" | "customerId">;
+type Sheet =Omit<Parameters<typeof QuotePrintTemplate>[0], "orgBranding" | "wizardData"> & { logoUrl: string | null };
 
 /**
  * Makes the quote's file, the same paper the sales wizard gives. What it needs is read only when it
@@ -25,7 +26,7 @@ export function usePrintQuote(orgId: Id<"organizations">, { t, locale }: Wording
   const [printing, setPrinting] = useState<Id<"quotes"> | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
 
-  async function read({ quoteId, customerId }: OpenQuote): Promise<Sheet> {
+  async function read({ quoteId, customerId }: Asked): Promise<Sheet> {
     if (!customerId) throw new Error("The quote has no customer to print it for");
     const [quote, customer, logoUrl] = await Promise.all([
       convex.query(api.quotes.get, { orgId, quoteId }),
@@ -54,7 +55,7 @@ export function usePrintQuote(orgId: Id<"organizations">, { t, locale }: Wording
     };
   }
 
-  async function print(quote: OpenQuote) {
+  async function print(quote: Asked) {
     setPrinting(quote.quoteId);
     try {
       const next = await read(quote);
@@ -84,7 +85,7 @@ export function usePrintQuote(orgId: Id<"organizations">, { t, locale }: Wording
   };
   return {
     printing,
-    print: (quote: OpenQuote) => void print(quote),
+    print: (quote: Asked) => void print(quote),
     paper: sheet && <QuotePrintTemplate {...sheet} wizardData={{} as WizardData} orgBranding={branding} />,
   };
 }
