@@ -31,7 +31,8 @@ export type MetaAdsReasonCode =
   | "missing_ads_read"
   | "decrypt_failed"
   | "not_configured"
-  | "deselected";
+  | "deselected"
+  | "account_unavailable";
 
 export type GraphResult<T> =
   | { kind: "ok"; value: T }
@@ -93,8 +94,16 @@ function graphUrl(path: string, params: Record<string, string>): URL {
   return url;
 }
 
-/** "none" only when there is no `paging`, or it is an object with no `next`. Any other shape is not a last page. */
-function nextPageUrl(paging: unknown): URL | "none" | "invalid" {
+/** The list a URL reads: its last path segment. Meta may name the user by numeric id instead of `me` before it. */
+function edgeOf(url: URL): string {
+  return url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
+}
+
+/**
+ * "none" only when there is no `paging`, or it is an object with no `next`. Any other shape is not a last
+ * page. A `next` URL must stay on the fixed origin and on the edge being read.
+ */
+function nextPageUrl(paging: unknown, edge: string): URL | "none" | "invalid" {
   if (paging === undefined) return "none";
   if (typeof paging !== "object" || paging === null || Array.isArray(paging)) return "invalid";
   const { next } = paging as { next?: unknown };
@@ -102,7 +111,7 @@ function nextPageUrl(paging: unknown): URL | "none" | "invalid" {
   if (typeof next !== "string") return "invalid";
   try {
     const url = new URL(next);
-    if (url.origin !== GRAPH_ORIGIN) return "invalid";
+    if (url.origin !== GRAPH_ORIGIN || edgeOf(url) !== edge) return "invalid";
     url.searchParams.delete("access_token");
     return url;
   } catch {
@@ -127,7 +136,7 @@ async function readAllPages<T>(first: URL, token: string, parseRow: (row: unknow
       if (row === null) return { kind: "failed", reasonCode: "malformed" };
       rows.push(row);
     }
-    const next = nextPageUrl(res.value?.paging);
+    const next = nextPageUrl(res.value?.paging, edgeOf(first));
     if (next === "none") return { kind: "ok", value: rows };
     if (next === "invalid") return { kind: "failed", reasonCode: "malformed" };
     url = next;
@@ -135,9 +144,13 @@ async function readAllPages<T>(first: URL, token: string, parseRow: (row: unknow
   return { kind: "failed", reasonCode: "incomplete" };
 }
 
+// The statuses Meta documents for a permission. Any other value cannot be read as "not granted".
+const PERMISSION_STATUSES: readonly string[] = ["granted", "declined", "expired"];
+
 function parsePermission(row: unknown): { permission: string; status: string } | null {
   const r = row as { permission?: unknown; status?: unknown } | null;
   if (!r || typeof r.permission !== "string" || typeof r.status !== "string") return null;
+  if (!PERMISSION_STATUSES.includes(r.status)) return null;
   return { permission: r.permission, status: r.status };
 }
 
