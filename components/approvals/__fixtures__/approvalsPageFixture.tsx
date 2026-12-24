@@ -5,7 +5,7 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import { dictionaries } from "@/lib/i18n/dictionaries";
-import type { OrgId, Request } from "@/components/approvals/approvalItems";
+import type { Decided, DecidedPage, OrgId, Request } from "@/components/approvals/approvalItems";
 
 export const mock = {
   mutate: vi.fn(),
@@ -57,7 +57,8 @@ export const useEnglish = () => ({
 });
 
 export const FEED = "approvalFeed:waiting";
-export const PRICES = "approvals:listPendingApprovals";
+export const DECIDED = "approvalFeed:decided";
+export const PRICES ="approvals:listPendingApprovals";
 export const REFUNDS = "retainedCreditRefunds:listRetainedCreditRefundApprovalQueue";
 export const BALANCES = "cashBalanceViews:listCashBalancePendingApprovals";
 export const EDITS = "vehicleEdits:listPending";
@@ -76,6 +77,26 @@ export const newCar = request("VEHICLE_EDIT", "e2", { requestType: "CREATE", veh
 export const status = request("VEHICLE_STATUS", "s1", { requestType: "RESERVED", vehicleId: car("v5"), vehicleLabel: "Kia Rio" });
 export const collection = request("COLLECTION", "l1", { requestType: "REFUND", customerName: "Huda", amount: 300 });
 export const noCosts = request("NO_COSTS", "a1", { applicationId: "a1" as Request["applicationId"], declarationVersion: 3, subject: "D-001042" });
+
+/** An answered request, with the time of its answer. */
+export const decided = (kind: Request["kind"], id: string, decidedAt: number, more: Partial<Decided> = {}): Decided => ({
+  kind,
+  id,
+  decidedAt,
+  askedAt: decidedAt - 3_600_000,
+  askedByName: "Dana",
+  decidedByName: "Rami",
+  outcome: "APPROVED",
+  currency: "JOD",
+  ...more,
+});
+/** A page of the history: the last one, wholly read, unless a test says otherwise. */
+export const pastPage = (items: Decided[], more: Partial<DecidedPage> = {}): DecidedPage => ({
+  items,
+  olderThan: null,
+  unreadKinds: [],
+  ...more,
+});
 
 /** What the server says before a test says otherwise. */
 export function resetAnswers() {
