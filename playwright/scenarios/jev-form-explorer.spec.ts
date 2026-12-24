@@ -111,13 +111,13 @@ const FORMS: FormSpec[] = [
     success: /Customer added successfully/,
     // CustomerDialog → customers:create (convex/customers.ts create args).
     argKeys: {
-      "First Name *": "firstName",
-      "Last Name *": "lastName",
-      Email: "email",
-      Phone: "phone",
-      WhatsApp: "whatsapp",
-      "National ID / Passport": "nationalId",
-      Address: "address",
+      "First Name": "firstName",
+      "Last Name": "lastName",
+      "Phone (optional)": "phone",
+      "WhatsApp, if different (optional)": "whatsapp",
+      "Email (optional)": "email",
+      "National ID or passport (optional)": "nationalId",
+      "Address (optional)": "address",
     },
   },
   {
@@ -449,7 +449,7 @@ test.describe("Jev form explorer (findings advisory, writes to the preview)", ()
             return { outcome: classifyErrorToast(text), toast: text };
           }
         }
-        const inline = dialog.locator('[id$="-form-item-message"]');
+        const inline = dialog.locator('[id$="-form-item-message"], [id$="-error"]');
         if ((await inline.count()) > 0 && (await inline.first().innerText().catch(() => "")).trim()) {
           return { outcome: "rejected-inline", toast: (await inline.first().innerText()).trim() };
         }
@@ -479,9 +479,8 @@ test.describe("Jev form explorer (findings advisory, writes to the preview)", ()
       if (!(await appeared(search, 15_000))) return undefined;
       await search.fill(tag);
       // The tag is unique to this attempt, so once it shows the search has settled.
-      await appeared(page.locator("main table").filter({ hasText: tag }).first(), 2_000);
-      const text = await page.locator("main table").innerText().catch(() => "");
-      return text.includes(tag) ? text : undefined;
+      const row = page.locator("main tr, main li").filter({ hasText: tag }).first();
+      return (await appeared(row, 2_000)) ? await row.innerText().catch(() => undefined) : undefined;
     }
 
     // One fresh record per attempt: fill required fields with valid values,

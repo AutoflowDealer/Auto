@@ -1,0 +1,147 @@
+import { defineBilingualMessages } from "../defineBilingualMessages";
+
+/**
+ * The customers list and its dialogs (SCRUM-1207). `_one`, `_two`, `_few`, `_many` and `_other`
+ * are the forms of one counted sentence (see `counted`); {n} is the count, {word} the count in words.
+ */
+const customerDeskMessages = defineBilingualMessages({
+  FolkTitle: ["Customers", "العملاء"],
+  FolkNote: ["Everyone who bought or asked", "كل حدا اشترى أو سأل"],
+  FolkFromExcel: ["From an Excel file", "من ملف إكسل"],
+  FolkLoading: ["Opening the customers", "عم نفتح العملاء"],
+  FolkFailed: ["The customers could not be opened.", "ما قدرنا نفتح العملاء."],
+
+  // What is needed now
+  FolkHave_one: ["You have one customer.", "عندك عميل واحد."],
+  FolkHave_two: ["You have {n} customers.", "عندك عميلين."],
+  FolkHave_few: ["You have {n} customers.", "عندك {n} عملاء."],
+  FolkHave_other: ["You have {n} customers.", "عندك {n} عميل."],
+  FolkOwe_one: ["[One of them owes us {amount}.]", "[واحد عليه إلنا {amount}.]"],
+  FolkOwe_two: ["[Two of them owe us {amount}.]", "[اثنين عليهم إلنا {amount}.]"],
+  FolkOwe_few: ["[{n} of them owe us {amount}.]", "[{n} عملاء عليهم إلنا {amount}.]"],
+  FolkOwe_other: ["[{n} of them owe us {amount}.]", "[{n} عميل عليهم إلنا {amount}.]"],
+  FolkOweLeast_one: ["[At least one of them owes us, {amount} or more.]", "[واحد على الأقل عليه إلنا، {amount} أو أكثر.]"],
+  FolkOweLeast_two: ["[At least two of them owe us, {amount} or more.]", "[اثنين على الأقل عليهم إلنا، {amount} أو أكثر.]"],
+  FolkOweLeast_few: ["[At least {n} of them owe us, {amount} or more.]", "[{n} عملاء على الأقل عليهم إلنا، {amount} أو أكثر.]"],
+  FolkOweLeast_other: ["[At least {n} of them owe us, {amount} or more.]", "[{n} عميل على الأقل عليهم إلنا، {amount} أو أكثر.]"],
+  FolkOweNobody: ["None of them owes us anything.", "ما حدا عليه إلنا إشي."],
+  FolkOweUnsure: ["[Some amounts could not be checked], so someone may owe us.", "[في مبالغ ما قدرنا نتأكد منها]، فممكن حدا يكون عليه إلنا."],
+  FolkTurnLate: ["Needed now: {amount} is late", "مطلوب هلأ: في {amount} متأخرة"],
+  FolkTurnLateLeast: ["Needed now: {amount} or more is late", "مطلوب هلأ: في {amount} أو أكثر متأخرة"],
+  FolkTurnNotLate: ["Nothing is late", "ما في شي متأخر"],
+  FolkTurnUnsure: ["Not everything could be checked", "ما قدرنا نتأكد من كل شي"],
+  FolkTurnCalm: ["Nothing is needed now", "ما في شي مطلوب هلأ"],
+  FolkFollow: ["Follow up the money", "تابع المبالغ"],
+  FolkAllOwing: ["Show everyone who owes us", "بيّن كل اللي عليهم"],
+  FolkMoneyFailed: [
+    "We could not read the amounts, so we do not know who owes us. Names and phone numbers are right.",
+    "ما قدرنا نقرأ المبالغ، فما بنعرف مين عليه. الأسماء والأرقام صحيحة.",
+  ],
+
+  // Finding someone
+  FolkSearch: ["Search by name, phone or national ID", "دوّر بالاسم أو التلفون أو الرقم الوطني"],
+  FolkTwoLetters: ["Write two letters or more.", "اكتب حرفين أو أكثر."],
+  FolkFilter: ["Which customers", "أي عملاء"],
+  FolkShow_all: ["All", "الكل"],
+  FolkShow_owe: ["Owe us", "عليهم فلوس"],
+  FolkShow_deal: ["Open deal", "صفقة مفتوحة"],
+  FolkShow_nophone: ["No phone", "ناقص رقمهم"],
+
+  // One customer in the list
+  FolkOpen: ["Open {name}", "افتح {name}"],
+  FolkNoPhone: ["No phone number", "ناقص رقمه"],
+  FolkCall: ["Call {name}", "اتصل مع {name}"],
+  FolkWhatsApp: ["WhatsApp to {name}", "واتساب مع {name}"],
+  FolkOwes: ["owes us", "إلنا عنده"],
+  FolkOwesLeast: ["owes us at least", "إلنا عنده على الأقل"],
+  FolkOwesNothing: ["Owes nothing", "ما عليه إشي"],
+  FolkOwedUnknown: ["Could not check what is owed", "ما قدرنا نتأكد شو عليه"],
+  FolkAllLate: ["All of it is late", "كله متأخر"],
+  FolkPartLate: ["{amount} of it is late", "منهم {amount} متأخرة"],
+  FolkNoneLate: ["Not late", "مش متأخر"],
+  FolkDeal: ["Open deal", "صفقة مفتوحة"],
+  FolkDealNumber: ["Deal {number}", "صفقة {number}"],
+  FolkDealUnknown: ["Could not check their deals", "ما قدرنا نتأكد من صفقاته"],
+  FolkDealMore: ["and other open deals", "وصفقات مفتوحة ثانية"],
+  FolkDealCars: ["and other cars", "وسيارات ثانية"],
+  FolkMenu: ["More for {name}", "خيارات {name}"],
+  FolkEdit: ["Edit", "عدّل"],
+  FolkRemove: ["Remove", "شيله"],
+  FolkOneFailed: ["Their details could not be opened.", "ما قدرنا نفتح معلوماته."],
+  FolkLinkFailed: [
+    "We could not open the customer in this link. They may have been removed.",
+    "ما قدرنا نفتح العميل اللي بالرابط. ممكن يكون انشال.",
+  ],
+
+  // Under the list
+  FolkShowing: ["Showing {n} of {total}. Search looks through all of them.", "ظاهر {n} من {total}. البحث بيدوّر بالكل."],
+  FolkShowingSome: ["Showing {n}. Search looks through all of them.", "ظاهر {n}. البحث بيدوّر بالكل."],
+  FolkLooked_one: ["Out of the one customer we looked at.", "من عميل واحد شفناه."],
+  FolkLooked_two: ["Out of the {n} customers we looked at.", "من عميلين شفناهم."],
+  FolkLooked_few: ["Out of the {n} customers we looked at.", "من {n} عملاء شفناهم."],
+  FolkLooked_other: ["Out of the {n} customers we looked at.", "من {n} عميل شفناهم."],
+  FolkUnchecked_one: ["One of them could not be checked, and is not shown.", "في واحد ما قدرنا نتأكد منه، ومش ظاهر هون."],
+  FolkUnchecked_two: ["{n} of them could not be checked, and are not shown.", "في اثنين ما قدرنا نتأكد منهم، ومش ظاهرين هون."],
+  FolkUnchecked_few: ["{n} of them could not be checked, and are not shown.", "في {n} ما قدرنا نتأكد منهم، ومش ظاهرين هون."],
+  FolkUnchecked_other: ["{n} of them could not be checked, and are not shown.", "في {n} ما قدرنا نتأكد منهم، ومش ظاهرين هون."],
+  FolkLookFurther: ["Look at more customers", "شوف عملاء كمان"],
+  FolkOwingTop: ["These are the {n} we know of who are the most late. {total} owe us in all.", "هدول أكثر {n} متأخرين. اللي عليهم {total} بالكل."],
+  FolkOwingUnsure: ["Some amounts could not be checked, so others may owe us too.", "في مبالغ ما قدرنا نتأكد منها، فممكن يكون في غيرهم."],
+  FolkFirst50: ["These are the first {n}. Write more of the name or the number.", "هدول أول {n}. اكتب أكثر من الاسم أو الرقم."],
+  FolkFound_zero: ["Nobody by this name or number.", "ما في حدا بهالاسم أو الرقم."],
+  FolkFound_one: ["Found one customer.", "لقينا عميل واحد."],
+  FolkFound_two: ["Found {n} customers.", "لقينا عميلين."],
+  FolkFound_few: ["Found {n} customers.", "لقينا {n} عملاء."],
+  FolkFound_other: ["Found {n} customers.", "لقينا {n} عميل."],
+  FolkNoneOwe: ["Nobody owes us anything.", "ما حدا عليه إلنا إشي."],
+  FolkNoneOweUnsure: ["We found nobody who owes us, but some amounts could not be checked.", "ما لقينا حدا عليه، بس في مبالغ ما قدرنا نتأكد منها."],
+  FolkNoneHere: ["None of these.", "ما في حدا منهم."],
+  FolkReadsFailed: ["What some customers owe or have open could not be checked.", "في عملاء ما قدرنا نتأكد شو عليهم أو شو صفقاتهم."],
+  FolkReadsFailedDeals: ["The open deals of some customers could not be checked.", "في عملاء ما قدرنا نتأكد من صفقاتهم."],
+  FolkSearchFailed: ["The search did not work.", "البحث ما زبط."],
+
+  FolkEmpty: ["The customer book is empty", "دفتر العملاء فاضي"],
+  FolkEmptyNote: [
+    "Anyone you make a quote for is added by itself. If you have names in an Excel file, bring them in at once.",
+    "أي حدا بتعمله عرض سعر بينضاف لحاله. وإذا عندك أسماء بملف إكسل، ارفعها مرة وحدة.",
+  ],
+  FolkEmptyLook: ["Customers show here once the sales team adds them.", "العملاء بيظهروا هون لما فريق البيع يضيفهم."],
+
+  // Adding, changing and removing
+  FolkAddNote: ["If we already have the phone or the email, we tell you before adding.", "إذا التلفون أو الإيميل عنا من قبل، بنقلك قبل ما ينضاف."],
+  FolkEditNote: ["A field you empty is really emptied.", "إذا فضّيت خانة، بتنمسح فعلاً."],
+  FolkFirstName: ["First Name", "الاسم الأول"],
+  FolkLastName: ["Last Name", "اسم العيلة"],
+  FolkPhone: ["Phone", "التلفون"],
+  FolkEmail: ["Email", "الإيميل"],
+  FolkWhatsAppOther: ["WhatsApp, if different", "واتساب إذا غير التلفون"],
+  FolkNationalId: ["National ID or passport", "الرقم الوطني أو الجواز"],
+  FolkAddress: ["Address", "العنوان"],
+  FolkNeedFirst: ["Write the first name.", "اكتب الاسم الأول."],
+  FolkNeedLast: ["Write the last name.", "اكتب اسم العيلة."],
+  FolkBadEmail: ["This email is not complete.", "الإيميل مش كامل."],
+  FolkEmailStays: ["An email cannot be emptied yet. Write the right one.", "الإيميل ما بينمسح لسا. اكتب الصحيح مكانه."],
+  FolkSame: ["We already have a customer with this phone or email:", "عنا عميل بنفس التلفون أو الإيميل:"],
+  FolkSave: ["Save", "احفظ"],
+  FolkFieldsNotSaved: [
+    "The customer was added, but the extra fields were not saved. Open them and write the fields again.",
+    "انضاف العميل، بس الخانات الإضافية ما انحفظت. افتحه واكتبها كمان مرة.",
+  ],
+  FolkFieldsNotKept: ["The extra fields were not saved. Try again.", "الخانات الإضافية ما انحفظت. جرّب كمان مرة."],
+  FolkRemoveTitle: ["Remove the customer?", "تشيل العميل؟"],
+  FolkRemoveNote: ["They leave the list. Someone with a sale or a lead cannot be removed.", "بينشال من القائمة. اللي إله بيع أو طلب ما بينشال."],
+  FolkCannotRemove: ["The customer was not removed", "العميل ما انشال"],
+
+  // Why the server said no
+  FolkNoSamePhone: ["Another customer already has this phone number.", "في عميل ثاني بنفس الرقم."],
+  FolkNoSameEmail: ["Another customer already has this email.", "في عميل ثاني بنفس الإيميل."],
+  FolkNoLeads: ["They have a lead. Delete the lead first.", "إله طلب مفتوح عند المهتمين. احذف الطلب أول."],
+  FolkNoSales: ["They have a sale on file.", "إله بيع مسجّل."],
+  FolkNoDeposit: ["We still hold a deposit of theirs. Settle it first.", "لسا إله عربون عنا. سوّيه أول."],
+  FolkNoGone: ["This customer is no longer on the list.", "هالعميل ما عاد بالقائمة."],
+  FolkNoTooFast: ["Too many changes at once. Wait a moment and try again.", "تغييرات كثيرة مرة وحدة. استنى شوي وجرّب."],
+  FolkNoOther: ["It did not work. Try again.", "ما زبطت. جرّب كمان مرة."],
+});
+
+export const customerDeskEn = customerDeskMessages.en;
+export const customerDeskAr = customerDeskMessages.ar;
