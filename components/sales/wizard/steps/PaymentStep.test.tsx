@@ -153,6 +153,28 @@ describe("finance", () => {
     expect(goOn().disabled).toBe(true);
   });
 
+  test.each(["en", "ar"] as const)("a first payment below zero is refused next to the field after Continue (%s)", (locale) => {
+    stubs.locale = locale;
+    render(finance());
+    write("downPayment", "-5");
+    const field = document.querySelector('input[name="downPayment"]')!;
+    expect(field.getAttribute("aria-invalid")).toBeNull();
+    fireEvent.click(goOn());
+    expect(onNext).not.toHaveBeenCalled();
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    const said = document.getElementById(field.getAttribute("aria-describedby")!)!;
+    expect(said.textContent).toBe(words("DownPaymentCannotBeNegative"));
+    expect(screen.queryByText(words("DownPaymentMustBeBelowPrice"))).toBeNull();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+  });
+
+  test("a first payment of zero is not below zero", () => {
+    render(finance({ downPayment: 0 }));
+    fireEvent.click(goOn());
+    expect(document.querySelector('input[name="downPayment"]')!.getAttribute("aria-invalid")).toBeNull();
+    expect(screen.queryByText(words("DownPaymentCannotBeNegative"))).toBeNull();
+  });
+
   test.each([
     ["first payment", () => write("downPayment", "4000")],
     ["length", () => write("termMonths", "48")],

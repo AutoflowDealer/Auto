@@ -123,8 +123,10 @@ export function FinanceStep({ draft, dispatch, verdicts, blocker, onNext, onBack
   const words = blocker && blocker.kind !== "pending" ? blockerWords(blocker, t) : null;
   const termError = attempted && reason && TERM_REASONS.includes(reason) ? words : null;
   // The first payment says so at once, as before: the companies are gone until it is fixed.
-  const paymentError = coversPrice ? t("DownPaymentMustBeBelowPrice") : null;
-  const otherError = attempted && !termError && !coversPrice && blocker?.kind === "missing" ? words : null;
+  // Below zero is said there too, once they try to go on.
+  const negativeError = attempted && reason === "DOWN_PAYMENT_NEGATIVE" ? words : null;
+  const paymentError = coversPrice ? t("DownPaymentMustBeBelowPrice") : negativeError;
+  const otherError = attempted && !termError && !paymentError && blocker?.kind === "missing" ? words : null;
 
   return (
     <>

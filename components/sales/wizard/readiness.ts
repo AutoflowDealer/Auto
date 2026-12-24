@@ -49,6 +49,7 @@ export type Reason =
   | "TYPE_OFF"
   | "SEVERAL_CARS"
   | "DOWN_PAYMENT_TOO_HIGH"
+  | "DOWN_PAYMENT_NEGATIVE"
   | "COMPANY_MISSING"
   | "COMPANY_UNAVAILABLE"
   | "STATUS_MISSING"
@@ -155,6 +156,7 @@ function approvalBlocker(draft: SaleDraft, facts: LiveFacts): Blocker | null {
 
 function financeBlocker(draft: SaleDraft, facts: LiveFacts): Blocker | null {
   if (isSeveralCars(draft)) return { kind: "blocked", reason: "SEVERAL_CARS" };
+  if (draft.downPayment < 0) return missing("DOWN_PAYMENT_NEGATIVE");
   if (!(draft.downPayment >= 0) || draft.downPayment >= saleTotal(draft)) return missing("DOWN_PAYMENT_TOO_HIGH");
   if (!draft.selectedCompanyId) return missing("COMPANY_MISSING");
   const terms = draft.selectedCompanyId === OTHER_COMPANY_ID ? otherTermsBlocker(draft) : companyBlocker(draft, facts);

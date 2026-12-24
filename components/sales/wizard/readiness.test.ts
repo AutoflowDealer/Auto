@@ -153,7 +153,7 @@ describe("how they pay", () => {
 
   test.each([
     ["the first payment covers the price", { downPayment: 15_000 }, {}, "DOWN_PAYMENT_TOO_HIGH"],
-    ["the first payment is below zero", { downPayment: -1 }, {}, "DOWN_PAYMENT_TOO_HIGH"],
+    ["the first payment is below zero", { downPayment: -1 }, {}, "DOWN_PAYMENT_NEGATIVE"],
     ["no company", { selectedCompanyId: undefined }, {}, "COMPANY_MISSING"],
     ["the company was switched off", {}, { companies: [{ ...company, isActive: false }] }, "COMPANY_UNAVAILABLE"],
     ["the company is gone", {}, { companies: [] }, "COMPANY_UNAVAILABLE"],

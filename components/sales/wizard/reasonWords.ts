@@ -12,6 +12,7 @@ const WORDS: Record<Reason, TranslationKey> = {
   TYPE_OFF: "WizPaymentMissing",
   SEVERAL_CARS: "WizFinanceOneCar",
   DOWN_PAYMENT_TOO_HIGH: "DownPaymentMustBeBelowPrice",
+  DOWN_PAYMENT_NEGATIVE: "DownPaymentCannotBeNegative",
   COMPANY_MISSING: "PleaseSelectFinanceCompany",
   COMPANY_UNAVAILABLE: "WizCompanyUnavailable",
   STATUS_MISSING: "WizStatusMissing",
