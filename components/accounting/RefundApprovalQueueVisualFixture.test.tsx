@@ -14,6 +14,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { dictionaries } from "@/lib/i18n/dictionaries";
+import { formatMoneyDisplay } from "@/lib/moneyDisplay";
 import { DEFAULT_ROLE_TEMPLATES, PERMISSIONS } from "@/convex/utils/permissions";
 
 const stubs = vi.hoisted(() => ({
@@ -93,7 +94,7 @@ afterEach(() => {
 });
 
 describe.skipIf(!ENABLED)("refund approval visual fixtures (SCRUM-831)", () => {
-  test.each(["en", "ar"] as const)("%s", (locale) => {
+  test.each(["en", "ar"] as const)("%s", async (locale) => {
     stubs.locale = locale;
     mkdirSync(DIR, { recursive: true });
     const words = dictionaries[locale] as Record<string, string>;
@@ -108,7 +109,7 @@ describe.skipIf(!ENABLED)("refund approval visual fixtures (SCRUM-831)", () => {
       cleanup();
     };
     const button = (name: string) => screen.queryByRole("button", { name });
-    const approve = words.ApvOk_REFUND.replace("{amount}", locale === "en" ? "\u20681,250 JOD\u2069" : "\u20681,250 د.أ\u2069");
+    const approve = words.ApvOk_REFUND.replace("{amount}", `\u2068${formatMoneyDisplay(1250, "JOD", locale)}\u2069`);
     const manager = permissionsOf("MANAGER");
     expect(manager.has("view:finance")).toBe(false);
     stubs.answers.set(REFUNDS, REFUND_DETAILS);
@@ -127,8 +128,8 @@ describe.skipIf(!ENABLED)("refund approval visual fixtures (SCRUM-831)", () => {
     // The person's own request offers no decision, only that somebody else decides it.
     open(manager, feed([omar]));
     fireEvent.click(screen.getByText(words.ApvOthers));
-    fireEvent.click(screen.getByText("Omar Nasser"));
-    expect(screen.getByText("Duplicate receipt.")).toBeTruthy();
+    fireEvent.click(await screen.findByText("Omar Nasser"));
+    expect(await screen.findByText("Duplicate receipt.")).toBeTruthy();
     expect(button(words.ApvRefuse)).toBeNull();
     // jsdom does not write the `open` that a press gives a <details> back into the markup of React's own.
     document.querySelectorAll("details").forEach((row) => row.setAttribute("open", ""));

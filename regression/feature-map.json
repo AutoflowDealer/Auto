@@ -283,6 +283,7 @@
         "app/(dashboard)/[orgId]/approvals/**",
         "components/approvals/**",
         "components/accounting/MoneySurfaceErrorBoundary.tsx",
+        "convex/applications.ts",
         "convex/approvalFeed.ts",
         "convex/approvals.ts",
         "convex/cashBalanceViews.ts",
@@ -295,6 +296,7 @@
         "convex/orgSettings.ts",
         "convex/organizations.ts",
         "convex/retainedCreditRefunds.ts",
+        "convex/suppliers.ts",
         "convex/vehicleEdits.ts",
         "convex/vehicleRequests.ts",
         "convex/vehicles.ts"

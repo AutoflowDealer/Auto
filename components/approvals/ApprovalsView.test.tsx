@@ -91,7 +91,10 @@ const dialog = () => within(screen.getByRole("dialog"));
 const send = async (name: string | RegExp) => {
   await act(async () => press(name, dialog()));
 };
-const page = () => document.body.textContent ?? "";
+/** Without the non-breaking space inside an amount. */
+const page = () => (document.body.textContent ?? "").replaceAll("\u00a0", " ");
+/** A value in a button's words is kept apart from their direction by U+2068. */
+const APPROVE_PRICE = /^Approve \u206815,400/;
 const NOTHING = "No requests are waiting for you.";
 
 beforeEach(() => {
@@ -154,10 +157,11 @@ test("the oldest request is asked in full, the others wait under it in order", (
   expect(page()).toContain("The car may be sold at this price");
 });
 
-test("a request that waits for somebody else has no answer here and is not counted", () => {
+test("a request that waits for somebody else has no answer here and is not counted", async () => {
   show([{ ...balance, waitsForOther: true }, price]);
   expect(page()).toContain("One request is waiting for your decision");
   fireEvent.click(screen.getByText("Waiting for someone else"));
+  fireEvent.click(await screen.findByText("Hyundai Tucson", { exact: false, selector: "summary *" }));
   push(FEED, feed([{ ...balance, waitsForOther: true }]));
   expect(page()).toContain(NOTHING);
   expect(screen.queryByRole("button", { name: /Approve|Refuse/ })).toBeNull();
@@ -185,7 +189,7 @@ test("approval that is switched off while its dialog is open cannot be sent any 
 });
 
 const PLAIN: [Request, string, string | RegExp, string, object][] = [
-  [price, "APPROVED", /^Approve 15,400/, "approvals:respondToApproval", { orgId, requestId: "p1", status: "APPROVED" }],
+  [price, "APPROVED", APPROVE_PRICE, "approvals:respondToApproval", { orgId, requestId: "p1", status: "APPROVED" }],
   [price, "REJECTED", "Refuse", "approvals:respondToApproval", { orgId, requestId: "p1", status: "REJECTED" }],
   [noCosts, "APPROVED", "Confirm nothing was spent", "cashDealCloseout:confirmNoCosts", { orgId, applicationId: "a1", expectedVersion: 3 }],
   [edit, "APPROVED", "Approve the change", "vehicleEdits:resolve", { orgId, requestId: "e1", status: "APPROVED" }],
@@ -216,10 +220,10 @@ test.each(KEYED)("%o keeps its retry key after a lost answer, also over a refetc
   press(button);
   await send(button);
   expect(dialog().getByText(/could not confirm that your decision was recorded/)).toBeTruthy();
-  press("Back", dialog());
+  press("Go back", dialog());
   push(FEED, feed([price, { ...item }]));
-  press(/^Approve 15,400/);
-  press("Back", dialog());
+  press(APPROVE_PRICE);
+  press("Go back", dialog());
   push(FEED, feed([{ ...item }, price]));
   press(button);
   await send(button);
@@ -271,7 +275,7 @@ test("a deposit that did not arrive needs a reason, which outlives the dialog an
   expect(mock.mutate).not.toHaveBeenCalled();
   expect(dialog().getByText("Write why you refuse it.")).toBeTruthy();
   fireEvent.change(dialog().getByRole("textbox"), { target: { value: " no transfer " } });
-  press("Back", dialog());
+  press("Go back", dialog());
   push(FEED, feed([price, { ...deposit }]));
   push(FEED, feed([{ ...deposit }]));
   press("It did not arrive");
@@ -291,7 +295,7 @@ test("after a lost answer about a balance only the same answer can follow, until
   await send("Refuse");
   expect(dialog().queryByRole("textbox")).toBeNull();
   expect(dialog().getByText(/Send the same one again/)).toBeTruthy();
-  press("Back", dialog());
+  press("Go back", dialog());
   press(/^Approve with/);
   mock.mutate.mockRejectedValueOnce(new ConvexError("Cannot decide it now"));
   await send("Refuse");
@@ -306,8 +310,8 @@ test("after a lost answer about a balance only the same answer can follow, until
 test("a request somebody else decided meanwhile is said plainly and leaves the list", async () => {
   mock.mutate.mockRejectedValueOnce(new ConvexError("Request already resolved"));
   show([price, deposit]);
-  press(/^Approve 15,400/);
-  await send(/^Approve 15,400/);
+  press(APPROVE_PRICE);
+  await send(APPROVE_PRICE);
   expect(dialog().getByRole("alert").textContent).toContain("already decided or withdrawn");
   expect(dialog().queryByRole("button", { name: /^Approve/ })).toBeNull();
   expect(page()).toContain("One request is waiting");
@@ -316,7 +320,7 @@ test("a request somebody else decided meanwhile is said plainly and leaves the l
 
 test("the open request that somebody else decides stays readable in its dialog", () => {
   show([price, deposit]);
-  press(/^Approve 15,400/);
+  press(APPROVE_PRICE);
   push(FEED, feed([deposit]));
   push("approvals:listPendingApprovals", []);
   expect(dialog().getByText("VIN1")).toBeTruthy();
@@ -326,7 +330,7 @@ test("a new car whose owner is not named cannot be approved without naming them"
   mock.answers.set("vehicleEdits:listPending", [{ _id: "e2", payload: { make: "Nissan" }, vehicle: null }]);
   show([newCar]);
   press("Approve and add it");
-  expect(dialog().getByRole("group")).toBeTruthy();
+  expect(dialog().getByRole("group", { name: dictionaries.en.VehicleApprovalChooseOwnership })).toBeTruthy();
   await send("Approve and add it");
   expect(mock.mutate).not.toHaveBeenCalled();
   expect(dialog().getByText(/Say who owns the car/)).toBeTruthy();
@@ -385,7 +389,7 @@ test("what was decided since the page opened stays in a closed list", async () =
   press("Refuse");
   await send("Refuse");
   fireEvent.click(screen.getByText("What you decided now"));
-  expect(screen.getByTestId("approvals-decided").textContent).toMatch(/Kia Sportage.*Refused/);
+  expect((await screen.findByTestId("approvals-decided")).textContent).toMatch(/Kia Sportage.*Refused/);
 });
 
 test("a request keeps the currency it was asked in", () => {
