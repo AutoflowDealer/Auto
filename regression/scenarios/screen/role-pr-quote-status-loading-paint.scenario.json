@@ -10,7 +10,7 @@
       },
       "action": "fixture.paint",
       "input": {
-        "route": "deals?view=sold",
+        "route": "deals:sold",
         "boundary": "SYNTHETIC_SDK_REAL_COMPONENTS",
         "locales": "EN_AR",
         "viewports": "375_1440",
@@ -40,7 +40,7 @@
       "digest": "689dad8b9d6c5ccb59e1cf37e13e0439e09ad0712b13facbfd4305bd325c2519"
     }
   ],
-  "fingerprint": "e83d6d905c10d41dc7e665bd291c364effb10ffcf3867b8c7e0238fb257d05bb",
+  "fingerprint": "75dd6ca8ab53bc809c9fbf554aae650aba412af1579c8883bbd7242a77b05db5",
   "sourceGlobs": [
     "app/**/sales/**",
     "components/sales/**",

@@ -10,7 +10,7 @@
       },
       "action": "audit.salesQuotePicker",
       "input": {
-        "route": "deals?view=sold"
+        "route": "deals:sold"
       }
     }
   ],
@@ -36,7 +36,7 @@
       "digest": "689dad8b9d6c5ccb59e1cf37e13e0439e09ad0712b13facbfd4305bd325c2519"
     }
   ],
-  "fingerprint": "7a9ec419b554306a332a4a7a886ca85e71afbddab15b29bb5178bc19a8e55b98",
+  "fingerprint": "9e6753dc5bca5d46fa7c68e063db6064019a5a41c8cd4af17ef8698da7df8860",
   "sourceGlobs": [
     "app/**/sales/**",
     "components/sales/**",
