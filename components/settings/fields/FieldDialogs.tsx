@@ -98,11 +98,11 @@ export function EditFieldDialog({ field, fields, onSave, onClose }: Readonly<{
   onClose: () => void;
 }>) {
   const { t } = useLanguage();
-  const [name, setName] = useState(field.fieldName);
-  const [star, setStar] = useState(field.isRequired);
-  const [choices, setChoices] = useState((field.options ?? []).join("\n"));
+  // Only what was typed here: what a colleague changes meanwhile in another part is shown, and not put back.
+  const [typed, setTyped] = useState<{ name?: string; star?: boolean; choices?: string }>({});
   const [problems, setProblems] = useState<Problems>({});
   const isChoice = field.fieldType === "select";
+  const { name = field.fieldName, star = field.isRequired, choices = (field.options ?? []).join("\n") } = typed;
   const options = choicesIn(choices);
   const gone = isChoice ? (field.options ?? []).filter((option) => option.trim() && !options.includes(option.trim())) : [];
 
@@ -117,7 +117,7 @@ export function EditFieldDialog({ field, fields, onSave, onClose }: Readonly<{
     const change: FieldChange = {
       ...(fieldName === field.fieldName ? {} : { fieldName }),
       ...(star === field.isRequired ? {} : { isRequired: star }),
-      ...(isChoice && options.join("\n") !== (field.options ?? []).join("\n") ? { options } : {}),
+      ...(typed.choices !== undefined && options.join("\n") !== (field.options ?? []).join("\n") ? { options } : {}),
     };
     if (Object.keys(change).length === 0) return null;
     await onSave(change);
@@ -141,17 +141,27 @@ export function EditFieldDialog({ field, fields, onSave, onClose }: Readonly<{
     >
       <FirstField>
         <div className="sm:col-span-full">
-          <TextField label={t("SetListNewName")} value={name} onChange={setName} error={problems.name} />
+          <TextField
+            label={t("SetListNewName")}
+            value={name}
+            onChange={(next) => setTyped((before) => ({ ...before, name: next }))}
+            error={problems.name}
+          />
         </div>
         {isChoice && (
           <div className="sm:col-span-full">
-            <NoteField label={t("SetFieldChoicesLabel")} value={choices} onChange={setChoices} error={problems.choices} />
+            <NoteField
+              label={t("SetFieldChoicesLabel")}
+              value={choices}
+              onChange={(next) => setTyped((before) => ({ ...before, choices: next }))}
+              error={problems.choices}
+            />
             <p role="status" className="mt-1.5 font-semibold text-(--show-amber-text) empty:hidden">
               {gone.length > 0 && interpolate(t(`SetFieldGone_${field.entityType}`), { choices: gone.map(inText).join(t("SetFieldComma")) })}
             </p>
           </div>
         )}
-        <StarField value={star} onChange={setStar} />
+        <StarField value={star} onChange={(next) => setTyped((before) => ({ ...before, star: next }))} />
       </FirstField>
     </SettingsDialog>
   );

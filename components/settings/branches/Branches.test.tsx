@@ -109,6 +109,18 @@ test("saving without a change sends nothing", async () => {
   expect(server.sent).toEqual([]);
 });
 
+test("fields nobody touched go back as they are now, not as they were when the dialog opened", async () => {
+  const page = render(<BranchesPage />);
+  press(open("Airport Road"), "Edit");
+  fireEvent.change(dialog().getByLabelText(/^Phone/), { target: { value: "0791111111" } });
+  server.rows["branches:list"] = [{ ...airport, address: "Madaba", isActive: false }, zarqa];
+  page.rerender(<BranchesPage />);
+  press(dialog(), "Save");
+  await waitFor(() =>
+    expect(server.sent).toEqual([["branches:update", { ...airportSent, address: "Madaba", isActive: false, phone: "0791111111" }]]),
+  );
+});
+
 test("the edit dialog still works when the team cannot be loaded", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   server.rows["memberships:list"] = new Error("no permission");

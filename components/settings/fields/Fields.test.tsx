@@ -141,6 +141,16 @@ test("editing sends only what changed, and warns about answers a removed choice 
   );
 });
 
+test("what a colleague changed while the dialog was open is not put back", async () => {
+  const page = render(<FieldsPage />);
+  press(open("Found us by"), "Edit");
+  server.rows = [field("l1", "lead", "Source", { fieldType: "select", options: ["Radio", "Friend", "Website"], isRequired: true })];
+  page.rerender(<FieldsPage />);
+  press(dialog(), "Save");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(server.sent).toEqual([]);
+});
+
 test("deleting needs one more answer than the button, and hiding is not deleting", async () => {
   render(<FieldsPage />);
   press(open("Key number"), "Delete");
