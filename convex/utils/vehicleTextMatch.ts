@@ -417,11 +417,10 @@ export function findNamedVehicle(text: string, vehicles: VehicleRecord[]): Id<"v
 
 /**
  * The strict match on the whole event text, then, for a private message only,
- * the car named in what the customer typed.
+ * the car named in `typedText`, which is what the customer typed.
  */
 export function matchMessageVehicle(
-  text: string,
-  typedText: string | undefined,
+  { text = "", typedText }: { text?: string; typedText?: string },
   vehicles: VehicleRecord[]
 ): Id<"vehicles"> | undefined {
   return matchVehicleFromText(text, vehicles) ?? (typedText ? findNamedVehicle(typedText, vehicles) : undefined);

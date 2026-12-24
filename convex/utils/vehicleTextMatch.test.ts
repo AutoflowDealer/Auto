@@ -217,9 +217,9 @@ describe("names that are something else in a car chat", () => {
 describe("matchMessageVehicle", () => {
   test("uses the typed text only after the strict match, and only when given", () => {
     const qin = stock("qin", "BYD", "Qin L", { year: 2025 });
-    expect(matchMessageVehicle("BYD Qin L 2025 نانو", "نانو", [qin, nano])).toBe(qin._id);
-    expect(matchMessageVehicle("نانو بوكس", "نانو بوكس", [qin, nano])).toBe(nano._id);
-    expect(matchMessageVehicle("نانو بوكس", undefined, [qin, nano])).toBeUndefined();
+    expect(matchMessageVehicle({ text: "BYD Qin L 2025 نانو", typedText: "نانو" }, [qin, nano])).toBe(qin._id);
+    expect(matchMessageVehicle({ text: "نانو بوكس", typedText: "نانو بوكس" }, [qin, nano])).toBe(nano._id);
+    expect(matchMessageVehicle({ text: "نانو بوكس" }, [qin, nano])).toBeUndefined();
   });
 });
 
