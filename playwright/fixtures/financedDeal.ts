@@ -125,22 +125,33 @@ export async function hideFloatingButtons(page: Page): Promise<void> {
   });
 }
 
-/** The kind of customer work every fixture company accepts, on the lead sources page. */
+/**
+ * The kind of customer work every fixture company accepts, on the lead sources page. The page has two
+ * lists, so it is looked for in its own one: a lead source may have the same name.
+ */
 async function ensureKindOfWork(page: Page): Promise<void> {
   await gotoOrgRoute(page, "settings/lead-sources");
   await dismissOverlays(page);
+  const section = page.getByRole("region", { name: "What work the customer does" });
   // `count()` does not wait: the question is only asked of a loaded list, or a second "Employee" is made.
-  const add = page.getByRole("button", { name: "Add a kind of work" });
+  const add = section.getByRole("button", { name: "Add a kind of work" });
   await expect(add).toBeVisible();
   await hideFloatingButtons(page);
-  const kind = page.getByText(CUSTOMER_STATUS, { exact: true });
-  if (await existsWithin(kind)) return;
-  await add.click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("textbox").fill(CUSTOMER_STATUS);
-  await dialog.getByRole("button", { name: "Add a kind of work" }).click();
-  await expect(dialog).not.toBeVisible();
-  await expect(kind.first()).toBeVisible();
+  const kind = section.getByRole("listitem").filter({ has: page.getByText(CUSTOMER_STATUS, { exact: true }) }).first();
+  if (await existsWithin(kind)) {
+    // Hidden, no quote could choose it.
+    if (await kind.getByText("Hidden", { exact: true }).isVisible()) {
+      await kind.locator("summary").click();
+      await kind.getByRole("button", { name: "Show again" }).click();
+    }
+  } else {
+    await add.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox").fill(CUSTOMER_STATUS);
+    await dialog.getByRole("button", { name: "Add a kind of work" }).click();
+    await expect(dialog).not.toBeVisible();
+  }
+  await expect(kind.getByText("Shown", { exact: true })).toBeVisible();
 }
 
 /** The row of a finance company on the settings page, which must be open. */
