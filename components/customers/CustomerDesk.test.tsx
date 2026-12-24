@@ -76,10 +76,10 @@ describe("the top of the page", () => {
     const now = screen.getByRole("region", { name: /We could not count everything/ });
     expect(now.textContent).toContain("Not everything could be checked");
     expect(now.textContent).not.toMatch(/500|100|Debtor|at least|or more|is late|not late|in all|3 /i);
-    expect(within(now).getByRole("link", { name: "Follow up the money" }).getAttribute("href")).toContain("section=receivables");
+    expect(within(now).getByRole("link", { name: "Follow up the money" }).getAttribute("href")).toBe("/org-a/accounting/dues");
   });
 
-  // The address of accounting opens its first tab, which has neither a full figure nor the other debtors.
+  // The page the link opens has neither a full figure nor the other debtors.
   test.each(["en", "ar"] as const)("the way to accounting names the tab to open and promises nothing in it (%s)", (language) => {
     const words = dictionaries[language];
     for (const said of [words.FolkOweUnsure, words.FolkOwingRest]) {
@@ -355,7 +355,7 @@ describe("the filters", () => {
     expect(rowNames()).toEqual(debtors.slice(0, 15));
     expect(text()).toContain("These are 17 of the 60 who owe us, the most late first.");
     const link = screen.getByRole("link", { name: "To follow up, open accounting, then Collections" });
-    expect(link.getAttribute("href")).toContain("section=receivables");
+    expect(link.getAttribute("href")).toBe("/org-a/accounting/dues");
     expect(rowOf("Debtor 1")?.textContent).toMatch(/Their details could not be opened\..*100.*owes us/);
     press("Show more");
     expect(rowNames()).toEqual(debtors);

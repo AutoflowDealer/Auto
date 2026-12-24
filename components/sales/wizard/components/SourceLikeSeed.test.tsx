@@ -42,6 +42,7 @@ describe("SCRUM-746: the seeded source form opens on both payment types", () => 
         vehicles={[]}
         items={[{ vehicleId: "", unitPrice: 0 }]}
         onChange={() => {}}
+        onLineChange={() => {}}
         onSourceVehicle={async () => "v"}
         initialSourceData={SEED}
       />
@@ -50,7 +51,7 @@ describe("SCRUM-746: the seeded source form opens on both payment types", () => 
   });
 
   test("control: without the seed the form stays closed", () => {
-    render(<VehicleLineItemsPicker vehicles={[]} items={[{ vehicleId: "", unitPrice: 0 }]} onChange={() => {}} onSourceVehicle={async () => "v"} />);
+    render(<VehicleLineItemsPicker vehicles={[]} items={[{ vehicleId: "", unitPrice: 0 }]} onChange={() => {}} onLineChange={() => {}} onSourceVehicle={async () => "v"} />);
     expect(screen.queryByDisplayValue("Kia")).toBeNull();
   });
 });

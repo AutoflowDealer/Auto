@@ -14,22 +14,22 @@ vi.mock("convex/react", async () => {
     },
   };
 });
+vi.mock("next/navigation", () => ({ usePathname: () => "/org_1/settings/general" }));
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org_1" }) }));
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({ t: (key: string) => key, isRtl: false, locale: "en" }),
 }));
-vi.mock("@/hooks/useOrgSettings", () => ({ useOrgSettings: () => undefined }));
+vi.mock("@/hooks/useOrgSettings", () => ({ useOrgSettings: () => null }));
 vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import GeneralSettingsPage from "./page";
 
 afterEach(() => { cleanup(); mutations.clear(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
-async function pick(answer: Response) {
+async function pick(answer: Response | Promise<Response>) {
   const post = vi.fn(async () => answer);
   vi.stubGlobal("fetch", post);
   render(<GeneralSettingsPage />);
-  fireEvent.mouseDown(screen.getByRole("tab", { name: "AppearanceTab" }), { button: 0 });
   const input = document.querySelector<HTMLInputElement>("#logo-upload");
   if (!input) throw new Error("Logo input missing");
   await act(async () => {
@@ -46,7 +46,7 @@ describe("organization logo upload", () => {
     ["the storage id is blank", new Response(JSON.stringify({ storageId: " " }), { status: 200 })],
   ])("saves nothing when %s", async (_name, answer) => {
     const save = await pick(answer);
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Upload failed."));
+    expect((await screen.findByRole("alert")).textContent).toBe("SetDetLogoFailed");
     expect(save).not.toHaveBeenCalled();
     expect(toast.success).not.toHaveBeenCalled();
   });
@@ -54,5 +54,14 @@ describe("organization logo upload", () => {
   test("saves the uploaded logo", async () => {
     const save = await pick(new Response(JSON.stringify({ storageId: "storage_1" }), { status: 200 }));
     await waitFor(() => expect(save).toHaveBeenCalledWith({ orgId: "org_1", logoStorageId: "storage_1" }));
+  });
+
+  test("is busy by itself while it uploads: the rest of the form can still be used", async () => {
+    let finish = (_answer: Response) => {};
+    await pick(new Promise<Response>((done) => { finish = done; }));
+    expect(document.querySelector<HTMLInputElement>("#logo-upload")?.disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "SetDetSave" })).toHaveProperty("disabled", false);
+    finish(new Response(JSON.stringify({ storageId: "storage_1" }), { status: 200 }));
+    await waitFor(() => expect(document.querySelector<HTMLInputElement>("#logo-upload")?.disabled).toBe(false));
   });
 });

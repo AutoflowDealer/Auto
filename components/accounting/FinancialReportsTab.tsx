@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { dateInputToEndOfDayMs, dateInputToStartOfDayMs } from "./setup/types";
+import { reportDatesProblem } from "@/lib/reportRange";
+import { ReportDatesAlert } from "./ReportDatesAlert";
 import { formatMinorAmount } from "./reports/FinancialReportShared";
 import { BalanceSheetReport } from "./reports/BalanceSheetReport";
 import { IncomeStatementReport } from "./reports/IncomeStatementReport";
@@ -45,6 +47,11 @@ export function FinancialReportsTab() {
 
   const fromDateMs = useMemo(() => dateInputToStartOfDayMs(fromDate), [fromDate]);
   const toDateMs = useMemo(() => dateInputToEndOfDayMs(toDate), [toDate]);
+  // SCRUM-1210: never ask with an emptied date or a start after the end. No length limit on these statements.
+  // The trial balance and balance sheet read the end date only. The cash flow panel explains its own period.
+  const rangeProblem = reportDatesProblem(fromDateMs, toDateMs);
+  const asOfProblem = reportDatesProblem(toDateMs, toDateMs);
+  const asOfOnly = activeReport === "trialBalance" || activeReport === "balanceSheet";
   const moneyLocale = locale === "ar" ? "ar-JO" : "en-US";
   const formatMoney = (amountMinor: number, currency: string) =>
     formatMinorAmount(amountMinor, currency, moneyLocale);
@@ -58,19 +65,19 @@ export function FinancialReportsTab() {
 
   const trialBalance = useQuery(
     api.accountingReports.trialBalance,
-    activeOrgId && statementsEnabled && activeReport === "trialBalance" ? { orgId: activeOrgId, toDate: toDateMs } : "skip"
+    activeOrgId && statementsEnabled && !asOfProblem && activeReport === "trialBalance" ? { orgId: activeOrgId, toDate: toDateMs } : "skip"
   );
   const incomeStatement = useQuery(
     api.accountingReports.incomeStatement,
-    activeOrgId && statementsEnabled && activeReport === "incomeStatement" ? { orgId: activeOrgId, fromDate: fromDateMs, toDate: toDateMs } : "skip"
+    activeOrgId && statementsEnabled && !rangeProblem && activeReport === "incomeStatement" ? { orgId: activeOrgId, fromDate: fromDateMs, toDate: toDateMs } : "skip"
   );
   const balanceSheet = useQuery(
     api.accountingReports.balanceSheet,
-    activeOrgId && statementsEnabled && activeReport === "balanceSheet" ? { orgId: activeOrgId, asOfDate: toDateMs } : "skip"
+    activeOrgId && statementsEnabled && !asOfProblem && activeReport === "balanceSheet" ? { orgId: activeOrgId, asOfDate: toDateMs } : "skip"
   );
   const vatReturn = useQuery(
     api.vatReport.generateVatSummary,
-    activeOrgId && activeReport === "vatReturn" ? { orgId: activeOrgId, fromDate: fromDateMs, toDate: toDateMs } : "skip"
+    activeOrgId && !rangeProblem && activeReport === "vatReturn" ? { orgId: activeOrgId, fromDate: fromDateMs, toDate: toDateMs } : "skip"
   );
 
   if (!activeOrgId) return null;
@@ -86,6 +93,9 @@ export function FinancialReportsTab() {
           <Label>{t("EndDate")}</Label>
           <Input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
         </div>
+        {activeReport !== "cashFlow" && (
+          <ReportDatesAlert problem={asOfOnly ? asOfProblem : rangeProblem} single={asOfOnly} />
+        )}
       </div>
 
       <Tabs value={activeReport} onValueChange={setActiveReport} className="space-y-4">
@@ -99,17 +109,20 @@ export function FinancialReportsTab() {
           </TabsList>
         </div>
         <TabsContent value="trialBalance" className="m-0">
-          {statementsWithheld ? <CostAccessNote>{t("FinancialStatementCostAccessRequired")}</CostAccessNote> : (
+          {statementsWithheld && <CostAccessNote>{t("FinancialStatementCostAccessRequired")}</CostAccessNote>}
+          {!statementsWithheld && !asOfProblem && (
             <TrialBalanceReport report={trialBalance} locale={locale} t={t} formatMoney={formatMoney} />
           )}
         </TabsContent>
         <TabsContent value="incomeStatement" className="m-0">
-          {statementsWithheld ? <CostAccessNote>{t("FinancialStatementCostAccessRequired")}</CostAccessNote> : (
+          {statementsWithheld && <CostAccessNote>{t("FinancialStatementCostAccessRequired")}</CostAccessNote>}
+          {!statementsWithheld && !rangeProblem && (
             <IncomeStatementReport report={incomeStatement} locale={locale} t={t} formatMoney={formatMoney} />
           )}
         </TabsContent>
         <TabsContent value="balanceSheet" className="m-0">
-          {statementsWithheld ? <CostAccessNote>{t("FinancialStatementCostAccessRequired")}</CostAccessNote> : (
+          {statementsWithheld && <CostAccessNote>{t("FinancialStatementCostAccessRequired")}</CostAccessNote>}
+          {!statementsWithheld && !asOfProblem && (
             <BalanceSheetReport report={balanceSheet} locale={locale} t={t} formatMoney={formatMoney} />
           )}
         </TabsContent>
@@ -139,7 +152,7 @@ export function FinancialReportsTab() {
           )}
         </TabsContent>
         <TabsContent value="vatReturn" className="m-0">
-          <VatReturnReport report={vatReturn} locale={locale} t={t} formatMoney={formatMoney} />
+          {!rangeProblem && <VatReturnReport report={vatReturn} locale={locale} t={t} formatMoney={formatMoney} />}
         </TabsContent>
       </Tabs>
     </div>

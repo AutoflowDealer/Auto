@@ -22,11 +22,26 @@ function statusOf(test) {
   return status === "passed" && test.results?.at(-1)?.status !== "passed" ? "failed" : status;
 }
 
+/** The innermost step that failed. */
+function failedStep(steps = []) {
+  const step = steps.find(({ error }) => error);
+  return step && (failedStep(step.steps) ?? step);
+}
+
+/**
+ * Why a cell failed, for a public log: the fixed title of a `test.step` in the trusted spec. Never the
+ * error's own text, which can quote a candidate page.
+ */
+function whyOf(test) {
+  const last = test.results?.at(-1);
+  return failedStep(last?.steps)?.title ?? (last?.status === "timedOut" ? "the cell ran out of time" : "outside the named checks");
+}
+
 function resultOf(cell, test) {
   const runs = test.results?.length ?? 0;
   const status = statusOf(test);
   const attempts = Math.max(runs, test.status === "flaky" ? 2 : 1);
-  return { ...Object.fromEntries(CELL_FIELDS.map((field) => [field, cell[field]])), status, attempts };
+  return { ...Object.fromEntries(CELL_FIELDS.map((field) => [field, cell[field]])), status, attempts, ...(status === "failed" ? { why: whyOf(test) } : {}) };
 }
 
 /**

@@ -14,7 +14,7 @@ import { resolve } from "node:path";
 const SEED = { make: "Kia", model: "K5", year: 2022, color: "White", fuelType: "PETROL", transmission: "AUTOMATIC" };
 
 const stubs = vi.hoisted(() => ({ saved: [] as unknown[], result: undefined as Promise<null> | undefined,
-  locale: "en" as "en" | "ar" }));
+  locale: "en" as "en" | "ar", draft: undefined as unknown, customer: (): unknown => undefined }));
 
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org_1" }) }));
 vi.mock("@/components/providers/LanguageProvider", () => ({
@@ -23,15 +23,33 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
     return { t: (key: keyof typeof dictionaries.en) => dictionaries[locale][key] ?? key, isRtl: locale === "ar", locale };
   },
 }));
-vi.mock("convex/react", () => ({
-  useQuery: () => undefined,
-  useMutation: () => (args: unknown) => {
-    stubs.saved.push(args);
-    return stubs.result ?? Promise.resolve(null);
-  },
-}));
+vi.mock("convex/react", async () => {
+  const { getFunctionName } = await import("convex/server");
+  return {
+    useQuery: (reference: never, args: unknown) => {
+      if (args === "skip") return undefined;
+      const name = getFunctionName(reference);
+      if (name === "wizardDrafts:getMyDraft") return stubs.draft;
+      if (name === "customers:get") return stubs.customer();
+      return undefined;
+    },
+    useMutation: () => (args: unknown) => {
+      stubs.saved.push(args);
+      return stubs.result ?? Promise.resolve(null);
+    },
+  };
+});
 vi.mock("@/components/sales/wizard/components/StepIndicator", () => ({ StepIndicator: () => null }));
-vi.mock("@/components/sales/wizard/steps/Step2Customer", () => ({ default: () => <div data-testid="step2" /> }));
+vi.mock("@/components/sales/wizard/steps/Step2Customer", () => ({
+  default: ({ selectedCustomer, onSelectCustomer }: {
+    selectedCustomer: { firstName: string } | null;
+    onSelectCustomer: (customer: never) => void;
+  }) => (
+    <div data-testid="step2" data-customer={selectedCustomer?.firstName ?? ""}>
+      <button onClick={() => onSelectCustomer({ _id: "c2", firstName: "Picked" } as never)}>pick</button>
+    </div>
+  ),
+}));
 vi.mock("@/components/sales/wizard/steps/Step3Review", () => ({ Step3Review: () => null }));
 vi.mock("@/components/sales/wizard/steps/Step4QuoteSuccess", () => ({ Step4QuoteSuccess: () => null }));
 vi.mock("@/components/sales/wizard/steps/Step1QuoteSetup", () => ({
@@ -60,6 +78,8 @@ afterEach(() => {
   stubs.saved.length = 0;
   stubs.result = undefined;
   stubs.locale = "en";
+  stubs.draft = undefined;
+  stubs.customer = () => undefined;
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -183,5 +203,71 @@ describe("SalesWizard: the source-like seed", () => {
     render(<SalesWizard paymentType="INSTALLMENT" onClose={vi.fn()} initialDraft={{ sourceLikeVehicle: SEED }} />);
     fireEvent.click(screen.getByText("next"));
     expect(screen.getByTestId("step2")).toBeTruthy();
+  });
+});
+
+describe("SCRUM-1255: the customer is held by id", () => {
+  const stored = (currentStep: number) => ({
+    paymentType: "CASH" as const, currentStep, selectedCustomerId: "c1", savedAt: 1,
+    wizardData: { vehicleId: "v1", vehiclePrice: 20_000, desiredProfit: 500, downPayment: 0, termMonths: 0 },
+  });
+  const chosen = () => screen.getByTestId("step2").getAttribute("data-customer");
+
+  test("the resume prompt brings the customer back", () => {
+    stubs.draft = stored(2);
+    const record = { _id: "c1", firstName: "Nour" };
+    stubs.customer = () => record;
+    render(<SalesWizard paymentType="CASH" onClose={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: dictionaries.en.ResumeDraft }));
+    expect(chosen()).toBe("Nour");
+  });
+
+  test("a record refresh never replaces a customer picked since", () => {
+    let record = { _id: "c1", firstName: "Nour" };
+    stubs.customer = () => record;
+    const view = render(<SalesWizard paymentType="CASH" onClose={vi.fn()} resumeDraft={stored(2)} />);
+    fireEvent.click(screen.getByText("pick"));
+    record = { _id: "c1", firstName: "Nour Saleh" };
+    view.rerender(<SalesWizard paymentType="CASH" onClose={vi.fn()} resumeDraft={stored(2)} />);
+    expect(chosen()).toBe("Picked");
+  });
+
+  test.each(["en", "ar"] as const)("a deleted customer returns the person to the customer step, in %s", locale => {
+    stubs.locale = locale;
+    stubs.customer = () => { throw new Error("Customer not found in this organization."); };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    render(<SalesWizard paymentType="CASH" onClose={vi.fn()} resumeDraft={stored(3)} />);
+    expect(screen.getByRole("alert").textContent).toBe(dictionaries[locale].WizardCustomerUnavailable);
+    expect(chosen()).toBe("");
+  });
+
+  test("a record that cannot be read stays in the saved draft until another customer is picked", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    stubs.customer = () => { reads += 1; throw new Error("Synthetic read refusal"); };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    render(<SalesWizard paymentType="CASH" onClose={vi.fn()} resumeDraft={stored(3)} />);
+    const readsAfterRefusal = reads;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(stubs.saved.at(-1)).toMatchObject({ currentStep: 2, selectedCustomerId: "c1" });
+    expect(chosen()).toBe("");
+    expect(reads).toBe(readsAfterRefusal);
+    // Convex hands back the same object until the record changes.
+    const picked = { _id: "c2", firstName: "Picked" };
+    stubs.customer = () => picked;
+    fireEvent.click(screen.getByText("pick"));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(chosen()).toBe("Picked");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(stubs.saved.at(-1)).toMatchObject({ selectedCustomerId: "c2" });
+  });
+
+  test.each([["en", /delet/i], ["ar", /حذف|محذوف/]] as const)("the %s unreadable-customer message does not claim a deletion", (locale, claim) => {
+    expect(dictionaries[locale].WizardCustomerUnavailable).not.toMatch(claim);
+  });
+
+  test("a stored price and desired profit come back as one price", () => {
+    render(<SalesWizard paymentType="CASH" onClose={vi.fn()} resumeDraft={stored(1)} />);
+    expect(screen.getByTestId("seed").getAttribute("data-price")).toBe("20500");
   });
 });

@@ -86,6 +86,39 @@ describe("feature map", { timeout: 60_000 }, () => {
     );
   });
 
+  test("a page that forwards says where it lands, view included, and no other page does", () => {
+    const must = "sales-list: its page forwards, so landsOn must be /[orgId]/deals?view=sold";
+    expect(changed((m) => delete feature(m, "sales-list").landsOn)).toEqual([must]);
+    expect(changed((m) => (feature(m, "sales-list").landsOn = "/[orgId]/deals"))).toEqual([must]);
+    for (const landsOn of ["/[orgId]/deals", false]) {
+      expect(changed((m) => (feature(m, "deals-list").landsOn = landsOn))).toEqual(["deals-list: landsOn is set, but its page does not forward"]);
+    }
+  });
+
+  test("a page forwards by its code, not by its text, to a mapped screen for the same roles", () => {
+    const { pageFile } = feature(map, "sales-list");
+    const written = (body: string, landsOn: string, beside = "") => {
+      const copy = structuredClone(map);
+      feature(copy, "sales-list").landsOn = landsOn;
+      const source = `export default function Page({ orgId }) { ${body} }${beside}`;
+      return featureMapProblems(copy, { ...repo, read: (file: string) => (file === pageFile ? source : read(file)) });
+    };
+    const sold = "/[orgId]/deals?view=sold";
+    const none = ["sales-list: landsOn is set, but its page does not forward"];
+    expect(written("redirect (`/${orgId}/deals?view=sold`);", sold)).toEqual([]);
+    expect(written("return redirect(`/${orgId}/deals?view=sold`);", sold)).toEqual([]);
+    expect(written("if (orgId) return orgId; redirect(`/${orgId}/deals?view=sold`);", sold)).toEqual(none);
+    expect(written("return null;", sold, " function unused(orgId) { redirect(`/${orgId}/deals?view=sold`); }")).toEqual(none);
+    expect(written("// redirect(`/${orgId}/deals?view=sold`);\n return null;", sold)).toEqual(none);
+    expect(written("if (!orgId) { redirect(`/${orgId}/deals?view=sold`); } return null;", sold)).toEqual(none);
+    expect(written("redirect(`/${orgId}/nowhere`);", "/[orgId]/nowhere")).toEqual([
+      "sales-list: it forwards to /[orgId]/nowhere, which is not a mapped screen",
+    ]);
+    expect(written("redirect(`/${orgId}/accounting`);", "/[orgId]/accounting")).toEqual([
+      "sales-list: it forwards to /[orgId]/accounting, which other roles may open",
+    ]);
+  });
+
   test("a proof that names a missing test is reported", () => {
     expect(changed((m) => (feature(m, "sale-wizard").proof[0].testName = "no such test"))).toEqual([
       expect.stringContaining('no test named "no such test"'),

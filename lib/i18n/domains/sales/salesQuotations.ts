@@ -113,6 +113,10 @@ const salesQuotationMessages = defineBilingualMessages({
     "الرجاء اختيار مركبة لكل صف، أو إزالة الصف الفارغ.",
   ],
   VehiclePriceLockedMultiVehicle: ["Locked to the sum of the vehicles above.", "مثبّت على مجموع أسعار المركبات أعلاه."],
+  WizardCustomerUnavailable: [
+    "The customer on this sale could not be opened. Choose a customer to continue.",
+    "تعذّر فتح العميل المحدد لهذا البيع. اختر عميلًا للمتابعة.",
+  ],
 });
 
 export const salesQuotationsEn = salesQuotationMessages.en;

@@ -108,7 +108,7 @@ export default function ReviewFinanceSummary({
       )}
 
       {/* Main stats */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className={cn("grid grid-cols-2 gap-4", !isCash && !desiredProfit ? "md:grid-cols-3" : "md:grid-cols-4")}>
         {!isCash ? (
           <>
             {/* Monthly */}
@@ -126,17 +126,19 @@ export default function ReviewFinanceSummary({
               <p className="text-sm font-semibold">{money.format(totalFinancedAmount || 0)}</p>
             </div>
 
-            {/* Profit */}
-            <div className="text-center">
+            {/* Profit. Alone on its row on a phone, it takes the whole row. */}
+            <div className={cn("text-center", !desiredProfit && "col-span-2 md:col-span-1")}>
               <p className="text-xs text-muted-foreground mb-1">{t("FinanceCompanyProfit" as any)}</p>
               <p className="text-sm font-semibold">{money.format(totalProfit || 0)}</p>
             </div>
 
-            {/* Your profit */}
-            <div className="text-center">
-              <p className="text-xs text-muted-foreground mb-1">{t("YourProfit" as any)}</p>
-              <p className="text-sm font-semibold text-emerald-400">{money.format(desiredProfit || 0)}</p>
-            </div>
+            {/* Your profit: gone once it is inside the price, never shown as zero. */}
+            {!!desiredProfit && (
+              <div className="text-center">
+                <p className="text-xs text-muted-foreground mb-1">{t("YourProfit" as any)}</p>
+                <p className="text-sm font-semibold text-emerald-400">{money.format(desiredProfit)}</p>
+              </div>
+            )}
           </>
         ) : (
           <div className="col-span-4 text-center">

@@ -189,10 +189,10 @@ export const approvalMessages = defineBilingualMessages({
   ApvAsk_CASH_DRAWER_SHORT: ["The cash count is [{amount} short]", "عد الصندوق [ناقص {amount}]"],
   ApvAsk_CASH_DRAWER_OVER: ["The cash count is [{amount} over]", "عد الصندوق [زايد {amount}]"],
   ApvAsk_CASH_DRAWER_EVEN: ["The cash count matches and needs a review", "عد الصندوق مطابق وناطر مراجعة"],
-  // The address opens the section; the tab inside it has to be chosen, so the words name it.
+  // The address opens the page; a tab inside it has to be chosen, so the words name it.
   ApvWhere_CASH_DRAWER: [
-    "Reviewed in Accounting: Receivables & Collections, then Collections, then Reports.",
-    "بتتراجع من المحاسبة: الذمم والتحصيلات، بعدها التحصيلات، بعدها التقارير.",
+    "Reviewed in Accounting: Cash count, then Reports.",
+    "بتتراجع من المحاسبة: عدّ الصندوق، بعدها التقارير.",
   ],
   ApvGo_accounting: ["Open accounting", "افتح المحاسبة"],
   ApvGo_payroll: ["Open payroll", "افتح الرواتب"],
@@ -210,7 +210,7 @@ export const approvalMessages = defineBilingualMessages({
     "It was saved without its currency, so it cannot be approved.",
     "انحفظ بدون عملته، فما بينفع يتوافق.",
   ],
-  ApvWhere_MANUAL_JOURNAL: ["Approved in Accounting: Journal, then Manual Journal.", "بيتوافق من المحاسبة: اليومية، بعدها قيد يدوي."],
+  ApvWhere_MANUAL_JOURNAL: ["Approved in Accounting: Corrections by the accountant.", "بيتوافق من المحاسبة: تصحيح بإيد المحاسب."],
   ApvAsk_PAYROLL: ["Payroll for [{month}] is ready to approve", "رواتب [{month}] جاهزة للاعتماد"],
   ApvAsk_PAYROLL_AGAIN: ["Payroll for [{month}] needs approval again", "رواتب [{month}] بدها موافقة من جديد"],
   ApvWhere_PAYROLL: ["Approved on the payroll page.", "بتتوافق من صفحة الرواتب."],

@@ -54,7 +54,7 @@ async function supplierJourney(page: Page, baseURL: string | undefined, locale: 
     if (!cash || !payableControl) throw new Error("Synthetic opening accounts unavailable");
 
     // Openings precede operational activity. Choose identity in the real allocation editor.
-    await page.goto(`/${orgId}/accounting?section=settings`);
+    await page.goto(`/${orgId}/accounting/setup`);
     await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
     await page.getByRole("button", { name: t.OpeningBalanceSet, exact: true }).click();
     const opening = page.getByRole("dialog");

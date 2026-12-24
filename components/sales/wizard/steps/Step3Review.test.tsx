@@ -71,17 +71,17 @@ vi.mock("../components/ReviewCustomerCard", () => ({ default: () => null }));
 
 import { Step3Review } from "./Step3Review";
 import { OTHER_COMPANY_ID } from "../types";
+import { fromStored, toStored } from "../saleDraft";
 
 const customer = { _id: "customer_1", firstName: "QA", lastName: "TEST" } as unknown as Doc<"customers">;
 
-function renderReview(downPayment: number, selectedCompanyId: string = COMPANY) {
+function renderReview(downPayment: number, selectedCompanyId: string = COMPANY, price = { vehiclePrice: 11_100, desiredProfit: 500 }) {
   return render(
     <Step3Review
       paymentType="INSTALLMENT"
       wizardData={{
         vehicleId: VEHICLE,
-        vehiclePrice: 11_100,
-        desiredProfit: 500,
+        ...price,
         downPayment,
         termMonths: 48,
         selectedCompanyId,
@@ -121,6 +121,21 @@ describe("Step3Review — committed deal terms (SCRUM-609 F-03)", () => {
     const terms = screen.getByTestId("review-deal-terms");
     expect(within(terms).getAllByText(/SAR/)).toHaveLength(2);
     expect(screen.queryByText(/JOD/)).toBeNull();
+  });
+});
+
+describe("Step3Review — your profit (SCRUM-1255)", () => {
+  test("a fresh quote shows the profit the salesperson typed", () => {
+    renderReview(3_000, COMPANY, { vehiclePrice: 30_000, desiredProfit: 2_000 });
+    expect(screen.getByText("YourProfit").nextElementSibling?.textContent).toMatch(/^2,000\sJOD$/);
+  });
+
+  test("a resumed draft, its profit already inside the price, claims no profit of zero", () => {
+    const resumed = toStored(fromStored({ vehicleId: VEHICLE, vehiclePrice: 30_000, desiredProfit: 2_000, downPayment: 3_000, termMonths: 48 }));
+    renderReview(3_000, COMPANY, { vehiclePrice: resumed.vehiclePrice, desiredProfit: resumed.desiredProfit });
+    expect(within(screen.getByTestId("review-deal-terms")).getByText(/^32,000\sJOD$/)).toBeTruthy();
+    expect(screen.getByText("FinanceCompanyProfit")).toBeTruthy();
+    expect(screen.queryByText("YourProfit")).toBeNull();
   });
 });
 

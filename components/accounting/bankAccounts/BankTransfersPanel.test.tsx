@@ -53,7 +53,7 @@ test("a link to the transfers scrolls to them once they exist, and any other vis
   try {
     render(<BankTransfersPanel orgId={orgId} accounts={accounts} canManageFinance />).unmount();
     expect(scrolled).toEqual([]);
-    window.history.replaceState(null, "", "/dealer/accounting?section=cash#bank-transfers");
+    window.history.replaceState(null, "", "/dealer/accounting/cash#bank-transfers");
     render(<BankTransfersPanel orgId={orgId} accounts={accounts} canManageFinance />);
     expect(scrolled.map((element) => element.id)).toEqual(["bank-transfers"]);
     expect(screen.queryByRole("dialog")).toBeNull();

@@ -12,6 +12,7 @@ import { settingsListsEn, settingsListsAr } from "./domains/settingsLists";
 import { settingsAccountEn, settingsAccountAr } from "./domains/settingsAccount";
 import { settingsRecordsEn, settingsRecordsAr } from "./domains/settingsRecords";
 import { financeCompaniesEn, financeCompaniesAr } from "./domains/financeCompanies";
+import { settingsRulesEn, settingsRulesAr } from "./domains/settingsRules";
 import { expensesEn, expensesAr } from "./domains/expenses";
 import { reportsEn, reportsAr } from "./domains/reports";
 import { chatEn, chatAr } from "./domains/chat";
@@ -24,6 +25,7 @@ import { payrollEn, payrollAr } from "./domains/payroll";
 import { supportInboxEn, supportInboxAr } from "./domains/supportInbox";
 import { suppliersEn, suppliersAr } from "./domains/suppliers";
 import { chartOfAccountsEn, chartOfAccountsAr } from "./domains/chartOfAccounts";
+import { accountingFrontEn, accountingFrontAr } from "./domains/accountingFront";
 import { aiAdminEn, aiAdminAr } from "./domains/aiAdmin";
 import { expenseAssistantEn, expenseAssistantAr } from "./domains/expenseAssistant";
 import { treasuryEn, treasuryAr } from "./domains/treasury";
@@ -74,6 +76,7 @@ const en = {
   ...settingsAccountEn,
   ...settingsRecordsEn,
   ...financeCompaniesEn,
+  ...settingsRulesEn,
   ...expensesEn,
   ...reportsEn,
   ...chatEn,
@@ -86,6 +89,7 @@ const en = {
   ...supportInboxEn,
   ...suppliersEn,
   ...chartOfAccountsEn,
+  ...accountingFrontEn,
   ...aiAdminEn,
   ...expenseAssistantEn,
   ...treasuryEn,
@@ -155,6 +159,7 @@ const ar: Record<keyof typeof en, string> = {
   ...settingsAccountAr,
   ...settingsRecordsAr,
   ...financeCompaniesAr,
+  ...settingsRulesAr,
   ...expensesAr,
   ...reportsAr,
   ...chatAr,
@@ -167,6 +172,7 @@ const ar: Record<keyof typeof en, string> = {
   ...supportInboxAr,
   ...suppliersAr,
   ...chartOfAccountsAr,
+  ...accountingFrontAr,
   ...aiAdminAr,
   ...expenseAssistantAr,
   ...treasuryAr,

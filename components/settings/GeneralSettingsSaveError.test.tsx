@@ -3,7 +3,7 @@
  * language from its `ServerError_<code>` entry, and falls back to the refusal's own message when it has no code.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import GeneralSettingsPage from "@/app/(dashboard)/[orgId]/settings/general/page";
 import { getDictionary } from "@/lib/i18n/dictionaries";
@@ -12,8 +12,8 @@ const en = getDictionary("en") as Record<string, string>;
 const ar = getDictionary("ar") as Record<string, string>;
 const LOCKED = "ORG_CURRENCY_LOCKED_BY_MANUAL_JOURNAL_DRAFT";
 const state: { locale: "en" | "ar"; upsert: (...args: unknown[]) => Promise<unknown> } = { locale: "en", upsert: async () => ({}) };
-const toastError = vi.hoisted(() => vi.fn());
 
+vi.mock("next/navigation", () => ({ usePathname: () => "/org_123/settings/general" }));
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org_123" }) }));
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({
@@ -23,7 +23,6 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
   }),
 }));
 vi.mock("@/hooks/useOrgSettings", () => ({ useOrgSettings: () => ({ currency: "JOD" }) }));
-vi.mock("@/components/ui/sonner", () => ({ toast: { error: toastError, success: vi.fn() } }));
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
@@ -32,32 +31,38 @@ vi.mock("convex/react", async () => {
   };
 });
 
+/** Changes the currency, answers its question, and reads why it was not saved. */
 async function saveRefusedWith(error: unknown): Promise<string> {
   state.upsert = async () => { throw error; };
+  const words = state.locale === "ar" ? ar : en;
   render(<GeneralSettingsPage />);
-  fireEvent.click(screen.getByText(state.locale === "ar" ? ar.SaveGeneralSettings : en.SaveGeneralSettings));
-  await waitFor(() => expect(toastError).toHaveBeenCalled());
-  return String(toastError.mock.calls[0][0]);
+  fireEvent.change(screen.getByLabelText(words.SetDetCurrency), { target: { value: "SAR" } });
+  fireEvent.click(screen.getByRole("button", { name: words.SetDetSave }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: words.SetDetCurrencyOk }));
+  return (await dialog.findByRole("alert")).textContent ?? "";
 }
 
-beforeEach(() => { toastError.mockClear(); state.locale = "en"; });
+beforeEach(() => { state.locale = "en"; });
 afterEach(() => cleanup());
 
 describe("general settings save refusals", () => {
   test("a coded org-currency lock refusal reads in Arabic when the locale is Arabic, never the server's English", async () => {
     state.locale = "ar";
     const text = await saveRefusedWith(new ConvexError({ code: LOCKED, message: "raw english" }));
-    expect(text).toBe(ar[`ServerError_${LOCKED}`]);
-    expect(text).toMatch(/[\u0600-\u06FF]/);
+    expect(ar[`ServerError_${LOCKED}`]).toMatch(/[\u0600-\u06FF]/);
+    expect(text).toContain(ar[`ServerError_${LOCKED}`]);
     expect(text).not.toContain("raw english");
   });
 
   test("the same refusal reads in English when the locale is English", async () => {
-    expect(await saveRefusedWith(new ConvexError({ code: LOCKED, message: "raw english" }))).toBe(en[`ServerError_${LOCKED}`]);
+    const text = await saveRefusedWith(new ConvexError({ code: LOCKED, message: "raw english" }));
+    expect(text).toContain(en[`ServerError_${LOCKED}`]);
+    expect(text).not.toContain("raw english");
   });
 
   test("an uncoded refusal falls back to its own message", async () => {
     state.locale = "ar";
-    expect(await saveRefusedWith(new ConvexError("Plain refusal text."))).toBe("Plain refusal text.");
+    expect(await saveRefusedWith(new ConvexError("Plain refusal text."))).toContain("Plain refusal text.");
   });
 });
