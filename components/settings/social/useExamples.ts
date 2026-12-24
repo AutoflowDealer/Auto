@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import { useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useSideReadResult } from "@/components/applications/cockpit/useSideReadResult";
-import { useLanguage } from "@/components/providers/LanguageProvider";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { buildSmartReplyText, calculateFinancingEstimate } from "@/lib/socialReplies";
@@ -38,7 +37,11 @@ const ASKED = {
 } as const satisfies Record<ReplyText, readonly [string, string]>;
 
 /** The terms a figure is worked out on. */
-export type Terms = Readonly<{ percent: number | undefined; company: Company | null }>;
+export type Terms = Readonly<{
+  /** Null when what was typed is not a first payment: the server's usual 20% does not stand in for it. */
+  percent: number | null;
+  company: Company | null;
+}>;
 
 /**
  * The two reads the reply texts can live without: the finance companies, and the showroom's own name
@@ -60,37 +63,49 @@ export function useReplyReads(orgId: Id<"organizations">) {
 
 /** Whether the server can work out a figure for an available car on these terms. */
 export const canWorkOut = ({ percent, company }: Terms) =>
+  percent !== null &&
   calculateFinancingEstimate({
     vehicle: CAR,
     orgSettings: { smartReplyFinancingMode: "calculated", smartReplyDefaultDownPaymentPercent: percent },
     financeCompany: company,
   }) !== null;
 
-/** What a customer would read, made by the function the server itself answers with. Null when it cannot be known. */
-export function useExample(settings: Settings | undefined, terms: Terms) {
-  const { t } = useLanguage();
-  return (reply: ReplyText, language: ReplyLanguage, text: string): string | null => {
-    if (settings === undefined) return null;
+/**
+ * What a customer would read, made by the function the server itself answers with. Null when it cannot
+ * be known. `textOf` is the text as it is being written.
+ */
+export function exampleOf(
+  settings: Settings | undefined,
+  terms: Terms,
+  textOf: (language: ReplyLanguage, reply: ReplyText) => string,
+) {
+  return (reply: ReplyText, language: ReplyLanguage): Readonly<{ text: string; noAddress: boolean }> | null => {
+    // The server also answers null when it could not check who is asking.
+    if (!settings) return null;
     if (reply === "financingCalculated" && !canWorkOut(terms)) return null;
-    const [intent, status] = ASKED[reply];
-    const own = JSON.stringify({ [reply]: text });
-    return buildSmartReplyText({
+    // Without an address the server answers with the other text of the two.
+    const noAddress = reply === "location" && !settings.dealershipAddress;
+    const sent = noAddress ? "locationFallback" : reply;
+    const [intent, status] = ASKED[sent];
+    const own = JSON.stringify({ [sent]: textOf(language, sent) });
+    const text = buildSmartReplyText({
       intent,
       locale: language,
       vehicle: { ...CAR, status },
       financeCompany: terms.company,
       orgSettings: {
-        dealershipName: settings?.dealershipName,
-        dealershipPhone: settings?.dealershipPhone,
-        dealershipAddress: reply === "location" ? settings?.dealershipAddress || t("SetSocExampleAddress") : undefined,
-        currency: settings?.currency,
-        currencySymbol: settings?.currencySymbol,
+        dealershipName: settings.dealershipName,
+        dealershipPhone: settings.dealershipPhone,
+        dealershipAddress: sent === "location" ? settings.dealershipAddress : undefined,
+        currency: settings.currency,
+        currencySymbol: settings.currencySymbol,
         smartReplyCustomTemplatesAr: language === "ar" ? own : undefined,
         smartReplyCustomTemplatesEn: language === "en" ? own : undefined,
         smartReplyFinancingMode: reply === "financingCalculated" ? "calculated" : "generic",
-        smartReplyDefaultDownPaymentPercent: terms.percent,
+        smartReplyDefaultDownPaymentPercent: terms.percent ?? undefined,
       },
     });
+    return text === null ? null : { text, noAddress };
   };
 }
-export type Example = ReturnType<typeof useExample>;
+export type Example = ReturnType<typeof exampleOf>;

@@ -45,8 +45,8 @@ function StillConnected({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
       {asking && (
         <DisconnectDialog
           platform={asking}
-          // Nothing is posted by itself outside the plan.
-          stopsPosts={false}
+          // Nothing is posted outside the plan, but the stored switch goes off and stays off in a new plan.
+          stopsPosts={asking === "instagram" && settings?.socialAutoPostEnabled === true}
           server={server}
           onClose={() => setAsking(null)}
         />

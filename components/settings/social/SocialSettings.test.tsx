@@ -3,168 +3,23 @@
  * server and the address are replaced. What each switch sends is checked whole, because the server
  * replaces a group of settings at a time and forgets what is left out.
  */
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import IntegrationsPage from "@/app/(dashboard)/[orgId]/settings/integrations/page";
 import { INSTAGRAM_ACCOUNT_IN_USE_MESSAGE } from "@/convex/socialIntegrations";
-import { PLANS } from "@/convex/utils/subscriptionFeatures";
 import { dictionaries } from "@/lib/i18n/dictionaries";
+import { calculateFinancingEstimate } from "@/lib/socialReplies";
+import {
+  account, company, dialog, FACEBOOK, facebook, flip, freshServerForEachTest, held, INSTAGRAM, instagram, isOn, open, other, plan,
+  press, server, SMART, smartStored, text, write,
+} from "@/test-utils/socialSettingsPage";
 
-const server = vi.hoisted(() => ({
-  rows: {} as Record<string, unknown>,
-  read: [] as string[],
-  sent: [] as [string, Record<string, unknown>][],
-  answer: async (): Promise<unknown> => null,
-  address: "",
-  replaced: [] as string[],
-}));
-
-vi.mock("convex/react", async () => {
-  const { getFunctionName } = await import("convex/server");
-  const read = (ref: never, args?: unknown) => {
-    if (args === "skip") return undefined;
-    server.read.push(getFunctionName(ref));
-    return server.rows[getFunctionName(ref)];
-  };
-  const write = (ref: never) => (args: Record<string, unknown>) => {
-    server.sent.push([getFunctionName(ref), args]);
-    return server.answer();
-  };
-  return {
-    useQuery: (ref: never, args?: unknown) => {
-      const row = read(ref, args);
-      if (row instanceof Error) throw row;
-      return row;
-    },
-    useQueries: (queries: Record<string, { query: never }>) =>
-      Object.fromEntries(Object.entries(queries).map(([key, { query }]) => [key, read(query)])),
-    useMutation: write,
-    useAction: write,
-  };
-});
-vi.mock("next/navigation", () => ({
-  usePathname: () => "/org-a/settings/integrations",
-  useSearchParams: () => new URLSearchParams(server.address),
-  useRouter: () => ({ replace: (href: string) => server.replaced.push(href) }),
-}));
+vi.mock("convex/react", async () => (await import("@/test-utils/socialSettingsPage")).convexReact);
+vi.mock("next/navigation", async () => (await import("@/test-utils/socialSettingsPage")).nextNavigation);
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org-a" }) }));
-vi.mock("@/components/providers/LanguageProvider", () => ({
-  useLanguage: () => ({
-    locale: "en",
-    isRtl: false,
-    t: (key: string) => (dictionaries.en as Record<string, string>)[key] ?? key,
-  }),
-}));
+vi.mock("@/components/providers/LanguageProvider", async () => (await import("@/test-utils/socialSettingsPage")).languageProvider);
 
-const INSTAGRAM = "socialIntegrations:getConnectionStatus";
-const FACEBOOK = "facebookIntegrations:getConnectionStatus";
-const SMART = "smartReply:setSmartReplyConfig";
-
-const shared = {
-  smartReplyFinancingMode: "calculated",
-  smartReplyDefaultDownPaymentPercent: 25,
-  smartReplyDefaultFinanceCompanyId: "fc1",
-  smartReplyVisibility: "dm",
-  smartReplyCustomTemplatesAr: undefined as string | undefined,
-  smartReplyCustomTemplatesEn: JSON.stringify({ greeting: "Hello from us", priceAvailable: "It is {price}" }),
-};
-const instagram = {
-  ...shared,
-  instagramConnected: true,
-  instagramPageName: "example.motors",
-  socialAutoPostEnabled: false,
-  instagramAutoReplyForDmsEnabled: true,
-  instagramAutoReplyForCommentsEnabled: false,
-  instagramAutoReplyMessages: ["Thanks, we will call you"],
-  instagramAutoReplyMobileReceivedMessage: "We have your number",
-  instagramLeadFromCommentsEnabled: true,
-  instagramLeadFromDmsEnabled: true,
-  instagramLeadFromDmsRequiresMobile: false,
-  instagramSmartReplyForDmsEnabled: false,
-  instagramSmartReplyForCommentsEnabled: true,
-};
-const facebook = {
-  ...shared,
-  facebookConnected: true,
-  facebookPageName: "Example Motors",
-  facebookAvailablePages: [] as { id: string; name: string }[],
-  facebookAutoReplyForDmsEnabled: false,
-  facebookAutoReplyForCommentsEnabled: false,
-  facebookAutoReplyMessages: [] as string[],
-  facebookAutoReplyMobileReceivedMessage: undefined,
-  facebookLeadFromCommentsEnabled: true,
-  facebookLeadFromDmsEnabled: true,
-  facebookLeadFromDmsRequiresMobile: true,
-  facebookSmartReplyForDmsEnabled: true,
-  facebookSmartReplyForCommentsEnabled: false,
-};
-const company = {
-  _id: "fc1", name: "First Finance", isActive: true, profitRate: 6, maxTermMonths: 60, gracePeriodMonths: 0, adminFees: 100,
-};
-const other = { ...company, _id: "fc2", name: "Second Finance" };
-/** The smart group as it is stored above. */
-const smartStored = {
-  orgId: "org-a",
-  instagramEnabled: true,
-  facebookEnabled: true,
-  instagramEnabledForDms: false,
-  instagramEnabledForComments: true,
-  facebookEnabledForDms: true,
-  facebookEnabledForComments: false,
-  financingMode: "calculated",
-  defaultDownPaymentPercent: 25,
-  defaultFinanceCompanyId: "fc1",
-  visibility: "dm",
-};
-
-function plan(id: keyof typeof PLANS) {
-  server.rows["subscriptions:getMySubscription"] = { plan: id, status: "active", planDetails: PLANS[id], currentPeriodEnd: null };
-}
-
-beforeEach(() => {
-  // A refusal is shown in the language kept there.
-  vi.stubGlobal("localStorage", { getItem: () => "en", setItem: vi.fn() });
-  Object.assign(server, { read: [], sent: [], replaced: [], address: "", answer: async () => null });
-  server.rows = {
-    [INSTAGRAM]: instagram,
-    [FACEBOOK]: facebook,
-    "finance:listCompanies": [company, other],
-    "orgSettings:get": {
-      dealershipName: "Example Motors", dealershipAddress: "Amman", currencySymbol: "JOD", generatedLeadAutoAssignmentEnabled: false,
-    },
-  };
-  plan("professional");
-  vi.spyOn(console, "error").mockImplementation(() => {});
-});
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
-
-const account = (name: string) => within(screen.getByRole("region", { name }));
-const dialog = () => within(screen.getByRole("dialog"));
-type Where = Pick<typeof screen, "getByRole">;
-const press = (where: Where, name: string) => fireEvent.click(where.getByRole("button", { name }));
-const flip = (where: Where, name: string) => fireEvent.click(where.getByRole("switch", { name }));
-const isOn = (where: Where, name: string) => where.getByRole("switch", { name }).getAttribute("aria-checked");
-const write = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } });
-/** jsdom does not tell a closed row that it was opened. */
-function open(title: string) {
-  const row = screen.getByText(title, { selector: "summary *" }).closest("details");
-  if (!row) throw new Error(`no row called ${title}`);
-  row.open = true;
-  fireEvent(row, new Event("toggle"));
-  return within(row);
-}
-const text = (question: string, language: "In Arabic" | "In English") =>
-  within(screen.getByRole("group", { name: question })).getByLabelText<HTMLTextAreaElement>(language);
-/** An answer that waits until the test lets it through. */
-function held() {
-  let finish = () => {};
-  server.answer = () => new Promise<null>((done) => { finish = () => done(null); });
-  return () => act(async () => finish());
-}
+freshServerForEachTest();
 
 describe("a switch sends what is stored, with one value changed", () => {
   test("a ready reply switch, while another text is half written", async () => {
@@ -270,6 +125,13 @@ describe("what is not known is not said", () => {
     render(<IntegrationsPage />);
     expect(screen.queryByRole("switch", { name: "Share new leads among the salespeople" })).toBeNull();
   });
+
+  test("an empty answer about how leads are shared is not shown as off", () => {
+    server.rows["orgSettings:get"] = null;
+    render(<IntegrationsPage />);
+    expect(screen.queryByRole("switch", { name: "Share new leads among the salespeople" })).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe(dictionaries.en.SetSocShareFailed);
+  });
 });
 
 describe("a plan without the social inbox", () => {
@@ -291,6 +153,17 @@ describe("a plan without the social inbox", () => {
     press(account("Instagram"), "Disconnect");
     press(dialog(), "Disconnect");
     await waitFor(() => expect(server.sent).toEqual([["socialIntegrations:disconnect", { orgId: "org-a" }]]));
+  });
+
+  test.each([
+    ["Instagram", true, true],
+    ["Instagram", false, false],
+    ["Facebook", true, false],
+  ])("disconnecting %s with automatic posting stored as %s: said %s", (name, socialAutoPostEnabled, said) => {
+    server.rows["orgSettings:get"] = { instagramPageName: "example.motors", facebookPageName: "Example Motors", socialAutoPostEnabled };
+    render(<IntegrationsPage />);
+    press(account(name), "Disconnect");
+    expect(dialog().queryByText(/Automatic posting/) !== null).toBe(said);
   });
 });
 
@@ -349,6 +222,162 @@ describe("the instalment", () => {
     save();
     expect(row.getByText(dictionaries.en.SetSocMoneyCompanyFailed)).toBeTruthy();
     expect(server.sent).toEqual([]);
+  });
+
+  /** What is stored now, on the row both accounts share. */
+  const store = (change: Record<string, unknown>) => {
+    for (const read of [INSTAGRAM, FACEBOOK]) server.rows[read] = { ...(server.rows[read] as object), ...change };
+  };
+  const percentField = () => screen.getByLabelText<HTMLInputElement>("First payment, %");
+  const companyField = () => screen.getByLabelText<HTMLSelectElement>("On which company's terms?");
+  const choose = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
+  const sumOf = (title: string) => screen.getByText(title, { selector: "summary *" }).closest("summary")?.textContent;
+
+  test.each([
+    ["en", "public", "dm", true],
+    ["en", "dm", "public", false],
+    ["ar", "public", "dm", true],
+    ["ar", "dm", "public", false],
+  ] as const)("%s: stored %s, %s only chosen: the public figure is announced as the save will leave it", (language, stored, typed, warned) => {
+    server.language = language;
+    store({ smartReplyVisibility: stored });
+    const words = dictionaries[language];
+    render(<IntegrationsPage />);
+    open(words.SetSocRowMoney);
+    fireEvent.click(open(words.SetSocRowWhere).getByRole("radio", { name: words[`SetSocWhere_${typed}`] }));
+    expect(screen.queryByText(words.SetSocMoneyPublic) !== null).toBe(warned);
+  });
+
+  describe("saving the general reply", () => {
+    /** A first payment and a company are typed, then the general reply is wanted after all. */
+    function typeThenGeneral() {
+      const page = render(<IntegrationsPage />);
+      open("Instalments");
+      write(percentField(), "40");
+      write(companyField(), "fc2");
+      choose("A general reply, no figures");
+      write(text("The general reply", "In English"), "Call us");
+      return page;
+    }
+    const sentGeneral = { ...smartStored, financingMode: "generic", customTemplatesEn: expect.stringContaining("Call us") };
+    const nowGeneral = {
+      smartReplyFinancingMode: "generic",
+      smartReplyCustomTemplatesEn: JSON.stringify({ greeting: "Hello from us", priceAvailable: "It is {price}", financingGeneric: "Call us" }),
+    };
+    /** The stored first payment goes with it, never the typed one. */
+    async function saved(page: ReturnType<typeof render>, defaultDownPaymentPercent = 25) {
+      save();
+      await waitFor(() => expect(server.sent).toEqual([[SMART, { ...sentGeneral, defaultDownPaymentPercent }]]));
+      await act(async () => {});
+      store(nowGeneral);
+      page.rerender(<IntegrationsPage />);
+    }
+
+    test("keeps the terms that were typed and not sent, says so, and the row and its button agree", async () => {
+      const page = typeThenGeneral();
+      await saved(page);
+      choose("Work out the instalment");
+      expect([percentField().value, companyField().value]).toEqual(["40", "fc2"]);
+      expect(sumOf("Instalments")).toContain("Not saved yet");
+      choose("A general reply, no figures");
+      // The closed row and the line beside the button.
+      expect(sumOf("Instalments")).toContain("No figures");
+      expect(screen.queryAllByText("Not saved yet")).toEqual([]);
+      expect(screen.getByText(dictionaries.en.SetSocMoneyKept)).toBeTruthy();
+      press(screen, dictionaries.en.SetSocMoneyKeptDrop);
+      expect(screen.queryByText(dictionaries.en.SetSocMoneyKept)).toBeNull();
+      choose("Work out the instalment");
+      expect([percentField().value, companyField().value]).toEqual(["25", "fc1"]);
+    });
+
+    test("a hidden first payment that somebody else changed is still asked about when it is shown again", async () => {
+      const page = typeThenGeneral();
+      store({ smartReplyDefaultDownPaymentPercent: 30 });
+      page.rerender(<IntegrationsPage />);
+      await saved(page, 30);
+      choose("Work out the instalment");
+      expect(percentField().value).toBe("40");
+      expect(screen.getByText(dictionaries.en.SetSocChanged)).toBeTruthy();
+      press(screen, "Take what it says now");
+      expect(percentField().value).toBe("30");
+    });
+
+    test("a refusal forgets nothing", async () => {
+      server.answer = async () => { throw new Error("no"); };
+      typeThenGeneral();
+      save();
+      await waitFor(() => expect(server.sent).toHaveLength(1));
+      await act(async () => {});
+      expect(text("The general reply", "In English").value).toBe("Call us");
+      expect(sumOf("Instalments")).toContain("Not saved yet");
+      choose("Work out the instalment");
+      expect([percentField().value, companyField().value]).toEqual(["40", "fc2"]);
+    });
+  });
+
+  describe("the first payment", () => {
+    /** The monthly figure of the example car, by the function that answers customers. */
+    const figureAt = (percent: number) =>
+      String(calculateFinancingEstimate({
+        vehicle: { sellingPrice: 9800, status: "AVAILABLE" },
+        orgSettings: { smartReplyFinancingMode: "calculated", smartReplyDefaultDownPaymentPercent: percent },
+        financeCompany: company,
+      })?.monthlyAmount);
+    const example = () => screen.getByRole("group", { name: "The reply with the figure" }).textContent;
+
+    test("a stored one with more places than the field takes goes back exactly as it was, and the example uses it", async () => {
+      store({ smartReplyDefaultDownPaymentPercent: 45.1234 });
+      render(<IntegrationsPage />);
+      open("Instalments");
+      expect(figureAt(45.1234)).not.toBe(figureAt(20));
+      expect(example()).toContain(`from ${figureAt(45.1234)} JOD`);
+      write(companyField(), "fc2");
+      save();
+      await waitFor(() =>
+        expect(server.sent).toEqual([[SMART, { ...smartStored, defaultDownPaymentPercent: 45.1234, defaultFinanceCompanyId: "fc2" }]]),
+      );
+    });
+
+    test.each(["ten", "", "100", "20.1234"])("typed '%s' shows no example, instead of one on the usual first payment", (typed) => {
+      render(<IntegrationsPage />);
+      open("Instalments");
+      write(percentField(), typed);
+      expect(example()).not.toContain("JOD");
+    });
+
+    test("none stored: the server counts with 20, and so does the example", () => {
+      store({ smartReplyDefaultDownPaymentPercent: undefined });
+      render(<IntegrationsPage />);
+      open("Instalments");
+      expect(example()).toContain(`from ${figureAt(20)} JOD`);
+    });
+
+    test("0 and an Arabic decimal separator are used as they are typed", async () => {
+      render(<IntegrationsPage />);
+      open("Instalments");
+      write(percentField(), "0");
+      expect(example()).toContain(`from ${figureAt(0)} JOD`);
+      write(percentField(), "٤٠٫٥");
+      expect(example()).toContain(`from ${figureAt(40.5)} JOD`);
+      save();
+      await waitFor(() => expect(server.sent).toEqual([[SMART, { ...smartStored, defaultDownPaymentPercent: 40.5 }]]));
+    });
+  });
+
+  test("while the group is being saved its choices cannot be changed, and can again afterwards", async () => {
+    render(<IntegrationsPage />);
+    open("Instalments");
+    open("Where replies to comments show");
+    const controls = () => [
+      percentField(), companyField(),
+      screen.getByRole("radio", { name: "Work out the instalment" }), screen.getByRole("radio", { name: "Under the post, for everyone" }),
+    ];
+    const locked = () => controls().map((control) => control.closest("fieldset:disabled") !== null);
+    const finish = held();
+    flip(account("Instagram"), "Smart reply to messages");
+    expect(locked()).toEqual([true, true, true, true]);
+    await finish();
+    expect(locked()).toEqual([false, false, false, false]);
   });
 });
 
@@ -418,6 +447,18 @@ describe("the texts", () => {
     const question = within(screen.getByRole("group", { name: "Asked the price" }));
     expect(question.getByText("The {make} Elantra is 9800 JOD")).toBeTruthy();
     expect(question.getByText(/does not fill in/).textContent).toContain("{make}");
+  });
+
+  test("without an address the example of the location is what goes out instead", () => {
+    server.rows["orgSettings:get"] = { dealershipName: "Example Motors", currencySymbol: "JOD" };
+    render(<IntegrationsPage />);
+    open("Welcome and location");
+    const question = within(screen.getByRole("group", { name: "Asked where you are" }));
+    expect(question.queryByText(/Example Street/)).toBeNull();
+    expect(question.getByText("Message us and we'll send you our location.")).toBeTruthy();
+    write(text("Asked where you are, and no address is in the settings", "In English"), "Ask us for the map");
+    expect(question.getByText("Ask us for the map")).toBeTruthy();
+    expect(question.getAllByText(dictionaries.en.SetSocReadsNoAddress)).toHaveLength(2);
   });
 
   test("the last ready reply cannot be taken away while ready replies are on", () => {

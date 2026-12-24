@@ -8,19 +8,29 @@ import { ChoiceField, SelectField, TextField } from "@/components/tasks/TaskFiel
 import { parseMajorToMinor } from "@/lib/financeFeeTemplateForm";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
-import { ClashNote, Question, SaveRow } from "./ReplyFields";
-import type { SmartField } from "./socialFacts";
+import { Choices, ClashNote, Question, SaveRow } from "./ReplyFields";
+import { USUAL_PERCENT, type SmartField } from "./socialFacts";
 import { canWorkOut, type Company, type Example, type Terms } from "./useExamples";
 import type { SmartGroup } from "./useReplies";
 
 const TEXTS = ["ar.financingCalculated", "en.financingCalculated", "ar.financingGeneric", "en.financingGeneric"] as const satisfies readonly SmartField[];
-const TERMS = ["mode", "percent", "companyId"] as const satisfies readonly SmartField[];
-export const INSTALMENT_FIELDS: readonly SmartField[] = [...TERMS, ...TEXTS];
+/** What only a figure needs. */
+const FIGURE_TERMS = ["percent", "companyId"] as const satisfies readonly SmartField[];
+
+const isFigure = (draft: SmartGroup["draft"]) => draft.value("mode") === "calculated";
+
+/** What this row shows, saves and calls "not saved": the terms of a figure only while a figure is chosen. */
+export const instalmentFields = (draft: SmartGroup["draft"]): readonly SmartField[] =>
+  isFigure(draft) ? ["mode", ...FIGURE_TERMS, ...TEXTS] : ["mode", ...TEXTS];
 
 const PERCENT_PLACES = 3;
-/** What was typed as the first payment, or null when it is not a share the server takes. */
-export function percentIn(typed: string): number | null {
-  const read = parseMajorToMinor(typed, PERCENT_PLACES);
+/**
+ * The first payment as it would be saved, or null when what was typed is not a share the server takes.
+ * One nobody touched is the stored number itself: it may have more places than can be typed here.
+ */
+export function firstPayment({ draft, stored }: Pick<SmartGroup, "draft" | "stored">): number | null {
+  if (!draft.isChanged("percent")) return stored.percent ?? USUAL_PERCENT;
+  const read = parseMajorToMinor(draft.value("percent"), PERCENT_PLACES);
   const percent = read.ok ? read.minor / 10 ** PERCENT_PLACES : 100;
   return percent < 100 ? percent : null;
 }
@@ -85,63 +95,75 @@ export function InstalmentRow({ orgId, smart, companies, example }: Readonly<{
   const { t } = useLanguage();
   const { draft, stored } = smart;
   const [checked, setChecked] = useState(false);
-  const mode = draft.value("mode") === "calculated" ? "calculated" : "generic";
-  const figure = mode === "calculated";
-  const percent = percentIn(draft.value("percent"));
+  const figure = isFigure(draft);
+  const mode = figure ? "calculated" : "generic";
+  const percent = firstPayment(smart);
   const company = companies.data?.find((one) => one._id === draft.value("companyId") && one.isActive);
-  const terms: Terms = { percent: percent ?? undefined, company: company ?? null };
-  // The terms of a figure count only while a figure is what goes out: hidden fields are not saved.
-  const visible: readonly SmartField[] = figure ? [...TERMS, ...TEXTS] : ["mode", ...TEXTS];
-  const termsChanged = draft.changed(figure ? TERMS : ["mode"]).length > 0;
+  const terms: Terms = { percent, company: company ?? null };
+  const fields = instalmentFields(draft);
+  const termsChanged = draft.changed(figure ? ["mode", ...FIGURE_TERMS] : ["mode"]).length > 0;
   const incomplete = figure && termsChanged && (percent === null || !company);
+  /** Typed, then hidden by the general reply: neither sent nor forgotten by a save. */
+  const kept = !figure && draft.changed(FIGURE_TERMS).length > 0;
 
   async function save() {
     setChecked(true);
     if (incomplete) return;
-    if (!termsChanged) await smart.save(INSTALMENT_FIELDS);
-    else if (figure) await smart.save(INSTALMENT_FIELDS, { mode, percent: terms.percent, companyId: company?._id });
+    if (!termsChanged) await smart.save(fields);
+    else if (figure) await smart.save(fields, { mode, percent: percent ?? undefined, companyId: company?._id });
     // The stored terms stay for the day the figure is wanted again.
-    else await smart.save(INSTALMENT_FIELDS, { mode, percent: stored.percent, companyId: stored.companyId });
+    else await smart.save(fields, { mode, percent: stored.percent, companyId: stored.companyId });
     setChecked(false);
   }
 
   return (
     <>
-      <div>
-        <ChoiceField
-          label={t("SetSocMoneyMode")}
-          value={mode}
-          onChange={(next) => draft.set("mode", next)}
-          options={[
-            ["generic", t("SetSocMoney_generic")],
-            ["calculated", t("SetSocMoney_calculated")],
-          ]}
-        />
-        <ClashNote draft={draft} field="mode" says={t(`SetSocMoney_${draft.stored.mode}`)} />
-      </div>
-      {figure && (
-        <div className="grid items-start gap-4 @min-[640px]:grid-cols-2">
-          <div className="min-w-0">
-            <TextField
-              label={t("SetSocMoneyPercent")}
-              value={draft.value("percent")}
-              onChange={(next) => draft.set("percent", next)}
-              error={checked && percent === null ? t("SetSocMoneyPercentBad") : undefined}
-            />
-            <ClashNote draft={draft} field="percent" says={draft.stored.percent} />
-          </div>
-          <CompanyChoice orgId={orgId} companies={companies} draft={draft} missing={checked} />
-          {companies.data && draft.value("companyId") && percent !== null && !canWorkOut(terms) && (
-            <p className="font-bold text-(--show-accent-text) @min-[640px]:col-span-full">{t("SetSocMoneyNoFigure")}</p>
-          )}
-          {draft.value("visibility") === "public" && (
-            <p className="text-muted-foreground @min-[640px]:col-span-full">{t("SetSocMoneyPublic")}</p>
-          )}
+      <Choices locked={draft.locked}>
+        <div>
+          <ChoiceField
+            label={t("SetSocMoneyMode")}
+            value={mode}
+            onChange={(next) => draft.set("mode", next)}
+            options={[
+              ["generic", t("SetSocMoney_generic")],
+              ["calculated", t("SetSocMoney_calculated")],
+            ]}
+          />
+          <ClashNote draft={draft} field="mode" says={t(`SetSocMoney_${draft.stored.mode}`)} />
         </div>
-      )}
+        {kept && (
+          <div className="rounded-[14px] bg-(--show-panel) px-4 py-3">
+            <p>{t("SetSocMoneyKept")}</p>
+            <button type="button" onClick={() => draft.forget(FIGURE_TERMS)} className={cn(outlineButton, "mt-2")}>
+              {t("SetSocMoneyKeptDrop")}
+            </button>
+          </div>
+        )}
+        {figure && (
+          <div className="grid items-start gap-4 @min-[640px]:grid-cols-2">
+            <div className="min-w-0">
+              <TextField
+                label={t("SetSocMoneyPercent")}
+                value={draft.value("percent")}
+                onChange={(next) => draft.set("percent", next)}
+                error={checked && percent === null ? t("SetSocMoneyPercentBad") : undefined}
+              />
+              <ClashNote draft={draft} field="percent" says={draft.stored.percent} />
+            </div>
+            <CompanyChoice orgId={orgId} companies={companies} draft={draft} missing={checked} />
+            {companies.data && draft.value("companyId") && percent !== null && !canWorkOut(terms) && (
+              <p className="font-bold text-(--show-accent-text) @min-[640px]:col-span-full">{t("SetSocMoneyNoFigure")}</p>
+            )}
+            {/* As it is stored: saving this row does not save where replies show. */}
+            {stored.visibility === "public" && (
+              <p className="text-muted-foreground @min-[640px]:col-span-full">{t("SetSocMoneyPublic")}</p>
+            )}
+          </div>
+        )}
+      </Choices>
       <Question reply="financingCalculated" draft={draft} example={example} />
       <Question reply="financingGeneric" draft={draft} example={example} />
-      <SaveRow name={t("SetSocRowMoney")} draft={draft} fields={visible} onSave={() => void save()} />
+      <SaveRow name={t("SetSocRowMoney")} draft={draft} fields={fields} onSave={() => void save()} />
     </>
   );
 }

@@ -24,7 +24,7 @@ The page stays behind the owner-only guard of `settings/layout.tsx`. The guard i
 
 1. **The server replaces groups, so the page builds each group from what is stored now.** Lead switches, ready replies and smart replies are three groups per save. A switch sends the stored group with that one value changed. It never sends a draft. `setSmartReplyConfig` clears the first payment and the finance company when they are left out, so both are always sent as stored.
 2. **A switch moves only when the server answers.** While it saves it cannot be pressed again, and neither can another switch of the same group, because both would be built from the same stored values. A refusal leaves it where it was and says why.
-3. **Texts are saved with a button, one row at a time.** Each field remembers the stored value its edit began from. If that value changed elsewhere, nothing is sent, the typed text stays, and the page says what it is now and asks which of the two stays. A saved text is put into the texts of its language as they are stored now, so the others are not touched, and the other language is not sent.
+3. **Texts are saved with a button, one row at a time.** Each field remembers the stored value its edit began from. If that value changed elsewhere, nothing is sent, the typed text stays, and the page says what it is now and asks which of the two stays. A saved text is put into the texts of its language as they are stored now, so the others are not touched, and the other language is not sent. A save forgets only the fields it sent: a first payment or company typed before the general reply was chosen stays, and the row says so and offers to drop it.
 4. **Ready replies and smart replies are two systems.** The page says which one answers when both are on, as the server decides it, and does not present them as one switch.
 5. **Ready replies need at least one text** before they are switched on. The page says so in place of a refusal. Turning the last text off is refused while a switch is on.
 6. **An instalment figure needs a finance company.** "Work out the instalment" is saved together with a company and a first payment, in one press, never alone. The first payment is a number from 0 to below 100; an empty one is not 0. A chosen company that is no longer active is shown as such.
@@ -37,6 +37,13 @@ The page stays behind the owner-only guard of `settings/layout.tsx`. The guard i
 ## Left out because the server does not send it
 
 A dropped connection and since when (the server knows only that keys are stored), the account's type, the time of the last message, and who takes part in sharing new leads. "Connected" therefore says that the account was connected, not that messages arrive. These go to the lane's server ticket (SCRUM-1254).
+
+## Left out, or different from the page before
+
+- The smart choices (general reply or a figure, the finance company, where a reply to a comment shows) and the first payment are saved with Save. Before, a choice was saved when it was made and the first payment when its field was left.
+- "Only if the message has a phone number" is hidden while messages do not make leads. It was shown and disabled.
+- The two language tabs became both languages side by side, and the one save for all texts became a save per row.
+- What Instagram, Facebook or the server says when connecting fails is not shown as it is. The page says in its own words that the account was not connected.
 
 ## Accepted limits, for SCRUM-1254
 

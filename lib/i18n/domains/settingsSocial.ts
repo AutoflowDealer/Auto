@@ -82,8 +82,8 @@ const settingsSocialMessages = defineBilingualMessages({
     "التعليقات والرسائل الجديدة بتبطّل توصل، وما بنبعت أي رد. اللي وصل قبل بيضل، ونصوصك كمان. ولما ترجّع توصّله، تأكد من الأزرار.",
   ],
   SetSocOffPosts: [
-    "Automatic posting is switched off too, on Facebook as well.",
-    "والنشر التلقائي بتسكّر كمان، حتى على فيسبوك.",
+    "Automatic posting is switched off too, on Facebook as well, and stays off until you switch it on again.",
+    "والنشر التلقائي بتسكّر كمان، حتى على فيسبوك، وبيضل مسكّر لحد ما ترجع تفتحه.",
   ],
   SetSocOffAccess: [
     "To take back the permission itself, do it from the settings of your {platform} account.",
@@ -112,8 +112,8 @@ const settingsSocialMessages = defineBilingualMessages({
   // Smart replies
   SetSocSmart: ["Smart replies", "الردود الذكية"],
   SetSocSmartNote: [
-    "They answer what the customer asked. A complaint gets no automatic reply, and the managers are told.",
-    "بترد على اللي سأل عنه العميل. والشكوى ما إلها رد تلقائي، وبنخبّر المدراء فيها.",
+    "They answer what the customer asked. A complaint gets no automatic reply and the managers are told, but only where the smart reply is on.",
+    "بترد على اللي سأل عنه العميل. والشكوى ما إلها رد تلقائي وبنخبّر المدراء فيها، بس هاد وين ما الرد الذكي مفتوح.",
   ],
   SetSocSmartDms: ["Smart reply to messages", "رد ذكي على الرسائل"],
   SetSocSmartDmsNote_instagram: ["Answers a greeting, and where you are.", "برد على الترحيب وعلى سؤال وين المعرض."],
@@ -134,8 +134,8 @@ const settingsSocialMessages = defineBilingualMessages({
   // Ready replies
   SetSocReady: ["Ready replies", "الردود الجاهزة"],
   SetSocReadyNote: [
-    "The same words whatever they ask, one after the other, once a day for each person. If smart replies are on too, the smart one goes first, and a ready one goes only when it has no answer.",
-    "نفس الكلام شو ما كان السؤال، رد ورا رد، مرة باليوم لكل شخص. وإذا الردود الذكية مفتوحة كمان، الذكي أول، والجاهز بس إذا ما عنده جواب.",
+    "The same words whatever they ask, taking turns: at most once a day to each person in messages and once in comments, on each account. If smart replies are on too, the smart one goes first, and a ready one goes only if no smart one went out that day.",
+    "نفس الكلام شو ما كان السؤال، بالدور: بالكثير مرة باليوم لكل شخص على الرسائل ومرة على التعليقات، بكل حساب. وإذا الردود الذكية مفتوحة كمان، الذكي أول، والجاهز بس إذا ما انبعت رد ذكي بهداك اليوم.",
   ],
   SetSocReadyDms: ["Ready reply to messages", "رد جاهز على الرسائل"],
   SetSocReadyComments: ["Ready reply to comments", "رد جاهز على التعليقات"],
@@ -147,8 +147,8 @@ const settingsSocialMessages = defineBilingualMessages({
   SetSocPosts: ["Posting cars", "نشر السيارات"],
   SetSocPostsAuto: ["Post a car when it becomes available", "انشر السيارة لما تصير متاحة"],
   SetSocPostsAutoNote: [
-    "On every account connected here, when its status changes to available and it has a photo. A car added as available is not posted by itself. The post is in English, with the price.",
-    "على كل حساب موصول هون، لما تتغيّر حالتها لمتاحة ويكون إلها صورة. السيارة اللي بتنضاف متاحة من الأول ما بتننشر لحالها. والمنشور بالإنجليزي ومعه السعر.",
+    "On every account connected here, when someone changes the car's status to available and it has a photo. A car that becomes available any other way is not posted. The post is in English, with the price.",
+    "على كل حساب موصول هون، لما حدا يغيّر حالة السيارة لمتاحة ويكون إلها صورة. وإذا صارت متاحة بأي طريقة ثانية ما بتننشر لحالها. والمنشور بالإنجليزي ومعه السعر.",
   ],
 
   // Sharing leads
@@ -181,6 +181,10 @@ const settingsSocialMessages = defineBilingualMessages({
   SetSocNothingToSave: ["No changes yet.", "ما في تغيير."],
   SetSocReads: ["For example, the customer reads:", "مثلاً، العميل بقرأ:"],
   SetSocReadsBuiltIn: ["Left empty, so the built-in text goes out. For example:", "فاضي، فبنبعت النص الجاهز. مثلاً:"],
+  SetSocReadsNoAddress: [
+    "There is no address in the settings, so this goes out instead:",
+    "ما في عنوان بالإعدادات، فبنبعت هاد بداله:",
+  ],
   SetSocFills: ["The system fills these in: {words}", "النظام بعبّي هدول: {words}"],
   SetSocFillsNone: ["The system fills nothing in this text.", "النظام ما بعبّي إشي بهالنص."],
   SetSocNotFilled: [
@@ -233,6 +237,11 @@ const settingsSocialMessages = defineBilingualMessages({
     "Replies to comments show under the post now, so everyone would see the figure.",
     "الردود على التعليقات بتبيّن هلأ تحت المنشور، يعني الكل رح يشوف القسط.",
   ],
+  SetSocMoneyKept: [
+    "You also changed the first payment or the company. That is not saved. It is here if you choose to work out the instalment.",
+    "وغيّرت كمان الدفعة الأولى أو الشركة، وهالتغيير ما انحفظ. بتلاقيه إذا اخترت نحسبله القسط.",
+  ],
+  SetSocMoneyKeptDrop: ["Drop that change", "الغي هالتغيير"],
   SetSocMoneySum_generic: ["No figures", "بدون أرقام"],
   SetSocMoneySum_calculated: ["Worked out for the customer", "بنحسبله القسط"],
 
@@ -279,7 +288,6 @@ const settingsSocialMessages = defineBilingualMessages({
   SetSocWord_dealershipName: ["your showroom's name", "اسم معرضك"],
   SetSocWord_dealershipAddress: ["your address", "عنوانك"],
   SetSocWord_phoneSuffix: ["your phone", "تلفونك"],
-  SetSocExampleAddress: ["Example Street", "شارع المثال"],
 });
 
 export const settingsSocialEn = settingsSocialMessages.en;

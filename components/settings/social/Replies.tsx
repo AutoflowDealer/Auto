@@ -7,11 +7,11 @@ import { usePlatformName } from "@/components/social-inbox/AccountsCheck";
 import { ChoiceField } from "@/components/tasks/TaskFields";
 import type { Id } from "@/convex/_generated/dataModel";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { InstalmentRow, INSTALMENT_FIELDS, percentIn } from "./InstalmentRow";
+import { firstPayment, instalmentFields, InstalmentRow } from "./InstalmentRow";
 import { ReadyRow } from "./ReadyRow";
-import { ClashNote, Question, SaveRow } from "./ReplyFields";
+import { Choices, ClashNote, Question, SaveRow } from "./ReplyFields";
 import { LANGUAGES, type ReplyText, type SmartField } from "./socialFacts";
-import { useExample, useReplyReads, type Example } from "./useExamples";
+import { exampleOf, useReplyReads, type Example } from "./useExamples";
 import { READY_FIELDS, type ReadyGroup, type SmartGroup } from "./useReplies";
 
 export const REPLIES_ID = "replies";
@@ -44,15 +44,17 @@ function WhereRow({ smart }: Readonly<{ smart: SmartGroup }>) {
   const where = draft.value("visibility") === "dm" ? "dm" : "public";
   return (
     <>
-      <ChoiceField
-        label={t("SetSocWhereAsk")}
-        value={where}
-        onChange={(next) => draft.set("visibility", next)}
-        options={[
-          ["dm", t("SetSocWhere_dm")],
-          ["public", t("SetSocWhere_public")],
-        ]}
-      />
+      <Choices locked={draft.locked}>
+        <ChoiceField
+          label={t("SetSocWhereAsk")}
+          value={where}
+          onChange={(next) => draft.set("visibility", next)}
+          options={[
+            ["dm", t("SetSocWhere_dm")],
+            ["public", t("SetSocWhere_public")],
+          ]}
+        />
+      </Choices>
       <ClashNote draft={draft} field="visibility" says={t(`SetSocWhere_${draft.stored.visibility}`)} />
       {where === "public" && <p className="font-bold">{t("SetSocWherePublic")}</p>}
       <p className="text-muted-foreground">{t("SetSocWhereNote")}</p>
@@ -73,7 +75,7 @@ export function Replies({ orgId, smart, ready }: Readonly<{
   const { companies, settings } = useReplyReads(orgId);
   const { draft, stored } = smart;
   const company = companies.data?.find((one) => one._id === draft.value("companyId")) ?? null;
-  const example = useExample(settings, { percent: percentIn(draft.value("percent")) ?? undefined, company });
+  const example = exampleOf(settings, { percent: firstPayment(smart), company }, (language, reply) => draft.value(`${language}.${reply}`));
 
   const own = (replies: readonly ReplyText[]) => {
     const count = fieldsOf(replies).filter((field) => draft.stored[field]).length;
@@ -98,7 +100,7 @@ export function Replies({ orgId, smart, ready }: Readonly<{
         <ClosedRow keepOnceOpened title={t("SetSocRowWelcome")} summary={smartSummary(fieldsOf(WELCOME), own(WELCOME))}>
           <TextsRow name={t("SetSocRowWelcome")} replies={WELCOME} smart={smart} example={example} />
         </ClosedRow>
-        <ClosedRow keepOnceOpened title={t("SetSocRowMoney")} summary={smartSummary(INSTALMENT_FIELDS, t(`SetSocMoneySum_${stored.mode}`))}>
+        <ClosedRow keepOnceOpened title={t("SetSocRowMoney")} summary={smartSummary(instalmentFields(draft), t(`SetSocMoneySum_${stored.mode}`))}>
           <InstalmentRow orgId={orgId} smart={smart} companies={companies} example={example} />
         </ClosedRow>
         <ClosedRow keepOnceOpened title={t("SetSocRowWhere")} summary={smartSummary(["visibility"], t(`SetSocWhere_${stored.visibility}`))}>

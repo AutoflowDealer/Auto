@@ -126,7 +126,7 @@ export type SmartField = `${ReplyLanguage}.${ReplyText}` | "mode" | "percent" | 
 export type SmartFields = Readonly<Record<SmartField, string>>;
 
 /** The server counts with 20% when none was saved (`calculateFinancingEstimate`). */
-const USUAL_PERCENT = 20;
+export const USUAL_PERCENT = 20;
 
 export function smartFields(stored: SmartReplies): SmartFields {
   const texts = (language: ReplyLanguage) => {

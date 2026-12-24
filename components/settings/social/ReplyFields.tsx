@@ -39,6 +39,16 @@ export function ClashNote<F extends string>({ draft, field, says }: Readonly<{
   );
 }
 
+/** Choices that are saved with a button. While the group is being saved they cannot be changed, and look it. */
+export function Choices({ locked, children }: Readonly<{ locked: boolean; children: ReactNode }>) {
+  return (
+    // Only for its `disabled`, which reaches every field inside: it is not a group of its own to a screen reader.
+    <fieldset role="presentation" disabled={locked} className="min-w-0 space-y-4 disabled:opacity-70">
+      {children}
+    </fieldset>
+  );
+}
+
 /** A text a customer will read, written in its own direction. */
 export function TextArea({ label, dir, value, locked, invalid, onChange, describedBy }: Readonly<{
   label: string;
@@ -83,7 +93,8 @@ function InOneLanguage({ reply, language, draft, example }: Readonly<{
   const field = `${language}.${reply}` as const;
   const text = draft.value(field);
   const left = wordsNotFilled(reply, text);
-  const reads = example(reply, language, text);
+  const reads = example(reply, language);
+  const readsHead = text.trim() ? "SetSocReads" : "SetSocReadsBuiltIn";
   return (
     <div className="min-w-0">
       <TextArea
@@ -99,9 +110,9 @@ function InOneLanguage({ reply, language, draft, example }: Readonly<{
       </p>
       {reads && (
         <div id={`${id}-reads`} className="mt-2 text-[0.9375rem]">
-          <p className="text-muted-foreground">{t(text.trim() ? "SetSocReads" : "SetSocReadsBuiltIn")}</p>
+          <p className="text-muted-foreground">{t(reads.noAddress ? "SetSocReadsNoAddress" : readsHead)}</p>
           <p dir={language === "ar" ? "rtl" : "ltr"} className="whitespace-pre-wrap rounded-[14px] bg-(--show-panel) px-3.5 py-2">
-            {reads}
+            {reads.text}
           </p>
         </div>
       )}
