@@ -76,8 +76,8 @@ const settingsAccountMessages = defineBilingualMessages({
   // Asking for a plan
   BillAskTitle: ["Ask for the {plan} plan", "اطلب الباقة {plan}"],
   BillAskNote: [
-    "This is only a request to the AutoFlow team, with your name, your email and what you write here. Nothing is charged, and your plan stays as it is until they change it.",
-    "هاد طلب بس لفريق أوتوفلو، ومعه اسمك وإيميلك واللي بتكتبه هون. ما بينسحب منك شي، وباقتك بتضل زي ما هي لحد ما يغيّروها.",
+    "This is only a request to the AutoFlow team, with your name, your email and what you write here. Nothing is charged, and asking does not change your plan.",
+    "هاد طلب بس لفريق أوتوفلو، ومعه اسمك وإيميلك واللي بتكتبه هون. ما بينسحب منك شي، والطلب لحاله ما بيغيّر باقتك.",
   ],
   BillWhichPlan: ["Which plan?", "أي باقة؟"],
   BillNeedPlan: ["Choose a plan.", "اختار باقة."],
