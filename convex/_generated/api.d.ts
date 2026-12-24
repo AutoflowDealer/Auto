@@ -674,6 +674,7 @@ import type * as utils_quoteDepositPosting from "../utils/quoteDepositPosting.js
 import type * as utils_quoteDepositSettledAway from "../utils/quoteDepositSettledAway.js";
 import type * as utils_quoteEconomicsAnchor from "../utils/quoteEconomicsAnchor.js";
 import type * as utils_quoteIntakeRefusals from "../utils/quoteIntakeRefusals.js";
+import type * as utils_quoteLinks from "../utils/quoteLinks.js";
 import type * as utils_quoteStep from "../utils/quoteStep.js";
 import type * as utils_quotedCommercialDeal from "../utils/quotedCommercialDeal.js";
 import type * as utils_receiptVoidEligibility from "../utils/receiptVoidEligibility.js";
@@ -1486,6 +1487,7 @@ declare const fullApi: ApiFromModules<{
   "utils/quoteDepositSettledAway": typeof utils_quoteDepositSettledAway;
   "utils/quoteEconomicsAnchor": typeof utils_quoteEconomicsAnchor;
   "utils/quoteIntakeRefusals": typeof utils_quoteIntakeRefusals;
+  "utils/quoteLinks": typeof utils_quoteLinks;
   "utils/quoteStep": typeof utils_quoteStep;
   "utils/quotedCommercialDeal": typeof utils_quotedCommercialDeal;
   "utils/receiptVoidEligibility": typeof utils_receiptVoidEligibility;
