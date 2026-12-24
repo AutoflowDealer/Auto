@@ -34,7 +34,6 @@ This is a guard on mistakes, not a boundary.
 - The record can be written by hand. `--base HEAD` also makes a run see no change.
 - The gate judges the checked-out branch and HEAD. It does not read which ref the push sends, so pushing another branch from `main` or from a docs-only branch needs no record.
 - A push the scan cannot read at all is not checked, for example `"git" push`, `$x push` or `echo "git push" | bash`.
-- Also not read, unless the command starts with the push (or with one `cd` before it): a push after a quoted value with a space, for example `git status; git -c credential.helper='!gh auth git-credential' push`, and `echo it\'s; git push; echo 'x'`.
 - `CDPATH` is read from the hook's environment, so one set only inside the shell is not seen.
 - `-nv` and other bundled short options are unknown options, so they need a record.
 - `git grep -O"git push"` runs its argument but counts as a mention.
@@ -49,6 +48,18 @@ This is a guard on mistakes, not a boundary.
 ## The hook reads the transcript in parts (SCRUM-1239)
 
 The hook used to read the whole session transcript into one string. Above about 512 MB, Node cannot hold that string. The read failed, and the hook refused commits, pushes and pull requests although the skills had run. The hook now reads the transcript in parts (`transcriptLines.mjs`, also used by `skillRecord.mjs`), and only when a step needs a skill. If an error occurs while the hook reads or judges the transcript, no skill is proven. The hook then refuses the step, names the missing skills, and writes the error to stderr. An error that escaped would crash the hook, and the refusal would then depend on `onFailure: block` in `.claude/settings.json` and would not say what to do. The hook has 30 seconds, so the reader joins the parts of a long line once, when the line ends. One record above the limit still proves nothing, because no string can hold it. `transcriptStream.test.ts` covers these errors, a transcript above the limit and a line that spans many parts.
+
+## Quotes around a git step (SCRUM-1239)
+
+The scan did not know that a backslash escapes a quote in Bash. In `echo \"; git push; echo \"` it took the push for quoted text, and the hook asked for nothing. It also stopped at an option value with quotes inside, such as `credential.helper='!f x'`, and knew only that some push might follow.
+
+- PowerShell does not escape a quote with a backslash. The scan now reads the command both ways, and it takes text as quoted only when both readings do. If the two disagree, a step in that text counts.
+- An option value can have quoted parts, and the scan reads each value in one way only. Before, the time doubled about once for every option with a quoted value: 27 of them took 8.5 seconds.
+- `git status; git -c credential.helper='!f x' push` is now refused with the advice to push on its own. Before, the hook asked for the skills of a money change instead and gave no such advice.
+
+`gitStepQuotes.test.ts` has the scan's cases, and `pushPreflight.test.ts` has the last one. On 50,206 different git commands from real sessions, the old and the new scan gave the same answer for all but 22.
+
+Two costs stay. A command that only names a file or a pattern with the words, such as `ls 'git push'`, still counts as a push, because the scan cannot know every program that runs its arguments. The scan's time also grows with the square of the length for some texts: 60,000 opening braces took 2.4 seconds. The hook refuses the step if it runs longer than 30 seconds.
 
 ## How to undo it
 

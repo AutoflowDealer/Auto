@@ -35,7 +35,9 @@ export function gitExecutable(exists = existsSync, resolve = resolveTrustedGitEx
   }
 }
 
-const ARG = String.raw`(?:"[^"]*"|'[^']*'|\S+)`;
+// An option value with its quoted parts, or a run of non-spaces when a quote does not close. The lookahead keeps one reading, so options cannot backtrack.
+const ARG = String.raw`(?=(?<arg>(?:"[^"]*"|'[^']*'|[^\s"'])+(?!\S)|\S+))\k<arg>`;
+const lastGroup = (match) => match.at(-1).toLowerCase();
 const GIT_STEP = new RegExp(
   String.raw`\bgit(?:\.\w+)?\b((?:\s+(?:-[Cc]\s+${ARG}|--?[\w-]+(?:=\S+)?))*)\s+(commit|push)\b`,
   "gi",
@@ -127,16 +129,22 @@ function isTextOnlySegment(text, alsoText) {
  * The command with quoted text replaced by spaces (same length), only inside a
  * segment that isTextOnlySegment accepts, and never inside a quote that
  * executes (`"$(…)"`, backticks). `grep -rn "eval(" src`, `echo "git push"` and
- * `jira comment add "git push failed"` hold text; `pnpm exec sh -c '…'` holds code.
+ * `jira comment add "git push failed"` hold text; `pnpm exec sh -c '…'` holds code. A backslash
+ * escapes a quote in Bash and not in PowerShell, so text is blanked only when both readings blank it.
  */
 function blankQuotedText(command, alsoText) {
-  const out = [...command];
+  const [bash, powershell] = [true, false].map((escapes) => blankAsRead(command, alsoText, escapes));
+  return bash.map((ch, i) => (ch === powershell[i] ? ch : command[i])).join("");
+}
+function blankAsRead(command, alsoText, escapes) {
+  const out = command.split("");
   const spans = []; // [start, end) of each quote-aware segment
   let start = 0;
   let quote = null;
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
-    if (quote) {
+    if (escapes && ch === "\\" && quote !== "'") i++;
+    else if (quote) {
       if (ch === quote) quote = null;
     } else if (ch === '"' || ch === "'") quote = ch;
     else if (/[;&|\n(){`]/.test(ch)) {
@@ -159,7 +167,7 @@ function blankQuotedText(command, alsoText) {
       i = close;
     }
   }
-  return out.join("");
+  return out;
 }
 
 // Git subcommands that are not aliases. Anything else after `git` (or any
@@ -182,7 +190,7 @@ const GIT_COMMAND = new RegExp(
 const ALIAS_CONFIG = /\bgit\b[^|;&\n]*\s(?:-c\s+alias\.|--config-env)/i;
 const mayBeAlias = (text) =>
   [...text.matchAll(GIT_COMMAND)].some(
-    (m) => /-c\s+alias\.|--config-env/i.test(m[1]) || !GIT_BUILTINS.has(m[2].toLowerCase()),
+    (m) => /-c\s+alias\.|--config-env/i.test(m[1]) || !GIT_BUILTINS.has(lastGroup(m)),
   );
 const REPO_ENV = /\b(?:GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE)=/;
 const CD = /(?:^|[;&|(\n{])\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|()]+)/g;
@@ -418,7 +426,7 @@ export function gitSteps(original) {
     const m = new RegExp(GIT_STEP.source, "i").exec(command.slice(found.index, found.index + found[0].length)) ?? found;
     m.index = found.index;
     const before = command.slice(0, m.index);
-    const step = m[2].toLowerCase();
+    const step = lastGroup(m);
     const args = step === "commit" ? commitArgs(command.slice(m.index + m[0].length)) : { all: false, paths: [], unknown: false };
     const cdAll = [...before.matchAll(CD)].map((d) => unquote(d[1]));
     const cdDirs = cdAll.filter((d) => !DYNAMIC.test(d));
@@ -444,7 +452,7 @@ export function gitSteps(original) {
   // command to the shell. Steps seen only after normalising are unknown: the files cannot be read.
   const seen = normalizeWords(command);
   for (const type of ["commit", "push"]) {
-    const found = [...seen.matchAll(GIT_STEP)].filter((m) => m[2].toLowerCase() === type && !isTextArgument(seen, m.index)).length;
+    const found = [...seen.matchAll(GIT_STEP)].filter((m) => lastGroup(m) === type && !isTextArgument(seen, m.index)).length;
     const have = steps.filter((st) => st.step === type).length;
     for (let i = have; i < found; i++) steps.push(unknownStep(type));
   }

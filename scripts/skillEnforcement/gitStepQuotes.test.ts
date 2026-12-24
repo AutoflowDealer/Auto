@@ -1,0 +1,47 @@
+import { describe, expect, test } from "vitest";
+import { gitSteps } from "./skillGate.mjs";
+
+const stepsOf = (command: string) =>
+  gitSteps(command).map((s) => ({ step: s.step, dirs: s.dirs, unknown: s.unknown }));
+
+describe("quotes around a git step (SCRUM-1239)", () => {
+  test.each([
+    String.raw`echo \"; git push origin HEAD; echo \"`,
+    String.raw`echo "a \" b"; git push origin HEAD; echo "c"`,
+    String.raw`grep -n \' notes.md; git push origin HEAD; echo \'`,
+    // PowerShell does not escape with a backslash, so this quote ends after `dir\`.
+    String.raw`echo "C:\dir\"; git push origin HEAD; echo "done"`,
+    // An emoji is two UTF-16 units, so an index that counts characters blanks a part of the push.
+    'echo "🤖🤖🤖🤖🤖🤖🤖🤖 done"; git push origin HEAD',
+  ])("quoted text does not hide the push in %s", (command) => {
+    expect(stepsOf(command)).toEqual([{ step: "push", dirs: [], unknown: false }]);
+  });
+
+  test("a push that is only an argument of another program still counts", () => {
+    expect(stepsOf("ls 'git push'")).toEqual([{ step: "push", dirs: [], unknown: false }]);
+  });
+
+  test.each([
+    String.raw`echo "first, git push"`,
+    String.raw`grep -rn "git push" docs; ls`,
+    `echo 'git commit -m "x"'`,
+  ])("a push that is only text stays text in %s", (command) => {
+    expect(stepsOf(command)).toEqual([]);
+  });
+
+  test.each([
+    [String.raw`git --no-pager -c credential.helper='!f x' push; echo`, "push", []],
+    [String.raw`git -c user.name="A B" commit -m x`, "commit", []],
+    [String.raw`git -C "my dir" -c user.name='A B' push`, "push", ["my dir"]],
+    [String.raw`git -C "C:\dir\" push`, "push", ["C:\\dir\\"]],
+    [String.raw`git -C it\'s push`, "push", [String.raw`it\'s`]],
+  ])("the step after an option value with quotes is read in %s", (command, step, dirs) => {
+    expect(stepsOf(command)).toEqual([{ step, dirs, unknown: false }]);
+  });
+
+  test("many quoted options do not make the scan backtrack", () => {
+    const start = performance.now();
+    expect(stepsOf(`git ${'-C "x" '.repeat(27)}status`)).toEqual([]);
+    expect(performance.now() - start).toBeLessThan(2000);
+  }, 20_000);
+});
