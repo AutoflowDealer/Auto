@@ -1,5 +1,6 @@
 import { test, expect, type Page, type TestInfo } from "@playwright/test";
 import { createVehicle, gotoOrgRoute, testDataSuffix } from "../utils";
+import { openDealSections } from "../fixtures/dealPageEither";
 import { recordQuoteDeposit } from "../fixtures/dealScenarios";
 
 /**
@@ -57,7 +58,8 @@ async function payAndOpenDeal(page: Page): Promise<void> {
   await expect(openDeal).toHaveAttribute("href", /\/sales\/[^/]+\/deal$/);
   await openDeal.click();
   await expect(page).toHaveURL(/\/sales\/[^/]+\/deal$/);
-  await expect(page.getByText("Status history")).toBeVisible();
+  await openDealSections(page);
+  await expect(page.locator("#deal-section-log-button").or(page.getByText("Status history")).first()).toBeVisible();
 }
 
 test.describe("pilot: cash pay-first and deal commissions", () => {
@@ -116,6 +118,7 @@ test.describe("pilot: cash pay-first and deal commissions", () => {
     await page.goto(dealUrl);
     await expect(page).toHaveURL(dealUrl);
     await expect(page.getByText(model).first()).toBeVisible(); // the same org's deal, not a blank page
+    await openDealSections(page);
     const rowAfter = page.getByTestId("deal-commissions-row");
     await expect(rowAfter).toBeVisible();
     const totalAfter = await rowAfter.getByRole("button").first().innerText();

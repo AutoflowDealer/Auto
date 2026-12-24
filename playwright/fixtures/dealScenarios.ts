@@ -535,7 +535,11 @@ export async function decideDeposit(
   decision: { treatment: DepositTreatment; refundMethod?: "CASH" | "BANK_TRANSFER" | "CHEQUE" | "CARD" },
 ): Promise<void> {
   const panel = managerPage.getByTestId("deal-deposits");
-  await expect(panel).toBeVisible({ timeout: 60_000 });
+  // The redesigned page asks for the decision first; the earlier page shows the rows at once.
+  const decide = managerPage.getByRole("button", { name: "Decide about the deposit", exact: true });
+  await expect(panel.or(decide).first()).toBeVisible({ timeout: 60_000 });
+  if (await decide.isVisible()) await decide.click();
+  await expect(panel).toBeVisible();
   const heldRow = panel.locator('[data-testid^="deal-deposit-"]').filter({ hasText: "Held" }).first();
   await expect(heldRow).toBeVisible();
   if (decision.treatment === "RETURN") return;
