@@ -18,7 +18,11 @@ type Chat = FunctionReturnType<typeof api.directMessages.listConversations>[numb
 const SHOWN_CHATS = 8;
 
 /** The name a chat goes by: the group's own, or the other person's. */
-export function chatName(chat: Pick<Chat, "type" | "name" | "members">, me: string, t: (key: string) => string): string {
+export function chatName(
+  chat: Pick<Chat, "type" | "name"> & { members?: ReadonlyArray<{ _id: string; name: string } | null> },
+  me: string,
+  t: (key: string) => string,
+): string {
   if (chat.type !== "DM") return chat.name || t("TalkGroupNoName");
   return chat.members?.find((member) => member && member._id !== me)?.name ?? "…";
 }

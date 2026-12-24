@@ -213,6 +213,7 @@ describe("FloatingChatWindow scroll contract", () => {
     listMessagesState.results = [message("m0"), ...listMessagesState.results];
     rerender(
       <FloatingChatWindow
+        orgId={"org1" as never}
         conversationId={CONVERSATION_ID}
         currentUserId={CURRENT_USER}
         index={0}
@@ -231,6 +232,7 @@ describe("FloatingChatWindow scroll contract", () => {
     listMessagesState.results = [...listMessagesState.results, message("m3"), message("m4")];
     rerender(
       <FloatingChatWindow
+        orgId={"org1" as never}
         conversationId={CONVERSATION_ID}
         currentUserId={CURRENT_USER}
         index={0}
@@ -263,6 +265,7 @@ describe("FloatingChatWindow scroll contract", () => {
     // Only the conversation resolves — `results` is deliberately untouched.
     rerender(
       <FloatingChatWindow
+        orgId={"org1" as never}
         conversationId={CONVERSATION_ID}
         currentUserId={CURRENT_USER}
         index={0}
@@ -283,6 +286,7 @@ describe("FloatingChatWindow scroll contract", () => {
     minimizedChats = [CONVERSATION_ID as unknown as string];
     rerender(
       <FloatingChatWindow
+        orgId={"org1" as never}
         conversationId={CONVERSATION_ID}
         currentUserId={CURRENT_USER}
         index={0}
@@ -293,6 +297,7 @@ describe("FloatingChatWindow scroll contract", () => {
     minimizedChats = [];
     rerender(
       <FloatingChatWindow
+        orgId={"org1" as never}
         conversationId={CONVERSATION_ID}
         currentUserId={CURRENT_USER}
         index={0}
@@ -328,6 +333,7 @@ describe("FloatingChatWindow scroll contract", () => {
     listMessagesState.results = [message("m1")];
     rerender(
       <FloatingChatWindow
+        orgId={"org1" as never}
         conversationId={CONVERSATION_ID}
         currentUserId={CURRENT_USER}
         index={0}
