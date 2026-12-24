@@ -107,14 +107,39 @@ describe("the car may not leave", () => {
     expect(recordCustomerPayment).toHaveBeenCalledOnce();
   });
 
-  test("the figures are said only when the server sent all of them", () => {
+  describe("an approval above the approved value", () => {
     const read = handoverStopped("ACCOUNTING", ["HANDOVER_APPROVAL_FIGURES_UNPOSTABLE"]);
-    const summary = overviewOf({ approvedPurchaseAmountMinor: 9_000_000 }).financialSummary ?? undefined;
-    renderNowPanel({ decision: read, action: register(), summary, ...figures });
-    expect(panel().textContent).toMatch(/القيمة المعتمدة 9,000 د\.أ.*أكثر منها بـ 250 د\.أ/);
-    cleanup();
-    renderNowPanel({ decision: read, action: register(), ...figures });
-    expect(screen.getByTestId("deal-next-step-note").textContent).not.toMatch(/\d/);
+    const held = (totalMinor: number, route: "DIRECT_TO_SUPPLIER" | "THROUGH_DEALERSHIP" = "DIRECT_TO_SUPPLIER") => overviewOf({
+      approvedPurchaseAmountMinor: 9_000_000, customerFirstPaymentMinor: 1_150_000,
+      customerPaidToDealer: { heldDepositMinor: totalMinor, totalMinor },
+      supplier: { consigned: true, direction: "NOT_INVOLVED", amountMinor: null, route },
+    }).financialSummary ?? undefined;
+    const because = (unavailableReasonCode: string) =>
+      ({ asked: true, failed: false, readiness: readinessOf("UNAVAILABLE", [], { unavailableReasonCode } as never) });
+    const unproven = because("EXCESS_FIRST_PAYMENT_UNPROVEN");
+
+    test("waits for the rest of the first payment, and the extra is ours without a review", () => {
+      const recordCustomerPayment = vi.fn();
+      renderNowPanel({ decision: read, action: register(), summary: held(100_000), closing: unproven, recordCustomerPayment, ...figures });
+      expect(panel().textContent).toContain("معنا 100 د.أ وهي 1,150 د.أ");
+      expect(panel().textContent).toMatch(/250 د\.أ الزيادة.*إلنا وما بدها مراجعة/);
+      expect(panel().textContent).not.toContain("المحاسب");
+      fireEvent.click(screen.getByRole("button", { name: "سجّل دفعة العميل" }));
+      expect(recordCustomerPayment).toHaveBeenCalledOnce();
+    });
+
+    test.each([
+      ["the whole first payment is with us", { summary: held(1_150_000), closing: unproven }],
+      ["the financing comes through us, so part of it may be with the finance company", { summary: held(100_000, "THROUGH_DEALERSHIP"), closing: unproven }],
+      ["the figures were not served", { closing: unproven }],
+      ["the reason is another one", { summary: held(100_000), closing: because("EXCESS_EXCEEDS_HELD_DEPOSIT") }],
+      ["the reason was not served", { summary: held(100_000) }],
+    ])("is the accountant's, with no payment asked for, when %s", (_name, changes) => {
+      renderNowPanel({ decision: read, action: register(), recordCustomerPayment: vi.fn(), ...changes, ...figures });
+      expect(panel().textContent).toContain("المطلوب هلأ من المحاسب");
+      expect(screen.getByTestId("deal-next-step-note").textContent).not.toMatch(/\d/);
+      expect(screen.queryByTestId("deal-next-step-action")).toBeNull();
+    });
   });
 
   test.each(["en", "ar"] as const)("every reason the server can give is said in words (%s)", (language) => {
