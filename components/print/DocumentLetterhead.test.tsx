@@ -15,7 +15,7 @@ import { DocumentLetterhead } from "./DocumentLetterhead";
  */
 const render = (props: { legalName?: string; name?: string; titleLabel?: string }) =>
   renderToStaticMarkup(
-    createElement(DocumentLetterhead, { variant: "legal", titleLabel: props.titleLabel, orgBranding: props }),
+    createElement(DocumentLetterhead, { titleLabel: props.titleLabel, orgBranding: props }),
   );
 
 function classOfParagraphContaining(html: string, text: string): string {

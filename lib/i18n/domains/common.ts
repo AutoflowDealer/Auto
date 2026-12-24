@@ -1231,15 +1231,7 @@ export const commonEn = {
   Skip: "Skip",
   OnboardingSaving: "Saving...",
 
-  // Bill of Sale
-  BillOfSale: "Bill of Sale",
-  OfficialRecordOfTransaction: "Official Record of Transaction",
-  SellerInformation: "Seller Information",
-  BuyerInformation: "Buyer Information",
-  PrintVehicleDescription: "Vehicle Description",
-  FinancialDetails: "Financial Details",
-  SellerSignature: "Seller Signature",
-  BuyerSignature: "Buyer Signature",
+  // Sale contract amounts; its other words are in domains/prints.ts
   ExtendedWarranty: "Extended Warranty",
   TotalAmountDueFinanced: "Total Amount Due / Financed",
   // SCRUM-258: the Bill of Sale totals, stated from server-authoritative economics only.
@@ -1252,18 +1244,11 @@ export const commonEn = {
   VehiclePaidToSupplier: "Vehicle (paid directly to the supplier)",
   FlatAnnualProfitRate: "flat annual profit rate",
   RateNotStated: "rate not stated",
-  BillOfSaleFiguresUnavailable: "Bill of Sale figures unavailable",
-  BillOfSaleUnavailable_NOT_COMPLETED: "Figures are stated only for a completed sale. Complete the sale to print this document.",
-  BillOfSaleUnavailable_LOAD_FAILED: "The figures could not be loaded. Refresh the page; if this continues, contact support.",
-  BillOfSaleUnavailable_DEFAULT: "This sale's recorded figures are incomplete or inconsistent, so none are stated. Ask your accountant to review the sale.",
   PaymentMethodLabel: "Payment Method",
   Back: "Back",
-  PrintDocumentBtn: "Print Document",
   SaleRecordNotFound: "Sale record not found or incomplete.",
   GoBack: "Go Back",
   NationalId: "National ID",
-  BillOfSaleDisclaimer: "I, the undersigned buyer, acknowledge receipt of this Bill of Sale and understand there is no guarantee or warranty, expressed or implied, with respect to the above-described property. It is also understood that the above-stated vehicle is sold in \"AS IS\" condition.",
-  OdometerStatement: "Odometer Disclosure Statement: The seller certifies that to the best of their knowledge the odometer reading reflects the actual mileage of the vehicle described herein unless indicated otherwise.",
 
   // Accounting
   TxIn: "IN",
@@ -2393,15 +2378,7 @@ export const commonAr = {
   Skip: "تخطي",
   OnboardingSaving: "جاري الحفظ...",
 
-  // Bill of Sale
-  BillOfSale: "عقد البيع",
-  OfficialRecordOfTransaction: "السجل الرسمي للصفقة",
-  SellerInformation: "معلومات البائع",
-  BuyerInformation: "معلومات المشتري",
-  PrintVehicleDescription: "وصف المركبة",
-  FinancialDetails: "التفاصيل المالية",
-  SellerSignature: "توقيع البائع",
-  BuyerSignature: "توقيع المشتري",
+  // Sale contract amounts; its other words are in domains/prints.ts
   ExtendedWarranty: "الضمان الممتد",
   TotalAmountDueFinanced: "إجمالي المبلغ المستحق / الممول",
   TotalBilled: "إجمالي الفاتورة",
@@ -2413,18 +2390,11 @@ export const commonAr = {
   VehiclePaidToSupplier: "المركبة (مدفوعة مباشرة للمورّد)",
   FlatAnnualProfitRate: "معدل الربح السنوي الثابت",
   RateNotStated: "المعدل غير مذكور",
-  BillOfSaleFiguresUnavailable: "أرقام عقد البيع غير متاحة",
-  BillOfSaleUnavailable_NOT_COMPLETED: "تُعرض الأرقام فقط لعملية بيع مكتملة. أكمل عملية البيع لطباعة هذا المستند.",
-  BillOfSaleUnavailable_LOAD_FAILED: "تعذّر تحميل الأرقام. أعد تحميل الصفحة، وإذا استمرت المشكلة فتواصل مع الدعم.",
-  BillOfSaleUnavailable_DEFAULT: "الأرقام المسجلة لعملية البيع هذه ناقصة أو غير متسقة، لذلك لا تُعرض أي أرقام. يرجى طلب مراجعة العملية من المحاسب.",
   PaymentMethodLabel: "طريقة الدفع",
   Back: "رجوع",
-  PrintDocumentBtn: "طباعة المستند",
   SaleRecordNotFound: "سجل البيع غير موجود أو غير مكتمل.",
   GoBack: "العودة",
   NationalId: "رقم الهوية الوطنية",
-  BillOfSaleDisclaimer: "أنا، المشتري الموقّع أدناه، أُقرّ باستلام هذا العقد وأفهم أنه لا يوجد ضمان أو كفالة، صريحة أو ضمنية، فيما يتعلق بالعقار الموصوف أعلاه. كما يُفهم أن المركبة المذكورة أعلاه تُباع بحالتها \"كما هي\".",
-  OdometerStatement: "إفصاح عداد المسافة: يُقرّ البائع بأنه في حدود علمه يعكس قراءة عداد المسافة المسافة الفعلية للمركبة الموصوفة هنا ما لم يُشر إلى خلاف ذلك.",
 
   // Accounting
   TxIn: "وارد",
