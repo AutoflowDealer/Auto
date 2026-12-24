@@ -58,8 +58,8 @@ const text = (l: Locator) => l.textContent({ timeout: 2_000 }).catch(() => null)
 
 /**
  * Bell badge and Notifications rows are read from the same page load, so both
- * come from one settled snapshot. The bell shows no badge at zero, which is
- * indistinguishable from "still loading" until the feed itself has rendered.
+ * come from one settled snapshot. The bell shows no badge at zero and none while
+ * it loads, so it says which of the two it is (`data-bell`).
  */
 async function readNotifications(page: Page, orgId: string): Promise<Reading[]> {
   await open(page, orgId, "/notifications");
@@ -84,8 +84,10 @@ async function readNotifications(page: Page, orgId: string): Promise<Reading[]> 
             unread: row.getAttribute("data-notice") === "unread",
             at: Date.parse(row.querySelector("time")?.dateTime ?? ""),
           }));
-          // Self-check: fewer than 50 rows is only an answer when the list is complete, and every row has its time.
+          // Self-check: the page says how many notices it lists, so no marked rows is zero only when it lists none.
+          // Fewer than 50 rows is only an answer when the list is complete, and every row has its time.
           // Anything else means this no longer describes the screen: UNREADABLE, not zero.
+          if (el.getAttribute("data-notices-listed") !== String(found.length)) return null;
           if (found.length < 50 && el.getAttribute("data-notices") !== "Exhausted") return null;
           if (found.some((row) => Number.isNaN(row.at))) return null;
           // The page puts what needs this person first; the bell counts in the newest 50 (convex/notifications.ts list).
@@ -94,6 +96,8 @@ async function readNotifications(page: Page, orgId: string): Promise<Reading[]> 
         if (inbox === null) return null;
         const bellButton = page.locator("button:has(svg.lucide-bell)");
         if ((await bellButton.count()) !== 1) return null;
+        // While it loads, the bell shows no badge, as it does at zero.
+        if ((await bellButton.getAttribute("data-bell")) !== "loaded") return null;
         // The button holds an icon and the badge, so its whole text is the badge whatever element draws it.
         const label = await text(bellButton);
         const bell = label === null ? null : label.trim() === "" ? 0 : num(label);

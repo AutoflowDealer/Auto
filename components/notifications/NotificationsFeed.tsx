@@ -248,8 +248,8 @@ export function NotificationsFeed({ orgId, old }: Readonly<{ orgId: OrgId; old: 
   const forAll = !old && about === "" && results.length > 0;
 
   return (
-    // `data-notices` and `data-notice` are read by playwright/scenarios/cross-screen-oracle.spec.ts.
-    <div data-notices={status} className="space-y-6">
+    // These `data-` marks are read by playwright/scenarios/cross-screen-oracle.spec.ts.
+    <div data-notices={status} data-notices-listed={results.length} className="space-y-6">
       {(results.length > 0 || about !== "") && (
         <div className="flex flex-wrap items-center gap-2.5">
           <NativeSelect

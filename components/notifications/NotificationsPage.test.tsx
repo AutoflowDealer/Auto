@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import NotificationsPage from "@/app/(dashboard)/[orgId]/notifications/page";
+import { NotificationsBell } from "@/components/layout/NotificationsBell";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 
 const state = vi.hoisted(() => ({
@@ -105,6 +106,38 @@ test("only what the server says is waiting is put under what needs you", () => {
   // Its stored sentence still asks for something, so the row says that this is over.
   expect(within(inform.getAllByRole("listitem")[0]).getByText("No longer waiting for you")).toBeTruthy();
   expect(within(inform.getAllByRole("listitem")[1]).queryByText("No longer waiting for you")).toBeNull();
+});
+
+// playwright/scenarios/cross-screen-oracle.spec.ts counts by these marks: a loading or unmarked screen is not zero.
+const marks = () => {
+  const list = document.querySelector("[data-notices]");
+  return [list?.getAttribute("data-notices"), list?.getAttribute("data-notices-listed"), document.querySelectorAll("[data-notice]").length];
+};
+
+test("the page says how many notices it lists, and marks each of them", () => {
+  const { unmount } = render(<NotificationsPage />);
+  expect(marks()).toEqual(["Exhausted", "3", 3]);
+  unmount();
+  feed([]);
+  render(<NotificationsPage />);
+  expect(marks()).toEqual(["Exhausted", "0", 0]);
+});
+
+test("while the page loads, it never claims a finished list", () => {
+  state.answers["notifications:listPage"] = undefined;
+  render(<NotificationsPage />);
+  expect(marks()[0]).not.toBe("Exhausted");
+});
+
+test("the bell tells loading apart from none unread", () => {
+  const bell = () => document.querySelector("[data-bell]");
+  const { unmount } = render(<NotificationsBell />);
+  expect(bell()?.getAttribute("data-bell")).toBe("loading");
+  unmount();
+  state.answers["notifications:list"] = [];
+  render(<NotificationsBell />);
+  expect(bell()?.getAttribute("data-bell")).toBe("loaded");
+  expect(bell()?.textContent).not.toMatch(/\d/);
 });
 
 test("a request opens where it is settled, and is marked as read on the way", () => {
