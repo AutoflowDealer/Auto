@@ -12,7 +12,7 @@ import {
   resolveOrgId,
   testDataSuffix,
 } from "../utils";
-import { exactlyOneOf, openDealDetails, openDealSections } from "./dealPageEither";
+import { dealsListRow, exactlyOneOf, openDealDetails, openDealSections } from "./dealPageEither";
 export { openDealDetails };
 import { openPeriodCovering, type DisplayedPeriodRow } from "./periodCoverage";
 import { utcMonthPeriodsCovering, type UtcMonthPeriod } from "./utcMonthPeriod";
@@ -308,7 +308,7 @@ export async function createFinancedApplication(
   } else {
     await gotoOrgRoute(page, "deals");
     await dismissOverlays(page);
-    const row = page.getByRole("row").filter({ hasText: fixtures.customer }).first();
+    const row = dealsListRow(page, fixtures.customer);
     await expect(row).toBeVisible();
     await row.locator('a[href$="/deal"]').first().click();
   }

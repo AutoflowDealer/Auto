@@ -5,7 +5,7 @@ import type { DealCockpitData } from "../DealStagePresentation";
 import type { SettlementDenominationDetail, WorkflowAction } from "../DealWorkflowAction";
 import type { CostGap } from "./dealCostGaps";
 import {
-  coveredChecks, stopRemedy, stopText, waitingTurn, type HandoverAnswer, type PapersAnswer, type StopCode,
+  coveredChecks, stopRemedy, stopText, stopTurn, waitingTurn, type HandoverAnswer, type PapersAnswer, type StopCode, type StopFacts,
 } from "./dealHandoverAnswer";
 import { closingItems, costsItem, paperItems, routeItem, type MissingItem, type MissingList, type RowAction } from "./dealMissingItems";
 import { profitStanding, type DealProfitView } from "./dealPageMoney";
@@ -122,9 +122,12 @@ function plainStep(input: NowPanelInput): Main {
   };
 }
 
+const stopFacts = ({ deal, summary, money, closing }: NowPanelInput): StopFacts =>
+  ({ deal, summary, money, closingReason: closing.readiness?.unavailableReasonCode });
+
 function remedyFor(code: StopCode, input: NowPanelInput): RowAction | undefined {
   const { open, recordCustomerPayment, receiptsUnavailable, t } = input;
-  const remedy = stopRemedy(code);
+  const remedy = stopRemedy(code, stopFacts(input));
   if (remedy === undefined) return undefined;
   if (remedy === "CUSTOMER_PAYMENT" && receiptsUnavailable) {
     const papers = open("papers");
@@ -146,7 +149,7 @@ const doesTheStep = (action: RowAction | undefined) => (action?.opensOnly ? unde
 
 /** The handover. The server's answer decides it; without one, the page never says that the car is ready. */
 function handoverStep(input: NowPanelInput): Main {
-  const { handover, action, deal, summary, money, t } = input;
+  const { handover, action, t } = input;
   const plain = plainStep(input);
   // Before the approval a cash deal's rail already points at the handover, with the approval as its step.
   if (action && action.actionKey !== "RegisterHandoverAction") return plain;
@@ -162,12 +165,13 @@ function handoverStep(input: NowPanelInput): Main {
         return { turn: waitingTurn(t, "HANDOVER_STAFF"), title: t("DealPageAt_HANDOVER"), why: [t("DealPageWhy_HandoverNeedsPermission")] };
       }
       const [first] = handover.stops;
+      const facts = stopFacts(input);
       // The dialog that records the payment is in a part that could not be read: say why there is no button for it.
-      const noDialog = input.receiptsUnavailable && first && stopRemedy(first) === "CUSTOMER_PAYMENT";
+      const noDialog = input.receiptsUnavailable && first && stopRemedy(first, facts) === "CUSTOMER_PAYMENT";
       return {
-        turn: waitingTurn(t, handover.waitingOn),
+        turn: stopTurn(t, handover.waitingOn, first, facts),
         title: t("DealPageDoNotHandOver"),
-        why: first ? [stopText(t, first, { deal, summary, money }), ...(noDialog ? [t("DealPagePartFailed")] : [])] : [],
+        why: first ? [stopText(t, first, facts), ...(noDialog ? [t("DealPagePartFailed")] : [])] : [],
         main: first && doesTheStep(remedyFor(first, input)),
       };
     }
@@ -334,7 +338,7 @@ export function buildNowPanel(input: NowPanelInput): NowPanel {
   let rowsTitle = "DealPageListBeforeClose";
   if (atHandover && handover.kind === "STOPPED") {
     const others = handover.stops.slice(1).map((code): MissingItem => ({
-      id: `stop-${code}`, title: stopText(t, code, { deal, summary, money }), done: false, action: remedyFor(code, input),
+      id: `stop-${code}`, title: stopText(t, code, stopFacts(input)), done: false, action: remedyFor(code, input),
     }));
     rows = [...others, ...rows];
     rowsTitle = "DealPageListAlso";
