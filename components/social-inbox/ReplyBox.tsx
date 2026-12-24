@@ -136,8 +136,7 @@ function FailureNote({ props, failure, onChecked }: { props: ReplyBoxProps; fail
   return (
     <div className="mb-2.5">
       <p role="alert" className="font-bold text-(--show-accent-text)">
-        {!mayHaveArrived(failure) && `${t("SocNotSent")} `}
-        {failure.coded ?? (why && interpolate(t(why), { platform }))}
+        {[!mayHaveArrived(failure) && t("SocNotSent"), failure.coded ?? (why && interpolate(t(why), { platform }))].filter(Boolean).join(" ")}
       </p>
       {onChecked && (
         <button type="button" onClick={onChecked} className={cn(outlineButton, "mt-2")}>
