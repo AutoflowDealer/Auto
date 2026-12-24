@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "file": "components/social-inbox/useReplies.ts",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/social-inbox/useReplies.ts",
+      "callSiteId": "components/social-inbox/useReplies.ts:117:11",
+      "functionId": "facebookEngagement:replyToFacebookComment",
+      "contractPath": "facebookEventId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "client sends an unbranded string where the backend declares id: it is a string, but NOT verified as a document id for this table",
+      "fingerprint": "0120efe4a822995a",
+      "multiplicity": 1,
+      "rationale": "Sends the _id of the comment being answered, on the facebook branch only. whyHold reads the conversation again before the send and stops unless a row with this _id is in it. The backend declares v.id(\"facebookEvents\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/social-inbox/useReplies.ts\",\"7173e75dc15c58990df475b6b5fd856e92267786\"],[\"convex/facebookEngagement.ts\",\"04333294a4dc8ba4a00db3ff514391d090f03cb3\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/social-inbox/useReplies.ts",
+      "callSiteId": "components/social-inbox/useReplies.ts:118:11",
+      "functionId": "instagramEngagement:replyToInstagramComment",
+      "contractPath": "instagramEventId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "client sends an unbranded string where the backend declares id: it is a string, but NOT verified as a document id for this table",
+      "fingerprint": "dce9d8e18dc767e4",
+      "multiplicity": 1,
+      "rationale": "Sends the _id of the comment being answered, on the branch that is not facebook. whyHold reads the conversation again before the send and stops unless a row with this _id is in it. The backend declares v.id(\"instagramEvents\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/social-inbox/useReplies.ts\",\"7173e75dc15c58990df475b6b5fd856e92267786\"],[\"convex/instagramEngagement.ts\",\"9a84d746d3d2b744bb440e8ac7614832bbc0b2bb\"]]"
+    }
+  ]
+}

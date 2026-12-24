@@ -34,6 +34,7 @@ vi.mock("convex/react", async () => {
   return {
     useMutation: command,
     useAction: command,
+    useConvex: () => ({ query: async () => events }),
     usePaginatedQuery: () => ({ results: [], status: "Exhausted" }),
     useQuery: (ref: never, args: unknown) => {
       if (args === "skip") return;
