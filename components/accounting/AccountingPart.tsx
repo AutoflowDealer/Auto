@@ -15,18 +15,18 @@ function Loading() {
 }
 
 // Each screen's code is loaded only by the part that shows it. That needs the imports here, in a client component:
-// Next.js does not split a client component imported by a server one (its lazy loading guide).
-const loading = { loading: Loading };
-const Collections = dynamic(() => import("./CollectionsTab").then((file) => file.CollectionsTab), loading);
-const Claims = dynamic(() => import("./ClaimsTab").then((file) => file.ClaimsTab), loading);
-const Banks = dynamic(() => import("./BankAccountsTab").then((file) => file.BankAccountsTab), loading);
-const Ledger = dynamic(() => import("./GeneralLedgerTab").then((file) => file.GeneralLedgerTab), loading);
-const ManualJournal = dynamic(() => import("./ManualJournalTab").then((file) => file.ManualJournalTab), loading);
-const Setup = dynamic(() => import("./AccountingSetupTab").then((file) => file.AccountingSetupTab), loading);
-const Reports = dynamic(() => import("./FinancialReportsTab").then((file) => file.FinancialReportsTab), loading);
-const FixedAssets = dynamic(() => import("./FixedAssetsTab").then((file) => file.FixedAssetsTab), loading);
-const Prepaid = dynamic(() => import("./PrepaidExpensesTab").then((file) => file.PrepaidExpensesTab), loading);
-const Partners = dynamic(() => import("./PartnerEquityTab").then((file) => file.PartnerEquityTab), loading);
+// Next.js does not split a client component imported by a server one (its lazy loading guide). The options are
+// written out in each call: the build reads them there and refuses a variable.
+const Collections = dynamic(() => import("./CollectionsTab").then((file) => file.CollectionsTab), { loading: Loading });
+const Claims = dynamic(() => import("./ClaimsTab").then((file) => file.ClaimsTab), { loading: Loading });
+const Banks = dynamic(() => import("./BankAccountsTab").then((file) => file.BankAccountsTab), { loading: Loading });
+const Ledger = dynamic(() => import("./GeneralLedgerTab").then((file) => file.GeneralLedgerTab), { loading: Loading });
+const ManualJournal = dynamic(() => import("./ManualJournalTab").then((file) => file.ManualJournalTab), { loading: Loading });
+const Setup = dynamic(() => import("./AccountingSetupTab").then((file) => file.AccountingSetupTab), { loading: Loading });
+const Reports = dynamic(() => import("./FinancialReportsTab").then((file) => file.FinancialReportsTab), { loading: Loading });
+const FixedAssets = dynamic(() => import("./FixedAssetsTab").then((file) => file.FixedAssetsTab), { loading: Loading });
+const Prepaid = dynamic(() => import("./PrepaidExpensesTab").then((file) => file.PrepaidExpensesTab), { loading: Loading });
+const Partners = dynamic(() => import("./PartnerEquityTab").then((file) => file.PartnerEquityTab), { loading: Loading });
 
 const SCREENS: Record<Part, () => ReactNode> = {
   dues: () => <Collections />,

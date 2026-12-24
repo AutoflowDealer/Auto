@@ -43,7 +43,7 @@ describe("what is needed now, the most pressing first", () => {
     const page = openCustomer();
     expect(now()).toContain("Needed from accounting");
     expect(now()).toContain("They owe us 300 JOD. 120 JOD of it is late.");
-    expect(linkTo("Open collections")).toContain("section=receivables");
+    expect(linkTo("Open collections")).toBe("/org-a/accounting/dues");
 
     page.changed(() => { server.answers[FACTS] = () => facts({ owed: owes(300), deals: { rows: [deal()] } }); });
     expect(now()).toContain("Needed from you now");

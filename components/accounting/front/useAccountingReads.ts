@@ -50,15 +50,19 @@ function useAsOf(): number {
   return asked;
 }
 
+type Sees = Readonly<{ seesCustomers: boolean; managesFinance: boolean }>;
+type Front = { reads: AccountingReads; askAgain: (names: readonly ReadName[]) => void };
+
 /**
  * The front page's reads. `useQueries` hands a failure back where `useQuery` throws it, so one that fails marks its
  * own part and the rest stands. Each request is written out in place: the contract-skew check reads it there.
  */
-export function useAccountingReads(
-  orgId: Id<"organizations">,
-  { seesCustomers, managesFinance }: Readonly<{ seesCustomers: boolean; managesFinance: boolean }>,
-): { reads: AccountingReads; askAgain: (names: readonly ReadName[]) => void } {
-  const asOf = useAsOf();
+export function useAccountingReads(orgId: Id<"organizations">, sees: Sees): Front {
+  return useReadsAsOf(orgId, useAsOf(), sees);
+}
+
+/** `asOf` is a parameter so that the contract-skew check can read its type: it cannot through `useState`. */
+function useReadsAsOf(orgId: Id<"organizations">, asOf: number, { seesCustomers, managesFinance }: Sees): Front {
   const [letGo, setLetGo] = useState<readonly ReadName[]>([]);
   const queries = useMemo((): RequestForQueries => {
     const asks = (name: ReadName) => !letGo.includes(name);
