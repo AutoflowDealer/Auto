@@ -14,11 +14,15 @@ type FieldProps = Readonly<{
   /** Nothing breaks without it, and its label says so. */
   optional?: boolean;
   error?: string;
+  /** A quiet line under it. */
+  hint?: string;
   wide?: boolean;
 }>;
+const describedBy = (id: string, hint?: string, error?: string) =>
+  [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined;
 type Wired = { id: string; "aria-invalid"?: true; "aria-describedby"?: string };
 
-function Field({ label, optional, error, wide, children }: FieldProps & { children: (wired: Wired) => ReactNode }) {
+function Field({ label, optional, error, hint, wide, children }: FieldProps & { children: (wired: Wired) => ReactNode }) {
   const { t } = useLanguage();
   const id = useId();
   return (
@@ -27,7 +31,8 @@ function Field({ label, optional, error, wide, children }: FieldProps & { childr
         {label}
         {optional && <span className="font-medium text-muted-foreground"> {t("WorkOptional")}</span>}
       </label>
-      {children({ id, ...(error ? { "aria-invalid": true, "aria-describedby": `${id}-error` } : {}) })}
+      {children({ id, "aria-describedby": describedBy(id, hint, error), ...(error ? { "aria-invalid": true } : {}) })}
+      {hint && <p id={`${id}-hint`} className="mt-1 text-[0.9375rem] text-muted-foreground">{hint}</p>}
       {error && (
         <p id={`${id}-error`} role="alert" className="mt-1 text-[0.9375rem] font-bold text-(--show-accent-text)">
           {error}
@@ -37,10 +42,11 @@ function Field({ label, optional, error, wide, children }: FieldProps & { childr
   );
 }
 
-export function TextField({ value, onChange, placeholder, ...field }: FieldProps & Readonly<{
+export function TextField({ value, onChange, placeholder, inputMode, ...field }: FieldProps & Readonly<{
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
+  inputMode?: "decimal" | "numeric";
 }>) {
   return (
     <Field {...field}>
@@ -48,6 +54,7 @@ export function TextField({ value, onChange, placeholder, ...field }: FieldProps
         <input
           {...wired}
           type="text"
+          inputMode={inputMode}
           dir="auto"
           required={!field.optional}
           value={value}
@@ -89,7 +96,7 @@ export function SelectField({ value, onChange, options, ...field }: FieldProps &
   return (
     <Field {...field}>
       {(wired) => (
-        <NativeSelect {...wired} required value={value} onChange={onChange} options={options} className={control} />
+        <NativeSelect {...wired} required={!field.optional} value={value} onChange={onChange} options={options} className={control} />
       )}
     </Field>
   );
@@ -116,7 +123,7 @@ export function NativeSelect({ options, onChange, className, ...select }: Readon
 }
 
 /** One of a few short answers, all in view. */
-export function ChoiceField<T extends string>({ label, value, onChange, options, wide, error }: Readonly<{
+export function ChoiceField<T extends string>({ label, value, onChange, options, wide, error, hint }: Readonly<{
   label: string;
   /** Null while nothing is chosen: an answer that matters is not chosen for anyone. */
   value: T | null;
@@ -124,12 +131,13 @@ export function ChoiceField<T extends string>({ label, value, onChange, options,
   options: readonly (readonly [value: T, label: string])[];
   wide?: boolean;
   error?: string;
+  hint?: string;
 }>) {
   const name = useId();
   return (
-    <fieldset
+    <fieldset aria-describedby={describedBy(name, hint, error)}
       // A plain group cannot be called invalid; a group of radio buttons can.
-      {...(error ? { role: "radiogroup", "aria-invalid": true, "aria-describedby": `${name}-error`, tabIndex: -1 } : {})}
+      {...(error ? { role: "radiogroup", "aria-invalid": true, tabIndex: -1 } : {})}
       className={cn("min-w-0 outline-none", wide && "sm:col-span-full")}
     >
       <legend className="mb-1.5 font-bold">{label}</legend>
@@ -145,6 +153,7 @@ export function ChoiceField<T extends string>({ label, value, onChange, options,
           </label>
         ))}
       </div>
+      {hint && <p id={`${name}-hint`} className="mt-1 text-[0.9375rem] text-muted-foreground">{hint}</p>}
       {error && (
         <p id={`${name}-error`} role="alert" className="mt-1.5 text-[0.9375rem] font-bold text-(--show-accent-text)">
           {error}
