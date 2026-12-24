@@ -1,0 +1,194 @@
+/**
+ * Which run the skill record takes (SCRUM-1239): a repeated call that links only
+ * a sentence, and two changes that share one session.
+ */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, test } from "vitest";
+import { buildRecord, readRecords, run } from "./skillRecord.mjs";
+import { agentCall, BODY, heldEntry, linkedRun, reinvokedRun, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, sourceText, touches, typedCommand } from "./skillRecordFixtures";
+
+const SESSION = "11111111-2222-4333-8444-555555555555";
+const T1 = "2026-12-23T01:00:00.000Z";
+const T2 = "2026-12-23T02:00:00.000Z";
+const T3 = "2026-12-23T03:00:00.000Z";
+/** A branch that starts between T1 and T2. */
+const AFTER_T1 = { notBefore: Date.parse("2026-12-23T01:30:00.000Z") };
+
+const join = (...parts: string[]) => parts.join("\n");
+const build = (text: string, extra: Record<string, unknown> = {}) =>
+  buildRecord({ transcripts: [{ session: SESSION, agent: "-", records: readRecords(text.split("\n")) }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
+const calls = (text: string, extra: Record<string, unknown> = {}) => build(text, extra).lines.map((l) => l.call);
+const refuses = (text: string, extra: Record<string, unknown> = {}) => expect(() => build(text, extra)).toThrow(/Unknown transcript shape: "user sourceToolUseID"/);
+const agent = agentCall("a1", "m1", "Reuse: no findings.");
+
+describe("a repeated call that links the re-invocation sentence", () => {
+  test.each(["tdd", "/tdd", "tmp/auto-release-repeats:tdd"])("%s counts when the same transcript loaded it before", (name) => {
+    expect(calls(join(skillRun("tdd", "c1", T1, { name }), reinvokedRun(name, "c2", T2)), AFTER_T1)).toEqual(["c2"]);
+    expect(calls(join(skillRun("tdd", "c1", T1, { name }), reinvokedRun(name, "c2", T2), reinvokedRun(name, "c3", T3)), AFTER_T1)).toEqual(["c2"]);
+  });
+  test("is judged by the last text loaded before it", () => {
+    const good = skillRun("tdd", "c1", T1);
+    const changed = skillRun("tdd", "c0", T1, { body: "# Changed" });
+    expect(calls(join(changed, good, reinvokedRun("tdd", "c2", T2)), AFTER_T1)).toEqual(["c2"]);
+    expect(calls(join(good, changed, reinvokedRun("tdd", "c2", T2)), AFTER_T1)).toEqual([]);
+    refuses(join(reinvokedRun("tdd", "c2", T2), good), AFTER_T1);
+  });
+  test("is judged by a typed command's text too", () => {
+    const typed = join(typedCommand("tdd"), JSON.stringify({ type: "user", isMeta: true, message: { content: sourceText("tdd") } }));
+    expect(calls(join(typed, reinvokedRun("tdd", "c2", T2)), AFTER_T1)).toEqual(["c2"]);
+  });
+  test("is refused when no earlier call of that name loaded a text that succeeded", () => {
+    const again = reinvokedRun("tdd", "c2", T2);
+    const [call, result, text] = skillRun("tdd", "c1", T1).split("\n");
+    const [, failed] = skillRun("tdd", "c1", T1, { isError: true }).split("\n");
+    for (const before of ["", skillRun("blast-radius", "c1", T1), skillRun("tdd", "c1", T1, { name: "tmp/auto-x:tdd" }), join(call, failed), join(call, failed, text), join(call, text)]) {
+      refuses(join(before, again), AFTER_T1);
+    }
+    expect(calls(join(call, result, text, again), AFTER_T1)).toEqual(["c2"]);
+  });
+  test("is refused when the sentence names another skill or differs", () => {
+    const load = skillRun("tdd", "c1", T1);
+    refuses(join(load, reinvokedRun("tdd", "c2", T2, "blast-radius")), AFTER_T1);
+    refuses(join(load, linkedRun("tdd", "c2", "(Re-invocation of /tdd - the skill instructions were previously loaded; the arguments or dynamic output below are new.)", T2)), AFTER_T1);
+  });
+  test("after a compaction is judged by the reminder, and a newer load replaces it", () => {
+    const held = reminder([heldEntry("tdd")]);
+    expect(calls(join(held, reinvokedRun("tdd", "c2", T2)), AFTER_T1)).toEqual(["c2"]);
+    expect(calls(join(held, skillRun("tdd", "c1", T1, { body: "# Changed" }), reinvokedRun("tdd", "c2", T2)), AFTER_T1)).toEqual([]);
+    refuses(join(skillRun("tdd", "c1", T1), reminder([]), reinvokedRun("tdd", "c2", T2)), AFTER_T1);
+  });
+
+  const builtIn = linkedRun("simplify", "s1", "Review target: the diff", T1);
+  const again = (make = reinvokedRun) => join(make("simplify", "s2", T2), agent);
+  test.each([["re-invocation", reinvokedRun], ["loaded earlier", reloadedRun]])("of the built-in /simplify counts after its first text (%s)", (_form, make) => {
+    expect(calls(join(builtIn, again(make)), AFTER_T1)).toEqual(["s2"]);
+    expect(calls(join(reminder([{ name: "simplify", path: "bundled:simplify", content: "Review target: x" }]), again(make)), AFTER_T1)).toEqual(["s2"]);
+  });
+  test.each([["re-invocation", reinvokedRun], ["loaded earlier", reloadedRun]])("of a copy of /simplify does not count as the built-in (%s)", (_form, make) => {
+    const copy = skillRun("simplify", "s1", T1);
+    expect(calls(join(copy, again(make)), AFTER_T1)).toEqual([]);
+    expect(calls(join(copy, reinvokedRun("simplify", "s0", T1), again(make)), AFTER_T1)).toEqual([]);
+  });
+  test("of /simplify is refused when the first call linked nothing, failed or is not there", () => {
+    const failed = builtIn.replace('"is_error":false', '"is_error":true');
+    for (const before of ["", simplifyCall("s1", T1), failed]) refuses(join(before, again()), AFTER_T1);
+  });
+});
+
+describe("a start before the branch", () => {
+  const strange = (name: string) => linkedRun(name, "c1", "A sentence that the script does not know.", T1);
+  test.each(["tdd", "simplify"])("of /%s with a form that the script does not know does not stop the record", (name) => {
+    const own = join(strange(name), skillRun("blast-radius", "c3", T2));
+    if (name === "tdd") expect(calls(own, AFTER_T1)).toEqual(["c3"]);
+    expect(calls(join(reminder([]), reinvokedRun(name, "c1", T1), skillRun("blast-radius", "c3", T2)), AFTER_T1)).toEqual(["c3"]);
+  });
+  test("the same form at or after the branch start stops it", () => {
+    refuses(strange("tdd"));
+    refuses(strange("tdd"), { notBefore: Date.parse(T1) });
+  });
+  test("an unreadable time stops the record whenever the branch started", () => {
+    const noTime = join(strange("tdd"), skillRun("blast-radius", "c3", T2)).replace(`"timestamp":"${T1}"`, '"timestamp":"soon"');
+    expect(() => build(noTime, AFTER_T1)).toThrow(/timestamp/);
+  });
+});
+
+describe("two changes in one session", () => {
+  const worktrees = ["E:/repo/main", "C:/tmp/auto-x", "C:/tmp/auto-x-2", "C:\\tmp\\auto-y"];
+  const opened = join(touches("C:\\tmp\\auto-x\\a.mjs"), touches("C:/tmp/auto-x-2/b.mjs"), touches("/c/tmp/auto-y/cc.mjs"));
+  const of = (folder: string, ...runs: string[]) => calls(join(opened, ...runs), { folder, worktrees });
+  const tdd = (id: string, time: string, args?: unknown) => skillRun("tdd", id, time, { args });
+
+  test("each worktree gets the run whose arguments name it", () => {
+    const runs = [tdd("c1", T1, "Review C:\\tmp\\auto-x now"), tdd("c2", T2, "/c/tmp/auto-y diff")];
+    expect(of("auto-x", ...runs)).toEqual(["c1"]);
+    expect(of("auto-y", ...runs)).toEqual(["c2"]);
+    expect(of("AUTO-Y", ...runs)).toEqual(["c2"]);
+  });
+  test("a run that names this worktree wins over an earlier one without arguments", () => {
+    expect(of("auto-x", tdd("c1", T1), tdd("c2", T2, "C:/tmp/auto-x"))).toEqual(["c2"]);
+    expect(of("auto-x", tdd("c1", T1, "the diff of C:/elsewhere"), tdd("c2", T2))).toEqual(["c1"]);
+  });
+  test("a run that names only another worktree never counts", () => {
+    expect(of("auto-x", tdd("c1", T1, "C:/tmp/auto-y"))).toEqual([]);
+    expect(of("auto-x", tdd("c1", T1, "C:/tmp/auto-y"), tdd("c2", T2))).toEqual(["c2"]);
+    expect(of("auto-x", tdd("c1", T1, "compare C:/tmp/auto-y with C:/tmp/auto-x"))).toEqual(["c1"]);
+  });
+  test("a name that only starts the same is another worktree", () => {
+    const longer = tdd("c1", T1, "C:/tmp/auto-x-2/file");
+    expect(of("auto-x", longer)).toEqual([]);
+    expect(of("auto-x-2", longer)).toEqual(["c1"]);
+    expect(of("auto-x-2", tdd("c1", T1, "C:/tmp/auto-x"))).toEqual([]);
+  });
+  test("a run without arguments, or with arguments that are not a text, counts", () => {
+    for (const args of [undefined, "", null, 5, { path: "C:/tmp/auto-y" }, ["C:/tmp/auto-y"]]) {
+      expect(of("auto-x", tdd("c1", T1, args))).toEqual(["c1"]);
+    }
+  });
+  test("a typed command's arguments are read", () => {
+    const typed = (args: string) => join(typedCommand("tdd", "", args), JSON.stringify({ type: "user", isMeta: true, message: { content: sourceText("tdd", { body: BODY("tdd") }) } }));
+    expect(of("auto-x", typed("C:/tmp/auto-y\nand more"))).toEqual([]);
+    expect(of("auto-y", typed("C:/tmp/auto-y\nand more"))).toEqual(["typed-tdd"]);
+    expect(of("auto-x", typedCommand("simplify", "", "C:/tmp/auto-y"), agent)).toEqual([]);
+  });
+
+  const simplify = (id: string, time: string, args?: string) => simplifyCall(id, time).replace('"skill":"simplify"', `"skill":"simplify","args":${JSON.stringify(args ?? "")}`);
+  const outcome = (...runs: string[]) => {
+    const { lines, reports, unanswered } = build(join(opened, ...runs), { folder: "auto-x", worktrees });
+    return { calls: lines.map((l) => l.call), reports, unanswered };
+  };
+  test("/simplify takes the reports of the run for this worktree", () => {
+    const other = join(simplify("s1", T1, "C:/tmp/auto-y"), agentCall("a1", "m1", "Other change."));
+    const own = join(simplify("s2", T2, "C:/tmp/auto-x"), agentCall("a2", "m2", "This change."));
+    expect(outcome(other, own)).toEqual({ calls: ["s2"], reports: ["This change."], unanswered: false });
+  });
+  test("an unanswered /simplify for another worktree does not refuse this record", () => {
+    expect(outcome(simplify("s1", T1, "C:/tmp/auto-y"), tdd("c1", T2))).toEqual({ calls: ["c1"], reports: [], unanswered: false });
+  });
+  test("an unanswered /simplify for this worktree refuses, even with an answered run that names no worktree", () => {
+    const own = simplify("s2", T2, "C:/tmp/auto-x");
+    expect(outcome(own).unanswered).toBe(true);
+    expect(outcome(simplify("s1", T1), agent, typedCommand("other"), own)).toEqual({ calls: [], reports: [], unanswered: true });
+  });
+  test("an unanswered /simplify without arguments refuses only when no run answered", () => {
+    expect(outcome(simplify("s1", T1)).unanswered).toBe(true);
+    expect(outcome(simplify("s1", T1), simplify("s2", T2), agent)).toEqual({ calls: ["s2"], reports: ["Reuse: no findings."], unanswered: false });
+  });
+});
+
+describe("the command, with two worktrees", () => {
+  let dir = "";
+  afterEach(() => dir && rmSync(dir, { recursive: true, force: true }));
+
+  test("--write and --verify choose by the same rule", () => {
+    dir = mkdtempSync(path.join(tmpdir(), "record-runs-"));
+    const project = path.join(dir, "projects", "any-folder-name");
+    mkdirSync(project, { recursive: true });
+    const simplified = join(simplifyCall("s1", T1), agent);
+    writeFileSync(path.join(project, `${SESSION}.jsonl`), join(touches("/work/topic-tree/a.mjs"),
+      skillRun("tdd", "c1", T1, { args: "/work/other-tree" }), skillRun("tdd", "c2", T2), skillRun("tdd", "c3", T3, { args: "/work/topic-tree" }), simplified));
+    const git = (...args: string[]) => {
+      if (args[0] === "worktree") return "worktree /work/topic-tree\nHEAD abc\n\nworktree /work/other-tree\nHEAD def\n";
+      if (args[1] === "--show-toplevel") return "/work/topic-tree\n";
+      if (args[0] === "rev-parse") return args[1] === "--abbrev-ref" ? "topic" : "a".repeat(40);
+      if (args[0] === "reflog") return "topic@{1}";
+      if (args[0] === "ls-tree") return ".claude/skills/tdd";
+      if (args[0] === "show") return `---\nname: tdd\n---\n${BODY("tdd")}`;
+      return "";
+    };
+    const io = { git, configDir: dir, home: "/home/u", username: "u", sessionId: SESSION, log: () => undefined };
+    const body = path.join(dir, "body.md");
+    writeFileSync(body, "");
+    expect(run(["--write", body], io)).toBe(0);
+    const written = readFileSync(body, "utf8");
+    expect(written).toContain(`call c3 | ${T3}`);
+    expect(run(["--verify", "--body", body], io)).toBe(0);
+    const claim = (id: string, time: string) => {
+      writeFileSync(body, written.replace(`call c3 | ${T3}`, `call ${id} | ${time}`));
+      return run(["--verify", "--body", body], io);
+    };
+    expect(claim("c2", T2)).toBe(0);
+    expect(claim("c1", T1)).toBe(1);
+  });
+});

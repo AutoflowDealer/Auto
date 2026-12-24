@@ -24,10 +24,10 @@ export const sourceText = (skill: string, { dir = `/repo/.claude/skills/${skill}
   `Base directory for this skill: ${dir}\r\n\r\n${body}\r\n`;
 
 export function skillRun(skill: string, id: string, timestamp = AT,
-  over: { name?: string; dir?: string; body?: string; isError?: boolean } = {}) {
-  const { name = skill, isError = false } = over;
+  over: { name?: string; dir?: string; body?: string; isError?: boolean; args?: unknown } = {}) {
+  const { name = skill, isError = false, args } = over;
   return lines(
-    call(id, `msg-${id}`, "Skill", { skill: name }, timestamp),
+    call(id, `msg-${id}`, "Skill", { skill: name, args }, timestamp),
     result(id, "Launching skill", { commandName: name, success: !isError }, isError, timestamp),
     ...(isError ? [] : [{
       type: "user", isMeta: true, sourceToolUseID: id, timestamp,
@@ -44,26 +44,34 @@ export const heldEntry = (skill: string, over: { name?: string; dir?: string; bo
 
 export const heldSkill = (skill: string, over: { name?: string; dir?: string; body?: string } = {}) => reminder([heldEntry(skill, over)]);
 
-/** A repeated Skill call, answered without the skill's text; `named` is the skill that the answer names. */
-export function reloadedRun(name: string, id: string, timestamp = AT, named = name.replace(/^\/+/, "")) {
+/** A successful Skill call that links `text` and no skill directory. */
+export function linkedRun(name: string, id: string, text: string, timestamp = AT, args?: unknown) {
   return lines(
-    call(id, `msg-${id}`, "Skill", { skill: name }, timestamp),
+    call(id, `msg-${id}`, "Skill", { skill: name, args }, timestamp),
     result(id, "Launching skill", { commandName: name, success: true }, false, timestamp),
-    {
-      type: "user", isMeta: true, sourceToolUseID: id, timestamp,
-      message: { role: "user", content: [{ type: "text", text: `Skill /${named} was loaded earlier (see the invoked-skills reminder above); this is a NEW invocation — follow those instructions now, including any setup steps. Arguments: the diff` }] },
-    },
+    { type: "user", isMeta: true, sourceToolUseID: id, timestamp, message: { role: "user", content: [{ type: "text", text }] } },
   );
 }
+
+/** A repeated Skill call, answered without the skill's text; `named` is the skill that the answer names. */
+export const reloadedRun = (name: string, id: string, timestamp = AT, named = name.replace(/^\/+/, "")) =>
+  linkedRun(name, id, `Skill /${named} was loaded earlier (see the invoked-skills reminder above); this is a NEW invocation — follow those instructions now, including any setup steps. Arguments: the diff`, timestamp);
+
+/** A repeated call as Claude Code 2.1.354 also answers it, with or without a compaction before it. */
+export const reinvokedRun = (name: string, id: string, timestamp = AT, named = name.replace(/^\/+/, "")) =>
+  linkedRun(name, id, `(Re-invocation of /${named} \u2014 the skill instructions were previously loaded; the arguments or dynamic output below are new.)\n\nthe diff`, timestamp);
 
 /** A tool call that works on a file, which ties a transcript to a worktree. */
 export const touches = (file: string) => lines(call(`read-${file.length}`, "msg-read", "Read", { file_path: file }, AT));
 
 /** A typed /command; `before` is other text ahead of the marker, as in a message that only quotes it. */
-export const typedCommand = (name: string, before = "") => lines({
-  type: "user", timestamp: AT, uuid: `typed-${name}`,
-  message: { role: "user", content: `${before}<command-message>${name}</command-message>\n<command-name>/${name}</command-name>` },
-});
+export const typedCommand = (name: string, before = "", args?: string) => {
+  const given = args === undefined ? "" : "\n<command-args>" + args + "</command-args>";
+  return lines({
+    type: "user", timestamp: AT, uuid: `typed-${name}`,
+    message: { role: "user", content: `${before}<command-message>${name}</command-message>\n<command-name>/${name}</command-name>${given}` },
+  });
+};
 
 export const simplifyCall =(id: string, timestamp = AT) => lines(
   call(id, `msg-${id}`, "Skill", { skill: "simplify" }, timestamp),

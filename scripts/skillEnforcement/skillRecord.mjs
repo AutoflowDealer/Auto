@@ -156,19 +156,23 @@ function skillStarts(records) {
     // Only a command message itself; a message that merely quotes the marker ran nothing.
     const name = textOf(record.message?.content)
       .match(/^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\/?([^<\s]+)<\/command-name>/)?.[1];
-    return name ? [{ name, id: record.uuid, record, typed: true }] : [];
+    const args = textOf(record.message?.content).match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1];
+    return name ? [{ name, args, id: record.uuid, record, typed: true }] : [];
   });
   const called = calls.map((c, index) => ({ c, index })).filter(({ c }) => c.block.name === "Skill").map(({ c, index }) => {
     const name = c.block.input?.skill;
     if (typeof name !== "string" || !c.block.id) throw unknown("tool_use input.skill");
-    return { name, id: c.block.id, record: c.record, index };
+    return { name, args: c.block.input.args, id: c.block.id, record: c.record, index };
   });
   return { calls, starts: [...called, ...typed] };
 }
 
-/** What a repeated Skill call links instead of the text after a compaction (Claude Code 2.1.354). */
-const loadedEarlierNote = (name) =>
-  `Skill /${normSkill(name)} was loaded earlier (see the invoked-skills reminder above); this is a NEW invocation — follow those instructions now, including any setup steps.`;
+/** What a repeated Skill call can link instead of the skill's text (Claude Code 2.1.354). The first form follows a compaction. */
+const repeatNotes = (name) => [
+  `Skill /${normSkill(name)} was loaded earlier (see the invoked-skills reminder above); this is a NEW invocation — follow those instructions now, including any setup steps.`,
+  `(Re-invocation of /${normSkill(name)} \u2014 the skill instructions were previously loaded; the arguments or dynamic output below are new.)`,
+];
+const isRepeatNote = (record, name) => repeatNotes(name).some((note) => textOf(record.message?.content).startsWith(note));
 
 /** The directory and text of a loaded skill, or undefined: the text of a built-in command names no directory. */
 function parseSource(content) {
@@ -188,6 +192,12 @@ const loadOf = (records, start) =>
   linkedTo(records, start).filter((r) => r.type === "user")
     .map((record) => ({ start, record, source: parseSource(record.message?.content) })).find((load) => load.source);
 
+/** A linked text of the harness that is not a repeat note. The built-in command's own text names no directory. */
+const plainLoadOf = (records, start) =>
+  linkedTo(records, start)
+    .filter((r) => r.type === "user" && r.isMeta && textOf(r.message?.content).trim() && !isRepeatNote(r, start.name))
+    .map((record) => ({ start, record, source: undefined }))[0];
+
 /** True for a typed command, and for a Skill call that has a result without an error. */
 function succeeded(start, results) {
   const result = results.get(start.id);
@@ -195,21 +205,24 @@ function succeeded(start, results) {
 }
 
 /**
- * The text of a repeated call's skill that the session still held: the latest invoked-skills reminder before the call lists it.
- * The last newer text of that skill replaces the list, and it stops when that text's call failed or has no result.
- * Without a newer text it stops unless the list has one text for the skill. A text that names no directory must be the built-in's.
+ * The text of a repeated call's skill that the session still held.
+ * The last text of that skill that arrived since the latest invoked-skills reminder, or since the start of a transcript
+ * without one, decides, and it stops when that text's call failed or has no result. Without a reminder a text that names
+ * no directory is the built-in /simplify's, and any other skill needs a directory.
+ * Without such a text it stops unless a reminder has one text for the skill. A listed text without a directory must be the built-in's.
  */
 function heldSourceOf(records, start, results) {
   const name = normSkill(start.name);
   const before = records.slice(0, records.indexOf(start.record));
   const at = before.findLastIndex((r) => r.type === "attachment" && r.attachment?.type === "invoked_skills");
-  if (at < 0) throw unknown("user sourceToolUseID");
   const newer = before.slice(at + 1);
+  const builtInByText = at < 0 && name === "simplify";
   const last = skillStarts(newer).starts.filter((s) => normSkill(s.name) === name)
-    .map((s) => loadOf(newer, s)).filter(Boolean)
+    .map((s) => loadOf(newer, s) ?? (builtInByText ? plainLoadOf(newer, s) : undefined)).filter(Boolean)
     .sort((a, b) => newer.indexOf(a.record) - newer.indexOf(b.record)).at(-1);
   if (last && !succeeded(last.start, results)) throw unknown("user sourceToolUseID");
   if (last) return last.source;
+  if (at < 0) throw unknown("user sourceToolUseID");
   const listed = before[at].attachment.skills;
   const [held, ...others] = Array.isArray(listed) ? listed.filter((s) => typeof s?.name === "string" && normSkill(s.name) === name) : [];
   const source = typeof held?.content === "string" && held.content.trim() ? parseSource(held.content) : null;
@@ -221,7 +234,7 @@ function heldSourceOf(records, start, results) {
 function sourceOf(records, start, results) {
   const loaded = loadOf(records, start)?.source;
   if (loaded || start.typed) return loaded;
-  const repeated = linkedTo(records, start).some((r) => textOf(r.message?.content).startsWith(loadedEarlierNote(start.name)));
+  const repeated = linkedTo(records, start).some((r) => isRepeatNote(r, start.name));
   return repeated ? heldSourceOf(records, start, results) : undefined;
 }
 
@@ -258,44 +271,63 @@ function runOf(start, context) {
   return loadedRepositorySkill(source, name, skillBodies.get(name), personalDirs) ? { skill: name } : null;
 }
 
-/** Every qualifying run in one transcript; none when `folder` is given and no tool call names it. */
-function runsIn({ session, agent, records }, { skillBodies, personalDirs, folder }) {
+/** The folder as a whole path segment: "auto-x" is not "auto-x-2". */
+const segmentOf = (folder) => new RegExp(String.raw`[\\/]${escapeRegExp(folder)}(?![\w.-])`, "i");
+
+/**
+ * Every qualifying run in one transcript at or after `notBefore`; none when `folder` is given and no tool call names it.
+ * A run whose arguments name another of the `worktrees` and not `folder` is not one; `here` marks arguments that name `folder`.
+ */
+function runsIn({ session, agent, records }, { skillBodies, personalDirs, notBefore, folder, worktrees = [] }) {
   const { calls, starts } = skillStarts(records);
-  // The folder as a whole path segment: "auto-x" is not "auto-x-2".
-  const named = folder && new RegExp(String.raw`[\\/]${escapeRegExp(folder)}(?![\w.-])`, "i");
+  const named = folder && segmentOf(folder);
   if (named && !calls.some((c) => named.test(JSON.stringify(c.block.input ?? {})))) return [];
+  const others = !folder ? [] : worktrees.map((tree) => tree.split(/[\\/]/).pop())
+    .filter((other) => other && other.toLowerCase() !== folder.toLowerCase()).map(segmentOf);
   const results = new Map(blocksOf(records, "user").filter((r) => r.block.type === "tool_result").map((r) => [r.block.tool_use_id, r]));
   const context = { records, calls, results, skillBodies, personalDirs };
   return starts.flatMap((start) => {
-    const found = runOf(start, context);
-    if (!found) return [];
     const time = start.record.timestamp;
     if (!Number.isFinite(Date.parse(time))) throw unknown("timestamp");
-    return [{ ...found, session, agent, call: start.id, time }];
+    // A run from before the branch is not this change's, so its form is not judged.
+    if (Date.parse(time) < notBefore) return [];
+    const found = runOf(start, context);
+    if (!found) return [];
+    const args = typeof start.args === "string" ? start.args : "";
+    const here = Boolean(named && named.test(args));
+    if (!here && others.some((other) => other.test(args))) return [];
+    return [{ ...found, here, session, agent, call: start.id, time }];
   });
 }
 
-/** Every qualifying run at or after `notBefore` (the start of the branch), oldest first. */
-function qualifyingRuns({ transcripts, skillBodies, personalDirs, notBefore, folder }) {
-  return transcripts.flatMap((t) => runsIn(t, { skillBodies, personalDirs, folder }))
-    .filter((r) => Date.parse(r.time) >= notBefore)
-    .sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+/** Every qualifying run of the branch, oldest first. */
+function qualifyingRuns({ transcripts, ...rules }) {
+  return transcripts.flatMap((t) => runsIn(t, rules)).sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
 }
 
 const lineOf = ({ skill, session, agent, call, time }) => ({ skill, session, agent, call, time });
 
 /**
- * The earliest qualifying run of each skill, and the /simplify reports.
+ * One run of each skill, and the /simplify reports: the earliest answered run among those whose arguments name the folder,
+ * or, when no run's arguments do, the earliest answered run.
  * @returns {{lines: {skill:string, session:string, agent:string, call:string, time:string}[], reports: string[], unanswered: boolean}}
  */
 export function buildRecord(input) {
   const runs = qualifyingRuns(input);
-  const first = new Map();
-  for (const run of runs) if (!run.unanswered && !first.has(run.skill)) first.set(run.skill, run);
+  const taken = new Map();
+  let unanswered = false;
+  for (const skill of new Set(runs.map((r) => r.skill))) {
+    const all = runs.filter((r) => r.skill === skill);
+    const named = all.filter((r) => r.here);
+    const first = (named.length > 0 ? named : all).find((r) => !r.unanswered);
+    // Only /simplify can be unanswered.
+    if (first) taken.set(skill, first);
+    else unanswered = true;
+  }
   return {
-    lines: [...first.values()].map(lineOf),
-    reports: first.get("simplify")?.reports ?? [],
-    unanswered: !first.has("simplify") && runs.some((r) => r.unanswered),
+    lines: [...taken.values()].map(lineOf),
+    reports: taken.get("simplify")?.reports ?? [],
+    unanswered,
   };
 }
 
@@ -381,13 +413,16 @@ function evidenceOf(sessions, { branch, generatedAt }, io) {
     skillBodies: repositorySkills(io.git, [generatedAt, "origin/main"]),
     personalDirs: [`${io.home}/.claude`, io.configDir],
     notBefore: branchStart(io.git, branch),
+    worktrees: worktreesOf(io.git),
   };
 }
 
+const worktreesOf = (git) =>
+  git("worktree", "list", "--porcelain").split("\n").filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length).trim());
+
 /** Reports as they are published: redacted, shortened when long, and refused when one holds a key. */
 function publishable(reports, io) {
-  const worktrees = io.git("worktree", "list", "--porcelain").split("\n")
-    .filter((l) => l.startsWith("worktree ")).map((l) => l.slice("worktree ".length));
+  const worktrees = worktreesOf(io.git);
   const redacted = reports.map((r) => redact(r, { home: io.home, worktrees, username: io.username }));
   // Before shortening and before redaction too: a cut key, or one whose name was redacted, is no longer recognised.
   if ([...reports, ...redacted].some(secretIn)) throw new Refusal("A /simplify report holds a key-like string. Nothing was printed.");

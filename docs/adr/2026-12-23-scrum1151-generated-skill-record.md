@@ -31,6 +31,37 @@ It does not recognise other secrets. It counts a skill only when:
 
 `--verify` applies the same folder rule with the name that the record states.
 
+## Repeated calls, and two changes in one session (SCRUM-1239)
+
+Each test named here is in `scripts/skillEnforcement/skillRecordRuns.test.ts`.
+
+A repeated `Skill` call can link one of two sentences instead of the skill text: "loaded earlier" after a compaction,
+or "Re-invocation of". The script then judges a text that the session already had. After a compaction that is the latest
+list of invoked skills, or a newer load of the same name. Without a compaction it is the last load of that name earlier
+in the same transcript. For the built-in `/simplify`, which names no folder, an earlier linked text without a folder is
+the built-in and one with a folder is a copy.
+
+- The script refuses a repeated call that has no such text, or whose load failed or has no result: test "is refused when
+  no earlier call of that name loaded a text that succeeded" and test "of /simplify is refused when the first call linked
+  nothing, failed or is not there".
+- A copy of `/simplify` that is called again never counts as the built-in: test "of a copy of /simplify does not count as
+  the built-in".
+- The script refuses a sentence that names another skill or differs: test "is refused when the sentence names another
+  skill or differs".
+- A run from before the branch is not judged, so its form does not stop the record: the tests under "a start before the
+  branch". A time that cannot be read refuses the record: test "an unreadable time stops the record whenever the branch
+  started".
+
+One session can work on two changes. For each skill the record takes the earliest run whose own arguments name this
+worktree folder. If no run's arguments do, it takes the earliest run that names no other worktree of
+`git worktree list`.
+
+- A run whose arguments name another worktree and not this one never counts: test "a run that names only another worktree
+  never counts". `--write` and `--verify` both refuse it: test "--write and --verify choose by the same rule".
+- An unanswered `/simplify` follows the same choice. It refuses the record when it names this worktree and no run that
+  names this worktree answered: test "an unanswered /simplify for this worktree refuses, even with an answered run that
+  names no worktree".
+
 The check, for a PR opened from `RECORD_REQUIRED_FROM` on, requires a line for each needed skill and for `simplify`, a
 `generated-at` commit of the PR, the report text, and a `/simplify` time earlier than each signed seat report comment.
 The typed fields no longer count for such a PR. An older PR keeps them, and the certificate carry is unchanged.
@@ -48,8 +79,11 @@ proves the lines with `--verify`, under the rule in `.claude/skills/README.md`.
 - The transcript format is internal to Claude Code and can change
   ([sessions](https://code.claude.com/docs/en/sessions)). The script stops on a shape it does not know. Retention
   follows `cleanupPeriodDays` ([the .claude directory](https://code.claude.com/docs/en/claude-directory)).
-- The record takes the earliest run of each skill since the branch was created. When one transcript works on two
-  changes in one worktree, the run can belong to the other change.
+- When one transcript works on two changes in one worktree, or a run's arguments name no worktree, the run can belong
+  to the other change.
+- A worktree is known by its folder name as a path segment. Arguments that end a sentence right after the name, or give
+  the name without a slash, do not name it. A worktree with a common folder name can exclude a run whose arguments hold
+  that segment for another reason.
 - A lane that never names the worktree folder in a tool call is not counted. A lane that only reads a file there is
   counted, and so is work in another checkout whose folder has the same name.
 - When `/simplify` starts agents over several turns, only the first turn's reports are recorded.

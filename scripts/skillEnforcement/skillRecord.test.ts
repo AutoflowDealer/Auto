@@ -123,9 +123,9 @@ describe("buildRecord", () => {
     expect(lines.map((l) => [l.skill, l.call, l.time])).toEqual([["tdd", "c2", later]]);
     expect(names(join(heldSkill("tdd"), reloadedRun("/tdd", "c2")))).toEqual(["tdd"]);
   });
-  test("a repeated call is refused when no earlier reminder holds a text of that name", () => {
+  test("a repeated call is refused when no earlier reminder or load holds a text of that name", () => {
     const reload = reloadedRun("tdd", "c2");
-    for (const text of [reload, join(reload, heldSkill("tdd")), join(skillRun("tdd", "c1"), reload), join(heldSkill("blast-radius"), reload),
+    for (const text of [reload, join(reload, heldSkill("tdd")), join(reload, skillRun("tdd", "c1")), join(heldSkill("blast-radius"), reload),
       join(heldSkill("tdd"), heldSkill("blast-radius"), reload), join(heldSkill("tdd", { name: "tmp/auto-x:tdd" }), reload),
       join(heldSkill("tdd"), reloadedRun("tdd", "c2", undefined, "blast-radius"))]) {
       expect(() => build(text)).toThrow(/sourceToolUseID/);
