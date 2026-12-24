@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { test, expect, type Browser, type Page, type TestInfo } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 /** SCRUM-956 c25206. Render real dialogs offline, with shipped policy and EN/AR dictionaries. */
 const ROOT = resolve(__dirname, "../..");
@@ -138,7 +139,7 @@ async function prepareState(page: Page, info: TestInfo, locale: Locale, width: n
     await expect(submit).toBeDisabled();
     await expect(dialog.getByLabel(TEXT.reference[locale], { exact: true })).toHaveCount(0);
     await assertLayout(page, locale, width);
-    await page.screenshot({ path: info.outputPath("bank-refusal.png"), fullPage: true });
+    await captureWithDiagnostics(page, { path: info.outputPath("bank-refusal.png"), fullPage: true }, () => info.outputPath("capture-failure-bank-refusal.json"));
     await dialog.getByRole("button", { name: TEXT.cancelReservation[locale], exact: true }).click();
     await expect(submit).toBeDisabled();
     await page.getByLabel(TEXT.cancelReason[locale], { exact: true }).fill("Synthetic unpaid cancellation");
@@ -176,7 +177,7 @@ async function refundCase(browser: Browser, info: TestInfo, locale: Locale, widt
     await expect(dialog.getByRole("button", { name: TEXT.cancel[locale], exact: true })).toBeEnabled();
     await prepareState(page, info, locale, width, state);
     await assertLayout(page, locale, width);
-    await page.screenshot({ path: info.outputPath(`${state}-ready.png`), fullPage: true });
+    await captureWithDiagnostics(page, { path: info.outputPath(`${state}-ready.png`), fullPage: true }, () => info.outputPath(`capture-failure-${state}-ready.json`));
     if (["fresh", "cash", "bank", "custody", "refusal"].includes(state)) {
       await submit.click();
       await expect.poll(() => requests.length).toBe(1);
@@ -200,7 +201,7 @@ async function refundCase(browser: Browser, info: TestInfo, locale: Locale, widt
       expect(requests).toEqual([]);
     }
     expect(errors).toEqual([]);
-    await page.screenshot({ path: info.outputPath(`${state}.png`), fullPage: true });
+    await captureWithDiagnostics(page, { path: info.outputPath(`${state}.png`), fullPage: true }, () => info.outputPath(`capture-failure-${state}.json`));
     expect(requests).toHaveLength(["fresh", "cash", "bank", "custody", "refusal"].includes(state) ? 1 : 0);
   } finally {
     await context.close();

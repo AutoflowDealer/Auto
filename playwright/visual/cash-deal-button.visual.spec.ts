@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 /**
  * SCRUM-455 PR 2: the wizard's last step on a single-car cash quote, with "Open cash deal" beside "Submit Sale", painted
@@ -60,7 +61,7 @@ test("cash-deal button fits EN/AR phone and desktop", async ({ browser }, info) 
         expect(overlap).toBe(false);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         expect(await open.evaluate((node) => getComputedStyle(node).direction)).toBe(locale === "ar" ? "rtl" : "ltr");
-        await page.screenshot({ path: info.outputPath(`cash-deal-${locale}-${width}.png`), fullPage: true, animations: "disabled" });
+        await captureWithDiagnostics(page, { path: info.outputPath(`cash-deal-${locale}-${width}.png`), fullPage: true, animations: "disabled" }, () => info.outputPath(`capture-failure-${locale}-${width}.json`));
       } finally { await context.close(); }
     }
   }

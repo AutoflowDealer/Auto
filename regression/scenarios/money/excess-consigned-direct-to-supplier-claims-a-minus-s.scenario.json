@@ -1,0 +1,52 @@
+{
+  "id": "excess-consigned-direct-to-supplier-claims-a-minus-s",
+  "fingerprint": "936cda93ddd44f3f2b8a48afea16dd7418505aac8d0b9e4ae74127b0600b5d44",
+  "domain": "money",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1229-consigned-excess",
+    "firstSeen": "2026-12-23"
+  },
+  "steps": [
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "applications.registerVehicleHandover",
+      "input": {
+        "route": "DIRECT_TO_SUPPLIER",
+        "approvedMinor": 12500000,
+        "approvedFinancingMinor": 11000000,
+        "firstPaymentMinor": 1740000,
+        "heldDepositMinor": 1740000,
+        "supplierEntitlementMinor": 9000000
+      }
+    },
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "financeCompanyForward.recordFinanceCompanyForward",
+      "input": { "forwardMinor": 1500000 }
+    },
+    {
+      "actor": { "role": "owner", "org": "A" },
+      "action": "applications.finalizeDeal",
+      "input": {}
+    }
+  ],
+  "expected": [
+    { "observable": "gl.1240.supplierReceivableMinor", "value": 3500000 },
+    { "observable": "gl.4170.totalMinor", "value": 3740000 },
+    { "observable": "gl.2220.netMinor", "value": 0 }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-1229#c27606",
+      "digest": "7671193b2d67f99d1e0b989d9e941d8694a91d75d22ae6f87693d50d8fa3cd37"
+    }
+  ],
+  "impl": {
+    "file": "convex/scrum1229ConsignedExcess.test.ts",
+    "testName": "P held in full: handover, claim on the supplier A - S, the same revenue, also after the supplier's advice"
+  },
+  "matrixRow": "SCRUM613-approval-excess-leg"
+}

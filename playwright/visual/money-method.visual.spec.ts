@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { test, expect } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 /**
  * SCRUM-469 — the money-method surfaces, painted. EN and AR x 390px and 1280px.
@@ -98,7 +99,7 @@ for (const locale of LOCALES) {
   for (const viewport of VIEWPORTS) {
     for (const surface of SURFACES) {
       for (const state of ["empty", "chosen"] as const) {
-        test(`${surface.name} · ${state} · ${locale} · ${viewport.name}px`, async ({ browser }) => {
+        test(`${surface.name} · ${state} · ${locale} · ${viewport.name}px`, async ({ browser }, testInfo) => {
           const context = await newContainedContext(browser, { viewport: { width: viewport.width, height: viewport.height } });
           const page = await context.newPage();
           try {
@@ -129,10 +130,10 @@ for (const locale of LOCALES) {
             if (surface.placeholder && state === "empty") {
               await expect(page.getByText(LITERAL[surface.placeholder][locale], { exact: true }).first()).toBeVisible();
             }
-            await page.screenshot({
+            await captureWithDiagnostics(page, {
               path: resolve(RUN_DIR, `shot-${surface.name}-${state}-${locale}-${viewport.name}.png`),
               fullPage: true,
-            });
+            }, () => testInfo.outputPath("capture-failure.json"));
           } finally {
             await context.close();
           }
@@ -142,7 +143,7 @@ for (const locale of LOCALES) {
   }
 }
 
-test("custody server refusal state is painted in both languages", async ({ browser }) => {
+test("custody server refusal state is painted in both languages", async ({ browser }, testInfo) => {
   for (const locale of LOCALES) {
     for (const viewport of VIEWPORTS) {
       const context = await newContainedContext(browser, { viewport: { width: viewport.width, height: viewport.height } });
@@ -152,10 +153,10 @@ test("custody server refusal state is painted in both languages", async ({ brows
         writeFileSync(file, documentFor("custody-error", locale));
         await page.goto(`file:///${file.replace(/\\/g, "/")}`);
         await expect(page.getByText(LITERAL.moneyRequired[locale], { exact: true }).first()).toBeVisible();
-        await page.screenshot({
+        await captureWithDiagnostics(page, {
           path: resolve(RUN_DIR, `shot-custody-error-${locale}-${viewport.name}.png`),
           fullPage: true,
-        });
+        }, () => testInfo.outputPath(`capture-failure-${locale}-${viewport.name}.json`));
       } finally {
         await context.close();
       }
