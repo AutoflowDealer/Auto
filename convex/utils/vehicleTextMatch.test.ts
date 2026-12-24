@@ -214,6 +214,100 @@ describe("names that are something else in a car chat", () => {
   });
 });
 
+describe("a variant or sibling model is not the base car", () => {
+  test.each([
+    ["ايونيك 6", "Hyundai", "Ioniq"],
+    ["BYD Seal 06", "BYD", "Seal"],
+    ["BYD Seal U", "BYD", "Seal"],
+    ["neta v 2", "Neta", "V"],
+    ["Qin L", "BYD", "Qin"],
+    ["byd qin plus", "BYD", "Qin"],
+    ["bz 3 x", "Toyota", "bZ3"],
+    ["بي زد 3 اكس", "Toyota", "bZ3"],
+    ["ID4 crozz", "Volkswagen", "ID.4"],
+    ["كورولا كروس", "Toyota", "Corolla"],
+    ["رنج روفر سبورت", "Land Rover", "Range Rover"],
+    ["نيتا V ولا U", "Neta", "V"],
+    ["neta v or u", "Neta", "V"],
+  ])("%s", (text, make, model) => {
+    const car = stock("base", make, model);
+    expect(findNamedVehicle(text, [car])).toBeUndefined();
+    expect(messageContradictsVehicle(text, car)).toBe(true);
+  });
+
+  test.each(["is the nanobox in stock", "is the nanobox ok", "نانو بوكس متوفرة؟"])("%s still links", (text) => {
+    expect(findNamedVehicle(text, all)).toBe(nano._id);
+  });
+
+  test("a longer name that is in stock is its own car", () => {
+    const long = stock("qin_l", "BYD", "Qin L");
+    expect(findNamedVehicle("byd qin l", [stock("qin", "BYD", "Qin"), long])).toBe(long._id);
+  });
+});
+
+describe("a written year is read however it is joined", () => {
+  test.each([
+    "نانو موديل2022",
+    "نانو 2022model",
+    "نانو 2022م",
+    "نانو ٢٠٢٢م",
+    "نانو ل2022",
+    "نانو ب2022",
+    "نانو 22",
+    "نانو ٢٢",
+    "نانو موديل سنة 22",
+  ])("%s is not the 2023 car", (text) => {
+    expect(findNamedVehicle(text, all)).toBeUndefined();
+    expect(messageContradictsVehicle(text, nano)).toBe(true);
+  });
+
+  test.each(["نانو موديل2023", "نانو 23"])("%s is the 2023 car", (text) => {
+    expect(findNamedVehicle(text, all)).toBe(nano._id);
+    expect(messageContradictsVehicle(text, nano)).toBe(false);
+  });
+
+  test("the digits of a model are not a year", () => {
+    const peugeot = stock("p2008", "Peugeot", "2008", { year: 2020 });
+    expect(findNamedVehicle("بيجو 2008 2020", [peugeot])).toBe(peugeot._id);
+  });
+
+  test("a staff model that starts with another make's name is kept whole", () => {
+    const truck = stock("truck", "Dongfeng", "Mini Truck");
+    expect(findNamedVehicle("mini truck", [truck])).toBe(truck._id);
+    expect(findNamedVehicle("truck", [truck])).toBeUndefined();
+  });
+});
+
+describe("a name, a selfie or a film is not a car", () => {
+  test.each([
+    "اسمي ستار",
+    "ام ستار",
+    "ابن ستار",
+    "انا ستار",
+    "ستار احمد معك",
+    "ابعثلي سيلفي",
+    "صورة سيلفي",
+    "تظليل نانو",
+    "حماية نانو",
+    "عازل نانو",
+    "نانو وسيراميك",
+    "نانو كوتنج",
+  ])("%s", (text) => {
+    expect(findNamedVehicle(text, all)).toBeUndefined();
+  });
+
+  test.each([
+    ["ستار متوفرة؟", estar],
+    ["بكم الستار", estar],
+  ])("%s", (text, car) => {
+    expect(findNamedVehicle(text, all)).toBe(car._id);
+  });
+
+  test.each(["النانو ام الستار", "النانو متوفرة ام الستار"])("%s names two cars", (text) => {
+    expect(findNamedVehicle(text, all)).toBeUndefined();
+  });
+});
+
 describe("matchMessageVehicle", () => {
   test("uses the typed text only after the strict match, and only when given", () => {
     const qin = stock("qin", "BYD", "Qin L", { year: 2025 });

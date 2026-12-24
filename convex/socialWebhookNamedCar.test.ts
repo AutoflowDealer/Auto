@@ -3,12 +3,12 @@ import type { Id } from "./_generated/dataModel";
 import { type T, newT, post, seedOrg, PROD_LIKE_FB, PROD_LIKE_IG, fbDm, fbComment, igDm, igComment, snapshot } from "../test-utils/socialWebhook";
 
 describe("SCRUM-1051: a car named in a private message is linked to it", () => {
-  async function addNano(t: T, orgId: Id<"organizations">) {
+  async function addNano(t: T, orgId: Id<"organizations">, make = "Dongfeng", model = "NanoBox") {
     return await t.run((ctx) =>
       ctx.db.insert("vehicles", {
         orgId,
-        make: "Dongfeng",
-        model: "NanoBox",
+        make,
+        model,
         year: 2023,
         mileage: 10,
         color: "White",
@@ -33,7 +33,27 @@ describe("SCRUM-1051: a car named in a private message is linked to it", () => {
     expect((await snapshot(t, orgId))[events][0]?.vehicleId).toBe(nano);
   });
 
-  test.each(platforms)("%s: another organization's car is never linked", async (_p, path, settings, dm, events) => {
+  test.each(platforms)("%s: a variant of the car in stock is not linked", async (_p, path, settings, dm, events) => {
+    const t = newT();
+    const orgId = await seedOrg(t, settings);
+    await addNano(t, orgId, "BYD", "Seal");
+    await post(t, path, dm("psid_variant", "BYD Seal U متوفرة؟"));
+    const [event] = (await snapshot(t, orgId))[events];
+    expect(event).toBeDefined();
+    expect(event?.vehicleId).toBeUndefined();
+  });
+
+  test.each(platforms)("%s: a joined year that disagrees is not linked", async (_p, path, settings, dm, events) => {
+    const t = newT();
+    const orgId = await seedOrg(t, settings);
+    await addNano(t, orgId);
+    await post(t, path, dm("psid_year", "نانو موديل2022"));
+    const [event] = (await snapshot(t, orgId))[events];
+    expect(event).toBeDefined();
+    expect(event?.vehicleId).toBeUndefined();
+  });
+
+  test.each(platforms)("%s: another organization's car is never linked",async (_p, path, settings, dm, events) => {
     const t = newT();
     const orgId = await seedOrg(t, settings);
     await addNano(t, await seedOrg(t, {}));

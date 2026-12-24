@@ -271,6 +271,7 @@ export const VEHICLE_MAKES: CanonicalMake[] = [
 const MODEL_ALIASES: Record<string, string> = {
   // Toyota
   "كورولا": "Corolla",
+  "كورولا كروس": "Corolla Cross",
   "كامري": "Camry",
   "يارس": "Yaris",
   "راف فور": "RAV4",
