@@ -30,7 +30,7 @@ export function StopDialog({ company, orgId, kinds, currency, onClose }: Shared 
       return false;
     }
     if (!opened.isActive) return null;
-    await stop({ id: opened._id, orgId });
+    await stop({ id: company._id, orgId });
     return interpolate(t("FinCoStopped"), { name: inText(opened.name) });
   }
   return (
