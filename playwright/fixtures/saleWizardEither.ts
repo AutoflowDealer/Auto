@@ -144,9 +144,9 @@ export async function expectNegativeFirstPaymentRefused(page: Page): Promise<voi
   await expect(page.getByPlaceholder(getDictionary("en").CustomerSearchPlaceholder)).toHaveCount(0);
 }
 
-/** The new screen drops the chosen company when the first payment changes. */
-export async function chooseCompanyAgain(page: Page, screen: SaleScreen, companyName: string): Promise<void> {
-  if (screen === "new") await page.getByText(companyName, { exact: false }).first().click();
+/** A changed first payment drops the chosen company, on both screens since SCRUM-1255. */
+export async function chooseCompanyAgain(page: Page, companyName: string): Promise<void> {
+  await page.getByText(companyName, { exact: false }).first().click();
 }
 
 export type PriceGateTerms = { downPayment: string; companyName: string; customerStatus: string };

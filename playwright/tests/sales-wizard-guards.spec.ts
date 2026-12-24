@@ -75,8 +75,8 @@ test.describe("sales wizard guards (SCRUM-609)", () => {
     await expect(page.getByTestId("finance-panel-blocked")).toHaveCount(0);
     await page.getByText(COMPANY_NAME, { exact: false }).first().click();
 
-    // F-25 — with a company already chosen, only the down-payment guard can
-    // stop the sale: raising the down payment to the price must still be refused.
+    // F-25 — raising the down payment to the price after choosing a company must
+    // still be refused. The change drops the company, so the panel is the proof.
     await page.locator('input[name="downPayment"]').fill("11100");
     await expect(page.getByTestId("finance-panel-blocked")).toBeVisible();
     await expectHeldAtTerms(page, screen);
@@ -85,7 +85,7 @@ test.describe("sales wizard guards (SCRUM-609)", () => {
     await expectNegativeFirstPaymentRefused(page);
     await page.locator('input[name="downPayment"]').fill("3000");
     await expect(page.getByTestId("finance-panel-blocked")).toHaveCount(0);
-    await chooseCompanyAgain(page, screen, COMPANY_NAME);
+    await chooseCompanyAgain(page, COMPANY_NAME);
 
     // F-01 — the step action is the element under the pointer (trial runs the
     // hit-target check without clicking).
