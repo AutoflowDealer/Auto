@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "file": "components/customers/page/useCustomerReads.ts",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/customers/page/useCustomerReads.ts",
+      "callSiteId": "components/customers/page/useCustomerReads.ts:51:65",
+      "functionId": "customers:get",
+      "contractPath": "customerId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "client sends an unbranded string where the backend declares id: it is a string, but NOT verified as a document id for this table",
+      "fingerprint": "44ee9631fa74edaf",
+      "multiplicity": 1,
+      "rationale": "Sends the customer id written in the page address, a plain string that a person can type. The backend declares v.id(\"customers\") and checks it, then refuses a customer that is missing, removed or of another organization. The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/customers/page/useCustomerReads.ts\",\"d222e190a112d6c62df05f5b7eb28600172f56f8\"],[\"convex/customers.ts\",\"7c0c1429ac82abc3dfc7bfd015e2f11348c7f8b3\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/customers/page/useCustomerReads.ts",
+      "callSiteId": "components/customers/page/useCustomerReads.ts:79:29",
+      "functionId": "customerFacts:forCustomer",
+      "contractPath": "asOf",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "c2035653f0232db5",
+      "multiplicity": 1,
+      "rationale": "Sends the at field of useAsOf (components/customers/customerReads.tsx), declared number. The read is left out while that value is not known. The backend declares v.number() and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/customers/page/useCustomerReads.ts\",\"d222e190a112d6c62df05f5b7eb28600172f56f8\"],[\"convex/customerFacts.ts\",\"e112e037daf3ed15897c48b9c3f6e3452c0a065e\"]]"
+    }
+  ]
+}
