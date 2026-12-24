@@ -137,7 +137,7 @@ export function CustomerBook({ orgId, access, said, actions, onAdd, onImport }: 
         />
         {loading && <p role="status" className="sr-only">{t("FolkLoading")}</p>}
         {now && (
-          <CustomerNow totals={totals} orgId={orgId} said={said} onOpen={actions.open} onShowAll={() => { search.setTyped(""); setChosen("owe"); }} />
+          <CustomerNow totals={totals} orgId={orgId} asOf={asOf} said={said} onOpen={actions.open} onShowAll={() => { search.setTyped(""); setChosen("owe"); }} />
         )}
         {empty ? (
           <EmptyBook add={access.add} said={said}>{add(true)}</EmptyBook>

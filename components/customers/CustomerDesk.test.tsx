@@ -96,7 +96,7 @@ describe("the top of the page", () => {
       top: [{ customerId: id("Aida"), name: "Aida Synthetic", amount: 300, late: 0 }, { customerId: id("Gone"), name: "Gone Synthetic", amount: 100, late: 0 }],
     });
     openCustomers();
-    const now = screen.getByRole("region", { name: /You have 2 customers\. Two customers owe us/ });
+    const now = screen.getByRole("region", { name: /You have 2 customers\. 2 customers owe us/ });
     expect(now.textContent).toContain("Gone Synthetic");
     expect(within(now).getAllByRole("button").map((one) => one.textContent)).toEqual([expect.stringContaining("Aida Synthetic")]);
   });
@@ -473,7 +473,8 @@ describe("the day that late is about", () => {
     expect(times()).toBe(2);
     // Still the same day, so the last answer stays in view while it is read again.
     expectShown(true);
-    wait(30);
+    wait(15);
+    wait(15);
     expect(times()).toBe(4);
     expectShown(false);
   });
