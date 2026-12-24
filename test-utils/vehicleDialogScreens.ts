@@ -1,4 +1,4 @@
-/** Steps shared by the vehicle dialog tests. They touch only the rendered screen. */
+/** A step through the add-vehicle dialog, for its tests. It touches only the rendered screen. */
 import { act, fireEvent, screen } from "@testing-library/react";
 import { expect } from "vitest";
 
