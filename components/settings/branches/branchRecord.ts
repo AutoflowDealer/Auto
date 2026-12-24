@@ -47,6 +47,9 @@ export const sentOf = (draft: BranchDraft) => {
   };
 };
 
+/** A new branch as it is sent. A plain object type: the contract check cannot read a spread intersection. */
+export const newRecord = (draft: BranchDraft, isActive: boolean) => ({ ...sentOf(draft), isActive });
+
 /** `branches.update` replaces the whole record: whatever is left out is erased. So all of it goes along. */
 export const wholeRecord = (branch: Branch) => ({
   id: branch._id,

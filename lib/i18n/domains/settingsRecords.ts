@@ -74,8 +74,8 @@ const settingsRecordsMessages = defineBilingualMessages({
   ],
   SetBranchStartLateTitle: ["A branch was added meanwhile", "انضاف فرع بهالوقت"],
   SetBranchStartLateNote: [
-    "Someone added a branch while this was open, so nothing was moved. What had no branch still has none.",
-    "حدا ضاف فرع وهالسؤال مفتوح، فما نقلنا شي. واللي كان بدون فرع ضل بدون فرع.",
+    "Someone added a branch while this was open, so your request was not sent. You moved nothing from here.",
+    "حدا ضاف فرع وهالسؤال مفتوح، فما بعتنا طلبك. وما نقلت شي من هون.",
   ],
   SetBranchStartOk: ["Make the branch", "اعمل الفرع"],
   SetBranchStarted: ["The first branch is ready. Everything without a branch is in it now.", "صار عندك أول فرع، وفيه كل اللي كان بدون فرع."],

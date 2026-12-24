@@ -9,7 +9,7 @@ import { WorkDialog } from "@/components/tasks/WorkDialog";
 import type { Id } from "@/convex/_generated/dataModel";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { BranchDialog } from "./BranchDialog";
-import { sentOf } from "./branchRecord";
+import { newRecord } from "./branchRecord";
 
 /** What `branches.migrateToDefaultBranch` calls the branch it makes. */
 const FIRST_BRANCH_NAME = "Main Showroom";
@@ -19,7 +19,7 @@ export function AddBranchDialog({ orgId, names, onAdd, onClose }: Readonly<{
   orgId: Id<"organizations">;
   /** The names of the branches there are. */
   names: readonly string[];
-  onAdd: (branch: ReturnType<typeof sentOf> & { isActive: boolean }) => Promise<unknown>;
+  onAdd: (branch: ReturnType<typeof newRecord>) => Promise<unknown>;
   onClose: () => void;
 }>) {
   const { t } = useLanguage();
@@ -34,8 +34,8 @@ export function AddBranchDialog({ orgId, names, onAdd, onClose }: Readonly<{
       note={t(wasEmpty ? "SetBranchAddFirstNote" : "SetBranchAddNote")}
       ok={t("SetBranchAdd")}
       onSave={async (draft) => {
-        const sent = sentOf(draft);
-        await onAdd({ ...sent, isActive: state === "open" });
+        const sent = newRecord(draft, state === "open");
+        await onAdd(sent);
         return interpolate(t("SetBranchAdded"), { name: inText(sent.name) });
       }}
       onClose={onClose}

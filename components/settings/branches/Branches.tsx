@@ -16,7 +16,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { BranchDialog } from "./BranchDialog";
 import { BranchRow } from "./BranchRow";
-import { isManagerGone, sentOf, wholeRecord, type Branch } from "./branchRecord";
+import { isManagerGone, newRecord, sentOf, wholeRecord, type Branch } from "./branchRecord";
 import { AddBranchDialog, StartDialog } from "./NewBranchDialogs";
 import { usePlan } from "./useBranchReads";
 
@@ -98,7 +98,7 @@ function useBranchChange(orgId: Id<"organizations">) {
   const update = useMutation(api.branches.update);
   const start = useMutation(api.branches.migrateToDefaultBranch);
   return {
-    add: (branch: ReturnType<typeof sentOf> & { isActive: boolean }) => add({ orgId, ...branch }),
+    add: (branch: ReturnType<typeof newRecord>) => add({ orgId, ...branch }),
     update: async (branch: ReturnType<typeof wholeRecord>) => {
       try {
         await update({ orgId, ...branch });
