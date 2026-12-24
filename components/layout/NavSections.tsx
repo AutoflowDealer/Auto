@@ -101,7 +101,7 @@ interface NavRowProps {
   pathname: string;
   /** Inside an open group the group's own icon is enough. */
   nested?: boolean;
-  badge?: number | null;
+  badge?: number | string | null;
   onNavigate?: () => void;
 }
 
@@ -132,8 +132,8 @@ function NavRow({
         <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
           {t(navLabelKey(item))}
         </span>
-        {badge != null && badge > 0 && (
-          <span className="rounded-full bg-(--shell-badge) px-[7px] text-xs font-bold leading-5 text-white">
+        {!!badge && (
+          <span dir="ltr" className="rounded-full bg-(--shell-badge) px-[7px] text-xs font-bold leading-5 text-white">
             {badge}
           </span>
         )}
@@ -295,8 +295,8 @@ interface NavSectionsProps {
   permissions: readonly string[];
   isOwner: boolean;
   density: NavDensity;
-  /** Count badges by nav item name (Approvals); the caller owns who may see which count. */
-  badges?: Readonly<Record<string, number | null | undefined>>;
+  /** Count badges by nav item name (Approvals), as shown ("7", "7+"); the caller owns who may see which count. */
+  badges?: Readonly<Record<string, number | string | null | undefined>>;
   /** Called after a link is chosen, so the drawer can close. */
   onNavigate?: () => void;
 }

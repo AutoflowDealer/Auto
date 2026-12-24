@@ -67,31 +67,53 @@ const TURNS: Record<WaitingOn, string> = {
 };
 export const waitingTurn = (t: T, waitingOn: WaitingOn) => t(TURNS[waitingOn]);
 
-export const stopRemedy = (code: StopCode) => STOPS[code].remedy;
 export const coveredChecks = (codes: readonly StopCode[]): ReadonlySet<string> =>
   new Set(codes.flatMap((code) => STOPS[code].covers ?? []));
 
-/** A reason in words, with the figures it is about when the server sent all of them to this person. */
-export function stopText(t: T, code: StopCode, { deal, summary, money }: Readonly<{
+export type StopFacts = Readonly<{
   deal: DealCockpitData;
   summary: FinancialSummaryData | undefined;
   money: ((minor: number) => string) | undefined;
-}>): string {
+  /** Why the closing check gives no verdict, for someone who may read it. */
+  closingReason: string | null | undefined;
+}>;
+
+/** What we hold of the first payment, when both figures were served. */
+function firstPaymentHeld(summary: FinancialSummaryData | undefined) {
+  const first = summary?.customerFirstPaymentMinor ?? null;
+  const paid = summary?.customerPaidToDealer?.totalMinor;
+  return first === null || first <= 0 || paid === undefined ? null : { paid, first };
+}
+
+/**
+ * The approved figures cannot be posted only because part of the first payment is not recorded with us. An amount above
+ * the approved value is the showroom's and needs no review (SCRUM-1229), so the page asks for the payment instead. Only
+ * on a deal paid directly to the car's owner, where the whole first payment must be with us (`approvalExcessLeg.ts`).
+ */
+function waitsForFirstPayment(code: StopCode, { summary, closingReason }: StopFacts): boolean {
+  const held = firstPaymentHeld(summary);
+  return code === "HANDOVER_APPROVAL_FIGURES_UNPOSTABLE" && closingReason === "EXCESS_FIRST_PAYMENT_UNPROVEN"
+    && summary?.supplier.route === "DIRECT_TO_SUPPLIER" && held !== null && held.paid < held.first;
+}
+
+export const stopRemedy = (code: StopCode, facts: StopFacts): Remedy | undefined =>
+  waitsForFirstPayment(code, facts) ? "CUSTOMER_PAYMENT" : STOPS[code].remedy;
+
+export const stopTurn = (t: T, waitingOn: WaitingOn, first: StopCode | undefined, facts: StopFacts): string =>
+  waitingTurn(t, first !== undefined && waitsForFirstPayment(first, facts) ? "CUSTOMER" : waitingOn);
+
+/** A reason in words, with the figures it is about when the server sent all of them to this person. */
+export function stopText(t: T, code: StopCode, facts: StopFacts): string {
+  const { deal, summary, money } = facts;
   const plain = t(STOPS[code].text);
-  if (!money || !summary) return plain;
-  const first = summary.customerFirstPaymentMinor;
-  if (first === null || first <= 0) return plain;
-  if (code === "FIRST_PAYMENT_PROOF_MISSING") {
-    const paid = summary.customerPaidToDealer?.totalMinor;
-    return paid === undefined ? plain : fill(t, `${STOPS[code].text}_of`, { paid: money(paid), first: money(first) });
-  }
-  if (code === "HANDOVER_APPROVAL_FIGURES_UNPOSTABLE") {
-    const approved = summary.approvedPurchaseAmountMinor;
-    const excess = deal.money && "forward" in deal.money ? deal.money.forward.approvalExcessMinor : 0;
-    if (approved === null || excess <= 0) return plain;
-    return fill(t, `${STOPS[code].text}_of`, { approved: money(approved), excess: money(excess) });
-  }
-  return plain;
+  const held = firstPaymentHeld(summary);
+  const short = waitsForFirstPayment(code, facts);
+  if (!money || !held || !(short || code === "FIRST_PAYMENT_PROOF_MISSING")) return plain;
+  const amounts = { paid: money(held.paid), first: money(held.first) };
+  const excess = short && deal.money && "forward" in deal.money ? deal.money.forward.approvalExcessMinor : 0;
+  return excess > 0
+    ? fill(t, "DealPageStop_FIRST_PAYMENT_PROOF_MISSING_excess", { ...amounts, excess: money(excess) })
+    : fill(t, "DealPageStop_FIRST_PAYMENT_PROOF_MISSING_of", amounts);
 }
 
 /**

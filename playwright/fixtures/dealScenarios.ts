@@ -12,7 +12,7 @@ import {
   openDealDetails,
   recordFirstPaymentEvidence,
 } from "./financedDeal";
-import { closedMark, exactlyOneOf, openDealSections, pressDealOption } from "./dealPageEither";
+import { closedMark, dealsListRow, exactlyOneOf, openDealSections, pressDealOption } from "./dealPageEither";
 
 /**
  * The steps of a whole deal, parameterised, for the accounting-verified
@@ -217,9 +217,13 @@ export async function startApplication(page: Page, customer: string): Promise<st
 
   await gotoOrgRoute(page, "deals");
   await dismissOverlays(page);
-  await page.getByRole("tab", { name: /All deals/ }).click();
-  await page.getByRole("textbox", { name: "Search deals by customer, vehicle, financier or owner" }).fill(customer);
-  const row = page.getByRole("row").filter({ hasText: customer }).first();
+  const search = page.getByRole("textbox", { name: "Search deals by customer, vehicle, financier or owner" });
+  await expect(search).toBeVisible();
+  // The earlier list opens on the deals that need action and keeps the rest behind this tab; the new one shows them all.
+  const allDeals = page.getByRole("tab", { name: /All deals/ });
+  if (await allDeals.isVisible()) await allDeals.click();
+  await search.fill(customer);
+  const row = dealsListRow(page, customer);
   // The list pages oldest first (SCRUM-603): past 100 deals a new one only
   // appears after "Load more". Reach it the way a user would, and record that
   // it was needed, so the defect stays visible instead of being absorbed.

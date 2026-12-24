@@ -57,6 +57,11 @@ export async function pressDealOption(page: Page, testId: string): Promise<void>
   await item.click();
 }
 
+/** A deal's line in the deals list that carries this text: a list item, or a table row in the list before it. */
+export function dealsListRow(page: Page, text: string): Locator {
+  return page.locator(':is(li, tr)[data-testid^="deal-row-"]').filter({ hasText: text }).first();
+}
+
 /** The mark that the deal is closed: the closing step done, or the earlier header badge. */
 export function closedMark(page: Page, locale: Locale = "en"): Locator {
   const badge = page.getByTestId("deal-header").getByText(getDictionary(locale).Closed, { exact: true });

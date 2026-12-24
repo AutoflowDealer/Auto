@@ -208,12 +208,6 @@ const saleQuoteMessages = defineBilingualMessages({
   ],
   DepositRequestRejectedToast: ["Deposit request rejected", "تم رفض طلب العربون"],
   DepositRequestWithdrawnToast: ["Deposit request withdrawn", "تم سحب طلب العربون"],
-  DepositRequestsQueueTitle: ["Deposits waiting for confirmation", "عربونات بانتظار التأكيد"],
-  DepositRequestsQueueEmpty: ["No deposits are waiting for confirmation.", "لا توجد عربونات بانتظار التأكيد."],
-  DepositRequestsQueueDesc: [
-    "Salespeople asked to record these deposits. Confirm only once the money has actually been received, and say how.",
-    "طلب مندوبو المبيعات تسجيل هذه العربونات. أكّد فقط بعد استلام المبلغ فعلاً، وحدد طريقة الاستلام.",
-  ],
   DealDepositRequestPendingTitle: [
     "A deposit request is waiting on this deal",
     "يوجد طلب عربون بانتظار القرار على هذه الصفقة",
