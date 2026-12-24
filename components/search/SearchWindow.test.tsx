@@ -41,6 +41,8 @@ vi.mock("convex/react", async () => {
       if (answer instanceof Error) throw answer;
       return answer;
     },
+    // The approvals number of the bar around the window, still being read.
+    useQueries: () => ({}),
     useMutation: () => vi.fn(),
     useAction: () => vi.fn(),
     usePaginatedQuery: () => ({ results: [], status: "Exhausted", loadMore: vi.fn() }),
