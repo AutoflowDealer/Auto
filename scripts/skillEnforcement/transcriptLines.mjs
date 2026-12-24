@@ -13,13 +13,17 @@ export function* linesOf(file) {
   try {
     const part = Buffer.alloc(READ_SIZE);
     const decoder = new StringDecoder("utf8");
-    let rest = "";
+    // The parts of the line that has not ended yet. They are joined once, so a line of many parts is not scanned again.
+    let open = [];
     for (let size = readSync(descriptor, part); size > 0; size = readSync(descriptor, part)) {
-      const lines = (rest + decoder.write(part.subarray(0, size))).split("\n");
-      rest = lines.pop();
+      const [first, ...lines] = decoder.write(part.subarray(0, size)).split("\n");
+      open.push(first);
+      if (lines.length === 0) continue;
+      yield open.join("");
+      open = [lines.pop()];
       yield* lines;
     }
-    yield rest + decoder.end();
+    yield open.join("") + decoder.end();
   } finally {
     closeSync(descriptor);
   }

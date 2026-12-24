@@ -13,8 +13,11 @@ import { invokedSkills } from "./policy.mjs";
 import { run } from "./skillGate.mjs";
 import { transcript } from "./skillTranscriptFixtures";
 
-// The real functions, plus a list of whole-file reads and a way to fail a read after some succeed.
-const reads = vi.hoisted(() => ({ whole: [] as string[], failAfter: null as number | null }));
+/**
+ * The real functions, plus a list of whole-file reads, a way to fail a read after some succeed, and full reads of
+ * filler text served before the file's own bytes, so no test writes 512 MB to disk. `lineEnd` ends each of them.
+ */
+const reads = vi.hoisted(() => ({ whole: [] as string[], failAfter: null as number | null, filler: 0, lineEnd: "\n", served: 0 }));
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   const readFileSync = (...args: Parameters<typeof actual.readFileSync>) => {
@@ -23,6 +26,14 @@ vi.mock("node:fs", async (importOriginal) => {
   };
   const readSync = (...args: [number, NodeJS.ArrayBufferView]) => {
     if (reads.failAfter !== null && reads.failAfter-- <= 0) throw Object.assign(new Error("EIO"), { code: "EIO" });
+    if (reads.filler > 0) {
+      reads.filler -= 1;
+      const part = Buffer.from(args[1].buffer, args[1].byteOffset, args[1].byteLength);
+      part.fill("x");
+      part.write(reads.filler === 0 ? "\n" : reads.lineEnd, part.length - 1);
+      reads.served += part.length;
+      return part.length;
+    }
     return actual.readSync(...args);
   };
   const mocked = { readFileSync, readSync };
@@ -35,7 +46,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   reads.whole = [];
-  reads.failAfter = null;
+  Object.assign(reads, { failAfter: null, filler: 0, lineEnd: "\n", served: 0 });
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -52,18 +63,23 @@ const hook = (file: string, readTranscript?: Reader, command = "git commit -m x"
 
 describe("the hook reads the transcript in parts", () => {
   test("a transcript longer than the longest string Node can hold still proves its skills", () => {
-    const filler = "x".repeat(4_000_000); // not JSON, so no time goes into parsing 512 MB
-    let length = 0;
-    function* long() {
-      while (length <= constants.MAX_STRING_LENGTH) {
-        length += filler.length + 1;
-        yield filler;
-      }
-      yield* proof.split("\n");
-    }
-    expect(hook("long.jsonl", long)).toBe("");
-    expect(length).toBeGreaterThan(constants.MAX_STRING_LENGTH);
+    // The filler is not JSON, so no time goes into parsing it.
+    reads.filler = Math.ceil(constants.MAX_STRING_LENGTH / 2 ** 20) + 1;
+    expect(hook(written(`${proof}\n`))).toBe("");
+    expect(reads.served).toBeGreaterThan(constants.MAX_STRING_LENGTH);
   }, 60_000);
+
+  test("a line that spans many reads is scanned once, not again for each read", () => {
+    Object.assign(reads, { filler: 8, lineEnd: "x" });
+    const file = written(`${proof}\n`);
+    const split = vi.spyOn(String.prototype, "split");
+    const answer = hook(file);
+    const scanned = split.mock.contexts.reduce((sum: number, text) => sum + String(text).length, 0);
+    split.mockRestore();
+    expect(answer).toBe("");
+    expect(scanned).toBeGreaterThanOrEqual(reads.served);
+    expect(scanned).toBeLessThan(reads.served * 1.5);
+  });
 
   test("the default reader never reads the file whole", () => {
     const file = written(`${proof}\n`);
