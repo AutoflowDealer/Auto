@@ -367,7 +367,7 @@ describe("Arabic", () => {
 describe("plan card", () => {
   test.each([
     ["en", "Plan and billing"],
-    ["ar", "الخطة والفواتير"],
+    ["ar", "الباقة والفواتير"],
   ])("shows the management cue and finds it by name in %s", (locale, label) => {
     stubStorage({ "autoflow-locale": locale });
     mount(

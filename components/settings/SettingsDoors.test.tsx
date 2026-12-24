@@ -64,7 +64,7 @@ const DOOR_NAMES: Record<string, { en: string; ar: string }> = {
   "/settings/integrations": { en: "Instagram and Facebook", ar: "إنستغرام وفيسبوك" },
   "/settings/website": { en: "Your website", ar: "موقعك على الإنترنت" },
   "/settings/marketplace": { en: "AutoFlow dealer network", ar: "شبكة معارض أوتوفلو" },
-  "/settings/billing": { en: "Plan and billing", ar: "الخطة والفواتير" },
+  "/settings/billing": { en: "Plan and billing", ar: "الباقة والفواتير" },
   "/settings/feedback": { en: "What you told us", ar: "ملاحظاتك إلنا" },
 };
 
