@@ -332,25 +332,8 @@ export const settingsEn = {
   WhatsAppComingSoonFeature2: "Automatically create leads from new WhatsApp conversations",
   WhatsAppComingSoonFeature3: "Send price quotes and offers straight to a customer's WhatsApp",
 
-  // Lead Sources page
-  LeadSourcesDesc: "Manage the lead source options available when creating a lead.",
-  AddSource: "Add Source",
-  LoadDefaults: "Load Defaults",
-  Sources: "Sources",
-  SourcesDesc: "Toggle active state or reorder using the arrows. Inactive sources won't appear in the lead form.",
-  SourceLabelPlaceholder: "Source label...",
-  NoLeadSourcesYet: "No lead sources yet. Click \"Load Defaults\" or add one manually.",
-  LeadSourceAdded: "Lead source added.",
-  LeadSourceAddFail: "Failed to add lead source.",
-  LeadSourceDeleted: "Lead source deleted.",
-  LeadSourceDeleteFail: "Failed to delete lead source.",
-  LeadSourceUpdateFail: "Failed to update lead source.",
-  LeadSourceDeleteConfirm: "Delete this lead source?",
-  DefaultSourcesLoaded: "Default lead sources loaded.",
-  DefaultSourcesLoadFail: "Failed to seed lead sources.",
-  ReorderFail: "Failed to reorder.",
-
   // Customer Statuses card (Finance Settings)
+  LoadDefaults: "Load Defaults",
   CustomerStatusesCardTitle: "Customer Statuses",
   CustomerStatusesCardDesc: "Manage the customer-status options used in the Sales Wizard and for finance-company eligibility.",
   AddStatus: "Add Status",
@@ -365,20 +348,6 @@ export const settingsEn = {
   CustomerStatusDeleteConfirm: "Delete this customer status?",
   DefaultStatusesLoaded: "Default customer statuses loaded.",
   DefaultStatusesLoadFail: "Failed to seed customer statuses.",
-
-  // Pipeline Stages page
-  PipelineStagesPage: "Pipeline Stages",
-  PipelineStagesDesc: "Customize the labels, colors, and order of your lead pipeline stages.",
-  Stages: "Stages",
-  StagesDesc: "Reorder stages with the arrows. Edit the label inline. Color picker applies to kanban cards. Inactive stages won't appear in the lead form.",
-  NoStagesYet: "No stages yet. Click \"Load Defaults\" to use the standard pipeline.",
-  DefaultStagesLoaded: "Default pipeline stages loaded.",
-  DefaultStagesLoadFail: "Failed to seed pipeline stages.",
-  PipelineStageUpdateFail: "Failed to update stage.",
-  PipelineStageColorFail: "Failed to update color.",
-  PipelineLabelUpdated: "Label updated.",
-  PipelineLabelFail: "Failed to update label.",
-  ActiveStage: "Active",
 
   // Commission Settings page
   CommissionStructure: "Commission Structure",
@@ -1014,25 +983,8 @@ export const settingsAr = {
   WhatsAppComingSoonFeature2: "إنشاء عملاء محتملين تلقائيًا من محادثات واتساب الجديدة",
   WhatsAppComingSoonFeature3: "إرسال عروض الأسعار مباشرة إلى واتساب العميل",
 
-  // Lead Sources page
-  LeadSourcesDesc: "إدارة خيارات مصدر العملاء المحتملين المتاحة عند إنشاء عميل محتمل.",
-  AddSource: "إضافة مصدر",
-  LoadDefaults: "تحميل الافتراضيات",
-  Sources: "المصادر",
-  SourcesDesc: "قم بتبديل الحالة النشطة أو إعادة الترتيب بالأسهم. لن تظهر المصادر غير النشطة في نموذج العميل المحتمل.",
-  SourceLabelPlaceholder: "اسم المصدر...",
-  NoLeadSourcesYet: "لا توجد مصادر بعد. انقر على \"تحميل الافتراضيات\" أو أضف واحداً يدوياً.",
-  LeadSourceAdded: "تم إضافة المصدر.",
-  LeadSourceAddFail: "فشل في إضافة المصدر.",
-  LeadSourceDeleted: "تم حذف المصدر.",
-  LeadSourceDeleteFail: "فشل في حذف المصدر.",
-  LeadSourceUpdateFail: "فشل في تحديث المصدر.",
-  LeadSourceDeleteConfirm: "هل تريد حذف هذا المصدر؟",
-  DefaultSourcesLoaded: "تم تحميل المصادر الافتراضية.",
-  DefaultSourcesLoadFail: "فشل في تحميل المصادر الافتراضية.",
-  ReorderFail: "فشل في إعادة الترتيب.",
-
   // Customer Statuses card (Finance Settings)
+  LoadDefaults: "تحميل الافتراضيات",
   CustomerStatusesCardTitle: "حالات العميل",
   CustomerStatusesCardDesc: "إدارة خيارات حالة العميل المستخدمة في معالج المبيعات وأهلية شركات التمويل.",
   AddStatus: "إضافة حالة",
@@ -1047,20 +999,6 @@ export const settingsAr = {
   CustomerStatusDeleteConfirm: "هل تريد حذف حالة العميل هذه؟",
   DefaultStatusesLoaded: "تم تحميل حالات العميل الافتراضية.",
   DefaultStatusesLoadFail: "فشل في تحميل حالات العميل الافتراضية.",
-
-  // Pipeline Stages page
-  PipelineStagesPage: "مراحل خط الأنابيب",
-  PipelineStagesDesc: "تخصيص تسميات وألوان وترتيب مراحل خط أنابيب العملاء المحتملين.",
-  Stages: "المراحل",
-  StagesDesc: "أعد ترتيب المراحل بالأسهم. عدّل التسمية مباشرة. منتقي الألوان ينطبق على بطاقات كانبان. لن تظهر المراحل غير النشطة في نموذج العميل المحتمل.",
-  NoStagesYet: "لا توجد مراحل بعد. انقر على \"تحميل الافتراضيات\" لاستخدام خط الأنابيب القياسي.",
-  DefaultStagesLoaded: "تم تحميل مراحل خط الأنابيب الافتراضية.",
-  DefaultStagesLoadFail: "فشل في تحميل مراحل خط الأنابيب.",
-  PipelineStageUpdateFail: "فشل في تحديث المرحلة.",
-  PipelineStageColorFail: "فشل في تحديث اللون.",
-  PipelineLabelUpdated: "تم تحديث التسمية.",
-  PipelineLabelFail: "فشل في تحديث التسمية.",
-  ActiveStage: "نشط",
 
   // Commission Settings page
   CommissionStructure: "هيكل العمولات",

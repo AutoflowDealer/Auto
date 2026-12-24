@@ -27,6 +27,7 @@ test("a refusal is shown in the dialog, and what was typed stays", async () => {
   renameDialog(async () => {
     throw new ConvexError("The list is full.");
   }, closed);
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Name")));
   type("Radio ad");
   press("Save");
 
@@ -68,6 +69,19 @@ test("a name left as it was closes without writing, so a translated ready name i
   const save = vi.fn(async () => "Saved");
   const closed = vi.fn();
   renameDialog(save, closed);
+  press("Save");
+  await waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
+  expect(save).not.toHaveBeenCalled();
+});
+
+test("a name left as it was does not undo what a colleague wrote meanwhile", async () => {
+  const save = vi.fn(async () => "Saved");
+  const closed = vi.fn();
+  const dialog = (name: string) => (
+    <NameDialog title="Rename" name={name} label="Name" ok="Save" taken={[]} onSave={save} onClose={closed} />
+  );
+  const { rerender } = render(dialog("Radio"));
+  rerender(dialog("Morning radio"));
   press("Save");
   await waitFor(() => expect(closed).toHaveBeenCalledTimes(1));
   expect(save).not.toHaveBeenCalled();

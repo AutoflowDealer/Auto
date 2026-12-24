@@ -42,7 +42,7 @@ export type NamesChanges<Id extends string> = Readonly<{
   reorder?: (ordered: Id[]) => Promise<unknown>;
 }>;
 
-type Asking<Id> = { what: "add" } | { what: "name" | "move" | "hide" | "delete"; id: Id };
+type Asking<Id> = { what: "add" } | { what: "name" | "move" | "hide" | "delete"; row: NameRow<Id> };
 
 /** A settings page that is one list of names: add, rename, move, hide, delete. It sits in a <SettingsFrame>. */
 export function NamesPage<Id extends string>({ rows, words, changes, hideNote, deleteNote, picture, notice }: Readonly<{
@@ -81,7 +81,7 @@ export function NamesPage<Id extends string>({ rows, words, changes, hideNote, d
           {notice}
           <SettingsList>
             {rows.map((row) => (
-              <Row key={row.id} row={row} words={words} changes={changes} canMove={rows.length > 1} onAsk={(what) => setAsking({ what, id: row.id })} />
+              <Row key={row.id} row={row} words={words} changes={changes} canMove={rows.length > 1} onAsk={(what) => setAsking({ what, row })} />
             ))}
           </SettingsList>
         </>
@@ -159,9 +159,8 @@ function Dialog<Id extends string>({ asking, rows, words, changes, hideNote, del
       />
     );
 
-  const row = rows.find((one) => one.id === asking.id);
-  // A colleague deleted it meanwhile.
-  if (!row) return null;
+  // A row a colleague deleted meanwhile keeps its dialog: saving gets the server's refusal, said there.
+  const row = rows.find((one) => one.id === asking.row.id) ?? asking.row;
   const { id, name } = row;
   switch (asking.what) {
     case "name":

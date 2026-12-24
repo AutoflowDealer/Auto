@@ -58,7 +58,7 @@ export function SettingsDialog({ title, name, note, ok, onSave, onClose, childre
 const sameName = (one: string, other: string) => one.trim().toLowerCase() === other.trim().toLowerCase();
 
 /** Asks for a name: a new one, or another one for `name`. */
-export function NameDialog({ title, name, note, label, ok, taken, onSave, onClose }: Readonly<{
+export function NameDialog({ title, name, note, label, ok, taken, refuse, onSave, onClose }: Readonly<{
   title: string;
   /** What it is called now, as the page shows it. */
   name?: string;
@@ -67,12 +67,16 @@ export function NameDialog({ title, name, note, label, ok, taken, onSave, onClos
   ok: string;
   /** The other names on the list, as the page shows them: two alike could not be told apart. */
   taken: readonly string[];
+  /** Why this list cannot take that name, if it cannot. */
+  refuse?: (name: string) => string | undefined;
   /** Saves the name, and answers what to say. Not called when the name stays as it was. */
   onSave: (name: string) => Promise<string>;
   onClose: () => void;
 }>) {
   const { t } = useLanguage();
-  const [typed, setTyped] = useState(name ?? "");
+  // The name the dialog opened with: a colleague may change the row's name meanwhile.
+  const [opened] = useState(name ?? "");
+  const [typed, setTyped] = useState(opened);
   const [problem, setProblem] = useState<string>();
   const field = useRef<HTMLDivElement>(null);
   // After the dialog has noted what opened it, which it does as it takes the keyboard.
@@ -82,15 +86,17 @@ export function NameDialog({ title, name, note, label, ok, taken, onSave, onClos
   }, []);
   function problemWith(wanted: string) {
     if (!wanted) return t("SetListNeedName");
-    return taken.some((other) => sameName(other, wanted)) ? t("SetListTakenName") : undefined;
+    return taken.some((other) => sameName(other, wanted)) ? t("SetListTakenName") : refuse?.(wanted);
   }
   async function save(): Promise<SaveAnswer> {
     const wanted = typed.trim();
+    // Left as it was: writing it would undo a colleague's change, or freeze a translated ready name.
+    if (wanted && wanted === opened.trim()) return null;
     // Checked on the press only: once saved, the name is on the list and would look taken by itself.
     const found = problemWith(wanted);
     setProblem(found);
     if (found) return false;
-    return wanted === name ? null : onSave(wanted);
+    return onSave(wanted);
   }
   return (
     <SettingsDialog title={title} name={name} note={note} ok={ok} onSave={save} onClose={onClose}>
@@ -118,12 +124,16 @@ export function MoveDialog<Id extends string>({ rows, id, note, onMove, onClose 
   const [choice, setChoice] = useState("");
   const [tried, setTried] = useState(false);
   const at = rows.findIndex((row) => row.id === id);
-  const name = rows[at]?.name ?? "";
+  // Kept for when a colleague deletes the row meanwhile: the server then says so here.
+  const [opened] = useState(rows[at]?.name ?? "");
+  const name = rows[at]?.name ?? opened;
   // Where it already is, is not a choice.
   const before = rows[at - 1]?.id;
   const places = rows.filter((row) => row.id !== id && row.id !== before);
   const after = places.find((row) => row.id === choice);
-  const first = choice === FIRST && at > 0;
+  // Also when the row is gone (-1), so that the choice still reaches the server.
+  const canBeFirst = at !== 0;
+  const first = choice === FIRST && canBeFirst;
   async function save(): Promise<SaveAnswer> {
     setTried(true);
     if (!first && !after) return false;
@@ -140,7 +150,7 @@ export function MoveDialog<Id extends string>({ rows, id, note, onMove, onClose 
         onChange={setChoice}
         options={[
           ["", t("SetListMoveChoose")],
-          ...(at > 0 ? [[FIRST, t("SetListMoveFirst")] as const] : []),
+          ...(canBeFirst ? [[FIRST, t("SetListMoveFirst")] as const] : []),
           ...places.map((row) => [row.id, interpolate(t("SetListMoveAfter"), { name: inText(row.name) })] as const),
         ]}
         error={tried && !first && !after ? t("SetListMoveNeed") : undefined}
