@@ -2,7 +2,7 @@
  * Step 1 of the new sale: the car, its price, and what the server says about both
  * (SCRUM-1255). It keeps the checks of the page it replaces: SCRUM-609, 656, 682, 862, 1132.
  */
-import { useReducer } from "react";
+import { useEffect, useReducer } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -32,7 +32,7 @@ vi.mock("@/components/suppliers/SupplierSelect", () => ({
 import { toast } from "@/components/ui/sonner";
 import { useSaleFacts } from "../hooks/useSaleFacts";
 import { readiness } from "../readiness";
-import { fromStored, saleDraftReducer, toStored, type SaleDraftAction } from "../saleDraft";
+import { fromStored, saleDraftReducer, toStored } from "../saleDraft";
 import type { PaymentType, WizardData, WizardLaunchSeed } from "../types";
 import { CarStep } from "./CarStep";
 
@@ -48,7 +48,9 @@ function Step({ start, payment, seed }: {
   const [draft, dispatch] = useReducer(saleDraftReducer, start, fromStored);
   const sale = { draft, payment, customerId: null };
   const facts = useSaleFacts("org_1" as Id<"organizations">, sale, "none");
-  held = toStored(draft);
+  useEffect(() => {
+    held = toStored(draft);
+  }, [draft]);
   return (
     <CarStep
       draft={draft}

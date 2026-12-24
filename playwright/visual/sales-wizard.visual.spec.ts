@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { test, expect } from "@playwright/test";
@@ -64,8 +64,8 @@ test.beforeAll(async () => {
 });
 
 function documentFor(locale: "en" | "ar", theme: "light" | "dark", state: string): string {
-  const file = resolve(FIXTURES, `${state}-${locale}.html`);
-  expect(existsSync(file), `bridge did not write ${file}`).toBe(true);
+  // A state the bridge did not write throws here, with the missing file's name.
+  const page = readFileSync(resolve(FIXTURES, `${state}-${locale}.html`), "utf8");
   return `<!doctype html>
 <html dir="${locale === "ar" ? "rtl" : "ltr"}" lang="${locale}" class="${theme === "dark" ? "dark" : ""}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><style>${WIDE_FONT}</style></head>
@@ -74,7 +74,7 @@ function documentFor(locale: "en" | "ar", theme: "light" | "dark", state: string
   <aside class="hidden md:flex flex-col w-64 border-e border-slate-200/50 bg-white dark:bg-zinc-950 shrink-0"></aside>
   <div class="flex flex-col flex-1 w-full overflow-hidden">
     <header class="w-full border-b border-slate-200/50 bg-white/95 dark:bg-zinc-950 shrink-0"><div class="h-14 md:h-16"></div></header>
-    <main class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 lg:p-8 relative pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:pb-8" data-testid="shell-main">${readFileSync(file, "utf8")}</main>
+    <main class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6 lg:p-8 relative pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:pb-8" data-testid="shell-main">${page}</main>
   </div>
 </div>
 </body></html>`;

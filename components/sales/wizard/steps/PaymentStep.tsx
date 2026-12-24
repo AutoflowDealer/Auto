@@ -3,7 +3,6 @@ import { useState, type Dispatch } from "react";
 import { useQuery } from "convex/react";
 import { ChevronRight } from "lucide-react";
 import { api } from "@/convex/_generated/api";
-import type { Id } from "@/convex/_generated/dataModel";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
