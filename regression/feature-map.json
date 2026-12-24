@@ -551,6 +551,7 @@
         "components/sales/wizard/components/DepositAllocationPanel.tsx",
         "convex/applications.ts",
         "convex/collections.ts",
+        "convex/customerFacts.ts",
         "convex/customers.ts",
         "convex/deposits.ts",
         "convex/guarantors.ts",
