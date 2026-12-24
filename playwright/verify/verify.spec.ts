@@ -74,7 +74,8 @@ for (const cell of cells) {
     await page.setViewportSize(cell.size);
     await page.addInitScript((language) => localStorage.setItem("autoflow-locale", language), cell.language);
     const route = cell.route.replace("[orgId]", seat.orgId);
-    const [lands, view] = cell.lands.replace("[orgId]", seat.orgId).split("?");
+    const lands = cell.lands.replace("[orgId]", seat.orgId);
+    const [landsPath, view] = lands.split("?");
     const seen = observe(page, new URL(baseURL ?? "").origin);
     try {
       await openHuntPage(page, baseURL, route);
@@ -91,14 +92,14 @@ for (const cell of cells) {
         exact: true,
       });
       if (cell.expect === "ready") {
-        await requireReadyScreen(page, 15_000, lands);
+        await requireReadyScreen(page, 15_000, landsPath);
         await expect(denied).toHaveCount(0);
       } else {
         await expect(denied).toBeVisible();
-        await expect(page).toHaveURL((url) => url.pathname === lands);
+        await expect(page).toHaveURL((url) => url.pathname === landsPath);
       }
       // A forward that lost its view shows another list at the same path.
-      if (view) await expect(page).toHaveURL((url) => url.search === `?${view}`);
+      if (view) await expect(page).toHaveURL((url) => url.pathname + url.search === lands);
 
       await expect.poll(() => seen.sync.seen().transitions).toBeGreaterThan(0);
       await expect.poll(() => seen.sync.seen().pending).toBe(0);

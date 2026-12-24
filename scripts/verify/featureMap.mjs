@@ -192,21 +192,22 @@ function writtenAddress(node) {
   return node.head.text + node.templateSpans.map((span) => `[${span.expression.getText()}]${span.literal.text}`).join("");
 }
 
-/** A statement that stands directly in a function's body, so no condition inside the function guards it. */
-const standsInBody = (node) => ts.isExpressionStatement(node) && ts.isBlock(node.parent) && ts.isFunctionLike(node.parent.parent);
+const returns = (node) => ts.isReturnStatement(node) || Boolean(ts.forEachChild(node, returns));
 
-/** Where a page forwards to, or undefined. Only a `redirect` that no condition guards makes the page a forward. */
+/**
+ * Where a page forwards to, or undefined. A page forwards when its function ends in `redirect(...)` and
+ * returns nothing before that; a page that also renders content of its own is judged at its own address.
+ */
 function forwardOf(file, source) {
-  let target;
-  const visit = (node) => {
-    const call = standsInBody(node) ? node.expression : undefined;
-    if (call && ts.isCallExpression(call) && calleeNames(call.expression).join(".") === "redirect") {
-      target ??= writtenAddress(call.arguments[0]);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true));
-  return target;
+  const { statements } = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const isDefault = ({ modifiers }) => modifiers?.some(({ kind }) => kind === ts.SyntaxKind.DefaultKeyword);
+  const page = statements.find((node) => ts.isFunctionDeclaration(node) && isDefault(node));
+  const body = page?.body?.statements ?? [];
+  const last = body.at(-1);
+  if (!last || !(ts.isExpressionStatement(last) || ts.isReturnStatement(last)) || body.slice(0, -1).some(returns)) return undefined;
+  const call = last.expression;
+  const forwards = call && ts.isCallExpression(call) && calleeNames(call.expression).join(".") === "redirect";
+  return forwards ? writtenAddress(call.arguments[0]) : undefined;
 }
 
 /** A page that only forwards is judged where it lands: a mapped screen that the same roles may open. */
