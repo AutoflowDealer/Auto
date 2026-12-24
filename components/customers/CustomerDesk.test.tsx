@@ -271,8 +271,7 @@ describe("finding someone", () => {
     expect(asked("customers:search")).toEqual([{ orgId: ORG, search: "Mohammad" }]);
     find("Mohammad Khatib");
     expect(asked("customers:search").at(-1)).toEqual({ orgId: ORG, search: "Khatib" });
-    expect(rowNames()).toHaveLength(50);
-    expect(rowNames()[0]).toContain("Wanted");
+    expect(rowNames()).toEqual(["Wanted", ...mohammads.slice(0, -1).map(({ _id }) => _id)]);
     expect(screen.getByTestId("customers-results").dataset.customersStatus).toBe("CanLoadMore");
   });
 
@@ -351,13 +350,14 @@ describe("the filters", () => {
     openCustomers();
     expect(screen.queryByRole("button", { name: "Show everyone who owes us" })).toBeNull();
     press("Show 17 of the 60 who owe us");
-    expect(rowNames()).toHaveLength(15);
+    const debtors = top(17).map(({ customerId }) => customerId);
+    expect(rowNames()).toEqual(debtors.slice(0, 15));
     expect(text()).toContain("These are 17 of the 60 who owe us, the most late first.");
     const link = screen.getByRole("link", { name: "To follow up, open accounting, then Collections" });
     expect(link.getAttribute("href")).toContain("section=receivables");
     expect(rowOf("Debtor 1")?.textContent).toMatch(/Their details could not be opened\..*100.*owes us/);
     press("Show more");
-    expect(rowNames()).toHaveLength(17);
+    expect(rowNames()).toEqual(debtors);
   });
 
   test("Owe us over totals that are only a part judges the customers read so far one by one", () => {

@@ -5,7 +5,7 @@ import { api } from "@/convex/_generated/api";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { Id } from "@/convex/_generated/dataModel";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   Dialog,
@@ -260,11 +260,11 @@ export function CustomerDetailsDialog({
             <div className={taskContext ? "p-4 sm:p-5" : "flex-1 overflow-y-auto min-h-0 p-6"}>
               <TabsContent value="activity" className="m-0 focus-visible:outline-none space-y-5">
                 <div className="grid grid-cols-1 gap-3 rounded-lg border bg-muted/20 p-4 sm:grid-cols-2 lg:grid-cols-4">
-                  <div><p className="text-xs text-muted-foreground">{t("Phone")}</p><p className="text-sm font-medium"><bdi dir="ltr">{customer.phone || "—"}</bdi></p></div>
+                  <Detail label={t("Phone")}><bdi dir="ltr">{customer.phone || "—"}</bdi></Detail>
                   <div><p className="text-xs text-muted-foreground">{t("Email")}</p><p className={taskContext ? "text-sm font-medium" : "text-sm font-medium truncate"}>{customer.email || "—"}</p></div>
-                  {customer.nationalId && <div><p className="text-xs text-muted-foreground">{t("FolkNationalId")}</p><p className="text-sm font-medium"><bdi dir="ltr">{customer.nationalId}</bdi></p></div>}
-                  <div><p className="text-xs text-muted-foreground">{t("Source")}</p><p className="text-sm font-medium">{customer.source || t("DirectSource")}</p></div>
-                  <div><p className="text-xs text-muted-foreground">{t("CustomerSince")}</p><p className="text-sm font-medium">{formatCustomerDate(customer.createdAt ?? customer._creationTime, locale)}</p></div>
+                  {customer.nationalId && <Detail label={t("FolkNationalId")}><bdi dir="ltr">{customer.nationalId}</bdi></Detail>}
+                  <Detail label={t("Source")}>{customer.source || t("DirectSource")}</Detail>
+                  <Detail label={t("CustomerSince")}>{formatCustomerDate(customer.createdAt ?? customer._creationTime, locale)}</Detail>
                 </div>
 
                 <CustomerActivityTimeline items={activityItems} isLoading={!relations} />
@@ -399,4 +399,8 @@ export function CustomerDetailsDialog({
       </CustomerDialogFrame>
     </Dialog>
   );
+}
+
+function Detail({ label, children }: Readonly<{ label: string; children: ReactNode }>) {
+  return <div><p className="text-xs text-muted-foreground">{label}</p><p className="text-sm font-medium">{children}</p></div>;
 }
