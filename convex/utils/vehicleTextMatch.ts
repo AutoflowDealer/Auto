@@ -258,6 +258,12 @@ const ORDINARY_WORD_MAKES = new Set(["جيب", "seat", "mini", "ميني"].map((
 // "عبد الستار" and "أبو ستار" are people, not the E-Star.
 const PERSON_NAME_LEADERS = new Set(["عبد", "ابو"]);
 const MODEL_YEAR_WORDS = new Set(["موديل", "model"]);
+// "نانو سيراميك" and "nano coating" are a paint coating, not the NanoBox.
+const NANO_SPELLINGS = new Set(["نانو", "nano"]);
+const COATING_WORDS = new Set(["سيراميك", "ceramic", "coating"]);
+// "5 ستار" and "فايف ستار" are a rating, not the E-Star.
+const STAR_SPELLINGS = new Set(["ستار", "استار", "star", "estar", "estra"].map((word) => catalogWords(word).join("")));
+const RATING_WORDS = new Set(["five", "فايف"]);
 
 /** Spellings keyed by their words; a two-word name is also accepted written as one. */
 function spellingIndex(spellings: Iterable<[string, string]>): Map<string, string> {
@@ -322,15 +328,31 @@ function carModel(car: CarName): string {
   return MODEL_INDEX.get(own.join(" ")) ?? own.join(" ");
 }
 
+/** The model year written at `words[i]`, if it is one. */
+function modelYearAt(words: string[], i: number): number | undefined {
+  const word = words[i] ?? "";
+  // 2000 alone is far more often an amount of money than a model year.
+  if (/^(19[89]\d|200[1-9]|20[1-3]\d)$/.test(word)) return Number(word);
+  if (/^\d{2}$/.test(word) && MODEL_YEAR_WORDS.has(words[i - 1] ?? "")) return 2000 + Number(word);
+  return undefined;
+}
+
 function readYears(words: string[], models: Mention[]): Set<number> {
   const years = new Set<number>();
-  words.forEach((word, i) => {
+  words.forEach((_, i) => {
     if (models.some((model) => i >= model.start && i < model.end)) return;
-    // 2000 alone is far more often an amount of money than a model year.
-    if (/^(19[89]\d|200[1-9]|20[1-3]\d)$/.test(word)) years.add(Number(word));
-    else if (/^\d{2}$/.test(word) && MODEL_YEAR_WORDS.has(words[i - 1] ?? "")) years.add(2000 + Number(word));
+    const year = modelYearAt(words, i);
+    if (year !== undefined) years.add(year);
   });
   return years;
+}
+
+/** A model's spelling used to say something that is not a car. */
+function isOtherPhrase(words: string[], { spelled, start, end }: Mention): boolean {
+  if (NANO_SPELLINGS.has(spelled)) return COATING_WORDS.has(words[end] ?? "");
+  if (!STAR_SPELLINGS.has(spelled)) return false;
+  const before = words[start - 1] ?? "";
+  return RATING_WORDS.has(before) || (/^\d+$/.test(before) && modelYearAt(words, start - 1) === undefined);
 }
 
 /** Reads the car names and model years written in a message, knowing the models of `cars`. */
@@ -357,7 +379,7 @@ function readMessage(text: string, cars: CarName[]): ReadMessage {
   const models = new Set<string>();
   const doubtfulModels = new Set<string>();
   for (const model of found) {
-    if (PERSON_NAME_LEADERS.has(words[model.start - 1] ?? "")) continue;
+    if (PERSON_NAME_LEADERS.has(words[model.start - 1] ?? "") || isOtherPhrase(words, model)) continue;
     const afterItsMake = makeMentions.some(
       (make) => make.end === model.start && owners.has(`${model.name}|${make.name}`)
     );

@@ -185,6 +185,35 @@ describe("findNamedVehicle", () => {
   });
 });
 
+describe("names that are something else in a car chat", () => {
+  test.each([
+    "السيارة عليها نانو سيراميك؟",
+    "عليها النانو السيراميك؟",
+    "nano ceramic coating",
+    "has nano coating?",
+    "فيها نانو ceramic",
+  ])("the coating in %s is not the NanoBox", (text) => {
+    expect(findNamedVehicle(text, all)).toBeUndefined();
+    expect(messageContradictsVehicle(text, sylphy)).toBe(false);
+  });
+
+  test("the NanoBox with a ceramic coating is still the NanoBox", () => {
+    expect(findNamedVehicle("نانو بوكس عليها سيراميك", all)).toBe(nano._id);
+  });
+
+  test.each(["فندق 5 ستار", "تقييمها ٥ ستار", "فايف ستار", "five estar", "5 stars"])(
+    "the rating in %s is not the E-Star",
+    (text) => {
+      expect(findNamedVehicle(text, all)).toBeUndefined();
+      expect(messageContradictsVehicle(text, sylphy)).toBe(false);
+    }
+  );
+
+  test.each(["2023 ستار", "٢٠٢٣ ستار", "موديل 23 ستار"])("the model year in %s still names the E-Star", (text) => {
+    expect(findNamedVehicle(text, all)).toBe(estar._id);
+  });
+});
+
 describe("matchMessageVehicle", () => {
   test("uses the typed text only after the strict match, and only when given", () => {
     const qin = stock("qin", "BYD", "Qin L", { year: 2025 });
