@@ -99,7 +99,7 @@ export function ChatThread({
     try {
       await sendMessage({ conversationId, body: trimmed });
     } catch {
-      setBody((current) => current || trimmed);
+      setBody((current) => (current ? `${trimmed} ${current}` : trimmed));
       toast.error(t("InboxSendFailed"));
       return;
     }
