@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { Id } from "../../../convex/_generated/dataModel";
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
@@ -98,6 +99,7 @@ function setupDeal(invoice?: RecordedInvoiceFixture) {
   permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
   permissions.add(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
   permissions.add(PERMISSIONS.CREATE_FINANCE_APPLICATION);
+  permissions.add(PERMISSIONS.VIEW_COST_PRICE);
 
   queryResults.set("dealWorkspace:financedDealCockpit", {
     dealKind: "FINANCED",
@@ -196,8 +198,7 @@ describe("DealCockpit closing bindings (TASK-DEAL-04)", () => {
     });
     render(<DealCockpit orgId={ORG} applicationId={APP} stageDeepLink={{ value: "HANDOVER", onChange: vi.fn() }} />);
 
-    const step = within(screen.getByTestId("deal-stage-view"));
-    fireEvent.click(step.getByRole("button", { name: "CorrectRecordedLegalInvoiceAction" }));
+    fireEvent.click(screen.getByRole("button", { name: "RecordLegalInvoice" }));
     const dialog = await screen.findByRole("dialog", { name: "RecordLegalInvoice" });
     const numberInput = within(dialog).getByLabelText(/LegalInvoiceNumber/i);
     expect(within(dialog).getByDisplayValue("INV-77")).toBe(numberInput);

@@ -117,9 +117,21 @@ export function handoverAnswer(read: DealDecisionRead | undefined): HandoverAnsw
 export type PapersAnswer =
   | Readonly<{ kind: "DO" | "UNKNOWN" }>
   | NoAnswer
-  | Readonly<{ kind: "WAIT"; waitingOn: WaitingOn }>;
+  | Readonly<{ kind: "WAIT"; waitingOn: WaitingOn }>
+  /** The handover is recorded and the server's next step is the close, which a missing paper still holds. */
+  | Readonly<{ kind: "CLOSE_HELD"; waitingOn: WaitingOn; offerPapers: boolean }>
+  | Readonly<{ kind: "CLOSE_UNKNOWN" }>;
 
 export function papersAnswer(read: DealDecisionRead | undefined): PapersAnswer {
+  const close = answerAbout("CLOSE", read);
+  if (close.kind === "ANSWERED") {
+    const { now } = close;
+    if (now.kind === "UNKNOWN") return { kind: "CLOSE_UNKNOWN" };
+    if (now.kind === "WAIT") {
+      const offerPapers = close.also.includes("COMPLETE_PAPERS");
+      return { kind: "CLOSE_HELD", waitingOn: now.waitingOn, offerPapers };
+    }
+  }
   const answer = answerAbout("COMPLETE_PAPERS", read);
   if (answer.kind !== "ANSWERED") return answer;
   const { now } = answer;
@@ -133,11 +145,13 @@ type NoAnswer = Readonly<{ kind: "NOT_COVERED" }> | Readonly<{ kind: "UNCHECKED"
 function answerAbout(
   action: Now["action"],
   read: DealDecisionRead | undefined,
-): NoAnswer | Readonly<{ kind: "ANSWERED"; now: Now; blockers: DealDecision["blockers"] }> {
+):
+  | NoAnswer
+  | Readonly<{ kind: "ANSWERED"; now: Now; blockers: DealDecision["blockers"]; also: DealDecision["also"] }> {
   if (!read) return { kind: "NOT_COVERED" };
   if (read.state !== "ANSWERED") return { kind: "UNCHECKED", because: read.state };
   if (!read.decision) return { kind: "NOT_COVERED" };
-  const { mode, now, blockers } = read.decision;
+  const { mode, now, blockers, also } = read.decision;
   if (mode !== "ACTIVE" || now.kind === "NOT_COVERED" || now.action !== action) return { kind: "NOT_COVERED" };
-  return { kind: "ANSWERED", now, blockers };
+  return { kind: "ANSWERED", now, blockers, also };
 }

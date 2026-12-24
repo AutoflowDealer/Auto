@@ -21,10 +21,12 @@ const listMessagesState: {
 } = { results: [], status: "CanLoadMore" };
 
 let conversation: Record<string, unknown> | undefined;
+let endInView = true;
+let markedRead = 0;
 
 vi.mock("convex/react", () => ({
   useQuery: () => conversation,
-  useMutation: () => vi.fn(async () => null),
+  useMutation: (ref: string) => async () => { if (ref === "markRead") markedRead++; },
   usePaginatedQuery: () => ({
     results: listMessagesState.results,
     status: listMessagesState.status,
@@ -32,9 +34,7 @@ vi.mock("convex/react", () => ({
   }),
 }));
 
-vi.mock("@/convex/_generated/api", () => ({
-  api: { directMessages: {} },
-}));
+vi.mock("@/convex/_generated/api", () => ({ api: { directMessages: { markRead: "markRead" } } }));
 
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({ t: (k: string) => k, isRtl: false, locale: "en" }),
@@ -74,6 +74,7 @@ function message(id: string, senderId = "user2") {
 function renderWindow() {
   return render(
     <FloatingChatWindow
+      orgId={"org1" as never}
       conversationId={CONVERSATION_ID}
       currentUserId={CURRENT_USER}
       index={0}
@@ -90,6 +91,13 @@ let scrollCalls: Array<{ via: string; behavior?: string }> = [];
 
 beforeEach(() => {
   scrollCalls = [];
+  endInView = true;
+  markedRead = 0;
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private readonly changed: (seen: { isIntersecting: boolean }[]) => void) {}
+    observe() { this.changed([{ isIntersecting: endInView }]); }
+    disconnect() {}
+  });
   minimizedChats = [];
   listMessagesState.results = [message("m1"), message("m2")];
   listMessagesState.status = "Exhausted";
@@ -123,6 +131,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
@@ -169,6 +178,26 @@ describe("FloatingChatWindow layout contract", () => {
   });
 });
 
+describe("FloatingChatWindow read receipt", () => {
+  it("is sent when the newest message is in view", () => {
+    renderWindow();
+    expect(markedRead).toBe(1);
+  });
+
+  it("is not sent while the reader is further up", () => {
+    endInView = false;
+    renderWindow();
+    expect(markedRead).toBe(0);
+  });
+
+  it("is not sent from behind another tab", () => {
+    const tab = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    renderWindow();
+    expect(markedRead).toBe(0);
+    tab.mockRestore();
+  });
+});
+
 describe("FloatingChatWindow scroll contract", () => {
   it("jumps instantly on the first render of real content", () => {
     renderWindow();
@@ -184,6 +213,7 @@ describe("FloatingChatWindow scroll contract", () => {
     listMessagesState.results = [message("m0"), ...listMessagesState.results];
     rerender(
       <FloatingChatWindow
+        orgId={"org1" as never}
         conversationId={CONVERSATION_ID}
         currentUserId={CURRENT_USER}
         index={0}
@@ -202,6 +232,7 @@ describe("FloatingChatWindow scroll contract", () => {
     listMessagesState.results = [...listMessagesState.results, message("m3"), message("m4")];
     rerender(
       <FloatingChatWindow
+        orgId={"org1" as never}
         conversationId={CONVERSATION_ID}
         currentUserId={CURRENT_USER}
         index={0}
@@ -234,6 +265,7 @@ describe("FloatingChatWindow scroll contract", () => {
     // Only the conversation resolves — `results` is deliberately untouched.
     rerender(
       <FloatingChatWindow
+        orgId={"org1" as never}
         conversationId={CONVERSATION_ID}
         currentUserId={CURRENT_USER}
         index={0}
@@ -254,6 +286,7 @@ describe("FloatingChatWindow scroll contract", () => {
     minimizedChats = [CONVERSATION_ID as unknown as string];
     rerender(
       <FloatingChatWindow
+        orgId={"org1" as never}
         conversationId={CONVERSATION_ID}
         currentUserId={CURRENT_USER}
         index={0}
@@ -264,6 +297,7 @@ describe("FloatingChatWindow scroll contract", () => {
     minimizedChats = [];
     rerender(
       <FloatingChatWindow
+        orgId={"org1" as never}
         conversationId={CONVERSATION_ID}
         currentUserId={CURRENT_USER}
         index={0}
@@ -299,6 +333,7 @@ describe("FloatingChatWindow scroll contract", () => {
     listMessagesState.results = [message("m1")];
     rerender(
       <FloatingChatWindow
+        orgId={"org1" as never}
         conversationId={CONVERSATION_ID}
         currentUserId={CURRENT_USER}
         index={0}

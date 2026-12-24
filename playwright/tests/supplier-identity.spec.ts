@@ -86,7 +86,7 @@ async function supplierJourney(page: Page, baseURL: string | undefined, locale: 
 
     // The five-step operator form selects the same canonical party for a consigned car.
     await page.goto(`/${orgId}/vehicles`);
-    await page.getByRole("button", { name: t.AddVehicle, exact: true }).click();
+    await page.getByRole("button", { name: t.LotAdd, exact: true }).click();
     const vehicleDialog = page.getByRole("dialog"), vin = testVin();
     await vehicleDialog.locator('input[name="vin"]').fill(vin);
     await vehicleDialog.getByRole("button", { name: t.WizardContinue, exact: true }).click();

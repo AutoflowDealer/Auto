@@ -2,7 +2,8 @@
  * SCRUM-691 / SCRUM-693 -- the Unwind deal entry point and dialog, through the deal cockpit container.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { openOptions, renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { Id } from "../../../convex/_generated/dataModel";
 
 vi.mock("@/components/providers/LanguageProvider", () => ({
@@ -204,7 +205,9 @@ function render_(unwind: unknown, app: Record<string, unknown> = {}) {
   queryResults.set(COCKPIT_QUERY, cockpit());
   queryResults.set(APP_QUERY, application(app));
   if (unwind !== undefined) queryResults.set(UNWIND_QUERY, unwind);
-  return render(<DealCockpit orgId={ORG} applicationId={APP} />);
+  const view = render(<DealCockpit orgId={ORG} applicationId={APP} />);
+  openOptions();
+  return view;
 }
 
 beforeEach(() => {
@@ -222,9 +225,8 @@ afterEach(() => {
 describe("SCRUM-691 / 693 -- Unwind deal replaces Cancel on a paid deal", () => {
   test("a paid deal the server lets the caller unwind offers Unwind deal and no Cancel", () => {
     render_(NO_UNWIND);
-    expect(screen.getByTestId("deal-unwind-deal").textContent).toContain("UnwindDealAction");
+    expect(screen.getByTestId("deal-unwind-deal").textContent).toContain("DealPageUnwind");
     expect(screen.queryByTestId("deal-cancel-application")).toBeNull();
-    expect(screen.getByTestId("deal-unwind-banner").textContent).toBe("UnwindPaidDealBanner");
   });
 
   test("CONTROL -- a closed deal that was never paid keeps Cancel and gets no Unwind", () => {
@@ -252,7 +254,8 @@ describe("SCRUM-691 / 693 -- Unwind deal replaces Cancel on a paid deal", () => 
     queryResults.set(COCKPIT_QUERY, { ...cockpit(), status: "APPROVED" });
     queryResults.set(APP_QUERY, application({ status: "APPROVED", disbursedAt: undefined }));
     render(<DealCockpit orgId={ORG} applicationId={APP} />);
-    expect(stubs.queryArgs.get(UNWIND_QUERY)).toBe("skip");
+    expect(stubs.queryArgs.get(UNWIND_QUERY)).toBeUndefined();
+    openOptions();
     expect(screen.queryByTestId("deal-unwind-deal")).toBeNull();
   });
 
@@ -272,7 +275,7 @@ describe("SCRUM-691 / 693 -- Unwind deal replaces Cancel on a paid deal", () => 
 
   test("a live unwind resumes at the forward-return step, with the three-step stepper", () => {
     render_(ACTIVE("AWAITING_FORWARD_RETURN"));
-    expect(screen.getByTestId("deal-unwind-deal").textContent).toContain("UnwindDealResume");
+    expect(screen.getByTestId("deal-unwind-deal").textContent).toContain("DealPageUnwindResume");
     fireEvent.click(screen.getByTestId("deal-unwind-deal"));
     const steps = within(screen.getByTestId("deal-unwind-steps")).getAllByRole("listitem");
     expect(steps.map((s) => s.getAttribute("data-state"))).toEqual(["done", "current", "todo"]);
@@ -375,7 +378,8 @@ describe("SCRUM-691 / 693 -- Unwind deal replaces Cancel on a paid deal", () => 
       evidence: null,
     });
     expect(screen.queryByTestId("deal-unwind-deal")).toBeNull();
-    expect(screen.getByTestId("deal-unwind-banner").textContent).toBe("UnwindInProgressBadge");
+    expect(screen.getByTestId("deal-next-step").textContent).toContain("DealPageUnwindingTitle");
+    expect(within(screen.getByTestId("deal-next-step")).queryByRole("button")).toBeNull();
   });
 
   test("a cash remittance is refunded as cash: voucher and acknowledgement, no bank reference", () => {

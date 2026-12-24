@@ -3,6 +3,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import type { ReceivableCreditKey } from "../accounting/postingRules";
 import { getOrgCurrency, hookReceivableCreated } from "../accounting/workflowHooks";
+import { assertValidAccountingDate } from "../utils/accountingDate";
 import { runWithIdempotency } from "../utils/idempotency";
 import { toMinorUnits } from "../utils/money";
 import { getActorName, notifyManagers } from "../utils/notifications";
@@ -36,6 +37,7 @@ export async function createReceivableHandler(
 ) {
   const { user, membership } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
   assertPositiveAmount(args.amount);
+  assertValidAccountingDate(args.dueDate, "Due date");
   if (!args.title.trim()) throw new ConvexError("Receivable title is required.");
   const creditSystemKey = args.saleId
     ? undefined
@@ -201,6 +203,9 @@ export async function createInstallmentPlanHandler(
     throw new ConvexError("Installment interval must be between 1 and 12 months.");
   }
   if (!args.title.trim()) throw new ConvexError("Payment plan title is required.");
+  assertValidAccountingDate(args.firstDueDate, "First due date");
+  // A valid first date can still run past the Date range once the months are added.
+  assertValidAccountingDate(addMonths(args.firstDueDate, (args.installmentCount - 1) * intervalMonths), "Last due date");
   const creditSystemKey = args.saleId
     ? undefined
     : resolveReceivableCreditKey(args.sourceType ?? "INTERNAL_INSTALLMENT", args.creditSystemKey);

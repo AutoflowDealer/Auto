@@ -22,7 +22,8 @@ export const sectionHeadings = (page: Page): Locator => page.locator('[data-test
 
 /** Opens every closed section. A page without sections is left as it is. */
 export async function openDealSections(page: Page): Promise<void> {
-  await page.getByTestId("deal-steps").or(page.getByTestId("deal-stage-rail")).first().waitFor({ state: "attached" });
+  // Both pages draw the header together with the rest; the earlier page folds the stage rail away on a finished deal.
+  await page.getByTestId("deal-header").first().waitFor({ state: "attached" });
   const closed = page.locator('[data-testid^="deal-section-"] h3 > button[aria-expanded="false"]');
   while ((await closed.count()) > 0) await closed.first().click();
 }

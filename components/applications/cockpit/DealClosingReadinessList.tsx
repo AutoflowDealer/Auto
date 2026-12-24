@@ -1,17 +1,17 @@
 "use client";
 
 import type { FunctionReturnType } from "convex/server";
-import { AlertTriangle, ArrowDown, CheckCircle2, CircleSlash, HelpCircle, Loader2 } from "lucide-react";
 import type { api } from "@/convex/_generated/api";
 import type { ClosingReadinessCheckStatus } from "@/convex/utils/financedSaleRecognition";
 import type { FeeAccountingTreatment } from "@/convex/utils/financedSalePostingPlan";
-import { Badge } from "@/components/ui/badge";
 import { interpolate } from "@/lib/i18n/interpolate";
+import { cn } from "@/lib/utils";
 import {
   closingReasonMessageKey,
   type ClosingReadinessReasonCode,
   type ClosingReadinessReasonParams,
 } from "@/lib/closingReadinessReasonCodes";
+import { rowLine, rowList, rowNote, rowWarning, sectionNote } from "./SectionRows";
 
 /**
  * The deal's automatic closing readiness, as `applications.getClosingReadiness`
@@ -29,10 +29,11 @@ const STATE_LABEL: Record<ClosingReadinessView["state"], string> = {
   UNAVAILABLE: "ClosingReadinessStateUnavailable",
 };
 
-const STATE_TONE: Record<ClosingReadinessView["state"], string> = {
-  READY: "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  BLOCKED: "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300",
-  UNAVAILABLE: "border-border bg-muted text-muted-foreground",
+const STATUS_TONE: Record<ClosingReadinessCheckStatus, string> = {
+  READY: "shrink-0 font-bold",
+  BLOCKED: cn("shrink-0", rowWarning),
+  UNAVAILABLE: "shrink-0 text-muted-foreground",
+  NOT_APPLICABLE: "shrink-0 text-muted-foreground",
 };
 
 const STATUS_LABEL: Record<ClosingReadinessCheckStatus, string> = {
@@ -116,9 +117,11 @@ function ReasonLine({
   code,
   params,
   diagnostic,
+  className = rowNote,
   testId,
 }: Readonly<{
   t: (key: string) => string;
+  className?: string;
   code: ClosingReadinessReasonCode | null;
   params: ClosingReadinessReasonParams | undefined;
   diagnostic: string;
@@ -129,7 +132,7 @@ function ReasonLine({
     // dir="auto": a translated reason follows its script; the English fallback
     // must not be mirrored in RTL. The English stays reachable as a tooltip.
     <p
-      className="mt-0.5 break-words text-[11px] leading-snug text-muted-foreground"
+      className={cn("break-words", className)}
       dir="auto"
       title={translated && text !== diagnostic ? diagnostic : undefined}
       data-testid={testId}
@@ -137,19 +140,6 @@ function ReasonLine({
       {text}
     </p>
   );
-}
-
-function StatusIcon({ status }: Readonly<{ status: ClosingReadinessCheckStatus }>) {
-  if (status === "READY") {
-    return <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />;
-  }
-  if (status === "BLOCKED") {
-    return <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />;
-  }
-  if (status === "UNAVAILABLE") {
-    return <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />;
-  }
-  return <CircleSlash className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden />;
 }
 
 export function DealClosingReadinessList({
@@ -177,26 +167,24 @@ export function DealClosingReadinessList({
   if (serviceUnavailable) {
     return (
       <p
-        className="flex items-start gap-2 text-xs text-muted-foreground"
+        className={sectionNote}
         data-testid="closing-readiness-service-unavailable"
         role="status"
       >
-        <HelpCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
         {t("ClosingReadinessServiceUnavailable")}
       </p>
     );
   }
   if (readiness === undefined) {
     return (
-      <p className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="closing-readiness-loading">
-        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+      <p className={sectionNote} data-testid="closing-readiness-loading">
         {t("ClosingReadinessLoading")}
       </p>
     );
   }
   if (!readiness.open) {
     return (
-      <p className="text-xs text-muted-foreground" data-testid="closing-readiness-closed">
+      <p className={sectionNote} data-testid="closing-readiness-closed">
         {t("ClosingReadinessClosed")}
       </p>
     );
@@ -209,15 +197,13 @@ export function DealClosingReadinessList({
 
   return (
     <div className="space-y-2" data-testid="closing-readiness" data-state={readiness.state}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="outline" className={`px-2 ${STATE_TONE[readiness.state]}`} data-testid="closing-readiness-state">
-          {t(STATE_LABEL[readiness.state])}
-        </Badge>
-        <span className="text-xs text-muted-foreground">{t("ClosingReadinessAuto")}</span>
-      </div>
+      <p className={readiness.state === "BLOCKED" ? rowWarning : "font-semibold"} data-testid="closing-readiness-state">
+        {t(STATE_LABEL[readiness.state])}
+      </p>
+      <p className={sectionNote}>{t("ClosingReadinessAuto")}</p>
       {readiness.checks.length === 0 ? (
         <div className="space-y-1">
-          <p className="text-xs text-muted-foreground">{t("ClosingReadinessNoChecks")}</p>
+          <p className={sectionNote}>{t("ClosingReadinessNoChecks")}</p>
           {readiness.unavailableReason && (
             // Why no verdict could be formed — as finalizing would refuse with it.
             <ReasonLine
@@ -225,57 +211,46 @@ export function DealClosingReadinessList({
               code={readiness.unavailableReasonCode}
               params={readiness.unavailableReasonParams}
               diagnostic={readiness.unavailableReason}
+              className="max-w-[62ch]"
               testId="closing-readiness-unavailable-reason"
             />
           )}
         </div>
       ) : (
-        <ul className="divide-y divide-border rounded-md border">
+        <ul className={rowList}>
           {[...applicable, ...notApplicable].map((check) => (
             <li
               key={check.key}
-              className="flex items-start gap-2 px-3 py-2"
+              className={rowLine}
               data-testid={`closing-check-${check.key}`}
               data-status={check.status}
             >
-              <StatusIcon status={check.status} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span
-                    className={
-                      check.status === "NOT_APPLICABLE"
-                        ? "min-w-0 text-xs text-muted-foreground"
-                        : "min-w-0 text-xs font-medium"
-                    }
-                  >
-                    {closingCheckLabel(t, check.key)}
-                  </span>
-                  <span className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground">
-                    {t(STATUS_LABEL[check.status])}
-                  </span>
-                </div>
-                {check.reason && check.status !== "READY" && (
-                  // The exact cause, as finalizing would refuse with it.
-                  <ReasonLine
-                    t={t}
-                    code={check.reasonCode}
-                    params={check.reasonParams}
-                    diagnostic={check.reason}
-                    testId={`closing-check-reason-${check.key}`}
-                  />
-                )}
-                {(check.status === "BLOCKED" || check.status === "UNAVAILABLE") && destinations?.[check.key] && (
-                  <button
-                    type="button"
-                    className="mt-1 inline-flex min-h-9 items-center gap-1 rounded-sm text-xs font-medium underline underline-offset-4 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    data-testid={`closing-check-go-${check.key}`}
-                    onClick={destinations[check.key]?.onGo}
-                  >
-                    {t(destinations[check.key]?.labelKey ?? "")}
-                    <ArrowDown className="h-3 w-3" aria-hidden />
-                  </button>
-                )}
+              <div className="flex items-baseline justify-between gap-5">
+                <span className={cn("min-w-0", check.status === "NOT_APPLICABLE" && "text-muted-foreground")}>
+                  {closingCheckLabel(t, check.key)}
+                </span>
+                <span className={STATUS_TONE[check.status]}>{t(STATUS_LABEL[check.status])}</span>
               </div>
+              {check.reason && check.status !== "READY" && (
+                // The exact cause, as finalizing would refuse with it.
+                <ReasonLine
+                  t={t}
+                  code={check.reasonCode}
+                  params={check.reasonParams}
+                  diagnostic={check.reason}
+                  testId={`closing-check-reason-${check.key}`}
+                />
+              )}
+              {(check.status === "BLOCKED" || check.status === "UNAVAILABLE") && destinations?.[check.key] && (
+                <button
+                  type="button"
+                  className="inline-flex min-h-11 items-center rounded-sm font-semibold underline underline-offset-4 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  data-testid={`closing-check-go-${check.key}`}
+                  onClick={destinations[check.key]?.onGo}
+                >
+                  {t(destinations[check.key]?.labelKey ?? "")}
+                </button>
+              )}
             </li>
           ))}
         </ul>

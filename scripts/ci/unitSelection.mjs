@@ -7,14 +7,12 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-/**
- * The plan `{ mode: "affected", selected: [paths], sliceCount }` at `file`; extra keys are ignored. `census` holds every
- * test file the runner batches. The authority suite is not in it but may be selected: it is dropped from the result,
- * because it always runs as its own unit. `digest` names the returned files, for the slice maps' identity.
- */
-export function readUnitSelection(file, census, authorityTest) {
+const refusal = (file, reason) => new Error(`The unit selection ${file} ${reason}`);
+
+/** The plan `{ mode: "affected", selected: [paths], sliceCount }` at `file`, each path once; extra keys are ignored. */
+export function readSelectionPlan(file) {
   const refuse = (reason) => {
-    throw new Error(`The unit selection ${file} ${reason}`);
+    throw refusal(file, reason);
   };
   let text;
   try {
@@ -38,9 +36,20 @@ export function readUnitSelection(file, census, authorityTest) {
     if (chosen.has(entry)) refuse(`names a file more than once: ${entry}`);
     chosen.add(entry);
   }
+  return { selected, sliceCount };
+}
+
+/**
+ * The plan at `file` against this tree. `census` holds every test file the runner batches. The authority suite is not in
+ * it but may be selected: it is dropped from the result, because it always runs as its own unit. `digest` names the
+ * returned files, for the slice maps' identity.
+ */
+export function readUnitSelection(file, census, authorityTest) {
+  const { selected, sliceCount } = readSelectionPlan(file);
   const known = new Set([...census, authorityTest]);
   const unknown = selected.filter((entry) => !known.has(entry));
-  if (unknown.length > 0) refuse(`names paths that are not test files of this tree: ${unknown.join(", ")}`);
+  if (unknown.length > 0) throw refusal(file, `names paths that are not test files of this tree: ${unknown.join(", ")}`);
+  const chosen = new Set(selected);
   const files = census.filter((entry) => chosen.has(entry));
   return { selected: files, sliceCount, digest: createHash("sha256").update(JSON.stringify(files)).digest("hex") };
 }

@@ -12,7 +12,9 @@ vi.mock("convex/react", () => ({
   useQueries: (queries: Record<string, unknown>) =>
     Object.fromEntries(Object.keys(queries).map((key) => [key, reads.answer])),
 }));
+vi.mock("@sentry/nextjs", () => ({ captureException: vi.fn() }));
 
+import { banksOf, useSideReadResult } from "../useSideReadResult";
 import { coveredChecks, handoverAnswer, waitingTurn, type WaitingOn } from "./dealHandoverAnswer";
 import { dealJourney } from "./dealPageJourney";
 import { dealMoneyView, dealProfit } from "./dealPageMoney";
@@ -105,6 +107,15 @@ describe("the server's reads", () => {
     expect(decision()).toEqual({ state: "FAILED" });
     reads.answer = null;
     expect(decision()).toEqual({ state: "ANSWERED", decision: null });
+  });
+
+  test("a failed side read has no data and says it failed; a skipped one has not failed", () => {
+    const skipped = renderHook(() => useSideReadResult<never>(undefined));
+    expect(skipped.result.current).toEqual({ data: undefined, failed: false });
+    const error = new Error("Server Error");
+    const failed = renderHook(() => useSideReadResult<never>(error));
+    expect(failed.result.current).toEqual({ data: undefined, failed: true });
+    expect(banksOf(failed.result.current)).toEqual({ banks: [], truncated: false, failed: true });
   });
 });
 

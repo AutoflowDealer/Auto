@@ -10,7 +10,7 @@ const workspaceMessages = defineBilingualMessages({
   SavedViewsUnavailable: ["Saved views are unavailable in this browser session.", "العروض المحفوظة غير متاحة في جلسة المتصفح هذه."],
   SavedViewSaved: ["View saved", "تم حفظ العرض"],
   SavedViewRemoved: ["Saved view removed", "تم حذف العرض المحفوظ"],
-  VehicleCsvPriceJod: ["Price (JOD)", "السعر (دينار أردني)"],
+  VehicleCsvPrice: ["Price ({currency})", "السعر ({currency})"],
   VehicleCsvInventoryAgeDays: ["Inventory age (days)", "عمر المخزون (بالأيام)"],
   VehicleBulkUpdateFailedOne: ["{count} vehicle could not be updated. Please try again.", "تعذر تحديث {count} مركبة. يرجى المحاولة مرة أخرى."],
   VehicleBulkUpdateFailedMany: ["{count} vehicles could not be updated. Please try again.", "تعذر تحديث {count} مركبات. يرجى المحاولة مرة أخرى."],

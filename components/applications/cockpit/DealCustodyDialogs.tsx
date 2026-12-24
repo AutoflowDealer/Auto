@@ -23,6 +23,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { CustodyBankAlerts, type DirectPaymentBankOptions } from "./CustodyBankAlerts";
 
 /**
  * The dialogs behind the custody panel's money actions. Each collects ONE
@@ -139,7 +140,7 @@ export function CustodyMovementDialog({
   /** The server's own ceiling (a return cannot exceed what was issued); shown before the round trip. */
   maxMinor?: number;
   money: (minor: number, currency: string) => string;
-  bankOptions?: { banks: Array<{ _id: Id<"bankAccounts">; name: string; currency: string }>; truncated: boolean };
+  bankOptions?: DirectPaymentBankOptions;
   t: T;
   onOpenChange: (open: boolean) => void;
   onSubmit: (values: CustodyMovementValues) => void;
@@ -265,8 +266,7 @@ export function CustodyMovementDialog({
                 <option value="">{t(bankOptions ? (receivingBank ? "ReceiptSelectBank" : "DirectPaymentBankChoose") : "CashDrawerLoadingBanks")}</option>
                 {(bankOptions?.banks ?? []).map((bank) => <option key={bank._id} value={bank._id}>{bank.name} ({bank.currency})</option>)}
               </select>
-              {bankOptions?.truncated && <p role="alert" className="text-xs text-destructive">{t(receivingBank ? "ReceiptTooManyBanks" : "DirectPaymentTooManyBanks")}</p>}
-              {bankOptions && !bankOptions.truncated && bankOptions.banks.length === 0 && <p role="alert" className="text-xs text-destructive">{t(receivingBank ? "ReceiptNoBank" : "DirectPaymentNoBank")}</p>}
+              <CustodyBankAlerts options={bankOptions} receivingBank={receivingBank} t={t} />
             </div>
           )}
 

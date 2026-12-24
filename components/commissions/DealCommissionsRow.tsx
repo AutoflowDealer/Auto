@@ -9,6 +9,8 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
+import { Row, rowList, rowWarning, sectionNote } from "@/components/applications/cockpit/SectionRows";
+import { cn } from "@/lib/utils";
 
 type Translate = (key: string) => string;
 
@@ -26,7 +28,7 @@ export function DealCommissionsRow(props: RowProps) {
   // SCRUM-1199: a failed read stays inside this row; the rest of the deal page works on.
   return (
     <MoneySurfaceErrorBoundary key={`${props.orgId}:${props.saleId}`}
-      fallback={<p role="alert" className="text-sm text-destructive">{props.t("DealCommissionsLoadFailed")}</p>}>
+      fallback={<p role="alert" className={rowWarning}>{props.t("DealCommissionsLoadFailed")}</p>}>
       <DealCommissionsRead {...props} />
     </MoneySurfaceErrorBoundary>
   );
@@ -51,7 +53,7 @@ function DealCommissionsRead({ orgId, saleId, profitMinor, money, t }: RowProps)
 
   if (!canView || !orgId || !saleId) return null;
   if (view === undefined) {
-    return <p className="text-sm text-muted-foreground">{t("DealCommissionsLoading")}</p>;
+    return <p className={sectionNote}>{t("DealCommissionsLoading")}</p>;
   }
 
   // An undecided salesperson commission is UNKNOWN, so no net figure (never a net that treats it as zero).
@@ -73,57 +75,49 @@ function DealCommissionsRead({ orgId, saleId, profitMinor, money, t }: RowProps)
   ];
 
   return (
-    <div className="space-y-1.5 rounded-md border bg-muted/30 px-3 py-2" data-testid="deal-commissions-row">
+    <div className={rowList} data-testid="deal-commissions-row">
       <button
         type="button"
-        className="flex w-full items-center justify-between gap-3 text-start"
+        className="flex min-h-11 w-full items-center justify-between gap-5 border-b border-dashed py-2 text-start"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        <span className="text-sm text-muted-foreground">{t("DealCommissionsTotal")}</span>
-        <span className="flex items-center gap-2 text-sm font-medium tabular-nums">
+        <span>{t("DealCommissionsTotal")}</span>
+        <span className="flex items-center gap-2 font-bold tabular-nums">
           {view.totalMinor === null ? "—" : money(view.totalMinor)}
-          {open ? <ChevronUp className="h-4 w-4" aria-label={t("DealCommissionsHide")} /> : <ChevronDown className="h-4 w-4" aria-label={t("DealCommissionsShow")} />}
+          {open ? <ChevronUp className="size-[18px]" aria-label={t("DealCommissionsHide")} /> : <ChevronDown className="size-[18px]" aria-label={t("DealCommissionsShow")} />}
         </span>
       </button>
 
-      {view.salePending && <p className="text-xs text-amber-700 dark:text-amber-400">{t("DealCommissionsPendingSale")}</p>}
-      {view.totalMinor === null && <p className="text-xs text-amber-700 dark:text-amber-400">{t("DealCommissionsUnreadable")}</p>}
+      {view.salePending && <p className={cn("py-2", rowWarning)}>{t("DealCommissionsPendingSale")}</p>}
+      {view.totalMinor === null && <p className={cn("py-2", rowWarning)}>{t("DealCommissionsUnreadable")}</p>}
 
       {open && (
-        <div className="space-y-2 pt-1">
-          <ul className="divide-y text-sm">
+        <div className="space-y-2 border-b border-dashed pb-3 ps-4">
+          <dl>
             {rows.map((row) => (
-              <li key={row.key} className="flex items-start justify-between gap-3 py-1.5">
-                <span>
-                  <span className="block">{row.label}</span>
-                  <span className="block text-xs text-muted-foreground">
-                    {row.who}
-                    {row.note ? ` · ${row.note}` : ""}
-                  </span>
-                </span>
+              <Row key={row.key} label={row.label} note={`${row.who}${row.note ? ` · ${row.note}` : ""}`}>
                 <span className="tabular-nums">{row.amountMinor === null ? "—" : money(row.amountMinor)}</span>
-              </li>
+              </Row>
             ))}
-          </ul>
-          <p className="text-xs text-muted-foreground">{t("DealCommissionsRegisteredNote")}</p>
-          <Link href={`/${orgId}/commissions`} className="text-xs text-primary underline-offset-2 hover:underline">
+          </dl>
+          <p className={sectionNote}>{t("DealCommissionsRegisteredNote")}</p>
+          <Link href={`/${orgId}/commissions`} className="inline-flex min-h-11 items-center font-bold underline underline-offset-4">
             {t("DealCommissionsOpenPage")}
           </Link>
         </div>
       )}
 
       {view.saleStatus !== "CANCELLED" && (
-        <div className="flex items-baseline justify-between gap-3 border-t pt-1.5">
-          <span className="text-sm text-muted-foreground">{t("DealCommissionsNetAfter")}</span>
-          {net === null ? (
-            <span className="text-xs text-muted-foreground">
-              {view.salePending ? t("DealCommissionsNetPending") : t("DealCommissionsNetUnavailable")}
-            </span>
-          ) : (
-            <span className={`text-sm font-semibold tabular-nums ${net < 0 ? "text-profit-negative" : ""}`}>{money(net)}</span>
-          )}
-        </div>
+        <dl>
+          <Row label={t("DealCommissionsNetAfter")}>
+            {net === null ? (
+              view.salePending ? t("DealCommissionsNetPending") : t("DealCommissionsNetUnavailable")
+            ) : (
+              <span className={cn("tabular-nums", net < 0 && "text-profit-negative")}>{money(net)}</span>
+            )}
+          </Row>
+        </dl>
       )}
     </div>
   );

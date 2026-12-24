@@ -8,6 +8,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileCoverage } from "./ci/coverageBlobFixture";
 import * as harness from "./ci/coverageRunnerHarness";
+import * as slicePlan from "./coverageSlicePlan.mjs";
 import { compareKeys } from "./coverageSlicePlan.mjs";
 
 const childBoundary = vi.hoisted(() => ({
@@ -215,5 +216,58 @@ describe("repository thresholds", () => {
     await expect(merge("unit", env)).rejects.toThrow("process.exit 1");
     expect(stderr).toContain("does not meet global threshold");
     expect(stdout).not.toMatch(NOT_ENFORCED);
+  });
+});
+
+describe("the planner's slice count", () => {
+  const WORKLOAD = { defaultFileSeconds: 1, isolateAtSeconds: 500, processSeconds: { unit: 5, sonar: 5 }, files: {} };
+  const count = (selected: string[], workload: typeof WORKLOAD = WORKLOAD) =>
+    slicePlan.affectedSliceCount({ selected, workload });
+  const many = (size: number) => Array.from({ length: size }, (_, index) => `lib/f${index}.test.ts`);
+
+  test("is the model seconds over 1.7 * 185, from 2 to 24", () => {
+    expect(count(["lib/a.test.ts"])).toBe(2);
+    // 800 files, 8 per unit: 100 units of 5 + 8 * 1 seconds, plus the authority unit's 6.
+    expect(count(many(800))).toBe(Math.ceil((100 * 13 + 6) / (1.7 * 185)));
+    expect(count(many(20_000))).toBe(24);
+  });
+
+  test("is never more than the number of work units, and null when there is only one", () => {
+    const slow = { ...WORKLOAD, defaultFileSeconds: 1000 };
+    expect(count(["lib/a.test.ts", "lib/b.test.ts"], slow)).toBe(3);
+    expect(count([AUTHORITY])).toBeNull();
+    expect(count([])).toBeNull();
+  });
+
+  test("the planner and the runner share one authority suite", () => {
+    expect(slicePlan.AUTHORITY_TEST).toBe(AUTHORITY);
+  });
+
+  // The count is only right while CI's runner batches with the defaults the planner assumes.
+  test("the Tests workflow overrides no batch size", () => {
+    expect(readFileSync(path.join(__dirname, "..", ".github", "workflows", "test.yml"), "utf8")).not.toMatch(/VITEST_(COVERAGE|SONAR)_BATCH_SIZE|AUTOFLOW_COVERAGE_WORKLOAD/);
+  });
+
+  test.each<[string, string[], number, number]>([
+    ["a small selection", ["lib/a.test.ts"], 1, 2],
+    ["a large selection", CENSUS, 1000, CENSUS.length + 1],
+  ])("the runner accepts the count of %s on every slice and in the merge", async (_name, selected, seconds, expected) => {
+    const directory = harness.discoveryRoot();
+    const workload = { ...WORKLOAD, defaultFileSeconds: seconds, isolateAtSeconds: 1 };
+    const workloadFile = path.join(directory, "workload.json");
+    writeFileSync(workloadFile, JSON.stringify(workload));
+    const sliceCount = count(selected, workload);
+    expect(sliceCount).toBe(expected);
+    const plan = path.join(directory, "plan.json");
+    writeFileSync(plan, JSON.stringify({ mode: "affected", selected, sliceCount }));
+    const env = { AUTOFLOW_COVERAGE_DISCOVERY_ROOT: directory, AUTOFLOW_COVERAGE_WORKLOAD: workloadFile, AUTOFLOW_UNIT_SELECTION: plan };
+    await harness.runAllSlices(DIRECTORIES, env, expected);
+    await merge("sonar", env, expected);
+    expect(testFilesRun()).toEqual([...new Set([...selected, AUTHORITY])].sort(compareKeys));
+  });
+
+  test("the runner accepts the largest count the planner can give", async () => {
+    await run("once", { ...environment(["lib/a.test.ts"], { sliceCount: 24 }), AUTOFLOW_COVERAGE_PHASE: "run", AUTOFLOW_COVERAGE_SLICE: "24/24" });
+    expect(stderr).toBe("");
   });
 });
