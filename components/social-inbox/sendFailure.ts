@@ -12,7 +12,7 @@ import { getErrorMessage, isConvexError } from "@/lib/errors";
 export type SendFailureKind = "off" | "signin" | "window" | "gone" | "refused" | "unknown";
 
 /** The platform broke while answering. Its server passes on only this, so the reply may be out. */
-const BROKE = /^Failed to (reply|send message):\s*(|internal server error|bad gateway|service unavailable|gateway time-?out|an? (unknown|unexpected) error .*)$/i;
+const BROKE = /^Failed to (reply|send message):\s*(internal server error|bad gateway|service unavailable|gateway time-?out|an? (unknown|unexpected) error .*)?$/i;
 
 /**
  * The server passes on the platform's own English sentence and no code, so the reason is read
