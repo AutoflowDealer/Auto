@@ -2,7 +2,7 @@
 
 Status: Proposed. [SCRUM-1171](https://autoflowdealer.atlassian.net/browse/SCRUM-1171)
 
-AutoFlow connects to a dealer's Meta ad accounts read-only (`ads_read`, `leads_retrieval`, `pages_manage_ads`). It never pauses a campaign, changes a budget or creates an ad ([SCRUM-1171](https://autoflowdealer.atlassian.net/browse/SCRUM-1171) D2, owner 2026-12-21). The daily ads summary is an AI draft. The server computes every figure first, and the model only words at most three recommendations around those figures. Its action buttons act inside AutoFlow only: they open the uncontacted-leads list or draft a car's ad text. The dashboard is a management tool and posts nothing to accounting. Real ad spend is still entered as an expense (D6).
+AutoFlow connects to a dealer's Meta ad accounts read-only (`ads_read`, and `leads_retrieval` when lead attribution needs it; `pages_manage_ads` was dropped by [the S2 ADR](2026-12-21-scrum1171-s2-meta-ads-token-connection.md)). It never pauses a campaign, changes a budget or creates an ad ([SCRUM-1171](https://autoflowdealer.atlassian.net/browse/SCRUM-1171) D2, owner 2026-12-21). The daily ads summary is an AI draft. The server computes every figure first, and the model only words at most three recommendations around those figures. Its action buttons act inside AutoFlow only: they open the uncontacted-leads list or draft a car's ad text. The dashboard is a management tool and posts nothing to accounting. Real ad spend is still entered as an expense (D6).
 
 ## Considered Options
 

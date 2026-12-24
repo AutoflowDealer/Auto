@@ -253,6 +253,7 @@ export default defineSchema({
   aiAssistantProposals: aiTables.aiAssistantProposals,
   leadAgentShadowReplies: aiTables.leadAgentShadowReplies,
   metaAdAccounts: adsTables.metaAdAccounts,
+  metaAdConnections: adsTables.metaAdConnections,
   adCampaigns: adsTables.adCampaigns,
   adInsightsDaily: adsTables.adInsightsDaily,
 });
