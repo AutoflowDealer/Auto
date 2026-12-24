@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { buildRecord, readRecords, run } from "./skillRecord.mjs";
-import { agentCall, BODY, builtInText, heldEntry, linkedRun, loadedAboveRun, reinvokedRun, reloadCall, reloadedRun, reloadList, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
+import { agentCall, BODY, builtInText, chain, heldEntry, linkedRun, loadedAboveRun, reinvokedRun, reloadCall, reloadedRun, reloadList, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 const T1 = "2026-12-23T01:00:00.000Z";
@@ -18,7 +18,7 @@ const AFTER_T1 = { notBefore: Date.parse("2026-12-23T01:30:00.000Z") };
 
 const join = (...parts: string[]) => parts.join("\n");
 const build = (text: string, extra: Record<string, unknown> = {}) =>
-  buildRecord({ transcripts: [{ session: SESSION, agent: "-", records: readRecords(text.split("\n")) }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
+  buildRecord({ transcripts: [{ session: SESSION, agent: "-", records: readRecords(chain(text).split("\n")) }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
 const calls = (text: string, extra: Record<string, unknown> = {}) => build(text, extra).lines.map((l) => l.call);
 const refuses = (text: string, extra: Record<string, unknown> = {}) => expect(() => build(text, extra)).toThrow(/Unknown transcript shape: "user sourceToolUseID"/);
 const agent = agentCall("a1", "m1", "Reuse: no findings.");
@@ -146,6 +146,8 @@ describe("a repeated call that links the re-invocation sentence", () => {
 describe("a compaction that leaves some texts to reload", () => {
   const held = reminder([heldEntry("tdd")]);
   const again = reinvokedRun("tdd", "c3", T3);
+  /** Fields of the first record of a text, such as a link that a test needs. */
+  const set = (text: string, fields: object) => text.replace("{", `{${JSON.stringify(fields).slice(1, -1)},`);
   test("the parent reminder of a reload list still holds its texts", () => {
     expect(calls(join(held, reloadList("unslop"), again), AFTER_T1)).toEqual(["c3"]);
     expect(calls(join(reminder([heldEntry("tdd", { body: "# Changed" })]), reloadList("unslop"), again), AFTER_T1)).toEqual([]);
@@ -156,17 +158,13 @@ describe("a compaction that leaves some texts to reload", () => {
     refuses(join(skillRun("tdd", "c1", T1), reminder([]), again), AFTER_T1);
   });
   test("the reminder is found when Claude Code wrote other records before the reload list", () => {
-    const other = JSON.stringify({ type: "attachment", uuid: "other-1", timestamp: T1, attachment: { type: "task_status" } });
-    expect(calls(join(held, other, reloadList("unslop"), again), AFTER_T1)).toEqual(["c3"]);
+    const other = JSON.stringify({ type: "attachment", timestamp: T1, attachment: { type: "task_status" } });
+    expect(calls(join(set(held, { uuid: "r1" }), other, set(reloadList("unslop"), { parentUuid: "r1" }), again), AFTER_T1)).toEqual(["c3"]);
   });
   test("a reload list without its parent reminder holds nothing", () => {
-    const user = JSON.stringify({ type: "user", uuid: "reminder-1", timestamp: T1, message: { content: "hello" } });
-    refuses(join(held.replace("reminder-1", "reminder-0"), user, reloadList("unslop"), again), AFTER_T1);
-    for (const parent of ['"parentUuid":"reminder-2",', '"parentUuid":null,', ""]) {
-      const alone = reloadList("unslop").replace('"parentUuid":"reminder-1",', parent);
-      refuses(join(held, alone, again), AFTER_T1);
-      refuses(join(held.replace('"uuid":"reminder-1",', ""), alone, again), AFTER_T1);
-    }
+    const user = JSON.stringify({ type: "user", timestamp: T1, message: { content: "hello" } });
+    refuses(join(held, user, reloadList("unslop"), again), AFTER_T1);
+    for (const parentUuid of ["r2", null, 1]) refuses(join(set(held, { uuid: "r1" }), set(reloadList("unslop"), { parentUuid }), again), AFTER_T1);
   });
   test("a second list that is not only a reload list decides alone", () => {
     const mixed = reloadList("tdd").replace('"skills":[]', `"skills":[${JSON.stringify(heldEntry("unslop"))}]`);
@@ -177,13 +175,10 @@ describe("a compaction that leaves some texts to reload", () => {
     for (const skills of [undefined, null, "tdd", {}]) refuses(join(reminder(skills), reloadList("unslop"), again), AFTER_T1);
   });
   test("a reload list does not bring back a reminder that a newer one replaced", () => {
-    const newer = reminder([heldEntry("unslop")]).replace("reminder-1", "reminder-2");
-    refuses(join(held, newer, reloadList("unslop"), again), AFTER_T1);
-    refuses(join(held, newer.replace("reminder-2", "reminder-1"), reloadList("unslop"), again), AFTER_T1);
+    refuses(join(held, reminder([heldEntry("unslop")]), reloadList("unslop"), again), AFTER_T1);
   });
-  test("a text loaded between the reminder and the reload list decides", () => {
-    const between = skillRun("tdd", "c1", T1, { body: "# Changed" });
-    expect(calls(join(held, between, reloadList("unslop"), again), AFTER_T1)).toEqual([]);
+  test("a reload list after a loaded text holds nothing", () => {
+    refuses(join(held, skillRun("tdd", "c1", T1), reloadList("unslop"), again), AFTER_T1);
     refuses(join(reminder([]), skillRun("tdd", "c1", T1), reloadList("tdd"), again), AFTER_T1);
   });
   test("a skill that both the reminder and the reload list name is not held", () => {
@@ -196,7 +191,6 @@ describe("a compaction that leaves some texts to reload", () => {
     }
   });
   test.each(['"isSidechain":true,', '"sessionId":"other",'])("a reminder or a reload with %s belongs to another chain", (mark) => {
-    refuses(join(held.replace('"uuid"', `${mark}"uuid"`), reloadList("unslop"), again), AFTER_T1);
     const reload = reloadCall("tdd", "c2", T2).replace('"isMeta":true,', `"isMeta":true,${mark}`);
     expect(reload).toContain(mark);
     refuses(join(reminder([]), reloadList("tdd"), reload, again), AFTER_T1);
@@ -213,16 +207,84 @@ describe("a compaction that leaves some texts to reload", () => {
     expect(calls(join(marked(reminder([])), held, marked(reloadList("tdd")), again), AFTER_T1)).toEqual(["c3"]);
   });
   test("an absent side chain mark and a false one are the same chain", () => {
-    expect(calls(join(held.replace('"uuid"', '"isSidechain":false,"uuid"'), again), AFTER_T1)).toEqual(["c3"]);
+    expect(calls(join(set(held, { isSidechain: false }), again), AFTER_T1)).toEqual(["c3"]);
   });
-  test("a reminder that points at its own reload list, or whose id another record has, holds nothing", () => {
-    const cycle = held.replace('"uuid"', '"parentUuid":"reload-list-1","uuid"');
-    refuses(join(cycle, reloadList("unslop"), again), AFTER_T1);
-    refuses(join(reminder([heldEntry("unslop")]), held, reloadList("unslop"), again), AFTER_T1);
-    refuses(join(held, reloadList("unslop").replace("reload-list-1", "reminder-1"), again), AFTER_T1);
-    // A parent that is an earlier record is what Claude Code writes.
-    const user = JSON.stringify({ type: "user", uuid: "user-1", timestamp: T1, message: { content: "hello" } });
-    expect(calls(join(user, held.replace('"uuid"', '"parentUuid":"user-1","uuid"'), reloadList("unslop"), again), AFTER_T1)).toEqual(["c3"]);
+  test("a branch does not read a text that another branch holds or loaded", () => {
+    const root = JSON.stringify({ type: "user", uuid: "root", timestamp: T1, message: { content: "hello" } });
+    const other = set(again, { parentUuid: "root" });
+    refuses(join(root, held, reloadList("unslop"), other), AFTER_T1);
+    refuses(join(root, held, other), AFTER_T1);
+    refuses(join(root, skillRun("tdd", "c1", T1), other), AFTER_T1);
+    // A changed text on that branch does not decide either.
+    expect(calls(join(root, set(held, { uuid: "r1" }), skillRun("tdd", "c1", T1, { body: "# Changed" }), set(again, { parentUuid: "r1" })), AFTER_T1)).toEqual(["c3"]);
+  });
+  test("a link that no earlier record, or more than one record, answers holds nothing", () => {
+    const linked = (parentUuid: string, ...rest: string[]) => join(set(held, { uuid: "r1", parentUuid }), ...rest);
+    expect(calls(linked("before the file starts", reloadList("unslop"), again), AFTER_T1)).toEqual(["c3"]);
+    for (const list of [set(reloadList("unslop"), { uuid: "l1" }), ""]) {
+      const good = join(...[linked("before the file starts"), list].filter(Boolean));
+      const user = JSON.stringify({ type: "user", uuid: "r1", timestamp: T1, message: { content: "hello" } });
+      refuses(join(good, again, user), AFTER_T1);
+      refuses(join(user, good, again), AFTER_T1);
+      refuses(join(good, set(again, { parentUuid: "missing" })), AFTER_T1);
+      refuses(join(again, good), AFTER_T1);
+    }
+    // The parent comes after the record that names it, or is the record itself.
+    refuses(join(set(again, { parentUuid: "r1" }), linked("line-2")), AFTER_T1);
+    refuses(set(again, { parentUuid: "u-c3" }), AFTER_T1);
+    refuses(join(set(reloadList("unslop"), { uuid: "l1", parentUuid: "r1" }), again, linked("l1")), AFTER_T1);
+  });
+  test("a record of a type that the script does not read keeps its place on the path", () => {
+    const system = JSON.stringify({ type: "system", subtype: "turn_duration", timestamp: T2 });
+    expect(calls(join(held, system, again), AFTER_T1)).toEqual(["c3"]);
+    expect(calls(join(held, reloadList("unslop"), system, system, again), AFTER_T1)).toEqual(["c3"]);
+  });
+  test("a repeated call must have one result, and its result and texts must follow it", () => {
+    const [callLine, resultLine, noteLine] = again.split("\n");
+    const failed = resultLine.replace('"is_error":false', '"is_error":true');
+    expect(failed).not.toBe(resultLine);
+    refuses(join(held, callLine, failed, noteLine, set(resultLine, { sessionId: "other" })), AFTER_T1);
+    refuses(join(held, callLine, resultLine, noteLine, set(resultLine, { sessionId: "other" })), AFTER_T1);
+    refuses(join(held, callLine, resultLine, resultLine, noteLine), AFTER_T1);
+    refuses(join(set(held, { uuid: "r1" }), callLine, set(resultLine, { parentUuid: "r1" }), set(noteLine, { parentUuid: "u-c3" })), AFTER_T1);
+    refuses(join(set(held, { uuid: "r1" }), callLine, resultLine, set(noteLine, { parentUuid: "r1" })), AFTER_T1);
+    refuses(join(held, callLine, resultLine, noteLine.replace('"type":"user"', '"type":"attachment"')), AFTER_T1);
+    refuses(join(held, callLine, resultLine, JSON.stringify({ ...JSON.parse(noteLine), message: null })), AFTER_T1);
+  });
+  test("a loaded text that does not follow its own call does not decide", () => {
+    const [callLine, resultLine, textLine] = skillRun("tdd", "c1", T1).split("\n");
+    refuses(join(held, callLine, resultLine, set(textLine, { parentUuid: "missing" }), set(again, { parentUuid: "u-c1" })), AFTER_T1);
+    // Two calls in one answer: the text is under its call, and the repeated call follows the other result.
+    expect(calls(join(callLine, set(resultLine, { uuid: "r1" }), textLine, set(again, { parentUuid: "r1" })), AFTER_T1)).toEqual(["c3"]);
+  });
+  test("a loaded text after the repeated call, or of a call with two results, does not decide", () => {
+    const [callLine, resultLine, textLine] = skillRun("tdd", "c1", T1).split("\n");
+    const [result, text] = [set(resultLine, { uuid: "r1" }), set(textLine, { uuid: "t1", parentUuid: "r1" })];
+    refuses(join(callLine, result, set(again, { parentUuid: "r1" }), text), AFTER_T1);
+    const repeated = set(again, { parentUuid: "t1" });
+    expect(calls(join(callLine, result, text, repeated), AFTER_T1)).toEqual(["c3"]);
+    refuses(join(callLine, result, text, set(resultLine, { sessionId: "other" }), repeated), AFTER_T1);
+  });
+  test("a second text beside a repeat note is only the built-in /simplify's own, without a reload answer in it", () => {
+    const reload = (name: string) => JSON.parse(reloadCall(name, "x").split("\n")[2]).message.content[0].text as string;
+    const withSecond = (name: string, text: string) => {
+      const run = reinvokedRun(name, "s2", T2);
+      return join(run, JSON.stringify({ ...JSON.parse(run.split("\n")[2]), message: { content: text } }), agent);
+    };
+    const first = simplifyCall("s1", T1);
+    expect(calls(join(first, withSecond("simplify", builtInText())), AFTER_T1)).toEqual(["s2"]);
+    refuses(join(first, withSecond("simplify", `${builtInText()}\n${reload("simplify")}`)), AFTER_T1);
+    refuses(join(held, withSecond("tdd", builtInText())), AFTER_T1);
+    refuses(join(held, withSecond("tdd", `${builtInText()}\n${reload("tdd")}`)), AFTER_T1);
+  });
+  test("a note with many empty lines is read in one pass", () => {
+    const long = again.replace("the diff", "\\n".repeat(100_000));
+    const started = performance.now();
+    expect(calls(join(held, long), AFTER_T1)).toEqual(["c3"]);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+  test("a reload list names a skill in any letter case", () => {
+    refuses(join(held, reloadList("TDD"), again), AFTER_T1);
   });
   test("a repeat note does not hide a reload answer in the call's result or beside the note", () => {
     const [callLine, resultLine, noteLine] = again.split("\n");
@@ -264,6 +326,11 @@ describe("a compaction that leaves some texts to reload", () => {
   test.each(["tdd", "simplify"])("a repeated call of /%s after a reload whose text names no folder is refused", (name) => {
     const noFolder = reloadCall(name, "c2", T2).replace("Base directory for this skill", "Folder");
     refuses(join(reminder([]), reloadList(name), noFolder, reinvokedRun(name, "c3", T3)), AFTER_T1);
+  });
+  test("a reload answer that does not follow its own call is refused", () => {
+    const [callLine, resultLine, textLine] = reloadCall("tdd", "c2", T2).split("\n");
+    expect(calls(join(callLine, resultLine, textLine), AFTER_T1)).toEqual([]);
+    refuses(join(callLine, resultLine, set(textLine, { parentUuid: "missing" })), AFTER_T1);
   });
   test("a reload sentence that names another skill or differs is refused", () => {
     refuses(reloadCall("tdd", "c2", T2, {}, "unslop"), AFTER_T1);

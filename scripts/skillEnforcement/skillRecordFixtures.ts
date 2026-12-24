@@ -36,13 +36,36 @@ export function skillRun(skill: string, id: string, timestamp = AT,
   );
 }
 
+type Linked = { uuid?: string; parentUuid?: string | null; sessionId?: string; isSidechain?: boolean };
+
+/**
+ * The transcript as Claude Code links it: every record has its own `uuid`, and
+ * names the previous record of its session and side chain as its parent. What a
+ * test wrote itself stays; a line that is not JSON passes through.
+ */
+export function chain(text: string) {
+  const last = new Map<string, string>();
+  return text.split("\n").map((line, at) => {
+    let record: Linked;
+    try {
+      record = JSON.parse(line) as Linked;
+    } catch {
+      return line;
+    }
+    const own = `${record.sessionId ?? ""} ${Boolean(record.isSidechain)}`;
+    const linked = { uuid: `line-${at}`, parentUuid: last.get(own) ?? null, ...record };
+    last.set(own, linked.uuid);
+    return JSON.stringify(linked);
+  }).join("\n");
+}
+
 /** The reminder after a compaction: the skills whose text the session still holds. */
 export const reminder = (skills?: unknown) =>
-  lines({ type: "attachment", uuid: "reminder-1", timestamp: AT, attachment: { type: "invoked_skills", skills } });
+  lines({ type: "attachment", timestamp: AT, attachment: { type: "invoked_skills", skills } });
 
 /** What Claude Code 2.1.354 writes after that reminder, as its child: the skills whose text the session no longer holds. */
 export const reloadList = (...names: string[]) => lines({
-  type: "attachment", uuid: "reload-list-1", parentUuid: "reminder-1", timestamp: AT,
+  type: "attachment", timestamp: AT,
   attachment: { type: "invoked_skills", skills: [], skillsToReload: names, reloadTexts: names.map((name) => ({ name, path: `projectSettings:${name}`, content: "cut" })) },
 });
 

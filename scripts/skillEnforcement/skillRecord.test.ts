@@ -14,7 +14,7 @@ import { parseRecord, RECORD_REQUIRED_FROM, renderRecord } from "./skillRecordFo
 import { linesOf } from "./transcriptLines.mjs";
 import { check } from "./checkPrSkillEvidence.mjs";
 import { fillSigned, SEAT2_REVIEW_URL, SEAT2_UUID, SHA40 } from "./skillEvidenceFixtures";
-import { agentCall, asyncAgentCall, BODY, heldEntry, heldSkill, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
+import { agentCall, asyncAgentCall, BODY, chain, heldEntry, heldSkill, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 // The real functions, except that a test can have the session's own file refused: chmod cannot do that on Windows.
@@ -31,7 +31,7 @@ afterEach(() => {
   refused.code = "";
 });
 const build = (text: string, extra: Record<string, unknown> = {}) =>
-  buildRecord({ transcripts: [{ session: SESSION, agent: "-", records: readRecords(text.split("\n")) }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
+  buildRecord({ transcripts: [{ session: SESSION, agent: "-", records: readRecords(chain(text).split("\n")) }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
 const names = (text: string, extra: Record<string, unknown> = {}) => build(text, extra).lines.map((l) => l.skill).sort();
 const join = (...parts: string[]) => parts.join("\n");
 const simplified = join(simplifyCall("s1", "2026-12-23T01:00:00.000Z"), agentCall("a1", "m1", "Reuse: no findings."), agentCall("a2", "m1", "Efficiency: no changes needed."));

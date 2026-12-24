@@ -58,12 +58,11 @@ text, alone or after the sentence, and each text named the arguments of its own 
   text the compaction dropped, and it holds no text that counts. Its `parentUuid` names the first list, and the first
   list still decides: test "the parent reminder of a reload list still holds its texts". Without that parent the second
   list decides alone, and it holds nothing: test "a reload list without its parent reminder holds nothing".
-- The first list decides only when it is the list just before the second one: test "a reload list does not bring back a
-  reminder that a newer one replaced". It does not decide when it points forward to the second list, or when another
-  record has its id: test "a reminder that points at its own reload list, or whose id another record has, holds
-  nothing". The second list must have at least one name, and each name must be text without a space: test "a reload list
-  with a name that is not text holds nothing". A text that was loaded between the two lists decides
-  instead: test "a text loaded between the reminder and the reload list decides".
+- The first list decides only when it is the direct parent of the second one: test "a reload list does not bring back a
+  reminder that a newer one replaced". When a text was loaded between the two lists, the second list holds nothing, so a
+  repeated call stops the record: test "a reload list after a loaded text holds nothing". The second list must have at
+  least one name, and each name must be text without a space: test "a reload list with a name that is not text holds
+  nothing". The letter case of a name does not matter: test "a reload list names a skill in any letter case".
 - A skill that the second list names is not held, even when the first list holds a text of it: tests "a text that is on
   the reload list is not held" and "a skill that both the reminder and the reload list name is not held". In the 39 real
   cases read on 2026-12-24, that text was cut short.
@@ -71,14 +70,22 @@ text, alone or after the sentence, and each text named the arguments of its own 
   count that call as a run: test "a reload is not a run and does not stop the record". A later repeated call is judged by
   that text: test "a repeated call after a reload is judged by the text that the reload brought back". The script refuses
   a repeated call after a reload whose text names no folder, also of the built-in `/simplify`: test "a repeated call of
-  /simplify after a reload whose text names no folder is refused". No transcript read so far has that case.
-- For a repeated call the script reads only the records of the call's own session and chain, for the lists, the loads, the
-  reloads and the sentence: test "a reminder or a reload with %s belongs to another chain".
+  /%s after a reload whose text names no folder is refused". No transcript read so far has that case.
+- For a repeated call the script reads only the call's own parent path: the record that its `parentUuid` names, that
+  record's parent, and so on (`scripts/skillEnforcement/recordPath.mjs`). Claude Code sends the model the records of that
+  path, so a text on another branch was not held. The nearest list on the path decides, and only calls between it and the
+  repeated call can have loaded a newer text. A link counts only when exactly one earlier record of the same session and
+  the same side chain has the id: tests "a link that no earlier record, or more than one record, answers holds nothing"
+  and "a reminder or a reload with %s belongs to another chain".
+- The result and the linked texts of a repeated call, and a loaded text, must lie below their own call. A call with two
+  results stops the record: tests "a repeated call must have one result, and its result and texts must follow it" and "a
+  loaded text that does not follow its own call does not decide".
 - The script accepts a repeated call only in the form of the 266 real ones read on 2026-12-24. The result is the string
   "Launching skill: " with the name of the skill. The linked sentence is one text, and after it at most the text of the
   built-in may follow. Anything else stops the record, so a reload answer cannot hide in it: tests "a repeat note does
-  not hide a reload answer in the call's result or beside the note" and "a repeat note counts as Claude Code writes it,
-  as a string beside a result that names the skill".
+  not hide a reload answer in the call's result or beside the note", "a repeat note counts as Claude Code writes it, as a
+  string beside a result that names the skill" and "a second text beside a repeat note is only the built-in /simplify's
+  own, without a reload answer in it".
 - A copy of `/simplify` that is called again with one of the three sentences does not count as the built-in: test "of a
   copy of /simplify does not count as the built-in". With an unknown sentence the script refuses it, also when the
   built-in's text follows: test "of a copy of /simplify is refused when the sentence differs, with the built-in's text
