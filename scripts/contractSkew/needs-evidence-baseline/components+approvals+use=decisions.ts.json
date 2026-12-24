@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "file": "components/approvals/useDecisions.ts",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/approvals/useDecisions.ts",
+      "callSiteId": "components/approvals/useDecisions.ts:91:15",
+      "functionId": "cashDealCloseout:confirmNoCosts",
+      "contractPath": "expectedVersion",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "61a93e245b5e8c9a",
+      "multiplicity": 1,
+      "rationale": "New entry for the approvals inbox cost confirmation (useDecisions.ts:91): the version the approver saw, guarded by Number.isSafeInteger before the call.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends item.row.confirmVersion: a number from the no-costs queue row, sent only when Number.isSafeInteger; source components/approvals/useApprovalInbox.ts:131; v.number(); line 131 returns unless the value is a safe integer, so undefined and NaN never reach confirmNoCosts. SCRUM-1207 review 2026-12-23 (implementer source review): convex/cashDealCloseout.ts exports requireNoCosts, isCustodian and currentNoCostDeclaration for the read-only approvals feed, and confirmNoCosts now reads its own/owner-self standing from the shared confirmationStanding, same rule; its arguments and validators are unchanged. Follow-up 2026-12-23: those no-cost helpers now live in convex/utils/cashNoCosts.ts and convex/cashDealCloseout.ts imports them, unchanged in behaviour; confirmNoCosts's arguments and validators are unchanged.; evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/cashDealCloseout.ts\",\"2316e9ff069f40cd8e8c2ba66a62527b70f42634\"]]; SCRUM-1207 review 2026-12-24 (implementer source review): the call moved from components/approvals/useApprovalInbox.ts, deleted in this change, to components/approvals/useDecisions.ts:91; expectedVersion is the declarationVersion of the request on the page, and line 90 returns unless Number.isSafeInteger."
+    },
+    {
+      "surface": "web",
+      "file": "components/approvals/useDecisions.ts",
+      "callSiteId": "components/approvals/useDecisions.ts:105:15",
+      "functionId": "depositRequests:confirm",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "New entry for confirming a deposit request from the approvals inbox (useDecisions.ts:105): per-intent command key, always a string.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends command.for(intent) string built from requestId, amount, method, bank; source hooks/useCommandIdentity.ts:75; v.string(); command is useCommandIdentity (useApprovalInbox.ts:53).; evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/depositRequests.ts\",\"9e4748baea1b5d83a25e779695a18fd57f1809aa\"]] | SCRUM-1207 review 2026-12-23 (Claude Code implementer session, source review against the branch diff; not an owner attestation, not an independent review seat): the only change in convex/depositRequests.ts is that request passes the request id to its own notification; confirm, the call here, is unchanged, and the client file is byte-identical. Cause, fingerprint, multiplicity and expiry are unchanged.; evidence-blobs [[\"components/approvals/useApprovalInbox.ts\",\"99b2750957808a532a14b4e28a8dd72aef9caa3c\"],[\"convex/depositRequests.ts\",\"9e4748baea1b5d83a25e779695a18fd57f1809aa\"]]; SCRUM-1207 review 2026-12-24 (implementer source review): the call moved from components/approvals/useApprovalInbox.ts, deleted in this change, to components/approvals/useDecisions.ts:105; idempotencyKey is command.for(intent) of useCommandIdentity, built from the request, amount, method and bank account."
+    },
+    {
+      "surface": "web",
+      "file": "components/approvals/useDecisions.ts",
+      "callSiteId": "components/approvals/useDecisions.ts:112:15",
+      "functionId": "retainedCreditRefunds:respondToRetainedCreditRefund",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "New entry for the retained-credit refund decision in the inbox (useDecisions.ts:112): a command identity string per request and decision.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends command.for(\"retained-refund-decide:<requestId>:<status>\"): string; source hooks/useCommandIdentity.ts:75; v.string().; evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/retainedCreditRefunds.ts\",\"0d2f0a4ab975f183c6e3167a6eae9671417b8fe2\"]]; SCRUM-1207 review 2026-12-24 (implementer source review): the call moved from components/approvals/useApprovalInbox.ts, deleted in this change, to components/approvals/useDecisions.ts:112; idempotencyKey is command.for(intent) of useCommandIdentity, built from the request and the decision."
+    },
+    {
+      "surface": "web",
+      "file": "components/approvals/useDecisions.ts",
+      "callSiteId": "components/approvals/useDecisions.ts:121:17",
+      "functionId": "cashSaleBalanceApprovals:decideBalanceApproval",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "New entry for the unpaid-balance decision made from the inbox (useDecisions.ts:121): command identity string.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends command.for(\"cash-balance-decide:<approvalId>:<status>\"): string; source hooks/useCommandIdentity.ts:75; v.string(); the same hook, one key per approval and decision, at most 197 characters.; evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/cashSaleBalanceApprovals.ts\",\"c24d56d0090abc354e4a867fe2b824f5df61c128\"]]; SCRUM-1207 review 2026-12-24 (implementer source review): the call moved from components/approvals/useApprovalInbox.ts, deleted in this change, to components/approvals/useDecisions.ts:121; idempotencyKey is command.for(intent) of useCommandIdentity, built from the approval and the decision."
+    }
+  ]
+}
