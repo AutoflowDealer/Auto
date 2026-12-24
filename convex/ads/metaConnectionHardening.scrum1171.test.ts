@@ -34,6 +34,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -102,6 +103,24 @@ describe("connect request parsing never lets the platform print the token (I2)",
     expect(await connection(t)).toBeNull();
   });
 
+  test("a token pasted into orgId is refused with fixed text before any validator can print it", async () => {
+    const { t, owner } = await setup();
+    const attempts = [
+      () => owner.action(api.ads.metaConnection.connect, { orgId: SYNTHETIC_TOKEN, token: SYNTHETIC_TOKEN }),
+      () => owner.query(internal.ads.metaConnectionInternal.authorizeConnect, { orgId: SYNTHETIC_TOKEN }),
+    ];
+    for (const attempt of attempts) {
+      const error = await attempt().then(
+        () => null,
+        (e: unknown) => e
+      );
+      expect(`${String(error)} ${JSON.stringify((error as { data?: unknown }).data ?? "")}`).not.toContain(SYNTHETIC_TOKEN);
+      expect(String(error)).toMatch(/token format is not valid/);
+    }
+    expect(logged.join("\n")).not.toContain(SYNTHETIC_TOKEN);
+    expect(await connection(t)).toBeNull();
+  });
+
   // The Convex client refuses a non-object request itself, before anything is sent, so the server-side
   // parser is exercised directly for these.
   test.each([
@@ -163,6 +182,75 @@ describe("the permission list is read to its last page (I3)", () => {
     );
     await expect(owner.action(api.ads.metaConnection.connect, { orgId, token: SYNTHETIC_TOKEN })).rejects.toThrow(/could not be reached/);
     expect(calls.filter((c) => c.url.origin !== GRAPH)).toEqual([]);
+  });
+
+  test("a status Meta does not document makes the list malformed, so a write permission cannot hide behind it", async () => {
+    const { t, orgId, owner } = await setup();
+    mockGraph(
+      graphWithPermissions((call) =>
+        call.url.searchParams.get("after") === "p2"
+          ? { body: { data: [{ permission: "ads_management", status: "GRANTED" }] } }
+          : { body: { ...granted("ads_read"), paging: { next: nextUrl } } }
+      )
+    );
+    await expect(owner.action(api.ads.metaConnection.connect, { orgId, token: SYNTHETIC_TOKEN })).rejects.toThrow(/could not be reached/);
+    expect(await connection(t)).toBeNull();
+  });
+
+  test("declined and expired are documented statuses and do not refuse the token", async () => {
+    const { t, orgId, owner } = await setup();
+    mockGraph(
+      graphWithPermissions(() => ({
+        body: {
+          data: [
+            ...granted("ads_read").data,
+            { permission: "ads_management", status: "declined" },
+            { permission: "business_management", status: "expired" },
+          ],
+        },
+      }))
+    );
+    await owner.action(api.ads.metaConnection.connect, { orgId, token: SYNTHETIC_TOKEN });
+    expect(await connection(t)).toMatchObject({ status: "healthy" });
+  });
+
+  test("a permission page pointing to the account edge refuses the token", async () => {
+    const { t, orgId, owner } = await setup();
+    mockGraph((call) => {
+      if (call.url.searchParams.get("after") === "other") return { body: { data: [] } };
+      if (!call.url.pathname.endsWith("/me/permissions")) return { body: { data: ACCOUNTS } };
+      return { body: { ...granted("ads_read"), paging: { next: `${GRAPH}/v25.0/me/adaccounts?after=other` } } };
+    });
+    await expect(owner.action(api.ads.metaConnection.connect, { orgId, token: SYNTHETIC_TOKEN })).rejects.toThrow(/could not be reached/);
+    expect(await connection(t)).toBeNull();
+  });
+
+  test("an account page pointing to the permission edge is malformed and changes no account", async () => {
+    const { t, orgId, owner, generation } = await connected();
+    await owner.mutation(api.ads.metaConnection.selectAccounts, { orgId, generation, accountIds: ["1001", "1002"] });
+    const before = await accountRows(t);
+    mockGraph((call) =>
+      call.url.searchParams.get("after") === "other"
+        ? { body: { data: [] } }
+        : { body: { data: [acct("1001")], paging: { next: `${GRAPH}/v25.0/me/permissions?after=other` } } }
+    );
+    await runCheck(t, orgId);
+    expect(await connection(t)).toMatchObject({ status: "failed", reasonCode: "malformed" });
+    expect(await accountRows(t)).toEqual(before);
+  });
+
+  test("a next page that names the user by numeric id instead of `me` is still followed", async () => {
+    const { t, orgId, owner } = await setup();
+    mockGraph((call) => {
+      const edge = call.url.pathname.split("/").pop();
+      if (call.url.searchParams.get("after") === "p2") {
+        return { body: edge === "permissions" ? granted("public_profile") : { data: [ACCOUNTS[1]] } };
+      }
+      const paging = { next: `${GRAPH}/v25.0/1234567/${edge}?after=p2` };
+      return { body: edge === "permissions" ? { ...granted("ads_read"), paging } : { data: [ACCOUNTS[0]], paging } };
+    });
+    await owner.action(api.ads.metaConnection.connect, { orgId, token: SYNTHETIC_TOKEN });
+    expect((await connection(t))?.pendingAccounts).toHaveLength(2); // guardrail-4-fixture: one account on each of the two pages above
   });
 
   test("business_management can write to Business Manager, so it refuses the token", async () => {
@@ -274,6 +362,65 @@ describe("selection follows the current enumeration (A3)", () => {
   });
 });
 
+describe("a reconnect applies its account list to the selected accounts (A3)", () => {
+  async function selected() {
+    const s = await connected();
+    const { orgId, owner, generation } = s;
+    await owner.mutation(api.ads.metaConnection.selectAccounts, { orgId, generation, accountIds: ["1001", "1002"] });
+    await s.t.run(async (ctx) => {
+      for (const a of await ctx.db.query("metaAdAccounts").collect()) await ctx.db.patch(a._id, { lastSpendSyncAt: 1_000 });
+    });
+    return s;
+  }
+  const reconnect = async (s: Awaited<ReturnType<typeof selected>>, accounts: unknown[]) => {
+    mockGraph(healthyGraph(accounts));
+    await s.owner.action(api.ads.metaConnection.connect, { orgId: s.orgId, token: `${SYNTHETIC_TOKEN}2` });
+  };
+  const byMetaId = async (t: Harness) => Object.fromEntries((await accountRows(t)).map((a) => [a.metaAccountId, a]));
+
+  test("a token that can no longer read a selected account loses it at once", async () => {
+    const s = await selected();
+    const before = await byMetaId(s.t);
+    await reconnect(s, [acct("1001", "Bloom Renamed", "USD", 2)]);
+    const after = await byMetaId(s.t);
+    expect(after["1001"]).toMatchObject({
+      _id: before["1001"]!._id,
+      status: "healthy",
+      name: "Bloom Renamed",
+      metaAccountStatus: 2,
+      lastSpendSyncAt: 1_000,
+    });
+    expect(after["1002"]).toMatchObject({
+      _id: before["1002"]!._id,
+      status: "lost",
+      reasonCode: "account_unavailable",
+      lastSpendSyncAt: 1_000,
+    });
+  });
+
+  test("a reconnect after `lost` restores a found account", async () => {
+    const s = await selected();
+    mockGraph(() => ({ status: 400, body: { error: { code: 190 } } }));
+    await runCheck(s.t, s.orgId);
+    await reconnect(s, ACCOUNTS);
+    for (const row of await accountRows(s.t)) {
+      expect(row.status).toBe("healthy");
+      expect(row.reasonCode).toBeUndefined();
+    }
+  });
+
+  test("a deselected account stays deselected", async () => {
+    const s = await selected();
+    await s.owner.mutation(api.ads.metaConnection.selectAccounts, {
+      orgId: s.orgId,
+      generation: s.generation,
+      accountIds: ["1001"],
+    });
+    await reconnect(s, ACCOUNTS);
+    expect((await byMetaId(s.t))["1002"]).toMatchObject({ status: "lost", reasonCode: "deselected" });
+  });
+});
+
 describe("authority is re-checked where it is written", () => {
   test("an owner who loses the role during the Graph call stores no token", async () => {
     const { t, orgId, owner } = await setup();
@@ -319,13 +466,19 @@ describe("audit trail", () => {
       { status: "healthy", generation: 1, accountCount: 2 },
       { status: "healthy", generation: 2, accountCount: 2 },
       { status: "healthy", generation: 2, accountIds: ["1001"] },
-      { status: "disconnected", generation: 3 },
+      { status: "disconnected", generation: 3, accountCount: 2 },
     ]);
     for (const row of rows) {
       expect(row).toMatchObject({ orgId, actorEmail: "ads_owner@example.test", targetTable: "metaAdConnections", targetId: sealed?._id });
     }
     const text = JSON.stringify(rows);
     for (const secret of [SYNTHETIC_TOKEN, sealed!.ciphertext!, sealed!.iv!]) expect(text).not.toContain(secret);
+  });
+
+  test("a disconnect before any token was stored records that no account could be read", async () => {
+    const { t, orgId, owner } = await setup();
+    await owner.mutation(api.ads.metaConnection.disconnect, { orgId });
+    expect((await auditRows(t)).map((r) => r.after)).toEqual([{ status: "disconnected", generation: 1, accountCount: 0 }]);
   });
 
   test("a refused selection and a stale connect leave no audit row", async () => {
@@ -339,28 +492,31 @@ describe("audit trail", () => {
   });
 });
 
-describe("the daily fan-out bound", () => {
-  async function seedConnections(t: Harness, count: number) {
+describe("the daily fan-out", () => {
+  test("disconnected rows of other orgs cannot push a live pilot org out of the run", async () => {
+    vi.useFakeTimers();
+    const t = newHarness(modules);
     await t.run(async (ctx) => {
-      for (let i = 0; i < count; i += 1) {
-        const orgId = await ctx.db.insert("organizations", { name: `Bulk ${i}`, createdAt: 1 });
-        await ctx.db.insert("metaAdConnections", { orgId, generation: 1, status: "healthy", ciphertext: "c", pendingAccounts: [], updatedAt: 1 });
+      for (let i = 0; i < 500; i += 1) {
+        const other = await ctx.db.insert("organizations", { name: `Bulk ${i}`, createdAt: 1 });
+        await ctx.db.insert("metaAdConnections", { orgId: other, generation: 1, status: "disconnected", pendingAccounts: [], updatedAt: 1 });
       }
     });
-  }
-
-  test("more than 500 connections are not dropped silently", async () => {
-    const t = newHarness(modules);
-    await seedConnections(t, 501);
-    await expect(t.query(internal.ads.metaConnectionInternal.listOrgsToCheck, {})).resolves.toHaveLength(500); // guardrail-4-fixture: the run's cap, 501 rows seeded above
-    expect(logged).toEqual(["Meta ads health check: more connections exist than one run can visit."]);
+    const orgId = await seedOrg(t, "ads_owner");
+    await t.run((ctx) =>
+      ctx.db.insert("metaAdConnections", { orgId, generation: 1, status: "healthy", ciphertext: "c", pendingAccounts: [], updatedAt: 1 })
+    );
+    vi.stubEnv("META_ADS_PILOT_ORG_IDS", orgId);
+    await expect(t.action(internal.ads.metaHealth.checkAll, {})).resolves.toEqual({ scheduled: 1 });
+    const jobs = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    expect(jobs.map((job) => job.args)).toEqual([[{ orgId }]]);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
   });
 
-  test("exactly 500 logs nothing", async () => {
-    const t = newHarness(modules);
-    await seedConnections(t, 500);
-    await expect(t.query(internal.ads.metaConnectionInternal.listOrgsToCheck, {})).resolves.toHaveLength(500); // guardrail-4-fixture: exactly the cap, seeded above
-    expect(logged).toEqual([]);
+  test("an invalid or repeated id in the pilot list neither throws nor schedules an org twice", async () => {
+    const { t, orgId } = await connected();
+    vi.stubEnv("META_ADS_PILOT_ORG_IDS", `not-an-id, ${orgId},${orgId}`);
+    await expect(t.query(internal.ads.metaConnectionInternal.listOrgsToCheck, {})).resolves.toEqual([orgId]);
   });
 });
 
@@ -373,6 +529,16 @@ describe("log hygiene", () => {
     vi.spyOn(crypto.subtle, "encrypt").mockRejectedValue(new TypeError(CANARY));
     await expect(owner.action(api.ads.metaConnection.connect, { orgId, token: SYNTHETIC_TOKEN })).rejects.toThrow(/unexpected error/);
     expect(logged).toEqual(["Meta ads connect failed TypeError"]);
+  });
+
+  test("an unexpected fan-out error is logged by class name only", async () => {
+    const { t } = await connected();
+    vi.stubGlobal("setTimeout", () => {
+      throw new TypeError(CANARY);
+    });
+    await expect(t.action(internal.ads.metaHealth.checkAll, {})).resolves.toEqual({ scheduled: 0 });
+    // The harness hands a failed syscall back to the action as a plain `Error`.
+    expect(logged).toEqual(["Meta ads health fan-out failed Error"]);
   });
 
   test("an unexpected health error is logged by class name only", async () => {
