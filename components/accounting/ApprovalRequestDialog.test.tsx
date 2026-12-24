@@ -39,7 +39,7 @@ vi.mock("convex/react", async () => {
   };
 });
 
-import { ApprovalRequestDialog, KeyedApprovalRequestDialog } from "./CollectionsTab";
+import { ApprovalRequestDialog, KeyedApprovalRequestDialog } from "./collections/ApprovalRequestDialog";
 
 // jsdom implements none of the pointer-capture surface Radix reaches for.
 beforeAll(() => {
