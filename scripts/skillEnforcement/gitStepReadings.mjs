@@ -23,13 +23,33 @@ const matchAt = (pattern, text, index) => {
   return pattern.exec(text);
 };
 
+// A `git` is only text when it is an argument to one of these, as in
+// `echo git commit` or `grep 'git push' notes`. Anything else counts: do, then,
+// else, timeout, nice, !, sudo -u x, env, command and bash -c all reach git.
+const TEXT_COMMANDS = new Set(["echo", "printf", "grep", "egrep", "fgrep", "rg"]);
+const SEGMENT_BREAK = /[;&|\n(){`]/g;
+const FIRST_WORD = /\s*(\S*)/y;
+
+/** Each `git` that is not only text: where it starts and where its options start. @returns {Map<number, number>} */
+export function gitWords(text) {
+  const breaks = [...text.matchAll(SEGMENT_BREAK)].map((m) => m.index + 1);
+  const words = new Map();
+  let start = 0;
+  let next = 0;
+  for (const { index, 0: word } of text.matchAll(GIT)) {
+    while (breaks[next] <= index) start = breaks[next++];
+    if (!TEXT_COMMANDS.has(matchAt(FIRST_WORD, text, start)[1])) words.set(index, index + word.length);
+  }
+  return words;
+}
+
 /**
- * How many commit and push words can follow a `git` and its options, over every reading of the
- * option values. `isText(index)` tells that the `git` there is only text. Each position is read
- * once, whichever way it was reached, so many options do not multiply the readings.
+ * Where each commit and push word ends that can follow a `git` and its options, over every reading
+ * of the option values. Each position is read once, whichever way it was reached, so many options
+ * do not multiply the readings.
  */
-export function countGitSteps(text, isText) {
-  const open = [...text.matchAll(GIT)].filter((m) => !isText(m.index)).map((m) => m.index + m[0].length);
+export function gitStepEnds(text) {
+  const open = [...gitWords(text).values()];
   const read = new Set();
   const steps = { commit: new Set(), push: new Set() };
   while (open.length > 0) {
@@ -43,5 +63,5 @@ export function countGitSteps(text, isText) {
       if (found) open.push(at + found[0].length);
     }
   }
-  return { commit: steps.commit.size, push: steps.push.size };
+  return steps;
 }

@@ -20,7 +20,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyPaths, invokedSkills, requiredSkills } from "./policy.mjs";
 import { pushPreflightProblem, withoutComments } from "./pushPreflight.mjs";
-import { QUOTED_VALUE, countGitSteps } from "./gitStepReadings.mjs";
+import { QUOTED_VALUE, gitStepEnds, gitWords } from "./gitStepReadings.mjs";
 import { asLines, linesOf } from "./transcriptLines.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 
@@ -43,13 +43,6 @@ const GIT_STEP = new RegExp(
   String.raw`\bgit(?:\.\w+)?\b${GIT_OPTIONS}\s+(?<step>commit|push)\b`,
   "gi",
 );
-// A match is skipped only when git is an argument to one of these, as in
-// `echo git commit` or `grep 'git push' notes`. Anything else counts: do, then,
-// else, timeout, nice, !, sudo -u x, env, command and bash -c all reach git.
-const TEXT_COMMANDS = new Set(["echo", "printf", "grep", "egrep", "fgrep", "rg"]);
-const SEGMENT_BREAK = /[;&|\n(){`]|\$\(/;
-const isTextArgument = (command, index) =>
-  TEXT_COMMANDS.has(command.slice(0, index).split(SEGMENT_BREAK).pop().trim().split(/\s+/)[0]);
 
 // Commands the scan cannot read: text piped into a shell, eval and its
 // PowerShell forms (iex, Invoke-Expression, `& $cmd`, -Command), a shell -c with
@@ -420,8 +413,11 @@ export function gitSteps(original) {
   const scan = blankQuotedText(command);
   // For the push rule only: braces would split `gh api repos/{owner}/{repo}` into segments.
   const mentions = blankQuotedText(command.replace(/\{(\w+)\}/g, "_$1_"), PUSH_TEXT_COMMANDS);
+  const git = gitWords(scan);
+  const named = new Set(); // where each named step ends
   for (const found of scan.matchAll(GIT_STEP)) {
-    if (isTextArgument(scan, found.index)) continue;
+    if (!git.has(found.index)) continue;
+    named.add(found.index + found[0].length);
     // Options are read from the original text: a blanked `-C "my dir"` would lose its path.
     const m = new RegExp(GIT_STEP.source, "i").exec(command.slice(found.index, found.index + found[0].length)) ?? found;
     m.index = found.index;
@@ -440,6 +436,10 @@ export function gitSteps(original) {
       ...(mentions[m.index] === " " && { mention: true }),
     });
   }
+  // A push that only another reading of an option value reaches: its folder is unknown, but the push rule must see it.
+  const ends = gitStepEnds(scan);
+  const mentioned = gitStepEnds(mentions).push;
+  for (const end of ends.push) if (!named.has(end)) steps.push({ ...unknownStep("push"), seen: true, mention: !mentioned.has(end) });
   if (/\bgh\s+pr\s+create\b/.test(command)) steps.push({ ...unknownStep("pr"), unknown: false });
   // Quotes do not hide a word from the shell: `rg "--pre" sh` and `"sh" -c` are the same commands.
   const dequoted = scan.replace(/["']/g, "");
@@ -450,10 +450,10 @@ export function gitSteps(original) {
   if (expandsCommandOrSubcommand(original)) steps.push(unknownStep("commit"), unknownStep("push"));
   // A quoted or escaped command word (`"git" push`, `g"it" push`, `git "push"`) is the same
   // command to the shell. Steps seen only so, or in another reading of an option value, are unknown.
-  const counts = [scan, normalizeWords(command)].map((text) => countGitSteps(text, (index) => isTextArgument(text, index)));
+  const unquoted = gitStepEnds(normalizeWords(command));
   for (const type of ["commit", "push"]) {
     const have = steps.filter((st) => st.step === type).length;
-    for (let i = have; i < Math.max(...counts.map((c) => c[type])); i++) steps.push(unknownStep(type));
+    for (let i = have; i < Math.max(ends[type].size, unquoted[type].size); i++) steps.push(unknownStep(type));
   }
   return steps;
 }

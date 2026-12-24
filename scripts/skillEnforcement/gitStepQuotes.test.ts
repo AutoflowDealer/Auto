@@ -30,6 +30,8 @@ describe("quotes around a git step (SCRUM-1239)", () => {
     String.raw`echo "first, git push"`,
     String.raw`grep -rn "git push" docs; ls`,
     `echo 'git commit -m "x"'`,
+    "echo git push",
+    "grep git push notes",
   ])("a push that is only text stays text in %s", (command) => {
     expect(stepsOf(command)).toEqual([]);
   });
@@ -41,6 +43,7 @@ describe("quotes around a git step (SCRUM-1239)", () => {
     [String.raw`git -C "C:\dir\" push`, "push", ["C:\\dir\\"]],
     [String.raw`git -C C:\dir\ push`, "push", ["C:\\dir\\"]],
     [String.raw`git -C it\'s push`, "push", [String.raw`it\'s`]],
+    [String.raw`git -C "a\"b" push origin HEAD`, "push", [String.raw`a\"b`]],
   ])("the step after an option value with quotes is read in %s", (command, step, dirs) => {
     expect(stepsOf(command)).toEqual([{ step, dirs, unknown: false }]);
   });
@@ -69,6 +72,7 @@ describe("quotes around a git step (SCRUM-1239)", () => {
     [String.raw`bash -c "git -C \"/a b\" push"`, "push"],
     [String.raw`bash -c 'git -C '\''/a b'\'' commit -m x'`, "commit"],
     [`timeout 60 "git" -C "" push origin HEAD`, "push"],
+    [String.raw`bash -c 'git --git-dir='\''/a b'\'' push'`, "push"],
   ])("a value that can be read in more than one way does not hide the step in %s", (command, step) => {
     expect(stepsOf(command).map((s) => s.step)).toContain(step);
   });
@@ -94,6 +98,13 @@ describe("quotes around a git step (SCRUM-1239)", () => {
     expect(stepsOf(`git ${`${option} `.repeat(times)}status`)).toEqual([]);
     expect(performance.now() - start).toBeLessThan(2000);
   }, 20_000);
+
+  // The text before each `git` was read again for each one: 100,000 characters took 30 seconds.
+  test("many git words do not make the scan read the command again for each", () => {
+    const start = performance.now();
+    gitSteps("git ".repeat(25_000));
+    expect(performance.now() - start).toBeLessThan(10_000);
+  }, 60_000);
 
   // Every escaped quote here could also start a quoted part, which doubled the time for each one.
   test("one long option value does not make the scan backtrack", () => {

@@ -287,6 +287,32 @@ describe("refused without a record: every form a review got through or tried", (
   });
 });
 
+// The value can be read in more than one way, and only one of the readings reaches the push. Bash runs each of them.
+describe("a push that only another reading of an option value reaches", () => {
+  const forms = [
+    String.raw`bash -c 'git -C '\''/r'\'' push origin HEAD'`,
+    String.raw`bash -c 'cd /r && git -C '\''sub'\'' push'`,
+    String.raw`bash -c "git -C /r"' push'; echo "done"`,
+    String.raw`git status; git -c user.name=$'O\'Neil' push origin HEAD && echo 'it is done'`,
+    String.raw`cd repo && timeout 60 git -c user.name=$'O\'Neil' push origin HEAD; echo 'it is done'`,
+    String.raw`eval true; bash -c 'git -C '\''/r'\'' push'`,
+  ];
+  test.each(forms)("needs a record: %s", (command) => {
+    expect(needsPreflight(repo(), command)).toBe(true);
+  });
+  test.each([
+    String.raw`git log --grep="git -C 'a b' push"`,
+    String.raw`git log --grep="git -c a=\"x\" push"`,
+    "eval true",
+    "git frobnicate",
+  ])("is not seen in %s", (command) => {
+    expect(reason(repo(), command)).not.toContain("push preflight");
+  });
+  test("in a command with a comment, the mention counts", () => {
+    expect(needsPreflight(repo(), `git log --grep="git -c a='x' push" # history`)).toBe(true);
+  });
+});
+
 /** Git Bash's spelling of a Windows path; other systems keep theirs. */
 const shellPath = (dir: string) => dir.replaceAll("\\", "/").replace(/^([A-Za-z]):/, (_m, drive: string) => `/${drive.toLowerCase()}`);
 
@@ -350,6 +376,8 @@ describe("a command that only mentions a push", () => {
     "sed -n '/git push/p' notes",
     'gh api repos/{owner}/{repo}/issues/1/comments -f body="then git push it"',
     'git log --grep="git commit" && sed -n \'/git push/p\' notes',
+    // Only the count finds this one, in a folder it cannot read.
+    String.raw`sed -n 's/git -C a\ b push/x/p' notes`,
   ])("is allowed: %s", (command) => {
     expect(reason(repo(), command)).not.toContain("push preflight");
   });
