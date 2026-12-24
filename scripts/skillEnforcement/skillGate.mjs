@@ -532,13 +532,13 @@ function preflightProblem({ tool_input: ti = {}, cwd = process.cwd() }, exe) {
 }
 
 /** The transcript's lines, read only when asked for. */
-function* transcriptLines(readTranscript, file) {
+function* lazyTranscript(readTranscript, file) {
   yield* asLines(readTranscript(file));
 }
 
 /**
- * Any error while the transcript is read or judged is no proof of any skill. It
- * must not escape: a PreToolUse hook that crashes does not block the command.
+ * Any error while the transcript is read or judged is no proof of any skill, so
+ * the refusal names the skills. A crash would not say what to do.
  */
 function provenSkills(transcript) {
   try {
@@ -575,7 +575,7 @@ export function decide(input, transcript, exe = gitExecutable()) {
 /** Hook entry: JSON in, JSON out. Exported so tests drive it without a process. */
 export function run(rawInput, readTranscript = linesOf, exe) {
   const input = JSON.parse(rawInput);
-  const reason = decide(input, transcriptLines(readTranscript, input.transcript_path), exe);
+  const reason = decide(input, lazyTranscript(readTranscript, input.transcript_path), exe);
   if (!reason) return "";
   return JSON.stringify({
     hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason },
