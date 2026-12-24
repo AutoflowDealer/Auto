@@ -1,0 +1,173 @@
+/**
+ * SCRUM-1171 S2: the pasted Meta token on the ads settings page. It may live only in its input, and
+ * the page says each refusal in its own words.
+ */
+import { beforeEach, expect, test, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { ConvexError } from "convex/values";
+import AdsSettingsPage from "@/app/(dashboard)/[orgId]/settings/ads/page";
+import { META_ADS_MESSAGES } from "@/convex/ads/metaConnectionErrors";
+import { META_ADS_NOT_AVAILABLE } from "@/convex/ads/metaPilot";
+import { check, connection, en, heading, OFF, paste, PASTED, press, server, shown, toast, tokenField } from "@/test-utils/adsSettingsPage";
+
+vi.mock("convex/react", async () => (await import("@/test-utils/adsSettingsPage")).convexReact);
+vi.mock("@/components/ui/sonner", async () => ({ toast: (await import("@/test-utils/adsSettingsPage")).toast }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/org-a/settings/ads" }));
+vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org-a" }) }));
+vi.mock("@/components/providers/LanguageProvider", async () => ({ useLanguage: (await import("@/test-utils/adsSettingsPage")).useLanguage }));
+
+beforeEach(() => {
+  server.reset();
+  server.connection = OFF;
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+});
+
+function openForm() {
+  const page = render(<AdsSettingsPage />);
+  press(en.SetAdsConnect);
+  return page;
+}
+const refuse = (message: string) => {
+  server.answer = async () => { throw new ConvexError(message); };
+};
+
+test("connecting opens the form: the six steps, an app of the same business among them", () => {
+  openForm();
+  expect(heading()).toBe(en.SetAdsConnect);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  expect(screen.getAllByRole("listitem")).toHaveLength(6);
+  expect(shown(en.SetAdsStep4)).toBe(true);
+  expect(screen.getByText("ads_read").tagName).toBe("BDI");
+});
+
+test("the field hides what is typed, asks the browser not to keep it, and offers no way to show it", () => {
+  openForm();
+  const field = tokenField();
+  expect(field.type).toBe("password");
+  expect(field.getAttribute("autocomplete")).toBe("off");
+  expect(field.getAttribute("spellcheck")).toBe("false");
+  expect(field.dir).toBe("ltr");
+  // A browser that sends a form by itself puts named fields in the address.
+  expect(field.name).toBe("");
+  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([en.SetAdsTitle, en.SetAdsCheck]);
+});
+
+test("the token goes to the server alone, with exactly the two keys, and is cleared on success", async () => {
+  const logged = [
+    vi.spyOn(console, "log"), vi.spyOn(console, "info"), vi.spyOn(console, "warn"), vi.spyOn(console, "error"), vi.spyOn(console, "debug"),
+  ];
+  server.answer = async () => {
+    server.connection = connection({ accounts: [] });
+    return { generation: 4, accountCount: 3 };
+  };
+  openForm();
+  const field = tokenField();
+  paste();
+  expect(document.documentElement.outerHTML).not.toContain(PASTED);
+  await check();
+
+  expect(server.sent).toEqual([["ads/metaConnection:connect", { orgId: "org-a", token: PASTED }]]);
+  expect(field.value).toBe("");
+  expect(heading()).toBe(en.SetAdsPick);
+  const kept = [
+    document.documentElement.outerHTML, window.location.href, JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }),
+    document.cookie, JSON.stringify(window.history.state), JSON.stringify([toast.success.mock.calls, toast.error.mock.calls]),
+    JSON.stringify(logged.map((level) => level.mock.calls)), JSON.stringify(server.asked),
+  ];
+  for (const place of kept) expect(place ?? "").not.toContain(PASTED);
+});
+
+test.each([
+  ["tokenFormat", META_ADS_MESSAGES.tokenFormat, en.SetAdsTokenShape],
+  ["tokenRejected", META_ADS_MESSAGES.tokenRejected, en.SetAdsTokenRefused],
+  ["notReadOnly", META_ADS_MESSAGES.notReadOnly, en.SetAdsTokenCanChange],
+  ["missingAdsRead", META_ADS_MESSAGES.missingAdsRead, en.SetAdsTokenCannotRead],
+  ["metaUnavailable", META_ADS_MESSAGES.metaUnavailable, en.SetAdsOffline],
+  ["stale", META_ADS_MESSAGES.stale, en.SetAdsStale],
+  ["notConfigured", META_ADS_MESSAGES.notConfigured, en.SetAdsNotReady],
+  ["not in the pilot", META_ADS_NOT_AVAILABLE, en.SetAdsNotAvailable],
+  ["unexpected", META_ADS_MESSAGES.unexpected, en.SetAdsUnknown],
+  ["a sentence nobody mapped", `Graph said no to ${PASTED}`, en.SetAdsUnknown],
+])("refused (%s): our own sentence at the field, and the field is emptied", async (_name, said, words) => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  refuse(said);
+  openForm();
+  const field = tokenField();
+  paste();
+  await check();
+
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toBe(words);
+  expect(shown(said)).toBe(false);
+  expect(tokenField()).toBe(field);
+  expect(field.value).toBe("");
+  expect(field.getAttribute("aria-invalid")).toBe("true");
+  expect(field.getAttribute("aria-describedby")?.split(" ")).toContain(alert.id);
+  expect(document.activeElement).toBe(field);
+  // The steps step aside for the field, and stay within reach.
+  expect(shown(en.SetAdsStep1)).toBe(false);
+  expect(shown(en.SetAdsSixSteps)).toBe(true);
+  expect(JSON.stringify([logged.mock.calls, toast.error.mock.calls])).not.toContain(PASTED);
+});
+
+test("a failure that is not a refusal shows the general sentence and nothing of what came", async () => {
+  server.answer = async () => { throw new Error(`[CONVEX A(ads)] Uncaught TypeError: ${PASTED}`); };
+  openForm();
+  paste();
+  await check();
+  expect(screen.getByRole("alert").textContent).toBe(en.SetAdsUnknown);
+  expect(document.documentElement.outerHTML).not.toContain(PASTED);
+  expect(tokenField().value).toBe("");
+});
+
+test("an empty field is answered here, without asking the server", () => {
+  openForm();
+  paste("   ");
+  press(en.SetAdsCheck);
+  expect(screen.getByRole("alert").textContent).toBe(en.SetAdsNoToken);
+  expect(document.activeElement).toBe(tokenField());
+  expect(server.sent).toEqual([]);
+});
+
+test("while it is checked the button is busy, the field cannot change, and a second press sends nothing", async () => {
+  const answer = server.hold();
+  openForm();
+  paste();
+  press(en.SetAdsCheck);
+  const busy = screen.getByRole("button", { name: en.SetAdsChecking });
+  expect(busy.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByRole("status").textContent).toBe(en.SetAdsChecking);
+  expect(tokenField().readOnly).toBe(true);
+  fireEvent.click(busy);
+  fireEvent.submit(tokenField().form!);
+  expect(server.sent).toHaveLength(1);
+  server.connection = connection({ accounts: [] });
+  await answer({ generation: 4, accountCount: 3 });
+  expect(heading()).toBe(en.SetAdsPick);
+});
+
+test("going back empties the field, and a late answer does not pull the owner forward again", async () => {
+  const answer = server.hold();
+  openForm();
+  const field = tokenField();
+  paste();
+  press(en.SetAdsCheck);
+  press(en.SetAdsTitle);
+  expect(field.value).toBe("");
+  expect(heading()).toBe(en.SetAdsTitle);
+  server.connection = connection({ accounts: [] });
+  await answer({ generation: 4, accountCount: 3 });
+  expect(heading()).toBe(en.SetAdsTitle);
+});
+
+test("leaving the page empties the field, also when the browser keeps the page to come back to", () => {
+  const page = openForm();
+  const field = tokenField();
+  paste();
+  fireEvent(window, new Event("pagehide"));
+  expect(field.value).toBe("");
+  paste();
+  page.unmount();
+  expect(field.value).toBe("");
+});
