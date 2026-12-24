@@ -37,9 +37,8 @@ export function gitExecutable(exists = existsSync, resolve = resolveTrustedGitEx
 
 // An option value with its quoted parts, or a run of non-spaces when a quote does not close. The lookahead keeps one reading, so options cannot backtrack.
 const ARG = String.raw`(?=(?<arg>(?:"[^"]*"|'[^']*'|[^\s"'])+(?!\S)|\S+))\k<arg>`;
-const lastGroup = (match) => match.at(-1).toLowerCase();
 const GIT_STEP = new RegExp(
-  String.raw`\bgit(?:\.\w+)?\b((?:\s+(?:-[Cc]\s+${ARG}|--?[\w-]+(?:=\S+)?))*)\s+(commit|push)\b`,
+  String.raw`\bgit(?:\.\w+)?\b((?:\s+(?:-[Cc]\s+${ARG}|--?[\w-]+(?:=\S+)?))*)\s+(?<step>commit|push)\b`,
   "gi",
 );
 // A match is skipped only when git is an argument to one of these, as in
@@ -95,7 +94,6 @@ const RUNS_CODE_WORD = new RegExp(
   String.raw`^(?:bash|sh|zsh|dash|ksh|pwsh|powershell|cmd|eval|iex|invoke-expression|node|python\d*|ruby|perl|php|xargs|parallel|watch|find|start-process|saps|npx|pnpm|npm|yarn|env|sudo|exec|timeout|nice|nohup|time|ssh|su)$`,
   "i",
 );
-const EXECUTES_QUOTED = /\$\(|`/;
 
 function commandWord(segment) {
   const word = segment.trim().split(/\s+/).find((w) => w && !/^\w+=/.test(w) && !SKIPPED_WORDS.has(w)) ?? "";
@@ -141,11 +139,13 @@ function blankAsRead(command, alsoText, escapes) {
   const spans = []; // [start, end) of each quote-aware segment
   let start = 0;
   let quote = null;
+  let end = command.length; // the first quote that executes: its inner quotes pair differently, so nothing after it is blanked
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
     if (escapes && ch === "\\" && quote !== "'") i++;
     else if (quote) {
       if (ch === quote) quote = null;
+      else if (ch === "`" || command.startsWith("$(", i)) end = Math.min(end, i);
     } else if (ch === '"' || ch === "'") quote = ch;
     else if (/[;&|\n(){`]/.test(ch)) {
       spans.push([start, i]);
@@ -160,10 +160,8 @@ function blankAsRead(command, alsoText, escapes) {
       const ch = command[i];
       if (ch !== '"' && ch !== "'") continue;
       const close = command.indexOf(ch, i + 1);
-      if (close < 0 || close >= to) break;
-      if (!EXECUTES_QUOTED.test(command.slice(i + 1, close))) {
-        for (let k = i + 1; k < close; k++) out[k] = " ";
-      }
+      if (close < 0 || close >= Math.min(to, end)) break;
+      out.fill(" ", i + 1, close);
       i = close;
     }
   }
@@ -183,14 +181,14 @@ const GIT_BUILTINS = new Set([
   "update-index", "update-ref", "verify-commit", "verify-tag", "version", "whatchanged", "worktree", "write-tree",
 ]);
 const GIT_COMMAND = new RegExp(
-  String.raw`${COMMAND_POSITION}(?:[\w./~-]*/)?git(?:\.\w+)?\b((?:\s+(?:-[Cc]\s+${ARG}|--?[\w-]+(?:=\S+)?))*)\s+([^\s;&|()]+)`,
+  String.raw`${COMMAND_POSITION}(?:[\w./~-]*/)?git(?:\.\w+)?\b((?:\s+(?:-[Cc]\s+${ARG}|--?[\w-]+(?:=\S+)?))*)\s+(?<sub>[^\s;&|()]+)`,
   "gi",
 );
 // The same, once quotes are removed (`git "-c" alias.p=push p`); only the config options are read there.
 const ALIAS_CONFIG = /\bgit\b[^|;&\n]*\s(?:-c\s+alias\.|--config-env)/i;
 const mayBeAlias = (text) =>
   [...text.matchAll(GIT_COMMAND)].some(
-    (m) => /-c\s+alias\.|--config-env/i.test(m[1]) || !GIT_BUILTINS.has(lastGroup(m)),
+    (m) => /-c\s+alias\.|--config-env/i.test(m[1]) || !GIT_BUILTINS.has(m.groups.sub.toLowerCase()),
   );
 const REPO_ENV = /\b(?:GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE)=/;
 const CD = /(?:^|[;&|(\n{])\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|()]+)/g;
@@ -426,7 +424,7 @@ export function gitSteps(original) {
     const m = new RegExp(GIT_STEP.source, "i").exec(command.slice(found.index, found.index + found[0].length)) ?? found;
     m.index = found.index;
     const before = command.slice(0, m.index);
-    const step = lastGroup(m);
+    const step = m.groups.step.toLowerCase();
     const args = step === "commit" ? commitArgs(command.slice(m.index + m[0].length)) : { all: false, paths: [], unknown: false };
     const cdAll = [...before.matchAll(CD)].map((d) => unquote(d[1]));
     const cdDirs = cdAll.filter((d) => !DYNAMIC.test(d));
@@ -452,7 +450,7 @@ export function gitSteps(original) {
   // command to the shell. Steps seen only after normalising are unknown: the files cannot be read.
   const seen = normalizeWords(command);
   for (const type of ["commit", "push"]) {
-    const found = [...seen.matchAll(GIT_STEP)].filter((m) => lastGroup(m) === type && !isTextArgument(seen, m.index)).length;
+    const found = [...seen.matchAll(GIT_STEP)].filter((m) => m.groups.step.toLowerCase() === type && !isTextArgument(seen, m.index)).length;
     const have = steps.filter((st) => st.step === type).length;
     for (let i = have; i < found; i++) steps.push(unknownStep(type));
   }

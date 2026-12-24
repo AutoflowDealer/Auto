@@ -13,6 +13,10 @@ describe("quotes around a git step (SCRUM-1239)", () => {
     String.raw`echo "C:\dir\"; git push origin HEAD; echo "done"`,
     // An emoji is two UTF-16 units, so an index that counts characters blanks a part of the push.
     'echo "🤖🤖🤖🤖🤖🤖🤖🤖 done"; git push origin HEAD',
+    // Quotes inside a command substitution pair on their own, so the push stands between two of them.
+    'echo "$(echo "q"; git push origin HEAD; echo "z")"',
+    'echo "`echo "q"; git push origin HEAD; echo "z"`"',
+    'echo "$(echo "a;echo b"; git push origin HEAD; echo "z")"',
   ])("quoted text does not hide the push in %s", (command) => {
     expect(stepsOf(command)).toEqual([{ step: "push", dirs: [], unknown: false }]);
   });

@@ -54,6 +54,7 @@ The hook used to read the whole session transcript into one string. Above about 
 The scan did not know that a backslash escapes a quote in Bash. In `echo \"; git push; echo \"` it took the push for quoted text, and the hook asked for nothing. It also stopped at an option value with quotes inside, such as `credential.helper='!f x'`, and knew only that some push might follow.
 
 - PowerShell does not escape a quote with a backslash. The scan now reads the command both ways, and it takes text as quoted only when both readings do. If the two disagree, a step in that text counts.
+- Bash pairs the quotes inside `"$(…)"` on their own. In `echo "$(echo "q"; git push; echo "z")"` the scan took the push for quoted text. From the first quoted text that holds `$(` or a backtick, the scan now takes nothing as quoted text.
 - An option value can have quoted parts, and the scan reads each value in one way only. Before, the time doubled about once for every option with a quoted value: 27 of them took 8.5 seconds.
 - `git status; git -c credential.helper='!f x' push` is now refused with the advice to push on its own. Before, the hook asked for the skills of a money change instead and gave no such advice.
 
