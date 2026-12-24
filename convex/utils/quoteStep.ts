@@ -95,7 +95,7 @@ export function liveDealOf({ applications, sales }: Pick<Links, "applications" |
 }
 
 export function quoteState(quote: Quote, links: Links): QuoteState {
-  const { applications, sales } = links;
+  const { applications } = links;
   if (quote.supersededAt !== undefined) return { state: "ENDED", outcome: "REPLACED" };
   const deal = liveDealOf(links);
   if (deal) return { state: "ENDED", outcome: "DEAL", ...deal };
