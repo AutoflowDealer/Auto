@@ -1606,7 +1606,7 @@
     {
       "id": "sales-list",
       "route": "/[orgId]/sales/sales",
-      "landsOn": "/[orgId]/deals",
+      "landsOn": "/[orgId]/deals?view=sold",
       "pageFile": "app/(dashboard)/[orgId]/sales/sales/page.tsx",
       "sources": [
         "app/(dashboard)/[orgId]/sales/sales/**"

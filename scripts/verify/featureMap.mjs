@@ -184,16 +184,40 @@ function screenProblems(feature, languagesOffered, { files, read }) {
   return problems;
 }
 
+/** `/${orgId}/deals` gives "/[orgId]/deals"; an address that is not written out gives its own source text. */
+function writtenAddress(node) {
+  if (!node) return "";
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (!ts.isTemplateExpression(node)) return node.getText();
+  return node.head.text + node.templateSpans.map((span) => `[${span.expression.getText()}]${span.literal.text}`).join("");
+}
+
+/** A statement that stands directly in a function's body, so no condition inside the function guards it. */
+const standsInBody = (node) => ts.isExpressionStatement(node) && ts.isBlock(node.parent) && ts.isFunctionLike(node.parent.parent);
+
+/** Where a page forwards to, or undefined. Only a `redirect` that no condition guards makes the page a forward. */
+function forwardOf(file, source) {
+  let target;
+  const visit = (node) => {
+    const call = standsInBody(node) ? node.expression : undefined;
+    if (call && ts.isCallExpression(call) && calleeNames(call.expression).join(".") === "redirect") {
+      target ??= writtenAddress(call.arguments[0]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true));
+  return target;
+}
+
 /** A page that only forwards is judged where it lands: a mapped screen that the same roles may open. */
 function landingProblems({ id, pageFile, landsOn, access }, features, read) {
-  const forwards = /\bredirect\(/.test(read(pageFile) ?? "");
-  if (forwards && !landsOn) return [`${id}: its page redirects, so landsOn must name the route it forwards to`];
-  if (!landsOn) return [];
-  if (!forwards) return [`${id}: landsOn is set, but its page does not redirect`];
-  const target = features.find(({ route }) => route === landsOn);
-  if (!target) return [`${id}: landsOn ${landsOn} is not the route of a mapped screen`];
+  const forward = forwardOf(pageFile, read(pageFile) ?? "");
+  if (forward === undefined) return landsOn === undefined ? [] : [`${id}: landsOn is set, but its page does not forward`];
+  if (landsOn !== forward) return [`${id}: its page forwards, so landsOn must be ${forward}`];
+  const target = features.find(({ route }) => route === forward.split("?")[0]);
+  if (!target) return [`${id}: it forwards to ${forward}, which is not a mapped screen`];
   const sameRoles = String(target.access.allowed) === String(access.allowed);
-  return sameRoles ? [] : [`${id}: other roles may open ${landsOn}, where it forwards to`];
+  return sameRoles ? [] : [`${id}: it forwards to ${forward}, which other roles may open`];
 }
 
 /**

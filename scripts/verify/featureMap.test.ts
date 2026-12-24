@@ -86,15 +86,33 @@ describe("feature map", { timeout: 60_000 }, () => {
     );
   });
 
-  test("a page that forwards says where it lands, and lands on a mapped screen for the same roles", () => {
-    expect(changed((m) => delete feature(m, "sales-list").landsOn)).toEqual([
-      "sales-list: its page redirects, so landsOn must name the route it forwards to",
+  test("a page that forwards says where it lands, view included, and no other page does", () => {
+    const must = "sales-list: its page forwards, so landsOn must be /[orgId]/deals?view=sold";
+    expect(changed((m) => delete feature(m, "sales-list").landsOn)).toEqual([must]);
+    expect(changed((m) => (feature(m, "sales-list").landsOn = "/[orgId]/deals"))).toEqual([must]);
+    for (const landsOn of ["/[orgId]/deals", false]) {
+      expect(changed((m) => (feature(m, "deals-list").landsOn = landsOn))).toEqual(["deals-list: landsOn is set, but its page does not forward"]);
+    }
+  });
+
+  test("a page forwards by its code, not by its text, to a mapped screen for the same roles", () => {
+    const { pageFile } = feature(map, "sales-list");
+    const written = (body: string, landsOn: string) => {
+      const copy = structuredClone(map);
+      feature(copy, "sales-list").landsOn = landsOn;
+      const source = `export default function Page({ orgId }) { ${body} }`;
+      return featureMapProblems(copy, { ...repo, read: (file: string) => (file === pageFile ? source : read(file)) });
+    };
+    const sold = "/[orgId]/deals?view=sold";
+    const none = ["sales-list: landsOn is set, but its page does not forward"];
+    expect(written("redirect (`/${orgId}/deals?view=sold`);", sold)).toEqual([]);
+    expect(written("// redirect(`/${orgId}/deals?view=sold`);\n return null;", sold)).toEqual(none);
+    expect(written("if (!orgId) { redirect(`/${orgId}/deals?view=sold`); } return null;", sold)).toEqual(none);
+    expect(written("redirect(`/${orgId}/nowhere`);", "/[orgId]/nowhere")).toEqual([
+      "sales-list: it forwards to /[orgId]/nowhere, which is not a mapped screen",
     ]);
-    expect(changed((m) => (feature(m, "sales-list").landsOn = "/[orgId]/nowhere"))).toEqual([
-      "sales-list: landsOn /[orgId]/nowhere is not the route of a mapped screen",
-    ]);
-    expect(changed((m) => (feature(m, "sales-list").landsOn = "/[orgId]/accounting"))).toEqual([
-      "sales-list: other roles may open /[orgId]/accounting, where it forwards to",
+    expect(written("redirect(`/${orgId}/accounting`);", "/[orgId]/accounting")).toEqual([
+      "sales-list: it forwards to /[orgId]/accounting, which other roles may open",
     ]);
   });
 
