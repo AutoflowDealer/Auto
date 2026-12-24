@@ -1,7 +1,6 @@
 "use client";
 import { useState } from "react";
 import type { Id } from "@/convex/_generated/dataModel";
-import { CustomerDetailsDialog } from "@/components/customers/CustomerDetailsDialog";
 import { ChoiceField, NoteField, WhenFields } from "./TaskFields";
 import { TaskDialog } from "./TaskDialog";
 import { TaskHistoryDialog } from "./TaskHistoryDialog";
@@ -143,10 +142,6 @@ export function TaskDialogs({ dialog, orgId, me, said, access, changes, onClose 
   const { kind, task } = dialog;
   const shared = { task, said, changes, onClose };
   if (kind === "history") return <TaskHistoryDialog orgId={orgId} task={task} said={said} onClose={onClose} />;
-  if (kind === "contact")
-    return access.customers ? (
-      <CustomerDetailsDialog taskContext={task.title} customerId={task.customerId ?? null} open onOpenChange={onClose} />
-    ) : null;
   if (kind === "delete")
     return access.remove ? (
       <WorkDialog

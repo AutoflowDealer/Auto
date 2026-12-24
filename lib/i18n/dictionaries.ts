@@ -55,6 +55,7 @@ import { leadsDeskEn, leadsDeskAr } from "./domains/leadsDesk";
 import { leadDeskEn, leadDeskAr } from "./domains/leadDesk";
 import { customerDeskEn, customerDeskAr } from "./domains/customerDesk";
 import { socialDeskEn, socialDeskAr } from "./domains/socialDesk";
+import { customerPageEn, customerPageAr } from "./domains/customerPage";
 
 export type Locale = "en" | "ar";
 
@@ -116,6 +117,7 @@ const en = {
   ...leadDeskEn,
   ...customerDeskEn,
   ...socialDeskEn,
+  ...customerPageEn,
 };
 
 /**
@@ -196,6 +198,7 @@ const ar: Record<keyof typeof en, string> = {
   ...leadDeskAr,
   ...customerDeskAr,
   ...socialDeskAr,
+  ...customerPageAr,
 };
 
 export const dictionaries = {

@@ -149,30 +149,6 @@ export function useFacts(orgId: OrgId, reads: CustomerId[][], asOf: AsOf | null)
   };
 }
 
-function ReadCustomer({ orgId, id, onRead }: Readonly<{ orgId: OrgId; id: CustomerId; onRead: (id: string, read: Customer) => void }>) {
-  const read = useQuery(api.customers.get, { orgId, customerId: id });
-  const told = useCallback((customer: Customer) => onRead(id, customer), [id, onRead]);
-  return <Told value={read} onTold={told} />;
-}
-
-export type OneRead = Readonly<{ customer: Customer | "failed" | undefined; reader: ReactNode }>;
-
-/** One customer who is not in the page of the list read so far: the one a link names. */
-export function useOneCustomer(orgId: OrgId, id: string | null): OneRead {
-  const [answer, setAnswer] = useState<{ id: string; customer: Customer | "failed" }>();
-  const onRead = useCallback((asked: string, customer: Customer) => setAnswer({ id: asked, customer }), []);
-  const failed = useCallback(() => id && setAnswer({ id, customer: "failed" }), [id]);
-  return {
-    customer: answer && answer.id === id ? answer.customer : undefined,
-    reader: id && (
-      <Contained key={id} onFailed={failed}>
-        {/* An id that is no customer's is refused by the server, which reads as a link that does not open. */}
-        <ReadCustomer orgId={orgId} id={id as CustomerId} onRead={onRead} />
-      </Contained>
-    ),
-  };
-}
-
 /** The server compares a single letter only with the newest customers, so a search starts at two. */
 export const SEARCH_LETTERS = 2;
 /** `customers.search` answers with at most this many. */

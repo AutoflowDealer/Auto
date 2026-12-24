@@ -146,7 +146,7 @@ function Source({ page: { orgId, say, can }, item }: Shown) {
     );
   if (customerId && can.customers)
     return (
-      <Link href={`/${orgId}/customers?highlightId=${customerId}`} className={textLink}>
+      <Link href={`/${orgId}/customers/${customerId}`} className={textLink}>
         {t("ApvOpenCustomer")}
       </Link>
     );

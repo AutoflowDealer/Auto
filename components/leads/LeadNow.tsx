@@ -200,7 +200,7 @@ export function LeadNow({ context, wait, messages, tasks, due, sale }: Readonly<
       ),
       steps: [
         access.sales && saleOf && { label: t("ProspectOpenDeal"), href: `/${orgId}/sales/${saleOf._id}/deal` },
-        access.customers && { label: t("ProspectOpenCustomer"), href: `/${orgId}/customers?highlightId=${lead.customerId}` },
+        access.customers && { label: t("ProspectOpenCustomer"), href: `/${orgId}/customers/${lead.customerId}` },
       ],
     },
     lost: {

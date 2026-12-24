@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import {
-  ALL, asked, customer, factsOf, id, noDeal, openDeal, ORG, owes, resetServer, server, totalsOf,
+  ALL, asked, customer, factsOf, id, noDeal, openDeal, ORG, owes, resetServer, router, server, totalsOf,
 } from "./__fixtures__/customersServer";
 import { button, openCustomers, press, rowNames, rowOf, type } from "./__fixtures__/openCustomers";
 
@@ -46,8 +46,7 @@ describe("the top of the page", () => {
     expect(now.textContent).toContain("One customer owes us");
     expect(now.textContent).toMatch(/Needed now: .*120.* is late/);
     expect(within(now).getByRole("link", { name: "Follow up the money" }).getAttribute("href")).toContain(`/${ORG}/`);
-    fireEvent.click(within(now).getByRole("button", { name: /Aida Synthetic/ }));
-    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(within(now).getByRole("link", { name: /Aida Synthetic/ }).getAttribute("href")).toBe(`/${ORG}/customers/Aida`);
   });
 
   test("while the totals are pending, nobody is said to owe or not to owe", () => {
@@ -89,7 +88,7 @@ describe("the top of the page", () => {
     }
   });
 
-  test("someone who owes and was removed is named, but is no button to a page that refuses them", () => {
+  test("someone who owes and was removed is named, but is no link to a page that refuses them", () => {
     usual();
     server.answers[TOTALS] = totalsOf(2, {
       ...owes(400, 0), customers: 2,
@@ -98,7 +97,8 @@ describe("the top of the page", () => {
     openCustomers();
     const now = screen.getByRole("region", { name: /You have 2 customers\. 2 customers owe us/ });
     expect(now.textContent).toContain("Gone Synthetic");
-    expect(within(now).getAllByRole("button").map((one) => one.textContent)).toEqual([expect.stringContaining("Aida Synthetic")]);
+    expect(within(now).getByRole("link", { name: /Aida Synthetic/ })).toBeTruthy();
+    expect(within(now).queryByRole("link", { name: /Gone Synthetic/ })).toBeNull();
   });
 
   test("totals that failed say so, keep the names, and can be tried again", () => {
@@ -217,7 +217,8 @@ describe("what each person may see", () => {
     server.permissions = ["view:customers"];
     openCustomers();
     expect(asked(FACTS)).toEqual([]);
-    expect(screen.getAllByRole("button").map((one) => one.textContent)).toEqual(["All", "No phone", "Aida Synthetic", "Basel Synthetic"]);
+    expect(screen.getAllByRole("button").map((one) => one.textContent)).toEqual(["All", "No phone"]);
+    expect(screen.getByRole("link", { name: "Aida Synthetic" }).getAttribute("href")).toBe(`/${ORG}/customers/Aida`);
   });
 
   test("each of add, edit and remove needs its own permission", async () => {
@@ -408,32 +409,16 @@ describe("the book", () => {
   });
 });
 
-describe("a link that names a customer", () => {
-  test("marks them in the list", () => {
-    usual();
-    server.address = "highlightId=Basel";
-    openCustomers();
-    expect(rowOf("Basel")?.className).toContain("outline-(--show-amber)");
-    expect(asked("customers:get")).toEqual([]);
-  });
-
-  test("brings them to the top when the pages read so far do not hold them", () => {
-    usual();
-    server.address = "highlightId=Faraway";
-    server.answers["customers:get"] = () => customer("Faraway");
-    openCustomers();
-    expect(rowNames()).toEqual(["Faraway", "Aida", "Basel"]);
-    expect(rowOf("Faraway")?.className).toContain("outline-(--show-amber)");
-  });
-
-  test("that does not open says so and keeps the list", () => {
-    usual();
-    server.address = "highlightId=Gone";
-    server.answers["customers:get"] = failed;
-    openCustomers();
-    expect(text()).toContain("We could not open the customer in this link.");
-    expect(rowNames()).toEqual(["Aida", "Basel"]);
-  });
+test.each([
+  ["Basel", "Basel"],
+  ["../sales", "..%2Fsales"],
+])("an old link that names a customer (%s) leads to their page and reads no list", (linked, part) => {
+  usual();
+  server.address = new URLSearchParams({ highlightId: linked }).toString();
+  openCustomers();
+  expect(router.replace.mock.calls).toEqual([[`/${ORG}/customers/${part}`]]);
+  expect(rowNames()).toEqual([]);
+  expect(asked(FACTS)).toEqual([]);
 });
 
 describe("the day that late is about", () => {
