@@ -1,18 +1,18 @@
 "use client";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { FirstField } from "@/components/settings/FirstField";
 import { SettingsDialog } from "@/components/settings/SettingsDialog";
 import { typedOver } from "@/components/settings/typedOver";
 import { NoteField, SelectField, TextField } from "@/components/tasks/TaskFields";
 import type { Id } from "@/convex/_generated/dataModel";
-import { draftOf, EMPTY_DRAFT, type Branch, type BranchDraft } from "./branchRecord";
+import { cleanDraft, draftOf, EMPTY_DRAFT, type Branch, type BranchDraft } from "./branchRecord";
 import { useManagers } from "./useBranchReads";
 
 const isSame = (one: string, other: string) => one.trim().toLowerCase() === other.trim().toLowerCase();
 
 /** Asks about a new branch, or shows what is stored about `branch` to change it. */
-export function BranchDialog({ orgId, branch, others, title, note, ok, onSave, onClose }: Readonly<{
+export function BranchDialog({ orgId, branch, others, title, note, ok, onSave, onClose, children }: Readonly<{
   orgId: Id<"organizations">;
   branch?: Branch;
   /** The names of the other branches: two alike could not be told apart. */
@@ -23,6 +23,8 @@ export function BranchDialog({ orgId, branch, others, title, note, ok, onSave, o
   /** Saves it, and answers what to say. Not called when nothing changed. */
   onSave: (draft: BranchDraft) => Promise<string>;
   onClose: () => void;
+  /** One more field, under the others. */
+  children?: ReactNode;
 }>) {
   const { t } = useLanguage();
   const stored = branch ? draftOf(branch) : EMPTY_DRAFT;
@@ -34,11 +36,12 @@ export function BranchDialog({ orgId, branch, others, title, note, ok, onSave, o
   const write = (change: Partial<BranchDraft>) => setTyped((before) => ({ ...before, ...change }));
 
   async function save() {
-    const wanted = typedOver(stored, opened, typed);
+    const wanted = cleanDraft(typedOver(stored, opened, typed, cleanDraft));
     const found = problemWith(wanted.name);
     setProblem(found);
     if (found) return false;
-    const isChanged = (Object.keys(stored) as (keyof BranchDraft)[]).some((key) => wanted[key] !== stored[key]);
+    const now = cleanDraft(stored);
+    const isChanged = (Object.keys(now) as (keyof BranchDraft)[]).some((key) => wanted[key] !== now[key]);
     return isChanged ? onSave(wanted) : null;
   }
   function problemWith(name: string) {
@@ -61,6 +64,7 @@ export function BranchDialog({ orgId, branch, others, title, note, ok, onSave, o
         />
         <TextField optional label={t("SetBranchPhone")} value={draft.phone} onChange={(phone) => write({ phone })} />
         <NoteField optional label={t("SetBranchPhonesLabel")} value={draft.otherPhones} onChange={(otherPhones) => write({ otherPhones })} />
+        {children}
       </FirstField>
     </SettingsDialog>
   );

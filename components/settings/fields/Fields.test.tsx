@@ -168,6 +168,19 @@ test("a name typed back to what it was does not undo a colleague's new name", as
   );
 });
 
+test("choices typed back with an empty line do not remove a colleague's new choice", async () => {
+  const page = render(<FieldsPage />);
+  press(open("Found us by"), "Edit");
+  type("New name", "Found us by ");
+  type("The choices, one on each line", "Radio\nFriend\n");
+  server.rows = [field("l1", "lead", "Source", { fieldType: "select", options: ["Radio", "Friend", "Website"] })];
+  page.rerender(<FieldsPage />);
+  expect(dialog().queryByText(/can be erased/)).toBeNull();
+  press(dialog(), "Save");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(server.sent).toEqual([]);
+});
+
 test("a field a colleague deleted meanwhile keeps its dialog, and the refusal is said there", async () => {
   server.answer = async () => {
     throw new ConvexError("Custom field not found in this organization.");

@@ -26,6 +26,15 @@ export const draftOf = (branch: Branch): BranchDraft => ({
   otherPhones: phonesToText(branch.additionalPhones),
 });
 
+/** The draft as it would be saved. */
+export const cleanDraft = (draft: BranchDraft): BranchDraft => ({
+  name: draft.name.trim(),
+  managerId: draft.managerId,
+  address: draft.address.trim(),
+  phone: draft.phone.trim(),
+  otherPhones: phonesToText(parsePhoneLines(draft.otherPhones)),
+});
+
 /** An emptied field goes as undefined, which erases it. */
 export const sentOf = (draft: BranchDraft) => {
   const otherPhones = parsePhoneLines(draft.otherPhones);

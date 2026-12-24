@@ -92,6 +92,10 @@ export function AddFieldDialog({ fields, startKind, onAdd, onClose }: Readonly<{
   );
 }
 
+type FieldEdit = { name: string; star: boolean; choices: string };
+/** The values as they would be saved. */
+const cleanEdit = ({ name, star, choices }: FieldEdit): FieldEdit => ({ name: name.trim(), star, choices: choicesIn(choices).join("\n") });
+
 export function EditFieldDialog({ field, fields, onSave, onClose }: Readonly<{
   field: Field;
   fields: readonly Field[];
@@ -99,19 +103,20 @@ export function EditFieldDialog({ field, fields, onSave, onClose }: Readonly<{
   onClose: () => void;
 }>) {
   const { t } = useLanguage();
-  const stored = { name: field.fieldName, star: field.isRequired, choices: (field.options ?? []).join("\n") };
+  const stored: FieldEdit = { name: field.fieldName, star: field.isRequired, choices: (field.options ?? []).join("\n") };
   const [opened] = useState(stored);
   // Only what was typed here: what a colleague changes meanwhile in another part is shown, and not put back.
-  const [typed, setTyped] = useState<Partial<typeof stored>>({});
+  const [typed, setTyped] = useState<Partial<FieldEdit>>({});
   const [problems, setProblems] = useState<Problems>({});
   const isChoice = field.fieldType === "select";
   const { name, star, choices } = { ...stored, ...typed };
-  const wanted = typedOver(stored, opened, typed);
+  const now = cleanEdit(stored);
+  const wanted = cleanEdit(typedOver(stored, opened, typed, cleanEdit));
   const options = choicesIn(wanted.choices);
   const gone = isChoice ? (field.options ?? []).filter((option) => option.trim() && !options.includes(option.trim())) : [];
 
   async function save() {
-    const fieldName = wanted.name.trim();
+    const fieldName = wanted.name;
     const found: Problems = {
       name: nameProblem(fieldName),
       choices: isChoice && options.length === 0 ? t("SetFieldChoicesNeed") : undefined,
@@ -119,9 +124,9 @@ export function EditFieldDialog({ field, fields, onSave, onClose }: Readonly<{
     setProblems(found);
     if (!isFine(found)) return false;
     const change: FieldChange = {
-      ...(fieldName === field.fieldName ? {} : { fieldName }),
-      ...(wanted.star === field.isRequired ? {} : { isRequired: wanted.star }),
-      ...(wanted.choices !== stored.choices && options.join("\n") !== stored.choices ? { options } : {}),
+      ...(fieldName === now.name ? {} : { fieldName }),
+      ...(wanted.star === now.star ? {} : { isRequired: wanted.star }),
+      ...(wanted.choices === now.choices ? {} : { options }),
     };
     if (Object.keys(change).length === 0) return null;
     await onSave(change);

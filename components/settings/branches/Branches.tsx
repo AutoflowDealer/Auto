@@ -17,26 +17,23 @@ import { cn } from "@/lib/utils";
 import { BranchDialog } from "./BranchDialog";
 import { BranchRow } from "./BranchRow";
 import { isManagerGone, sentOf, wholeRecord, type Branch } from "./branchRecord";
+import { AddBranchDialog, StartDialog } from "./NewBranchDialogs";
 import { usePlan } from "./useBranchReads";
-
-/** What `branches.migrateToDefaultBranch` calls the branch it makes. */
-const FIRST_BRANCH_NAME = "Main Showroom";
 
 type Asking = { what: "add" } | { what: "start" } | { what: "edit" | "close"; row: Branch };
 
 /** The branches: see, add, change, close and open again. It sits in a <SettingsFrame>. */
 export function Branches({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { t, locale } = useLanguage();
-  const stored = useQuery(api.branches.list, { orgId });
+  const branches = useQuery(api.branches.list, { orgId });
   const plan = usePlan(orgId);
   const change = useBranchChange(orgId);
   const [asking, setAsking] = useState<Asking | null>(null);
 
-  // Until the plan has answered, neither a button nor its absence would be the truth.
-  const branches = plan.state === "loading" ? undefined : stored;
   const details = plan.state === "ready" ? plan.data.planDetails : null;
-  // Not known is not a no: the server decides then, and the page says so.
-  const canChange = details?.gates.multiBranch !== false;
+  // Nothing is offered before the plan has answered. When it cannot answer, that is not a no: the
+  // server decides then, and the page says so.
+  const canChange = plan.state !== "loading" && details?.gates.multiBranch !== false;
   const isEmpty = branches?.length === 0;
   const addButton = (look: string) => (
     <button type="button" onClick={() => setAsking({ what: "add" })} className={look}>
@@ -50,7 +47,8 @@ export function Branches({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
         note={t("SetBranchesNote")}
         action={branches && !isEmpty && canChange ? addButton(mainButton) : undefined}
       />
-      {!branches && <ListBones />}
+      {/* What an empty page offers depends on the plan. */}
+      {(!branches || (isEmpty && plan.state === "loading")) && <ListBones />}
       {branches && plan.state === "failed" && (
         <p className={cn(panel, "px-[18px] py-4 font-bold text-(--show-amber-text)")}>{t("SetBranchPlanUnknown")}</p>
       )}
@@ -100,7 +98,7 @@ function useBranchChange(orgId: Id<"organizations">) {
   const update = useMutation(api.branches.update);
   const start = useMutation(api.branches.migrateToDefaultBranch);
   return {
-    add: (branch: ReturnType<typeof sentOf>) => add({ orgId, ...branch, isActive: true }),
+    add: (branch: ReturnType<typeof sentOf> & { isActive: boolean }) => add({ orgId, ...branch }),
     update: async (branch: ReturnType<typeof wholeRecord>) => {
       try {
         await update({ orgId, ...branch });
@@ -132,39 +130,11 @@ function Dialog({ orgId, asking, branches, change, onClose }: Readonly<{
   onClose: () => void;
 }>) {
   const { t } = useLanguage();
-  // What the page said when the dialog opened: the new branch may arrive before it closes.
-  const [wasEmpty] = useState(branches.length === 0);
   const said = (sentence: string, name: string) => interpolate(sentence, { name: inText(name) });
 
-  if (asking.what === "start")
-    return (
-      <SettingsDialog
-        title={t("SetBranchStartTitle")}
-        note={said(t("SetBranchStartNote"), FIRST_BRANCH_NAME)}
-        ok={t("SetBranchStartOk")}
-        onSave={async () => {
-          await change.start();
-          return t("SetBranchStarted");
-        }}
-        onClose={onClose}
-      />
-    );
+  if (asking.what === "start") return <StartDialog hasBranch={branches.length > 0} onStart={change.start} onClose={onClose} />;
   if (asking.what === "add")
-    return (
-      <BranchDialog
-        orgId={orgId}
-        others={branches.map((branch) => branch.name)}
-        title={t("SetBranchAddTitle")}
-        note={t(wasEmpty ? "SetBranchAddFirstNote" : "SetBranchAddNote")}
-        ok={t("SetBranchAdd")}
-        onSave={async (draft) => {
-          const sent = sentOf(draft);
-          await change.add(sent);
-          return said(t("SetBranchAdded"), sent.name);
-        }}
-        onClose={onClose}
-      />
-    );
+    return <AddBranchDialog orgId={orgId} names={branches.map((branch) => branch.name)} onAdd={change.add} onClose={onClose} />;
 
   const branch = branches.find((one) => one._id === asking.row._id) ?? asking.row;
   if (asking.what === "edit")

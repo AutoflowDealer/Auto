@@ -155,9 +155,11 @@ test("without the plan there is no button that would be refused, and the branche
   expect(open("Airport Road").queryByRole("button")).toBeNull();
 });
 
-test("until the plan has answered the page promises nothing; when it cannot answer, it says so", () => {
+test("until the plan has answered the branches show and nothing is offered; when it cannot answer, it says so", () => {
   server.rows["subscriptions:getMySubscription"] = undefined;
   const page = render(<BranchesPage />);
+  expect(open("Airport Road").getByText("0790000002")).toBeTruthy();
+  open("Zarqa");
   expect(screen.queryByRole("button")).toBeNull();
   expect(screen.queryByRole("link", { name: "See the plans" })).toBeNull();
 
@@ -179,6 +181,75 @@ test("starting with one branch is offered only without branches, and asks first"
   expect(server.sent).toEqual([]);
   press(dialog(), "Make the branch");
   await waitFor(() => expect(server.sent).toEqual([["branches:migrateToDefaultBranch", { orgId: "org-a" }]]));
+});
+
+test("an empty list offers nothing until the plan has answered", () => {
+  server.rows["branches:list"] = [];
+  server.rows["subscriptions:getMySubscription"] = undefined;
+  render(<BranchesPage />);
+  expect(screen.queryByText(dictionaries.en.SetBranchesEmptyTitle)).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("a colleague's branch stops the open start dialog: everything would go into their branch", async () => {
+  server.rows["branches:list"] = [];
+  const page = render(<BranchesPage />);
+  press(screen, "Start with a first branch");
+  server.rows["branches:list"] = [zarqa];
+  page.rerender(<BranchesPage />);
+  expect(dialog().queryByRole("button", { name: "Make the branch" })).toBeNull();
+  expect(dialog().getByText(dictionaries.en.SetBranchStartLateNote)).toBeTruthy();
+  press(dialog(), "Go back");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(server.sent).toEqual([]);
+});
+
+test("the branch made by the start dialog itself is not taken for a colleague's", async () => {
+  let done = (_: unknown) => {};
+  server.answer = () => new Promise((resolve) => { done = resolve; });
+  server.rows["branches:list"] = [];
+  const page = render(<BranchesPage />);
+  press(screen, "Start with a first branch");
+  press(dialog(), "Make the branch");
+  server.rows["branches:list"] = [{ ...zarqa, name: "Main Showroom" }];
+  page.rerender(<BranchesPage />);
+  expect(dialog().queryByText(dictionaries.en.SetBranchStartLateNote)).toBeNull();
+  done(null);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("a new branch is open unless closed is chosen", async () => {
+  render(<BranchesPage />);
+  const add = (name: string) => {
+    press(screen, "Add a branch");
+    fireEvent.change(dialog().getByLabelText("Branch name"), { target: { value: name } });
+  };
+  add("Salt");
+  press(dialog(), "Add a branch");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  add("Irbid");
+  fireEvent.click(dialog().getByLabelText("Closed"));
+  press(dialog(), "Add a branch");
+  await waitFor(() => expect(server.sent).toHaveLength(2));
+  expect(server.sent.map(([, sent]) => [sent.name, sent.isActive])).toEqual([["Salt", true], ["Irbid", false]]);
+});
+
+test("spaces and empty lines around what was already there are not a change", async () => {
+  const page = render(<BranchesPage />);
+  press(open("Airport Road"), "Edit");
+  const write = (label: string | RegExp, value: string) => fireEvent.change(dialog().getByLabelText(label), { target: { value } });
+  write("Branch name", "Airport Road ");
+  write(/^Address/, " Amman");
+  write(/^Phone/, "0790000001 ");
+  write(/^Other phones/, "0790000002\n0790000003\n");
+  server.rows["branches:list"] = [
+    { ...airport, name: "Airport", address: "Madaba", phone: "0795555555", additionalPhones: ["0790000002", "0790000003", "0790000004"] },
+    zarqa,
+  ];
+  page.rerender(<BranchesPage />);
+  press(dialog(), "Save");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(server.sent).toEqual([]);
 });
 
 test("a refused change stays in the dialog with what was typed, and is sent once however often it is pressed", async () => {
