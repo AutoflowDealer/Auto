@@ -25,11 +25,60 @@ It does not recognise other secrets. It counts a skill only when:
   stops unless that list has exactly one text for the skill. When the same skill was loaded again after the list, the
   script judges the last text that arrived instead, and stops when the call of that text failed or has no result. A
   `SKILL.md` that the compaction cut short does not count. A repeated `/simplify`
-  counts only when its entry names the built-in
+  counts only when that text is the built-in's
 - a tool call of the same transcript names a folder with this worktree's name, so that another lane of the session does
   not count
 
 `--verify` applies the same folder rule with the name that the record states.
+
+## Repeated calls, and two changes in one session (SCRUM-1239)
+
+Each test named here is in `scripts/skillEnforcement/skillRecordRuns.test.ts`.
+
+A repeated `Skill` call can link one of three sentences instead of the skill text: "loaded earlier" after a compaction,
+"Re-invocation of", or "is already loaded above". The script then judges a text that the session already had. After a
+compaction that is the latest list of invoked skills, or a newer load of the same name. Without a compaction it is the
+last load of that name earlier in the same transcript. The built-in `/simplify` names no folder, so the script knows it
+by the start of the first text that the call links. That text names the call's own arguments exactly, if it has any, and
+then a line starts with `/simplify →`. A copy names a folder. On 2026-12-24 the transcripts on the author's machine held
+261 real calls of the built-in. The 148 first calls each linked that text. The other 113 linked a repeat sentence: 111
+"Re-invocation of", 1 "loaded earlier" and 1 "is already loaded above". Of all these calls, 259 linked the built-in's
+text, alone or after the sentence, and each text named the arguments of its own call.
+
+- The script refuses a `/simplify` call that links neither: test "a first /simplify call that links no text of the
+  built-in is refused".
+- The script refuses a call whose text does not name exactly its own arguments: test "of a copy of /simplify is refused
+  when its text does not name exactly the call's own arguments".
+- A built-in that was loaded after a compaction counts when it is called again: test "of the built-in /simplify counts
+  when it was loaded after the reminder".
+- The script refuses a repeated call that has no such text, or whose load failed or has no result: test "is refused when
+  no earlier call of that name loaded a text that succeeded" and test "of /simplify is refused when the first call linked
+  nothing, failed or is not there".
+- A copy of `/simplify` that is called again with one of the three sentences does not count as the built-in: test "of a
+  copy of /simplify does not count as the built-in". With an unknown sentence the script refuses it, also when the
+  built-in's text follows: test "of a copy of /simplify is refused when the sentence differs, with the built-in's text
+  after it or in it".
+- The script refuses a sentence that names another skill or differs: test "is refused when the sentence names another
+  skill or differs", and for `/simplify` test "of /simplify is refused when the sentence names another skill or differs".
+- A run from before the branch is not judged, so its form does not stop the record: the tests under "a start before the
+  branch". A time that cannot be read refuses the record: test "an unreadable time stops the record whenever the branch
+  started".
+
+One session can work on two changes. For each skill the record takes the earliest run whose own arguments name this
+worktree folder. If no run's arguments do, it takes the earliest run that names no other worktree of
+`git worktree list`.
+
+- A run whose arguments name another worktree and not this one never counts: test "a run that names only another worktree
+  never counts". `--write` and `--verify` both refuse it, and both stop when git lists no worktree: test "--write and
+  --verify both refuse a run for another worktree, and an empty worktree list". `--verify` accepts any other real run,
+  also one that `--write` would not choose. The form and the time of a run for another worktree are not judged: test "a
+  run for another worktree with a form that the script does not know does not stop the record" and test "an unreadable
+  time stops the record only for a run that is not another worktree's".
+- A longer folder name is another worktree. When git lists it, that holds for names with a space, `+`, `(` or `@` too:
+  test "a name that only starts the same is another worktree" and the test "the listed worktree %s is not auto-x".
+- An unanswered `/simplify` follows the same choice. It refuses the record when it names this worktree and no run that
+  names this worktree answered: test "an unanswered /simplify for this worktree refuses, even with an answered run that
+  names no worktree".
 
 The check, for a PR opened from `RECORD_REQUIRED_FROM` on, requires a line for each needed skill and for `simplify`, a
 `generated-at` commit of the PR, the report text, and a `/simplify` time earlier than each signed seat report comment.
@@ -46,10 +95,20 @@ proves the lines with `--verify`, under the rule in `.claude/skills/README.md`.
 ## Limits
 
 - The transcript format is internal to Claude Code and can change
-  ([sessions](https://code.claude.com/docs/en/sessions)). The script stops on a shape it does not know. Retention
+  ([sessions](https://code.claude.com/docs/en/sessions)). The script stops on a shape it does not
+  know, except in a run from before the branch or for another worktree, and in a typed command. A `Skill` call without a
+  name or an id stops it in every case. A new wording of the built-in `/simplify`, or of a repeat sentence, stops the
+  record until the script knows it. Retention
   follows `cleanupPeriodDays` ([the .claude directory](https://code.claude.com/docs/en/claude-directory)).
-- The record takes the earliest run of each skill since the branch was created. When one transcript works on two
-  changes in one worktree, the run can belong to the other change.
+- When one transcript works on two changes in one worktree, or a run's arguments name no worktree, the run can belong
+  to the other change.
+- A copy of `/simplify` counts as the built-in when its first linked text names no folder and has the built-in's exact start.
+  So does a typed copy whose text the script did not see, when it is typed again.
+- A worktree is known by its folder name as a path segment. Arguments that give the name without a slash do not name it.
+  A worktree with a common folder name can exclude a run whose arguments hold that segment for another reason. For
+  example, `AutoflowDealer/Auto` names the main worktree when its folder is `Auto`, and so does a path to a worktree
+  inside it.
+- `git worktree list` no longer names a deleted worktree, so a run whose arguments name one is not excluded.
 - A lane that never names the worktree folder in a tool call is not counted. A lane that only reads a file there is
   counted, and so is work in another checkout whose folder has the same name.
 - When `/simplify` starts agents over several turns, only the first turn's reports are recorded.
