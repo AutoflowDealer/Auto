@@ -13,6 +13,7 @@ import {
   recordFirstPaymentEvidence,
 } from "./financedDeal";
 import { closedMark, dealsListRow, exactlyOneOf, openDealSections, pressDealOption } from "./dealPageEither";
+import { chooseCar, continueButton, openFinanceTerms, openSale } from "./saleWizardEither";
 
 /**
  * The steps of a whole deal, parameterised, for the accounting-verified
@@ -154,31 +155,22 @@ export async function quoteFinancedDeal(
 ): Promise<void> {
   await gotoOrgRoute(page, "sales");
   await dismissOverlays(page);
-  await page.locator("#btn-new-installment-sale").click();
   await hideFloatingButtons(page);
+  const screen = await openSale(page, "installment");
 
-  const startFresh = page.getByRole("button", { name: "Start Fresh" });
-  const selectVehicle = page.getByRole("button", { name: /Select an available vehicle/ });
-  await expect(startFresh.or(selectVehicle).first()).toBeVisible();
-  if (await startFresh.isVisible()) {
-    await startFresh.click();
-    await expect(selectVehicle).toBeVisible();
-  }
-
-  await selectVehicle.click();
-  await page.getByPlaceholder(/Search by make, model/).fill(fixtures.model);
-  await page.getByText(fixtures.model, { exact: false }).first().click();
+  await chooseCar(page, screen, fixtures.model);
   await page.locator('input[name="vehiclePrice"]').fill(String(s.vehicle.price));
+  await openFinanceTerms(page, screen);
   await page.locator('input[name="downPayment"]').fill(String(s.downPayment));
   await page.locator('input[name="termMonths"]').fill("60");
   await page.getByText(CUSTOMER_STATUS, { exact: true }).first().click();
   // exact: one company's name can be a prefix of another's.
   await page.getByText(s.company.name, { exact: true }).first().click();
-  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await continueButton(page).click();
 
   await page.getByPlaceholder(/Search by name, phone/).fill(fixtures.customer);
   await page.getByText(fixtures.customer, { exact: false }).first().click();
-  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await continueButton(page).click();
 
   await page.getByRole("button", { name: "Generate Quote", exact: true }).click();
   await expect(page.getByText("Quote generated and saved!")).toBeVisible();

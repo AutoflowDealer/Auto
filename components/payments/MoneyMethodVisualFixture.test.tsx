@@ -43,7 +43,7 @@ vi.mock("convex/react", () => ({
 import { HeldDepositActions } from "@/components/vehicles/HeldDepositActions";
 import { StoppedDealDepositsPanel } from "@/components/applications/cockpit/StoppedDealDepositsPanel";
 import { CustodyMovementDialog } from "@/components/applications/cockpit/DealCustodyDialogs";
-import { ApprovalRequestDialog } from "@/components/accounting/CollectionsTab";
+import { ApprovalRequestDialog } from "@/components/accounting/collections/ApprovalRequestDialog";
 import { useState } from "react";
 
 const ENABLED = process.env.MONEY_METHOD_VISUAL_FIXTURE === "1";

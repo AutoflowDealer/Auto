@@ -292,5 +292,6 @@ export const dealerConfigurationTables = {
     // read constrained the REQUEST's org. Verifying that the VEHICLE is in-org
     // proves nothing about a REQUEST that references it, which is the same
     // distinction that produced this ticket one function away.
-    .index("by_org_vehicle_salesperson", ["orgId", "vehicleId", "salespersonId"]),
+    .index("by_org_vehicle_salesperson", ["orgId", "vehicleId", "salespersonId"])
+    .index("by_org_respondedAt", ["orgId", "respondedAt"]),
 };

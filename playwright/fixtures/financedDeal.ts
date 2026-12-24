@@ -13,6 +13,7 @@ import {
   testDataSuffix,
 } from "../utils";
 import { dealsListRow, exactlyOneOf, openDealDetails, openDealSections } from "./dealPageEither";
+import { chooseCar, continueButton, openFinanceTerms, openSale } from "./saleWizardEither";
 export { openDealDetails };
 import { openPeriodCovering, type DisplayedPeriodRow } from "./periodCoverage";
 import { utcMonthPeriodsCovering, type UtcMonthPeriod } from "./utcMonthPeriod";
@@ -241,46 +242,29 @@ export async function createFinancedApplication(
   const company = fixtures.company ?? ZERO_FEE_COMPANY;
   await gotoOrgRoute(page, "sales");
   await dismissOverlays(page);
-  await page.locator("#btn-new-installment-sale").click();
   await hideFloatingButtons(page);
+  // A draft left by an earlier run is offered for resuming; openSale starts clean.
+  const screen = await openSale(page, "installment", locale);
 
-  // A draft left by an earlier run puts a resume banner over the wizard; start
-  // clean rather than steering someone else's half-finished deal.
-  //
-  // The banner and the wizard's first control are RACED rather than the banner
-  // being counted. `count()` resolves instantly, so on a slow render it
-  // returned 0 before the banner had painted, the click was skipped, and the
-  // run carried on inside a resumed draft — the exact outcome this exists to
-  // prevent, arriving silently and only sometimes. Waiting for the banner
-  // alone would be worse: it would hang for the full timeout on every clean
-  // run, which is most of them.
-  const startFresh = page.getByRole("button", { name: copy.StartFresh });
-  const selectVehicle = page.getByRole("button", { name: copy.SelectAvailableVehicle });
-  await expect(startFresh.or(selectVehicle).first()).toBeVisible();
-  if (await startFresh.isVisible()) {
-    await startFresh.click();
-    await expect(selectVehicle).toBeVisible();
-  }
-
-  // --- step 1: the car, the money, and the financing company ---------------
-  await selectVehicle.click();
-  await page.getByText(fixtures.model, { exact: false }).first().click();
+  // --- the car, the money, and the financing company -----------------------
+  await chooseCar(page, screen, fixtures.model, locale);
 
   await page.locator('input[name="vehiclePrice"]').fill(VEHICLE_PRICE);
+  await openFinanceTerms(page, screen, locale);
   await page.locator('input[name="downPayment"]').fill(DOWN_PAYMENT);
   await page.locator('input[name="termMonths"]').fill("60");
 
   // The customer's status is what makes a configured company offerable.
   await page.getByText(translateCustomerStatusLabel(CUSTOMER_STATUS, locale), { exact: true }).first().click();
   await page.getByText(company.name, { exact: false }).first().click();
-  await page.getByRole("button", { name: copy.Next, exact: true }).click();
+  await continueButton(page, locale).click();
 
-  // --- step 2: the customer -----------------------------------------------
+  // --- the customer --------------------------------------------------------
   await page.getByPlaceholder(copy.CustomerSearchPlaceholder).fill(fixtures.customer);
   await page.getByText(fixtures.customer, { exact: false }).first().click();
-  await page.getByRole("button", { name: copy.Next, exact: true }).click();
+  await continueButton(page, locale).click();
 
-  // --- step 3: the quote, then the application ----------------------------
+  // --- the quote, then the application -------------------------------------
   await page.getByRole("button", { name: copy.GenerateQuote, exact: true }).click();
   await expect(page.getByText(copy.QuoteSavedSuccess)).toBeVisible();
 

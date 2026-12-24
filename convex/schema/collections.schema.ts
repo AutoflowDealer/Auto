@@ -244,7 +244,8 @@ export const collectionsTables = {
     .index("by_org", ["orgId"])
     .index("by_org_businessDate", ["orgId", "businessDate"])
     .index("by_org_status", ["orgId", "status"])
-    .index("by_org_cashier", ["orgId", "cashierId"]),
+    .index("by_org_cashier", ["orgId", "cashierId"])
+    .index("by_org_reviewedAt", ["orgId", "reviewedAt"]),
 
   collectionApprovalRequests: defineTable({
     orgId: v.id("organizations"),
@@ -282,7 +283,8 @@ export const collectionsTables = {
     .index("by_org_status", ["orgId", "status"])
     .index("by_receivable", ["receivableId"])
     .index("by_requestedBy", ["requestedBy"])
-    .index("by_org_customer", ["orgId", "customerId"]),
+    .index("by_org_customer", ["orgId", "customerId"])
+    .index("by_org_decidedAt", ["orgId", "decidedAt"]),
 
   collectionReminders: defineTable({
     orgId: v.id("organizations"),

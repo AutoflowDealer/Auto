@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "file": "components/accounting/collections/ReplaceChequeDialog.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/accounting/collections/ReplaceChequeDialog.tsx",
+      "callSiteId": "components/accounting/collections/ReplaceChequeDialog.tsx:37:13",
+      "functionId": "collections:replaceCheque",
+      "contractPath": "chequeDate",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "4baeb708f86a18da",
+      "multiplicity": 1,
+      "rationale": "KNOWN DEFECT SCRUM-1210, not a contract skew: Cheque replacement date uses shared date conversion and native required number. No concrete primitive mismatch is demonstrated; replacement chronology and cheque lifecycle validity remain unproved.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReplaceChequeDialog.tsx\",\"e52b774b392ded2d830867664d13cbb7a3addc0c\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+    }
+  ]
+}
