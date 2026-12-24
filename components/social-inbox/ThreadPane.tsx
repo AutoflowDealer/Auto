@@ -1,0 +1,271 @@
+"use client";
+import Link from "next/link";
+import { useState } from "react";
+import { useQuery } from "convex/react";
+import { ArrowLeft, Car } from "lucide-react";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import { outlineButton, skeletonBar } from "@/components/page-kit/styles";
+import { useNow, When } from "@/components/page-kit/When";
+import { useLanguage } from "@/components/providers/LanguageProvider";
+import { cn } from "@/lib/utils";
+import type { Accounts } from "./AccountsCheck";
+import { CarName } from "./CarName";
+import { outsideUrl, type Conversation } from "./conversation";
+import { FacebookHistory } from "./FacebookHistory";
+import { OutsideLink, ReplyBox } from "./ReplyBox";
+import { bubblesOf, carsOf, commentToAnswer, facebookBubbles, type Bubble, type SocialEvent } from "./thread";
+import { useNewestInView } from "./useNewestInView";
+import { replyKey, type Replies } from "./useReplies";
+
+export type Can = Readonly<{ reply: boolean; addLead: boolean; chooseCar: boolean; settings: boolean }>;
+type ThreadProps = Readonly<{
+  orgId: Id<"organizations">;
+  conversation: Conversation;
+  can: Can;
+  accounts: Accounts;
+  replies: Replies;
+  onChooseCar: () => void;
+}>;
+
+function BackLink({ orgId }: { orgId: string }) {
+  const { t } = useLanguage();
+  return (
+    <Link
+      href={`/${orgId}/social-inbox`}
+      scroll={false}
+      className="inline-flex min-h-11 items-center gap-2 font-bold focus-visible:outline-2 focus-visible:outline-(--show-accent-text) @min-[860px]:hidden"
+    >
+      <ArrowLeft aria-hidden className="size-4 rtl:rotate-180" />
+      {t("SocBack")}
+    </Link>
+  );
+}
+
+function ThreadBones({ orgId }: { orgId: string }) {
+  const { t } = useLanguage();
+  return (
+    <div>
+      <BackLink orgId={orgId} />
+      <p role="status" className="sr-only">{t("Loading")}</p>
+      <div aria-hidden className="space-y-4 pt-2">
+        <div className={cn(skeletonBar, "h-6 w-1/3")} />
+        <div className={cn(skeletonBar, "h-12 w-3/5")} />
+        <div className={cn(skeletonBar, "ms-auto h-12 w-1/2")} />
+      </div>
+    </div>
+  );
+}
+
+/** Who, where, about which car, and the ways out of here. */
+function ThreadHead({ orgId, conversation, events, name, can, onChooseCar }: Readonly<{
+  orgId: string;
+  conversation: Conversation;
+  events: readonly SocialEvent[];
+  name: string;
+  can: Can;
+  onChooseCar: () => void;
+}>) {
+  const { t } = useLanguage();
+  const newest = events.at(-1);
+  const leadId = events.findLast((event) => event.leadId)?.leadId;
+  const outside = outsideUrl(conversation, newest?.senderHandle);
+  const cars = carsOf(events);
+  const without = events.some((event) => !event.vehicleId);
+  const lastCar = cars.at(-1);
+  return (
+    <>
+      {/* Stays right under the top bar, so that a long conversation always shows whose it is. It cancels <main>'s padding. */}
+      <header className="sticky -top-3 z-10 border-b bg-(--show-page) pb-2.5 [overflow-wrap:anywhere] sm:-top-4 md:-top-6 lg:-top-8 @min-[860px]:pt-1">
+        <BackLink orgId={orgId} />
+        <h2 className="text-lg font-extrabold leading-snug"><bdi>{name}</bdi></h2>
+        <p className="text-[0.9375rem] text-muted-foreground">{t(`SocWhere_${conversation.platform}_${conversation.kind}`)}</p>
+      </header>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 pt-2.5">
+        <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-[0.9375rem] [overflow-wrap:anywhere]">
+          <Car aria-hidden className="size-[18px] shrink-0 text-muted-foreground" />
+          {lastCar ? (
+            <span className="min-w-0">
+              {t("SocAbout")}{" "}
+              <b>
+                <CarName car={lastCar} others={cars.length - 1} />
+              </b>
+            </span>
+          ) : (
+            <span className="min-w-0 text-muted-foreground">{t("SocNoCar")}</span>
+          )}
+          {can.chooseCar && without && (
+            <button
+              type="button"
+              onClick={onChooseCar}
+              className="min-h-11 rounded-lg font-bold underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
+            >
+              {t(lastCar ? "SocChooseCarRest" : "SocChooseCar")}
+            </button>
+          )}
+        </p>
+        <div className="flex flex-wrap gap-2.5 empty:hidden">
+          {leadId ? (
+            <Link href={`/${orgId}/leads/${leadId}`} className={outlineButton}>{t("SocOpenLead")}</Link>
+          ) : (
+            can.addLead && (
+              <Link href={`/${orgId}/leads?customerId=${encodeURIComponent(conversation.customerId)}`} className={outlineButton}>
+                {t("SocAddLead")}
+              </Link>
+            )
+          )}
+          {outside && <OutsideLink href={outside} platform={conversation.platform} />}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Message({ bubble, name, now, car, answer }: Readonly<{
+  bubble: Bubble;
+  name: string;
+  now: number;
+  /** Said over the message where the car changes, in a conversation about more than one. */
+  car: string | null;
+  answer?: { chosen: boolean; choose: () => void };
+}>) {
+  const { t } = useLanguage();
+  const ours = bubble.from === "us";
+  const who = ours ? (bubble.automatic ? t("SocAutoReply") : bubble.by || t("SocYourSide")) : name;
+  return (
+    <>
+      {car && (
+        <p className="flex items-center justify-center gap-2 text-sm font-bold text-muted-foreground">
+          <Car aria-hidden className="size-4 shrink-0" />
+          <bdi>{car}</bdi>
+        </p>
+      )}
+      <div className={cn("flex max-w-[85%] flex-col @min-[640px]:max-w-[70%]", ours ? "items-end self-end" : "items-start self-start")}>
+        <p
+          dir="auto"
+          className={cn(
+            "max-w-full whitespace-pre-wrap rounded-[18px] px-4 py-2.5 [overflow-wrap:anywhere]",
+            ours ? "rounded-ee-md bg-foreground text-(--show-page)" : "rounded-es-md bg-(--show-panel)",
+          )}
+        >
+          {bubble.text || <i>{t("SocNoText")}</i>}
+        </p>
+        <p className="mt-1 px-1 text-sm text-muted-foreground">
+          <bdi className={cn(!ours && "sr-only")}>{who}</bdi>
+          {ours && " · "}
+          <When at={bubble.at} now={now} />
+        </p>
+        {answer && (
+          <button
+            type="button"
+            aria-pressed={answer.chosen}
+            onClick={answer.choose}
+            className="min-h-11 rounded-lg px-1 text-[0.9375rem] font-bold underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-(--show-accent-text) aria-pressed:text-(--show-accent-text) aria-pressed:no-underline"
+          >
+            {t("SocAnswerThis")}
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Thread({ events, facebook, ...props }: ThreadProps & {
+  events: readonly SocialEvent[];
+  /** What Facebook itself keeps of a private conversation. */
+  facebook: readonly Bubble[] | null;
+}) {
+  const { t } = useLanguage();
+  const { orgId, conversation, can, accounts, replies, onChooseCar } = props;
+  const now = useNow();
+  const thread = useNewestInView(true);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const isComment = conversation.kind === "comment";
+  const newest = events.at(-1);
+  const name = newest?.senderDisplayName || t("UnknownCustomer");
+  const bubbles = facebook?.length ? facebook : bubblesOf(events, conversation.kind);
+  const comment = isComment
+    ? commentToAnswer(events, chosen, ({ _id }) => replies.of(replyKey(conversation, _id)).text.trim() !== "")
+    : null;
+  const lastWritten = bubbles.findLast(({ from }) => from === "customer")?.at ?? 0;
+  const severalCars = carsOf(events).length > 1;
+  return (
+    <section ref={thread} aria-label={name} className="flex min-w-0 flex-col [overflow-anchor:none] @min-[860px]:min-h-[60vh]">
+      <ThreadHead orgId={orgId} conversation={conversation} events={events} name={name} can={can} onChooseCar={onChooseCar} />
+      {facebook && can.reply && (
+        <FacebookHistory orgId={orgId} customerId={conversation.customerId} empty={facebook.length === 0} />
+      )}
+      <div role="log" aria-label={t("SocMessages")} className="flex flex-1 flex-col justify-end gap-3.5 pt-5">
+        {bubbles.map((bubble, index) => {
+          const before = bubbles.slice(0, index).findLast(({ car }) => car)?.car;
+          return (
+            <Message
+              key={bubble.id}
+              bubble={bubble}
+              name={name}
+              now={now}
+              car={severalCars && bubble.car && bubble.car !== before ? bubble.car : null}
+              // With one comment the box can only be about that one.
+              answer={
+                isComment && can.reply && bubble.event && (events.length > 1 || !comment)
+                  ? { chosen: bubble.event._id === comment?._id, choose: () => setChosen(bubble.event?._id ?? null) }
+                  : undefined
+              }
+            />
+          );
+        })}
+      </div>
+      {(!isComment || comment || !can.reply) && (
+        <ReplyBox
+          orgId={orgId}
+          target={{
+            conversation,
+            eventId: comment?._id ?? null,
+            name: comment?.senderDisplayName || name,
+            answering: lastWritten,
+          }}
+          comment={comment && { text: comment.text ?? "", answered: Boolean(comment.manualRepliedAt) }}
+          outside={outsideUrl(conversation, newest?.senderHandle)}
+          canReply={can.reply}
+          canSettings={can.settings}
+          accounts={accounts}
+          replies={replies}
+          onSent={() => setChosen(null)}
+        />
+      )}
+    </section>
+  );
+}
+
+function FacebookThread(props: ThreadProps & { events: readonly SocialEvent[] }) {
+  const { orgId, conversation } = props;
+  const messages = useQuery(api.facebookEngagement.listFbMessages, { orgId, customerId: conversation.customerId });
+  if (messages === undefined) return <ThreadBones orgId={orgId} />;
+  return <Thread {...props} facebook={facebookBubbles(messages ?? [])} />;
+}
+
+/** One conversation: what was said, and the box to answer it. */
+export function ThreadPane(props: ThreadProps) {
+  const { t } = useLanguage();
+  const { orgId, conversation } = props;
+  const events = useQuery(api.socialInbox.listEventsForConversation, {
+    orgId,
+    customerId: conversation.customerId,
+    platform: conversation.platform,
+    conversationKind: conversation.kind,
+    conversationPostId: conversation.postId ?? undefined,
+  });
+  if (events === undefined) return <ThreadBones orgId={orgId} />;
+  if (!events?.length)
+    return (
+      <div>
+        <BackLink orgId={orgId} />
+        <p role="status" className="text-lg font-bold">{t("SocThreadGone")}</p>
+      </div>
+    );
+  return conversation.platform === "facebook" && conversation.kind === "dm" ? (
+    <FacebookThread {...props} events={events} />
+  ) : (
+    <Thread {...props} events={events} facebook={null} />
+  );
+}
