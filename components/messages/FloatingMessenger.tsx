@@ -24,11 +24,12 @@ interface Props {
 }
 
 function MobileChat({
+  orgId,
   id,
   userId,
   onClose,
   name,
-}: {
+}: Props & {
   id: Id<"dmConversations">;
   userId: Id<"users">;
   onClose: () => void;
@@ -36,8 +37,6 @@ function MobileChat({
 }) {
   const { t } = useLanguage();
   const [compact, setCompact] = useState(false);
-  // Keep the draft with this keyed window while its modal and read subscription are closed.
-  const draft = useState("");
   const resume = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -92,9 +91,9 @@ function MobileChat({
           </button>
           {!compact && (
             <ChatThread
+              orgId={orgId}
               conversationId={id}
               currentUserId={userId}
-              mobileDraft={draft}
             />
           )}
         </SheetContent>
@@ -242,6 +241,7 @@ function FloatingMessengerInner({ orgId }: Props) {
         {openChats.map((id, i) => (
           <FloatingChatWindow
             key={id}
+            orgId={orgId}
             conversationId={id}
             currentUserId={me._id}
             index={i}
@@ -289,6 +289,7 @@ function FloatingMessengerInner({ orgId }: Props) {
       {mobileOpenId && (
         <MobileChat
           key={mobileOpenId}
+          orgId={orgId}
           id={mobileOpenId}
           userId={me._id}
           name={title || t("InboxTeam")}

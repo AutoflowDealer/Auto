@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useCallback } from "react";
 import { useMutation, useQuery, usePaginatedQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Id } from "@/convex/_generated/dataModel";
@@ -13,12 +13,14 @@ import { toast } from "@/components/ui/sonner";
 import { MessageBubble } from "./MessageBubble";
 import { RecordLink } from "./RecordLink";
 import { useChatAutoScroll } from "./useChatAutoScroll";
+import { useDraftText } from "./useOutbox";
 import { useReadReceipt } from "./useReadReceipt";
 import { playSound } from "@/lib/messageSounds";
 import { cn } from "@/lib/utils";
 import { X, ChevronUp, BellOff, Bell, ChevronDown } from "lucide-react";
 
 interface Props {
+  orgId: Id<"organizations">;
   conversationId: Id<"dmConversations">;
   currentUserId: Id<"users">;
   count?: number;
@@ -26,6 +28,7 @@ interface Props {
 }
 
 export function FloatingChatWindow({
+  orgId,
   conversationId,
   currentUserId,
   index,
@@ -35,7 +38,7 @@ export function FloatingChatWindow({
   const { closeChat, toggleMinimize, minimizedChats } = useMessenger();
   const isMinimized = minimizedChats.includes(conversationId);
 
-  const [body, setBody] = useState("");
+  const [body, setBody] = useDraftText(orgId, currentUserId, conversationId);
   const inputRef = useRef<HTMLInputElement>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevMsgCountRef = useRef(0);

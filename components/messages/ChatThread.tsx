@@ -12,25 +12,25 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { MessageBubble } from "./MessageBubble";
 import { RecordLink } from "./RecordLink";
 import { useChatAutoScroll } from "./useChatAutoScroll";
+import { useDraftText } from "./useOutbox";
 import { useReadReceipt } from "./useReadReceipt";
 import { playSound } from "@/lib/messageSounds";
 import { cn } from "@/lib/utils";
 import { BellOff, Bell, ChevronDown } from "lucide-react";
 
 interface Props {
+  orgId: Id<"organizations">;
   conversationId: Id<"dmConversations">;
   currentUserId: Id<"users">;
-  mobileDraft?: [string, React.Dispatch<React.SetStateAction<string>>];
 }
 
 export function ChatThread({
+  orgId,
   conversationId,
   currentUserId,
-  mobileDraft,
 }: Props) {
   const { t } = useLanguage();
-  const localDraft = useState("");
-  const [body, setBody] = mobileDraft ?? localDraft;
+  const [body, setBody] = useDraftText(orgId, currentUserId, conversationId);
   const [isTyping, setIsTyping] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

@@ -25,6 +25,7 @@ vi.mock("./MessengerContext", () => ({
 
 import { ChatThread } from "./ChatThread";
 import { FloatingChatWindow } from "./FloatingChatWindow";
+import { forgetUnsent } from "./unsentMessages";
 
 vi.stubGlobal(
   "IntersectionObserver",
@@ -33,14 +34,30 @@ vi.stubGlobal(
     disconnect() {}
   },
 );
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  forgetUnsent();
+});
 
-test.each([
+const text = () => screen.getByRole<HTMLTextAreaElement>("textbox");
+const chats = [
   ["the thread", ChatThread],
   ["the small window", FloatingChatWindow],
-])("a refused message comes back to %s beside what was written since", async (_name, Chat) => {
-  render(<Chat conversationId={"c1" as never} currentUserId={"me" as never} />);
-  const text = () => screen.getByRole<HTMLTextAreaElement>("textbox");
+] as const;
+const props = { orgId: "org1" as never, conversationId: "c1" as never, currentUserId: "me" as never, index: 0 };
+
+test.each(chats)("a message refused after %s was closed is there when it opens again", async (_name, Chat) => {
+  const { unmount } = render(<Chat {...props} />);
+  fireEvent.change(text(), { target: { value: "First" } });
+  fireEvent.keyDown(text(), { key: "Enter" });
+  unmount();
+  await act(async () => sends.refuse());
+  render(<Chat {...props} />);
+  expect(text().value).toBe("First");
+});
+
+test.each(chats)("a refused message comes back to %s beside what was written since", async (_name, Chat) => {
+  render(<Chat {...props} />);
   fireEvent.change(text(), { target: { value: "First" } });
   fireEvent.keyDown(text(), { key: "Enter" });
   expect(text().value).toBe("");

@@ -74,6 +74,7 @@ function message(id: string, senderId = "user2") {
 function renderWindow() {
   return render(
     <FloatingChatWindow
+      orgId={"org1" as never}
       conversationId={CONVERSATION_ID}
       currentUserId={CURRENT_USER}
       index={0}

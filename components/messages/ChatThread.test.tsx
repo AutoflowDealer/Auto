@@ -45,6 +45,7 @@ vi.mock("./MessageBubble", () => ({
 
 import { ChatThread } from "./ChatThread";
 
+const ORG_ID = "org1" as never;
 const CONVERSATION_ID = "conv1" as never;
 const CURRENT_USER = "user1" as never;
 
@@ -61,7 +62,7 @@ function message(id: string, senderId = "user2") {
 }
 
 function renderThread() {
-  return render(<ChatThread conversationId={CONVERSATION_ID} currentUserId={CURRENT_USER} />);
+  return render(<ChatThread orgId={ORG_ID} conversationId={CONVERSATION_ID} currentUserId={CURRENT_USER} />);
 }
 
 /**
@@ -152,7 +153,7 @@ describe("ChatThread scroll contract", () => {
 
     // loadMore appends OLDER pages at the tail; the newest message is unchanged.
     state.results = [...state.results, message("m3"), message("m4")];
-    rerender(<ChatThread conversationId={CONVERSATION_ID} currentUserId={CURRENT_USER} />);
+    rerender(<ChatThread orgId={ORG_ID} conversationId={CONVERSATION_ID} currentUserId={CURRENT_USER} />);
 
     expect(scrollCalls).toHaveLength(0);
   });
@@ -169,7 +170,7 @@ describe("ChatThread scroll contract", () => {
     scrollCalls = [];
 
     state.results = [message("m0"), ...state.results];
-    rerender(<ChatThread conversationId={CONVERSATION_ID} currentUserId={CURRENT_USER} />);
+    rerender(<ChatThread orgId={ORG_ID} conversationId={CONVERSATION_ID} currentUserId={CURRENT_USER} />);
 
     // 4000 - 500 - 400 = 3100px from the bottom — leave the reader alone.
     expect(scrollCalls).toHaveLength(0);
@@ -185,7 +186,7 @@ describe("ChatThread scroll contract", () => {
     scrollCalls = [];
 
     state.results = [message("m0"), ...state.results];
-    rerender(<ChatThread conversationId={CONVERSATION_ID} currentUserId={CURRENT_USER} />);
+    rerender(<ChatThread orgId={ORG_ID} conversationId={CONVERSATION_ID} currentUserId={CURRENT_USER} />);
 
     // Pinned to the bottom, so the thread should keep following.
     expect(scrollCalls.at(-1)?.behavior).toBe("smooth");
@@ -196,7 +197,7 @@ describe("ChatThread scroll contract", () => {
     scrollCalls = [];
 
     state.results = [message("m0"), ...state.results];
-    rerender(<ChatThread conversationId={CONVERSATION_ID} currentUserId={CURRENT_USER} />);
+    rerender(<ChatThread orgId={ORG_ID} conversationId={CONVERSATION_ID} currentUserId={CURRENT_USER} />);
 
     expect(scrollCalls.at(-1)?.behavior).toBe("smooth");
   });
@@ -213,7 +214,7 @@ describe("ChatThread scroll contract", () => {
     // Loading window for the newly selected conversation.
     conversation = undefined;
     state.results = [];
-    rerender(<ChatThread conversationId={"conv2" as never} currentUserId={CURRENT_USER} />);
+    rerender(<ChatThread orgId={ORG_ID} conversationId={"conv2" as never} currentUserId={CURRENT_USER} />);
 
     conversation = {
       type: "DM",
@@ -222,7 +223,7 @@ describe("ChatThread scroll contract", () => {
       typingUsers: [],
     };
     state.results = [message("n1", "user3"), message("n2", "user3")];
-    rerender(<ChatThread conversationId={"conv2" as never} currentUserId={CURRENT_USER} />);
+    rerender(<ChatThread orgId={ORG_ID} conversationId={"conv2" as never} currentUserId={CURRENT_USER} />);
 
     expect(scrollCalls.at(-1)?.behavior).toBe("auto");
   });

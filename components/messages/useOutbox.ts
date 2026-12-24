@@ -5,6 +5,22 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { playSound } from "@/lib/messageSounds";
 import { changeBox, EMPTY_BOX, newKey, unsentOf, watchUnsent, type Box, type Draft, type Outgoing } from "./unsentMessages";
 
+/**
+ * The text of one chat's draft, for the small windows. Kept with the page's drafts and not in the window,
+ * so a message refused after its window was closed is there when the chat is opened again.
+ */
+export function useDraftText(orgId: Id<"organizations">, me: Id<"users">, chat: Id<"dmConversations">) {
+  const shelf = `${orgId}:${me}`;
+  const text = () => (unsentOf(shelf)[chat] ?? EMPTY_BOX).draft.body;
+  const body = useSyncExternalStore(watchUnsent, text, text);
+  const setBody = (next: string | ((now: string) => string)) =>
+    changeBox(shelf, chat, (box) => ({
+      ...box,
+      draft: { ...box.draft, body: typeof next === "string" ? next : next(box.draft.body) },
+    }));
+  return [body, setBody] as const;
+}
+
 export type ChatOutbox = Box & Readonly<{
   write: (draft: Partial<Draft>) => void;
   /** Sends the draft and empties it. */
