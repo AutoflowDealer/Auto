@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { CarShape, carShapeFor } from "@/components/page-kit/CarShape";
 import { StatusPanel } from "@/components/page-kit/StatusPanel";
 import { mainButton, outlineButton, panel, skeletonBar } from "@/components/page-kit/styles";
@@ -24,10 +25,8 @@ function LaneCar({ car, q }: Readonly<{ car: LotCar; q: LotQueue }>) {
   const days = daysHere(fact);
   return (
     <li className="w-[5.75rem] min-w-0 text-center text-sm leading-[1.4]">
-      <button
-        type="button"
-        aria-haspopup="dialog"
-        onClick={() => q.setDialog({ kind: "details", car })}
+      <Link
+        href={`/${q.page.orgId}/vehicles/${car._id}`}
         className="block w-full rounded-lg px-1 py-1 [overflow-wrap:anywhere] hover:underline focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
       >
         <span className="mb-1 block [--car-surface:var(--show-panel)]">
@@ -36,7 +35,7 @@ function LaneCar({ car, q }: Readonly<{ car: LotCar; q: LotQueue }>) {
         <bdi className="line-clamp-2 font-bold">{carName(car, t, "short")}</bdi>
         {days !== null && <span className="block text-muted-foreground">{counted(said, "LotDays", days)}</span>}
         {car.status === "RESERVED" && <span className="block text-muted-foreground">{t("LotHeldShort")}</span>}
-      </button>
+      </Link>
     </li>
   );
 }

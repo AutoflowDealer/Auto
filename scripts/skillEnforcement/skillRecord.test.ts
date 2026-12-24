@@ -14,7 +14,7 @@ import { parseRecord, RECORD_REQUIRED_FROM, renderRecord } from "./skillRecordFo
 import { linesOf } from "./transcriptLines.mjs";
 import { check } from "./checkPrSkillEvidence.mjs";
 import { fillSigned, SEAT2_REVIEW_URL, SEAT2_UUID, SHA40 } from "./skillEvidenceFixtures";
-import { agentCall, asyncAgentCall, BODY, heldEntry, heldSkill, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, sourceText, touches, typedCommand } from "./skillRecordFixtures";
+import { agentCall, asyncAgentCall, BODY, heldEntry, heldSkill, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand, typedRun } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
 // The real functions, except that a test can have the session's own file refused: chmod cannot do that on Windows.
@@ -123,9 +123,9 @@ describe("buildRecord", () => {
     expect(lines.map((l) => [l.skill, l.call, l.time])).toEqual([["tdd", "c2", later]]);
     expect(names(join(heldSkill("tdd"), reloadedRun("/tdd", "c2")))).toEqual(["tdd"]);
   });
-  test("a repeated call is refused when no earlier reminder holds a text of that name", () => {
+  test("a repeated call is refused when no earlier reminder or load holds a text of that name", () => {
     const reload = reloadedRun("tdd", "c2");
-    for (const text of [reload, join(reload, heldSkill("tdd")), join(skillRun("tdd", "c1"), reload), join(heldSkill("blast-radius"), reload),
+    for (const text of [reload, join(reload, heldSkill("tdd")), join(reload, skillRun("tdd", "c1")), join(heldSkill("blast-radius"), reload),
       join(heldSkill("tdd"), heldSkill("blast-radius"), reload), join(heldSkill("tdd", { name: "tmp/auto-x:tdd" }), reload),
       join(heldSkill("tdd"), reloadedRun("tdd", "c2", undefined, "blast-radius"))]) {
       expect(() => build(text)).toThrow(/sourceToolUseID/);
@@ -144,8 +144,7 @@ describe("buildRecord", () => {
     const after = { notBefore: Date.parse("2026-12-23T01:30:00.000Z") };
     const again = (...before: string[]) => names(join(...before, reloadedRun("tdd", "c9", "2026-12-23T02:00:00.000Z")), after);
     const called = (body: string) => skillRun("tdd", "c1", undefined, { body });
-    const typed = (body: string) =>
-      join(typedCommand("tdd"), JSON.stringify({ type: "user", isMeta: true, message: { content: sourceText("tdd", { body }) } }));
+    const typed = (body: string) => typedRun("tdd", { body });
     const same = `${BODY("tdd")}\n\n\nARGUMENTS: the diff`;
     for (const load of [called, typed]) {
       expect(again(heldSkill("tdd"), load("# Changed"))).toEqual([]);
@@ -344,6 +343,7 @@ describe("the command", () => {
     writeFileSync(path.join(project, SESSION, "subagents", "agent-a9.jsonl"), text);
     const out: string[] = [];
     const git = (...args: string[]) => {
+      if (args[0] === "worktree") return "worktree /work/topic-tree\nHEAD abc\n";
       if (args[1] === "--show-toplevel") return "/work/topic-tree\n";
       if (args[0] === "rev-parse") return args[1] === "--abbrev-ref" ? "topic" : SHA40;
       if (args[0] === "reflog") return "topic@{1}";
