@@ -1381,6 +1381,7 @@
       "sources": [
         "app/(dashboard)/[orgId]/settings/commission/page.tsx",
         "app/(dashboard)/[orgId]/settings/layout.tsx",
+        "convex/memberships.ts",
         "convex/orgSettings.ts",
         "convex/organizations.ts"
       ],
