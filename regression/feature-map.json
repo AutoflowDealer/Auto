@@ -111,13 +111,21 @@
       "sources": [
         "app/(dashboard)/[orgId]/deals/**",
         "components/deals/**",
+        "components/sales/**",
         "components/accounting/MoneySurfaceErrorBoundary.tsx",
         "convex/applications.ts",
+        "convex/approvals.ts",
+        "convex/customers.ts",
         "convex/dealListRow.ts",
+        "convex/documents.ts",
+        "convex/finance.ts",
         "convex/memberships.ts",
+        "convex/orgCustomerStatuses.ts",
         "convex/orgSettings.ts",
         "convex/organizations.ts",
-        "convex/sales.ts"
+        "convex/quotes.ts",
+        "convex/sales.ts",
+        "convex/vehicles.ts"
       ],
       "entryPoints": [
         {
@@ -136,9 +144,9 @@
           "note": "backHref"
         },
         {
-          "kind": "link",
+          "kind": "redirect",
           "from": "app/(dashboard)/[orgId]/sales/sales/page.tsx",
-          "note": ""
+          "note": "view=sold"
         }
       ],
       "access": {
@@ -156,7 +164,7 @@
           "RECEPTION"
         ]
       },
-      "primaryTask": "Find a deal and open it",
+      "primaryTask": "See which deal needs whom and open it; look up a sold car, its papers and its quote",
       "languages": [
         "en",
         "ar"
@@ -164,6 +172,11 @@
       "money": true,
       "readyMarker": null,
       "proof": [
+        {
+          "covers": "access",
+          "file": "components/sales/SalesListAuthority.test.tsx",
+          "testName": "%s can read sales without mounting a closed quote's protected subscriptions"
+        },
         {
           "covers": "render",
           "file": "playwright/tests/audit-role-access.spec.ts",
@@ -173,6 +186,16 @@
           "covers": "interaction",
           "file": "playwright/tests/audit-role-access.spec.ts",
           "testName": "pilot Deals opens owned and SOURCED cash and configured financed detail screens"
+        },
+        {
+          "covers": "interaction",
+          "file": "playwright/tests/audit-role-access.spec.ts",
+          "testName": "sales quote picker respects audited role and tenant choice authority"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario saves a quote or sale, or edits or deletes one, from the sold cars"
         }
       ]
     },
@@ -1305,19 +1328,7 @@
       "route": "/[orgId]/sales/sales",
       "pageFile": "app/(dashboard)/[orgId]/sales/sales/page.tsx",
       "sources": [
-        "app/(dashboard)/[orgId]/sales/sales/**",
-        "components/sales/**",
-        "convex/approvals.ts",
-        "convex/customers.ts",
-        "convex/documents.ts",
-        "convex/finance.ts",
-        "convex/memberships.ts",
-        "convex/orgCustomerStatuses.ts",
-        "convex/orgSettings.ts",
-        "convex/organizations.ts",
-        "convex/quotes.ts",
-        "convex/sales.ts",
-        "convex/vehicles.ts"
+        "app/(dashboard)/[orgId]/sales/sales/**"
       ],
       "entryPoints": [
         {
@@ -1341,33 +1352,18 @@
           "RECEPTION"
         ]
       },
-      "primaryTask": "Review sales and quotes and create a quote",
+      "primaryTask": "Forward an old link to the sold cars on the Deals page",
       "languages": [
         "en",
         "ar"
       ],
-      "money": true,
+      "money": false,
       "readyMarker": null,
       "proof": [
         {
-          "covers": "access",
-          "file": "components/sales/SalesListAuthority.test.tsx",
-          "testName": "%s can read sales without mounting a closed quote's protected subscriptions"
-        },
-        {
-          "covers": "render",
-          "file": "playwright/tests/audit-role-access.spec.ts",
-          "testName": "protected role routes render actual authority across audited pages"
-        },
-        {
           "covers": "interaction",
-          "file": "playwright/tests/audit-role-access.spec.ts",
-          "testName": "sales quote picker respects audited role and tenant choice authority"
-        },
-        {
-          "covers": "interaction",
-          "testName": null,
-          "gap": "no browser scenario saves a quote or sale, or edits or voids one, on this screen"
+          "file": "app/(dashboard)/[orgId]/sales/sales/legacyRedirect.test.tsx",
+          "testName": "a saved link to the old sales list opens the sold cars of the same org (SCRUM-1249)"
         }
       ]
     },

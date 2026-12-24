@@ -5,7 +5,7 @@ import PayrollPage from "@/app/(dashboard)/[orgId]/payroll/page";
 import ReportsPage from "@/app/(dashboard)/[orgId]/reports/page";
 import CommissionsPage from "@/app/(dashboard)/[orgId]/commissions/page";
 import SalesHomePage from "@/app/(dashboard)/[orgId]/sales/page";
-import SalesPage from "@/app/(dashboard)/[orgId]/sales/sales/page";
+import DealsPage from "@/app/(dashboard)/[orgId]/deals/page";
 import TasksPage from "@/app/(dashboard)/[orgId]/tasks/page";
 import MarketplaceRequestsPage from "@/app/(dashboard)/[orgId]/marketplace/requests/page";
 import LeadsPage from "@/app/(dashboard)/[orgId]/leads/page";
@@ -51,7 +51,8 @@ const pages = [
   { name: "reports", permission: "view:reports", Page: ReportsPage, deniedRoles: ["SALES", "RECEPTION"] },
   { name: "commissions", permission: "view:commissions", Page: CommissionsPage, deniedRoles: ["RECEPTION"] },
   { name: "sales", permission: "view:sales", Page: SalesHomePage, deniedRoles: ["RECEPTION"] },
-  { name: "sales/sales", permission: "view:sales", Page: SalesPage, deniedRoles: ["RECEPTION"] },
+  // Sold cars (once /sales/sales) are the second view of this page, behind the same guard.
+  { name: "deals", permission: "view:sales", Page: DealsPage, deniedRoles: ["RECEPTION"] },
   { name: "tasks", permission: "view:tasks", Page: TasksPage, deniedRoles: ["RECEPTION"] },
   { name: "marketplace/requests", permission: "marketplace:respond", Page: MarketplaceRequestsPage, deniedRoles: ["RECEPTION"] },
   { name: "leads", permission: "view:leads", Page: LeadsPage, deniedRoles: ["ACCOUNTANT", "SENIOR_ACCOUNTANT"] },
