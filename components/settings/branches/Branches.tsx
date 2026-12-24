@@ -22,7 +22,7 @@ import { usePlan } from "./useBranchReads";
 /** What `branches.migrateToDefaultBranch` calls the branch it makes. */
 const FIRST_BRANCH_NAME = "Main Showroom";
 
-type Asking = { what: "add" | "start" } | { what: "edit" | "close"; row: Branch };
+type Asking = { what: "add" } | { what: "start" } | { what: "edit" | "close"; row: Branch };
 
 /** The branches: see, add, change, close and open again. It sits in a <SettingsFrame>. */
 export function Branches({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {

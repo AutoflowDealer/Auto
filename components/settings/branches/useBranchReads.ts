@@ -8,8 +8,8 @@ import type { Id } from "@/convex/_generated/dataModel";
 /** A read beside the list. `useQueries` hands its failure back where `useQuery` would take the page down. */
 type SideRead<T> = { state: "loading" } | { state: "failed" } | { state: "ready"; data: T };
 
-function useSideRead<T>(widget: string, queries: RequestForQueries): SideRead<T> {
-  const result: T | Error | undefined = useQueries(queries).read;
+/** Each caller runs its own `useQueries`, so the contract check can follow every request to its function. */
+function useSideRead<T>(widget: string, result: T | Error | undefined): SideRead<T> {
   const failure = result instanceof Error ? result : null;
   useEffect(() => {
     if (failure) reportWidgetError(widget, failure);
@@ -24,7 +24,7 @@ export function usePlan(orgId: Id<"organizations">) {
     (): RequestForQueries => ({ read: { query: api.subscriptions.getMySubscription, args: { orgId } } }),
     [orgId],
   );
-  return useSideRead<FunctionReturnType<typeof api.subscriptions.getMySubscription>>("branches-plan", queries);
+  return useSideRead<FunctionReturnType<typeof api.subscriptions.getMySubscription>>("branches-plan", useQueries(queries).read);
 }
 
 const FIRST_PEOPLE = 100;
@@ -37,7 +37,7 @@ export function useManagers(orgId: Id<"organizations">) {
     }),
     [orgId],
   );
-  const team = useSideRead<FunctionReturnType<typeof api.memberships.list>>("branches-team", queries);
+  const team = useSideRead<FunctionReturnType<typeof api.memberships.list>>("branches-team", useQueries(queries).read);
   const people = team.state === "ready" ? team.data.page : [];
   return {
     state: team.state,
