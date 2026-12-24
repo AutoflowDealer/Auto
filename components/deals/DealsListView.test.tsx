@@ -5,7 +5,7 @@ import { dictionaries } from "@/lib/i18n/dictionaries";
 import { DealRowFiguresContext } from "./dealFigures";
 import { DealsListView } from "./DealsListView";
 import { dealRowFor, PARTIAL, servedFigures, WHOLE } from "./dealTestRows";
-import type { DealRow, RowFigures } from "./dealTypes";
+import type { RowFigures } from "./dealTypes";
 
 const en: Readonly<Record<string, string>> = dictionaries.en;
 const ar: Readonly<Record<string, string>> = dictionaries.ar;

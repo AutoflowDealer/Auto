@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { test, expect, type Page } from "@playwright/test";
@@ -106,8 +106,9 @@ function documentFor(state: State, locale: Locale, theme: Theme): string {
 
 /** Opens a state with a window as tall as the page, so all of it is painted and can be hit. */
 async function paint(page: Page, state: State, locale: Locale, theme: Theme, width: number) {
-  const file = resolve(RUN_DIR, `page-${state}-${locale}-${theme}.html`);
-  if (!existsSync(file)) writeFileSync(file, documentFor(state, locale, theme));
+  // One file per worker process, so two workers never write the page the other one is reading.
+  const file = resolve(RUN_DIR, `page-${process.pid}-${state}-${locale}-${theme}.html`);
+  writeFileSync(file, documentFor(state, locale, theme));
   await page.goto(`file:///${file.replaceAll("\\", "/")}`);
   await page.evaluate(() => document.fonts.ready);
   const height = await page.getByTestId("shell-main").evaluate((main) => main.scrollHeight + 80);
