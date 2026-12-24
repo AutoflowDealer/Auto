@@ -28,7 +28,6 @@ import {
 } from "./customerView";
 
 export type RowActions = Readonly<{
-  open: (id: CustomerId) => void;
   edit: (customer: Customer) => void;
   remove: (customer: Customer) => void;
 }>;
@@ -52,17 +51,16 @@ function Letter({ name }: Readonly<{ name: string }>) {
   );
 }
 
-/** The name opens the customer, and the whole row is its target. */
-function NameButton({ name, onOpen }: Readonly<{ name: string; onOpen: () => void }>) {
+/** The name opens the customer's page, and the whole row is its target. */
+function NameLink({ name, href }: Readonly<{ name: string; href: string }>) {
   return (
-    <button
-      type="button"
-      aria-haspopup="dialog"
-      onClick={onOpen}
-      className="text-start font-bold after:absolute after:inset-0 after:rounded-lg hover:underline focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-(--show-accent-text)"
+    <Link
+      prefetch={false}
+      href={href}
+      className="font-bold after:absolute after:inset-0 after:rounded-lg hover:underline focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-(--show-accent-text)"
     >
       <bdi>{name}</bdi>
-    </button>
+    </Link>
   );
 }
 
@@ -157,21 +155,20 @@ function Menu({ customer, name, said: { t }, access, actions }: Omit<RowShared, 
 }
 
 /** One customer: who, how to reach them, what is open, what they owe. */
-export function CustomerRow({ customer, fact, highlighted, said, orgId, access, actions }: RowShared & Readonly<{
+export function CustomerRow({ customer, fact, said, orgId, access, actions }: RowShared & Readonly<{
   customer: Customer;
   fact: Fact | undefined;
-  highlighted?: boolean;
 }>) {
   const { t } = said;
   const name = nameOf(customer) || t("UnknownCustomer");
   const shown = { name: isolated(name) };
   const chat = buildWhatsAppDeepLink(chatNumber(customer),interpolate(t("CustomerWhatsAppGreeting"), { name: customer.firstName }));
   return (
-    <li id={`row-${customer._id}`} className={cn(ROW, highlighted && "outline-2 outline-offset-2 outline-(--show-amber)")}>
+    <li id={`row-${customer._id}`} className={ROW}>
       <Letter name={name} />
       <div className="grid min-w-0 flex-1 items-center gap-x-4 gap-y-1.5 @min-[640px]:grid-cols-[minmax(0,1.2fr)_minmax(0,1.1fr)_minmax(0,1fr)]">
         <div className="min-w-0">
-          <NameButton name={name} onOpen={() => actions.open(customer._id)} />
+          <NameLink name={name} href={`/${orgId}/customers/${customer._id}`} />
           <p className="text-[0.9375rem]">
             {customer.phone ? (
               <a href={`tel:${customer.phone}`} aria-label={`${interpolate(t("FolkCall"), shown)} ${customer.phone}`} className={cn(textLink, "text-muted-foreground")}>
@@ -201,7 +198,7 @@ export function CustomerRow({ customer, fact, highlighted, said, orgId, access, 
 
 /**
  * Someone who owes, while their own details are read or after that failed. Name and figure come with
- * the totals. The name is not a button: someone who was removed still owes, but does not open.
+ * the totals. The name is not a link: someone who was removed still owes, but does not open.
  */
 export function OwingRow({ id, name, amount, currency, failed, said: { t, locale }, access }: Pick<RowShared, "said" | "access"> & Readonly<{
   id: CustomerId;

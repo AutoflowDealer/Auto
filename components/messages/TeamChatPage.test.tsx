@@ -289,7 +289,7 @@ test("a message links to its car, customer or deal, and carries nothing when the
   const log = screen.getByRole("log");
   expect(within(log).getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
     ["2021 Hyundai Tucson", "/org1/vehicles?highlightId=v1"],
-    ["Customer B", "/org1/customers?highlightId=k1"],
+    ["Customer B", "/org1/customers/k1"],
     ["Deal D-000026", "/org1/sales/s1/deal"],
     ["Deal", "/org1/applications/a1/deal"],
   ]);

@@ -33,7 +33,20 @@ export function resetServer() {
     permissions: ALL, address: "", list: { results: [], status: "Exhausted" }, answers: {}, writes: {}, asked: [], written: [],
   });
   server.loadMore.mockReset();
+  router.push.mockReset();
+  router.replace.mockReset();
   held = new Map();
+}
+
+/** What the server says to a question. The same question gets the same object, until `forget`. */
+function readOf(ref: never, args: Args): unknown {
+  const name = getFunctionName(ref);
+  const key = `${name} ${JSON.stringify(args)}`;
+  if (!held.has(key)) {
+    server.asked.push({ name, args });
+    held.set(key, answer(name, args));
+  }
+  return held.get(key);
 }
 
 function answer(name: string, args: Args) {
@@ -47,16 +60,13 @@ export const convexReact = {
   useConvexAuth: () => ({ isAuthenticated: true }),
   useQuery: (ref: never, args: Args | "skip") => {
     if (args === "skip") return undefined;
-    const name = getFunctionName(ref);
-    const key = `${name} ${JSON.stringify(args)}`;
-    if (!held.has(key)) {
-      server.asked.push({ name, args });
-      held.set(key, answer(name, args));
-    }
-    const said = held.get(key);
+    const said = readOf(ref, args);
     if (said instanceof Error) throw said;
     return said;
   },
+  /** Hands a failure back as a value, as Convex does. */
+  useQueries: (queries: Record<string, { query: never; args: Args }>) =>
+    Object.fromEntries(Object.entries(queries).map(([key, { query, args }]) => [key, readOf(query, args)])),
   usePaginatedQuery: () => {
     if (server.list.results instanceof Error) throw server.list.results;
     return { results: server.list.results, status: server.list.status, loadMore: server.loadMore };
@@ -68,11 +78,13 @@ export const convexReact = {
   },
   useAction: () => () => Promise.resolve(null),
 };
+/** Where the page asked to go. */
+export const router = { push: vi.fn(), replace: vi.fn() };
 export const nextNavigation = {
   useParams: () => ({ orgId: ORG }),
   usePathname: () => `/${ORG}/customers`,
   useSearchParams: () => new URLSearchParams(server.address),
-  useRouter: () => ({ push: () => {}, replace: () => {} }),
+  useRouter: () => router,
 };
 
 export const asked = (name: string) => server.asked.filter((one) => one.name === name).map(({ args }) => args);

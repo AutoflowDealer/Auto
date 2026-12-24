@@ -61,14 +61,11 @@ function keeps(show: Show, customer: Customer, fact: Fact | undefined): Kept {
 }
 
 /** The customers read so far or found, as the filter keeps them. */
-export function CustomerRows({ customers, pinned, show, searching, highlightedId, total, more, ...shared }: ListShared & Readonly<{
+export function CustomerRows({ customers, show, searching, total, more, ...shared }: ListShared & Readonly<{
   customers: readonly Customer[];
-  /** The one a link names, when the pages read so far do not hold them. */
-  pinned: Customer | null;
   show: Show;
   /** "found": these were found for what is typed. "looking": for the words before, while the new ones are looked up. */
   searching?: "found" | "looking";
-  highlightedId: string | null;
   /** Everyone in the book, when that was read. */
   total: number | undefined;
   /** Reads further into the book. Null: all of it is here. */
@@ -77,7 +74,7 @@ export function CustomerRows({ customers, pinned, show, searching, highlightedId
   const { orgId, asOf, access, said, actions } = shared;
   const { t } = said;
   const ids = customers.map(({ _id }) => _id);
-  const read = useFacts(orgId, [...(pinned ? asks(access, [pinned._id]) : []), ...asks(access, ids)], asOf);
+  const read = useFacts(orgId, asks(access, ids), asOf);
   const judged = customers.map((customer) => ({ customer, kept: keeps(show, customer, read.facts.get(customer._id)) }));
   const shown = judged.filter(({ kept }) => kept === "yes").map(({ customer }) => customer);
   const count = (kind: Kept) => judged.filter(({ kept }) => kept === kind).length;
@@ -85,18 +82,6 @@ export function CustomerRows({ customers, pinned, show, searching, highlightedId
   const unknown = count("unknown");
   const filtered = show !== "all";
   const capped = customers.length >= SEARCH_LIMIT;
-  const rowOf = (customer: Customer) => (
-    <CustomerRow
-      key={customer._id}
-      customer={customer}
-      fact={read.facts.get(customer._id)}
-      highlighted={highlightedId === customer._id}
-      said={said}
-      orgId={orgId}
-      access={access}
-      actions={actions}
-    />
-  );
   return (
     <div className="space-y-4">
       {read.reader}
@@ -114,10 +99,19 @@ export function CustomerRows({ customers, pinned, show, searching, highlightedId
           </p>
         )}
       </div>
-      {(pinned || shown.length > 0) && (
+      {shown.length > 0 && (
         <ul className={rows}>
-          {pinned && rowOf(pinned)}
-          {shown.map(rowOf)}
+          {shown.map((customer) => (
+            <CustomerRow
+              key={customer._id}
+              customer={customer}
+              fact={read.facts.get(customer._id)}
+              said={said}
+              orgId={orgId}
+              access={access}
+              actions={actions}
+            />
+          ))}
         </ul>
       )}
       {more && (

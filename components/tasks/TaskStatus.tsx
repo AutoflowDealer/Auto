@@ -95,9 +95,9 @@ export function TaskStatus({ due, first, scope, onScope, context }: {
               access.customers &&
               first.customerId &&
               first.customerName && (
-                <button type="button" aria-haspopup="dialog" onClick={() => open({ kind: "contact", task: first })} className={outlineButton}>
+                <Link prefetch={false} href={`/${orgId}/customers/${first.customerId}`} className={outlineButton}>
                   {t("WorkContact")}
-                </button>
+                </Link>
               )
             )}
           </div>

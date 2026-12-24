@@ -307,14 +307,11 @@ test("a lead or a customer opens only when the server says it may", () => {
   press("The whole team");
   press(/^Task late/);
   expect(within(row("Task late")).getByRole("link", { name: "Open the lead" }).getAttribute("href")).toBe("/org1/leads/lead1");
-  press("Contact the customer", row("Task late"));
-  expect(within(screen.getByRole("dialog")).getByText("Task late")).toBeTruthy();
+  expect(within(row("Task late")).getByRole("link", { name: "Contact the customer" }).getAttribute("href")).toBe("/org1/customers/c1");
 });
 
-test.each([
-  ["a task's dialog", "غيّر الموعد"],
-  ["the contact dialog", "تواصل مع العميل"],
-])("in Arabic, by keyboard, %s closes and gives the focus back to its button", async (_, name) => {
+test("in Arabic, by keyboard, a task's dialog closes and gives the focus back to its button", async () => {
+  const name = "غيّر الموعد";
   state.locale = "ar";
   state.answers["tasks:list"] = [{ ...noon, customerId: "c1", customerName: "العميل ن" }];
   render(<TasksPage />);

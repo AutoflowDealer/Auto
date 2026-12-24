@@ -671,10 +671,10 @@ describe("the role that cannot reach this screen at all", () => {
   });
 
   test("the mount is gated on the permission the query requires", () => {
-    // Asserted against the source because rendering the whole customer dialog
+    // Asserted against the source because rendering the whole customer page
     // would prove less: it is the gate that matters, and it is one condition.
     const dialog = readFileSync(
-      join(process.cwd(), "components/customers/CustomerDetailsDialog.tsx"),
+      join(process.cwd(), "components/customers/page/QuotesRow.tsx"),
       "utf8"
     );
     expect(dialog).toContain("PERMISSIONS.VIEW_SALES");

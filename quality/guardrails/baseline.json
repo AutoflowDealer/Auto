@@ -51,7 +51,6 @@
     "components/applications/cockpit/DealInvoiceReceiptsPanel.tsx": 1021,
     "components/applications/cockpit/ResolveGapDialog.tsx": 725,
     "components/applications/cockpit/UnwindDealDialog.tsx": 945,
-    "components/customers/CustomerDetailsDialog.tsx": 794,
     "components/deals/DealsListView.tsx": 1171,
     "components/deposits/QuoteDepositManager.tsx": 611,
     "components/expenses/ExpenseDialog.tsx": 957,
@@ -332,11 +331,6 @@
       "rule": "components-no-convex-utils",
       "from": "components/commissions/OpeningCommissionLiabilitiesPanel.tsx",
       "to": "convex/utils/money"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/customers/CustomerDetailsDialog.tsx",
-      "to": "convex/utils/permissions"
     },
     {
       "rule": "components-no-convex-utils",
