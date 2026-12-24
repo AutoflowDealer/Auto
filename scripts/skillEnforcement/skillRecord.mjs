@@ -14,10 +14,12 @@
  * does not know stops it. It never prints a partial record.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
+import { normSkill } from "./policy.mjs";
 import { readRecord, SECTION } from "./prSkillEvidence.mjs";
 import { RECORD_END, RECORD_START, parseRecord, renderRecord } from "./skillRecordFormat.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
@@ -25,6 +27,7 @@ import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 const SOURCE_RECORD = /^Base directory for this skill: ([^\n]+)\n/;
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REPORT_LIMIT = 20_000;
+const READ_SIZE = 1024 * 1024;
 const SECRETS = [
   /\b(?:gh[pousr]_|github_pat_)\w{20,}/,
   /\b(?:sk|pk|rk|whsec)[-_](?:(?:live|test|proj|ant)[-_])?[A-Za-z0-9_-]{16,}/,
@@ -71,10 +74,28 @@ function contentOf(record) {
   return Array.isArray(content) ? content : [];
 }
 
+/** The lines of a file, read in parts: a long session's transcript does not fit in one string. */
+export function* linesOf(file) {
+  const descriptor = openSync(file, "r");
+  try {
+    const part = Buffer.alloc(READ_SIZE);
+    const decoder = new StringDecoder("utf8");
+    let rest = "";
+    for (let size = readSync(descriptor, part); size > 0; size = readSync(descriptor, part)) {
+      const lines = (rest + decoder.write(part.subarray(0, size))).split("\n");
+      rest = lines.pop();
+      yield* lines;
+    }
+    yield rest + decoder.end();
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
 /** The records that carry the conversation: user and assistant messages, and queued notifications. */
-function readRecords(text) {
+export function readRecords(lines) {
   const records = [];
-  for (const line of text.split("\n")) {
+  for (const line of lines) {
     if (!line.trim()) continue;
     let record;
     try {
@@ -164,16 +185,63 @@ function skillStarts(records) {
   return { calls, starts: [...called, ...typed] };
 }
 
-/** The directory and text that a skill run loaded, or undefined: built-in commands load none. */
-function sourceOf(records, start) {
-  const sources = records.filter((r) => r.type === "user" && SOURCE_RECORD.test(textOf(r.message?.content).replaceAll("\r", "")));
-  const record = start.typed
-    ? records.slice(records.indexOf(start.record) + 1, records.indexOf(start.record) + 3).find((r) => sources.includes(r))
-    : sources.find((r) => r.sourceToolUseID === start.id);
-  if (!record) return undefined;
-  const text = textOf(record.message.content).replaceAll("\r", "");
+/** What a repeated Skill call links instead of the text after a compaction (Claude Code 2.1.354). */
+const loadedEarlierNote = (name) =>
+  `Skill /${normSkill(name)} was loaded earlier (see the invoked-skills reminder above); this is a NEW invocation — follow those instructions now, including any setup steps.`;
+
+/** The directory and text of a loaded skill, or undefined: the text of a built-in command names no directory. */
+function parseSource(content) {
+  const text = textOf(content).replaceAll("\r", "");
   const header = text.match(SOURCE_RECORD);
-  return { dir: header[1].trim().replaceAll("\\", "/"), body: text.slice(header[0].length).trim() };
+  return header ? { dir: header[1].trim().replaceAll("\\", "/"), body: text.slice(header[0].length).trim() } : undefined;
+}
+
+/** The records that the harness adds for a start: the two after a typed command, or those that name the Skill call. */
+function linkedTo(records, start) {
+  const at = records.indexOf(start.record);
+  return start.typed ? records.slice(at + 1, at + 3) : records.filter((r) => r.sourceToolUseID === start.id);
+}
+
+/** The source that the start itself loaded, with the record that carries it, or undefined. */
+const loadOf = (records, start) =>
+  linkedTo(records, start).filter((r) => r.type === "user")
+    .map((record) => ({ start, record, source: parseSource(record.message?.content) })).find((load) => load.source);
+
+/** True for a typed command, and for a Skill call that has a result without an error. */
+function succeeded(start, results) {
+  const result = results.get(start.id);
+  return start.typed || Boolean(result && !result.block.is_error);
+}
+
+/**
+ * The text of a repeated call's skill that the session still held: the latest invoked-skills reminder before the call lists it.
+ * The last newer text of that skill replaces the list, and it stops when that text's call failed or has no result.
+ * Without a newer text it stops unless the list has one text for the skill. A text that names no directory must be the built-in's.
+ */
+function heldSourceOf(records, start, results) {
+  const name = normSkill(start.name);
+  const before = records.slice(0, records.indexOf(start.record));
+  const at = before.findLastIndex((r) => r.type === "attachment" && r.attachment?.type === "invoked_skills");
+  if (at < 0) throw unknown("user sourceToolUseID");
+  const newer = before.slice(at + 1);
+  const last = skillStarts(newer).starts.filter((s) => normSkill(s.name) === name)
+    .map((s) => loadOf(newer, s)).filter(Boolean)
+    .sort((a, b) => newer.indexOf(a.record) - newer.indexOf(b.record)).at(-1);
+  if (last && !succeeded(last.start, results)) throw unknown("user sourceToolUseID");
+  if (last) return last.source;
+  const listed = before[at].attachment.skills;
+  const [held, ...others] = Array.isArray(listed) ? listed.filter((s) => typeof s?.name === "string" && normSkill(s.name) === name) : [];
+  const source = typeof held?.content === "string" && held.content.trim() ? parseSource(held.content) : null;
+  if (source === null || others.length > 0 || (!source && held.path !== `bundled:${name}`)) throw unknown("user sourceToolUseID");
+  return source;
+}
+
+/** What a run is judged by: the source it loaded, or for a repeated Skill call the text the session still held. */
+function sourceOf(records, start, results) {
+  const loaded = loadOf(records, start)?.source;
+  if (loaded || start.typed) return loaded;
+  const repeated = linkedTo(records, start).some((r) => textOf(r.message?.content).startsWith(loadedEarlierNote(start.name)));
+  return repeated ? heldSourceOf(records, start, results) : undefined;
 }
 
 /** True when the run loaded this repository's text of the skill, from a `.claude/skills` folder that is not personal. */
@@ -188,14 +256,11 @@ function loadedRepositorySkill(source, name, texts, personalDirs) {
 /** One qualifying run per start, or null. */
 function runOf(start, context) {
   const { records, calls, results, skillBodies, personalDirs } = context;
-  const name = start.name.replace(/^\/+/, "").split(":").pop();
-  const isSimplify = start.name.replace(/^\//, "") === "simplify";
+  const name = normSkill(start.name).split(":").pop();
+  const isSimplify = normSkill(start.name) === "simplify";
   if (!isSimplify && !skillBodies.has(name)) return null;
-  if (!start.typed) {
-    const result = results.get(start.id);
-    if (!result || result.block.is_error) return null;
-  }
-  const source = sourceOf(records, start);
+  if (!succeeded(start, results)) return null;
+  const source = sourceOf(records, start, results);
   if (isSimplify) {
     // A copy of /simplify loads a source record; the built-in loads none.
     if (source) return null;
@@ -213,8 +278,7 @@ function runOf(start, context) {
 }
 
 /** Every qualifying run in one transcript; none when `folder` is given and no tool call names it. */
-function runsIn({ session, agent, text }, { skillBodies, personalDirs, folder }) {
-  const records = readRecords(text);
+function runsIn({ session, agent, records }, { skillBodies, personalDirs, folder }) {
   const { calls, starts } = skillStarts(records);
   // The folder as a whole path segment: "auto-x" is not "auto-x-2".
   const named = folder && new RegExp(String.raw`[\\/]${escapeRegExp(folder)}(?![\w.-])`, "i");
@@ -254,18 +318,31 @@ export function buildRecord(input) {
   };
 }
 
-/** The session's own file and its subagents' files, found by id in any project folder. */
+/**
+ * The session's own transcript, if this project folder has one. Any other error stands: a transcript that is there but
+ * cannot be read may hold a run that the record must show.
+ */
+function sessionRecords(file) {
+  try {
+    return [readRecords(linesOf(file))];
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR"].includes(error.code)) return [];
+    throw error;
+  }
+}
+
+/** The session's own file and its subagents' files, found by id in any project folder and read at once. */
 function findTranscripts(configDir, session) {
   if (!SESSION_ID.test(session)) throw new Refusal(`"${session}" is not a session id.`);
   const projects = path.join(configDir, "projects");
   const found = [];
   for (const folder of existsSync(projects) ? readdirSync(projects) : []) {
-    const main = path.join(projects, folder, `${session}.jsonl`);
-    if (existsSync(main)) found.push({ session, agent: "-", text: readFileSync(main, "utf8") });
+    const own = sessionRecords(path.join(projects, folder, `${session}.jsonl`));
+    found.push(...own.map((records) => ({ session, agent: "-", records })));
     const agents = path.join(projects, folder, session, "subagents");
     for (const name of existsSync(agents) ? readdirSync(agents, { recursive: true }) : []) {
       const agent = path.basename(name).match(/^agent-([\w-]+)\.jsonl$/)?.[1];
-      if (agent) found.push({ session, agent, text: readFileSync(path.join(agents, name), "utf8") });
+      if (agent) found.push({ session, agent, records: readRecords(linesOf(path.join(agents, name))) });
     }
   }
   return found;

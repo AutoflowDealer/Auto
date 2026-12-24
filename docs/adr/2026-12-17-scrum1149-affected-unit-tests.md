@@ -205,7 +205,7 @@ Slice count: the work to balance is the file list that the plan selected, so the
   - unset or `off`: mode `full` or `docs-only` exactly as today;
   - `shadow`: the selector computes the affected set and writes it to the job summary and the `unit-plan` artifact, but returns `full`. After the full run, a step compares failing test files against the set; every failing file that was not selected is a SELECTION MISS and fails a non-required check;
   - `on`: the selector may return `affected`.
-- Turn-on gate (all must hold, recorded in SCRUM-1149): the merge queue ruleset applied and verified; at least 100 shadow PRs and zero selection misses (also run a mutation check: 20 random source edits, each selected set must contain the test that fails); `merge_group` runs have been green on the full suite for 3 days; owner approves.
+- Turn-on gate (all must hold, recorded in SCRUM-1149): the merge queue ruleset applied and verified; at least 100 shadow PRs and zero selection misses, not counting a run whose shadow check says "Incomplete comparison" (`docs/adr/2026-12-23-scrum1151-stop-slices-after-lint.md`) (also run a mutation check: 20 random source edits, each selected set must contain the test that fails); `merge_group` runs have been green on the full suite for 3 days; owner approves.
 - Kill switch: set the variable to `off`; no code change, effective for the next run. The selector also returns `full` if the variable has any other value.
 - Never `affected`: `merge_group`, `push`, `schedule`, `workflow_dispatch`, a PR from a fork, a PR whose changed set contains a rule 3 path, a PR with a label `full-ci`.
 

@@ -1,300 +1,179 @@
-import { leadDate } from "./leadDates";
-import {
-  Clock3,
-  ArrowUpDown,
-  ArrowUp,
-  ArrowDown,
-  Phone,
-  Mail,
-  MoreHorizontal,
-  Pencil,
-  MessageCircle,
-  Trash2,
-  FileText,
-  UserRound,
-  ArrowUpRight,
-} from "lucide-react";
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { ChevronLeft } from "lucide-react";
+import { PersonShape } from "@/components/page-kit/CarShape";
+import { outlineButton } from "@/components/page-kit/styles";
+import { counted } from "@/components/dashboard/showroom/wording";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { leadSource, activityAge } from "./leadDisplay";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
-import { LEAD_STAGES } from "@/convex/constants";
-import { StageBadge, isSocial, type LeadStage } from "./LeadStage";
-import { Choice } from "./LeadFilters";
-import type { Lead, LeadQueue } from "./useLeadQueue";
-const columns =
-  "xl:grid-cols-[minmax(0,1.18fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_15rem] xl:gap-3 ";
-export function LeadColumns({ q }: { q: LeadQueue }) {
-  const { t } = q;
+import { cn } from "@/lib/utils";
+import { leadSource } from "./leadDisplay";
+import { howLong, isolated, placeOf, quietDays, waitText, type Lead, type Place, type Wait } from "./leadView";
+import type { LeadSaid } from "./useLeadReads";
+
+type Waits = ReadonlyMap<string, Wait>;
+const TONES = { waiting: "accent", first: "accent", quiet: "amber", moving: "idle" } as const satisfies Record<Place, string>;
+const TEXTS: Record<Place, string> = {
+  waiting: "text-(--show-accent-text)",
+  first: "text-(--show-accent-text)",
+  quiet: "text-(--show-amber-text)",
+  moving: "text-muted-foreground",
+};
+export const toneOf = (place: Place) => TONES[place];
+
+/** Where an open lead stands now, in a few words. */
+export function nowText(said: LeadSaid, lead: Lead, waits: Waits): string {
+  const { t, now } = said;
+  const wait = waits.get(lead.id);
+  const place = placeOf(lead, waits, now);
+  if (wait) return interpolate(t("ProspectNowWaiting"), { time: waitText(said, wait, now) });
+  if (place === "quiet") return interpolate(t("ProspectNowQuiet"), { days: counted(said, "ProspectDays", quietDays(lead, now)) });
+  if (place === "first") return interpolate(t("ProspectNowFirst"), { time: howLong(said, lead.addedAt, now) });
+  return interpolate(t("ProspectNowMoving"), { time: howLong(said, lead.workedAt, now) });
+}
+
+/** The car they asked about and how they reached us. */
+export function AskedAbout({ lead, said }: Readonly<{ lead: Lead; said: LeadSaid }>) {
+  const from = leadSource(lead.source, said.locale);
   return (
-    <div
-      className={
-        "hidden xl:grid items-center px-1 pb-1 text-xs font-medium text-muted-foreground " +
-        columns
-      }
-    >
-      {(
-        [
-          ["customer", "LeadColumn"],
-          ["owner", "LeadOwnerSource"],
-          ["updatedAt", "LeadLastActivity"],
-          ["stage", "LeadStageStep"],
-        ] as const
-      ).map(([key, label]) => {
-        const active = q.sortKey === key;
-        const Icon = !active
-          ? ArrowUpDown
-          : q.sortDir === "asc"
-            ? ArrowUp
-            : ArrowDown;
-        return (
-          <button
-            key={key}
-            type="button"
-            className="flex min-h-8 items-center gap-1 text-start hover:text-foreground aria-pressed:text-indigo-700 dark:aria-pressed:text-indigo-300"
-            aria-pressed={active}
-            onClick={() => q.toggleSort(key)}
-          >
-            {t(label)}
-            <Icon className="size-3 shrink-0" aria-hidden />
-            {active && (
-              <span className="sr-only">
-                {t(q.sortDir === "asc" ? "LeadSortUp" : "LeadSortDown")}
-              </span>
-            )}
-          </button>
-        );
-      })}
-      <span className="text-end">{t("Actions")}</span>
-    </div>
+    <>
+      <bdi>{lead.car?.name ?? said.t("ProspectNoCar")}</bdi>
+      {from && <> · <bdi>{from}</bdi></>}
+    </>
   );
 }
-type Props = { lead: Lead; q: LeadQueue };
-function Actions({ lead, q }: { lead: Lead; q: LeadQueue }) {
-  const { t } = q;
+
+type RowProps = Readonly<{
+  lead: Lead;
+  said: LeadSaid;
+  orgId: string;
+  highlighted?: boolean;
+  /** Present while several are being chosen. */
+  mark?: { on: boolean; toggle: () => void };
+}>;
+
+const highlight = "outline-2 outline-offset-2 outline-(--show-amber)";
+
+function Mark({ lead, said: { t }, mark }: Pick<RowProps, "lead" | "said" | "mark">) {
+  if (!mark) return null;
   return (
-    <div className="flex items-center justify-end gap-1.5">
-      {isSocial(lead.source) && (
-        <Button
-          size="sm"
-          variant="outline"
-          className="h-9 rounded-xl border-indigo-500/25 text-indigo-700 dark:text-indigo-300"
-          aria-label={t("ViewConversation") + " · " + lead.customerName}
-          onClick={() => q.setConversationCustomerId(lead.customerId)}
-        >
-          <MessageCircle />
-          {t("Messages")}
-        </Button>
-      )}
-      {lead.phone ? (
-        <Button asChild size="sm" variant="outline" className="h-9 rounded-xl">
-          <a
-            dir={q.locale === "ar" ? "rtl" : "ltr"}
-            aria-label={t("Call") + " · " + lead.customerName}
-            href={"tel:" + lead.phone}
-          >
-            <Phone />
-            {t("Call")}
-          </a>
-        </Button>
-      ) : lead.email ? (
-        <Button asChild variant="outline" size="sm">
-          <a href={"mailto:" + lead.email}>
-            <Mail />
-            {t("Email")}
-          </a>
-        </Button>
-      ) : null}
-      <DropdownMenu dir={q.locale === "ar" ? "rtl" : "ltr"}>
-        <DropdownMenuTrigger asChild>
-          <Button
-            variant="outline"
-            size="icon"
-            className="size-9 rounded-xl"
-            aria-label={t("LeadActions") + " · " + lead.customerName}
-          >
-            <MoreHorizontal />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          className="min-w-44 rounded-xl [&>*]:gap-2 [&_svg]:size-4"
-        >
-          <DropdownMenuItem onSelect={() => q.openLeadWorkspace(lead._id)}>
-            <ArrowUpRight />
-            {t("LeadDetails")}
-          </DropdownMenuItem>
-          {q.canEditLeads && (
-            <DropdownMenuItem onSelect={() => q.handleEdit(lead)}>
-              <Pencil />
-              {t("EditLead")}
-            </DropdownMenuItem>
-          )}
-          {lead.phone && lead.email && (
-            <DropdownMenuItem asChild>
-              <a href={"mailto:" + lead.email}>
-                <Mail />
-                {t("Email")}
-              </a>
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem
-            disabled={!!q.printingLead}
-            onSelect={() => void q.handleDownloadLeadQuote(lead)}
-          >
-            <FileText />
-            {t("DownloadPDF")}
-          </DropdownMenuItem>
-          {q.canDeleteLeads && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                className="text-destructive focus:text-destructive"
-                onSelect={() => q.setLeadToDelete(lead)}
-              >
-                <Trash2 />
-                {t("RemoveLead")}
-              </DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+    <label className="relative z-10 grid size-11 shrink-0 cursor-pointer place-items-center">
+      <input
+        type="checkbox"
+        checked={mark.on}
+        onChange={mark.toggle}
+        aria-label={interpolate(t("ProspectPick"), { name: lead.name || t("UnknownCustomer") })}
+        className="size-5 accent-(--show-accent) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--show-accent-text)"
+      />
+    </label>
   );
 }
-export function LeadRow({ lead, q }: Props) {
-  const { t } = q;
-  const customer = lead.customerName || t("UnknownCustomer");
-  const age = q.getDaysSinceActivity(lead),
-    stale = q.isStaleLead(lead),
-    board = q.view === "kanban";
+
+/** The name opens the lead, and the whole row is its target. */
+function NameLink({ lead, said, orgId }: Pick<RowProps, "lead" | "said" | "orgId">) {
   return (
-    <li
-      id={"row-" + lead._id}
-      className={
-        "grid min-w-0 items-center gap-2 text-sm " +
-        (board
-          ? "rounded-xl border bg-card p-3 shadow-xs"
-          : "px-1 py-2 max-xl:gap-1 xl:py-3 " + columns) +
-        (q.highlightedLeadId === lead._id ? " ring-2 ring-amber-400" : "")
-      }
+    <Link
+      prefetch={false}
+      href={`/${orgId}/leads/${lead.id}`}
+      className="font-bold after:absolute after:inset-0 after:rounded-lg hover:underline focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-(--show-accent-text)"
     >
-      <div className="flex min-w-0 items-center gap-2">
-        {q.canEditLeads && q.selecting && (
-          <Checkbox
-            disabled={q.isBulkUpdating}
-            className="size-6"
-            checked={q.selectedLeadIds.has(lead._id)}
-            onCheckedChange={() => q.toggleLeadSelection(lead._id)}
-            aria-label={interpolate(t("SelectLeadAria"), { customer })}
-          />
-        )}
-        <button
-          className="min-w-0 flex-1 text-start hover:text-indigo-700 dark:hover:text-indigo-300"
-          aria-label={interpolate(t("OpenLeadAria"), { customer })}
-          onClick={() => q.openLeadWorkspace(lead._id)}
-        >
-          <strong
-            className={
-              board ? "block font-semibold" : "font-semibold me-2 xl:block"
-            }
-          >
-            <bdi>{customer}</bdi>
-          </strong>
-          <span className="text-xs text-muted-foreground">
-            <bdi>{lead.vehicleSummary || t("AnyVehicle")}</bdi>
-          </span>
-        </button>
-        {!board && (
-          <span className="xl:hidden">
-            <StageBadge stage={lead.stage} />
-          </span>
-        )}
-      </div>
-      <div
-        className={
-          board ? "space-y-1" : "flex min-w-0 items-center gap-2 xl:contents"
-        }
-      >
-        <div className="flex min-w-0 items-center gap-x-2 gap-y-1 text-xs text-muted-foreground xl:items-start xl:flex-col">
-          <span className="flex min-w-0 items-center gap-1 font-medium text-foreground">
-            <UserRound className="size-3.5" />
-            <bdi className="max-xl:truncate">
-              {lead.assignedUserName || t("NoAssigned")}
-            </bdi>
-          </span>
-          <span className="max-xl:truncate">
-            <span className="sr-only">{t("LeadSource")} </span>
-            {leadSource(lead.source, q.locale)}
-          </span>
+      <bdi>{lead.name || said.t("UnknownCustomer")}</bdi>
+    </Link>
+  );
+}
+
+function Seller({ lead, said }: Pick<RowProps, "lead" | "said">) {
+  return lead.seller ? (
+    <bdi>{lead.seller.name || said.t("Unknown")}</bdi>
+  ) : (
+    <span className="text-(--show-accent-text)">{said.t("ProspectNobody")}</span>
+  );
+}
+
+export function LeadRow({ lead, said, orgId, waits, highlighted, mark }: RowProps & Readonly<{ waits: Waits }>) {
+  const place = placeOf(lead, waits, said.now);
+  return (
+    <li id={`row-${lead.id}`} className={cn("relative flex items-center gap-2 border-b py-3 [overflow-wrap:anywhere]", highlighted && highlight)}>
+      <Mark lead={lead} said={said} mark={mark} />
+      <span className="w-11 shrink-0 @max-[520px]:hidden">
+        <span className="mx-auto block w-[18px]">
+          <PersonShape tone={toneOf(place)} />
+        </span>
+      </span>
+      <div className="grid min-w-0 flex-1 items-center gap-x-4 gap-y-0.5 @min-[640px]:grid-cols-[minmax(0,1.2fr)_minmax(0,1.1fr)_minmax(0,0.6fr)]">
+        <div className="min-w-0">
+          <NameLink lead={lead} said={said} orgId={orgId} />
+          <p className="text-sm text-muted-foreground">
+            <AskedAbout lead={lead} said={said} />
+          </p>
         </div>
-        <div className="flex items-center gap-1 text-xs text-muted-foreground max-xl:shrink-0">
-          <Clock3
-            aria-hidden
-            className={board ? "hidden" : "size-3 xl:hidden"}
-          />
-          <span
-            className={
-              stale ? "font-semibold text-amber-800 dark:text-amber-200" : ""
-            }
-            title={
-              t("LeadCreatedLabel") +
-              " · " +
-              leadDate(lead._creationTime, q.locale)
-            }
-          >
-            <span className={board ? "" : "sr-only"}>
-              {t("LeadLastActivity")} ·{" "}
+        <div className="min-w-0">
+          <p className={cn("font-bold @max-[640px]:text-[0.9375rem]", TEXTS[place])}>{nowText(said, lead, waits)}</p>
+          <p className="text-sm text-muted-foreground">
+            {said.stageName(lead.stage)}
+            <span className="@min-[640px]:hidden">
+              {" · "}
+              <Seller lead={lead} said={said} />
             </span>
-            {age ? (
-              activityAge(age, q.locale, stale)
-            ) : (
-              <>
-                <span className={board ? "hidden" : "xl:hidden"}>
-                  {t("LeadRecent")}
-                </span>
-                <span className={board ? "" : "max-xl:sr-only"}>
-                  {leadDate(
-                    lead.updatedAt ?? lead._creationTime,
-                    q.locale,
-                    true,
-                  )}
-                </span>
-              </>
-            )}
-          </span>
+          </p>
         </div>
-      </div>
-      <div className="space-y-1">
-        {!board && (
-          <div className="hidden xl:block">
-            <StageBadge stage={lead.stage} />
-          </div>
-        )}
-        <p className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
-          <span className="xl:hidden">{t("LeadNextAction")} </span>
-          {lead.stage === "NEW" && isSocial(lead.source)
-            ? t("LeadCheckChat")
-            : q.nextAction(lead.stage)}
+        <p className="min-w-0 @max-[640px]:hidden">
+          <Seller lead={lead} said={said} />
         </p>
       </div>
-      {board && q.canEditLeads && (
-        <Choice
-          q={q}
-          label={t("MoveToStage")}
-          value={lead.stage}
-          onChange={(s) => void q.updateLeadStage(lead._id, s as LeadStage)}
-          options={LEAD_STAGES.map((s) => [s, q.translateStage(s)])}
-        />
+      <ChevronLeft aria-hidden className="size-5 shrink-0 text-muted-foreground ltr:rotate-180" />
+    </li>
+  );
+}
+
+/** One lead on the board. Its button is the way to another stage, with a mouse, a finger or a keyboard. */
+export function LeadCard({ lead, said, orgId, waits, highlighted, mark, onMove }: RowProps & Readonly<{ waits: Waits; onMove?: () => void }>) {
+  const { t } = said;
+  const place = placeOf(lead, waits, said.now);
+  return (
+    <li
+      id={`row-${lead.id}`}
+      className={cn("relative rounded-[14px] bg-(--show-page) p-3.5 [overflow-wrap:anywhere]", highlighted && highlight)}
+    >
+      <div className="flex items-start gap-2">
+        <Mark lead={lead} said={said} mark={mark} />
+        <div className="min-w-0 flex-1">
+          <NameLink lead={lead} said={said} orgId={orgId} />
+          <p className="text-sm text-muted-foreground">
+            <AskedAbout lead={lead} said={said} />
+          </p>
+          <p className={cn("mt-1 text-[0.9375rem] font-bold", TEXTS[place])}>{nowText(said, lead, waits)}</p>
+          <p className="text-sm">
+            <Seller lead={lead} said={said} />
+          </p>
+        </div>
+      </div>
+      {onMove && (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-label={interpolate(t("ProspectMoveWho"), { name: isolated(lead.name || t("UnknownCustomer")) })}
+          onClick={onMove}
+          className={cn(outlineButton, "relative z-10 mt-2.5 w-full px-3")}
+        >
+          {t("ProspectMove")}
+        </button>
       )}
-      <Actions lead={lead} q={q} />
+    </li>
+  );
+}
+
+/** A lead that is over: when, how, and perhaps a way back. */
+export function ClosedLeadRow({ lead, said, orgId, detail, children }: RowProps & Readonly<{ detail: ReactNode; children?: ReactNode }>) {
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t py-3 first:border-t-0">
+      <div className="relative min-w-0 flex-[1_1_200px]">
+        <NameLink lead={lead} said={said} orgId={orgId} />
+        <p className="text-sm text-muted-foreground">
+          <AskedAbout lead={lead} said={said} />
+        </p>
+        <p className="text-sm">{detail}</p>
+      </div>
+      {children}
     </li>
   );
 }

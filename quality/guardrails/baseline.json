@@ -361,11 +361,6 @@
     },
     {
       "rule": "components-no-convex-utils",
-      "from": "components/leads/LeadWorkspace.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
       "from": "components/leads/SocialConversationDialog.tsx",
       "to": "convex/utils/permissions"
     },

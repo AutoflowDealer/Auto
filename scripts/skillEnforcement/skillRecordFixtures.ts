@@ -2,7 +2,8 @@
  * Transcript records for the skill record tests, in the shapes seen in real
  * transcripts on 2026-12-23: a repository skill links its source record with
  * `sourceToolUseID`, built-in /simplify has none, and an agent answers either in
- * its tool result or, in the background, in a task notification.
+ * its tool result or, in the background, in a task notification. A repeated call
+ * after a compaction (Claude Code 2.1.354) links one sentence, not the text.
  */
 const AT = "2026-12-23T00:00:01.000Z";
 export const BODY = (skill: string) => `# The ${skill} skill`;
@@ -18,16 +19,40 @@ const result = (id: string, content: unknown, toolUseResult?: object, isError = 
   message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content }] },
 });
 
+/** A skill's text as the harness hands it to the session. */
+export const sourceText = (skill: string, { dir = `/repo/.claude/skills/${skill}`, body = BODY(skill) }: { dir?: string; body?: string } = {}) =>
+  `Base directory for this skill: ${dir}\r\n\r\n${body}\r\n`;
+
 export function skillRun(skill: string, id: string, timestamp = AT,
   over: { name?: string; dir?: string; body?: string; isError?: boolean } = {}) {
-  const { name = skill, dir = `/repo/.claude/skills/${skill}`, body = BODY(skill), isError = false } = over;
+  const { name = skill, isError = false } = over;
   return lines(
     call(id, `msg-${id}`, "Skill", { skill: name }, timestamp),
     result(id, "Launching skill", { commandName: name, success: !isError }, isError, timestamp),
     ...(isError ? [] : [{
       type: "user", isMeta: true, sourceToolUseID: id, timestamp,
-      message: { role: "user", content: [{ type: "text", text: `Base directory for this skill: ${dir}\r\n\r\n${body}\r\n` }] },
+      message: { role: "user", content: [{ type: "text", text: sourceText(skill, over) }] },
     }]),
+  );
+}
+
+/** The reminder after a compaction: the skills whose text the session still holds. */
+export const reminder = (skills?: unknown) => lines({ type: "attachment", timestamp: AT, attachment: { type: "invoked_skills", skills } });
+
+export const heldEntry = (skill: string, over: { name?: string; dir?: string; body?: string } = {}) =>
+  ({ name: over.name ?? skill, path: `projectSettings:${skill}`, content: sourceText(skill, over) });
+
+export const heldSkill = (skill: string, over: { name?: string; dir?: string; body?: string } = {}) => reminder([heldEntry(skill, over)]);
+
+/** A repeated Skill call, answered without the skill's text; `named` is the skill that the answer names. */
+export function reloadedRun(name: string, id: string, timestamp = AT, named = name.replace(/^\/+/, "")) {
+  return lines(
+    call(id, `msg-${id}`, "Skill", { skill: name }, timestamp),
+    result(id, "Launching skill", { commandName: name, success: true }, false, timestamp),
+    {
+      type: "user", isMeta: true, sourceToolUseID: id, timestamp,
+      message: { role: "user", content: [{ type: "text", text: `Skill /${named} was loaded earlier (see the invoked-skills reminder above); this is a NEW invocation — follow those instructions now, including any setup steps. Arguments: the diff` }] },
+    },
   );
 }
 

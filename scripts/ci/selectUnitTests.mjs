@@ -3,16 +3,17 @@
  *
  *   node scripts/ci/selectUnitTests.mjs --event <name> --out <selection.json>
  *
- * Writes the decision (mode full | docs-only, a reason, and for docs-only the
- * base commit and run whose coverage is re-used) to --out and to $GITHUB_OUTPUT. It exits 0 with
- * mode=full on every error: an undecidable change is the full suite, never a
- * skip.
+ * Writes the decision (mode full | docs-only | queue-reuse, a reason, and for
+ * the last two the commit and run whose coverage is re-used) to --out and to
+ * $GITHUB_OUTPUT. It exits 0 with mode=full on every error: an undecidable
+ * change is the full suite, never a skip.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
+import { findQueueTestsRun } from "./queueTestsRun.mjs";
 import { AFFECTED_SWITCH_VARIABLE, classifyChange, parseAffectedSwitch, parseChildAnswer, parseRawDiff } from "./unitTestSelection.mjs";
 
 /** @typedef {import("./unitTestSelection.mjs").Decision} Decision */
@@ -51,7 +52,7 @@ const git = (root, args) => execFileSync(resolveTrustedGitExecutable(), args, { 
  * token throws, and `decide` turns any throw into the full suite.
  * @type {GhFn}
  */
-export async function ghJson([requestPath]) {
+export async function ghJson([requestPath], timeoutMs = 30_000) {
   const token = process.env.GH_TOKEN;
   if (!token) throw new Error("GH_TOKEN is not set");
   const response = await fetch(`https://api.github.com/${requestPath}`, {
@@ -60,7 +61,7 @@ export async function ghJson([requestPath]) {
       Authorization: `Bearer ${token}`,
       "X-GitHub-Api-Version": "2022-11-28",
     },
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) throw new Error(`GitHub GET ${requestPath.split("?")[0]} answered ${response.status}`);
   return response.json();
@@ -158,13 +159,33 @@ async function withAffected(decision, affectedInput, context) {
 }
 
 /**
- * @param {{ root: string, event: string | undefined, repo: string, gh?: GhFn, affectedSwitch?: string, eventPayload?: unknown, beforeShadow?: (decision: Decision) => void }} input  eventPayload may be a function, read only when the switch is on; beforeShadow runs just before the shadow child is spawned
+ * A first-attempt push to main may re-use the merge queue's result (ADR
+ * 2026-12-23). "Re-run all jobs" is attempt 2 or later and stays full.
  * @returns {Promise<Decision>}
  */
-export async function decide({ root, event, repo, gh = ghJson, affectedSwitch, eventPayload, beforeShadow }) {
+async function decidePush({ repo, sha, gh }) {
+  const full = (why) => ({ mode: "full", reason: `event 'push' runs the full suite: ${why}` });
+  try {
+    const found = await findQueueTestsRun({ repo, sha, gh });
+    if (!found.runId) return full(found.refusal);
+    const { runId: baseRunId, artifactId: baseArtifactId, attempt: baseAttempt } = found;
+    return { mode: "queue-reuse", reason: `merge-queue run ${baseRunId} passed every unit test on this commit`, baseRunId, baseArtifactId, baseAttempt, baseSha: sha };
+  } catch (error) {
+    return full(`the merge-queue lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
+ * @param {{ root: string, event: string | undefined, repo: string, ref?: string, runAttempt?: string, sha?: string, gh?: GhFn, affectedSwitch?: string, eventPayload?: unknown, beforeShadow?: (decision: Decision) => void }} input  eventPayload may be a function, read only when the switch is on; beforeShadow runs just before the shadow child is spawned
+ * @returns {Promise<Decision>}
+ */
+export async function decide({ root, event, repo, ref, runAttempt, sha, gh = ghJson, affectedSwitch, eventPayload, beforeShadow }) {
   const extra = { affectedSwitch, beforeShadow, eventPayload: typeof eventPayload === "function" ? eventPayload : () => eventPayload };
   if (event !== "pull_request") {
-    return await withAffected({ mode: "full", reason: `event '${event}' always runs the full suite` }, extra, { root, event, changed: [] });
+    const decision = event === "push" && ref === "refs/heads/main" && runAttempt === "1"
+      ? await decidePush({ repo, sha, gh })
+      : { mode: /** @type {const} */ ("full"), reason: `event '${event}' (ref '${ref ?? ""}', attempt '${runAttempt ?? ""}') runs the full suite` };
+    return await withAffected(decision, extra, { root, event, changed: [] });
   }
   // The checkout is the PR merge commit: first parent = the base it was merged
   // into, second = the head. Anything else is not understood, so it is full.
@@ -242,7 +263,7 @@ export async function main(args, env, cwd) {
     // One string, appended once, with the latch set first: a partial failure can never be followed by a second block.
     outputsWritten = true;
     if (env.GITHUB_OUTPUT) {
-      const block = `mode=${required.mode}\nreason=${reason}\nbase_run_id=${required.baseRunId ?? ""}\nbase_sha=${required.baseSha ?? ""}\naffected_switch=${affectedSwitch}\n`;
+      const block = `mode=${required.mode}\nreason=${reason}\nbase_run_id=${required.baseRunId ?? ""}\nbase_sha=${required.baseSha ?? ""}\nbase_artifact_id=${required.baseArtifactId ?? ""}\nbase_attempt=${required.baseAttempt ?? ""}\naffected_switch=${affectedSwitch}\n`;
       appendFileSync(env.GITHUB_OUTPUT, block);
     }
   };
@@ -253,6 +274,9 @@ export async function main(args, env, cwd) {
       root: cwd,
       event: arg("--event"),
       repo: env.GITHUB_REPOSITORY ?? "",
+      ref: env.GITHUB_REF,
+      runAttempt: env.GITHUB_RUN_ATTEMPT,
+      sha: env.GITHUB_SHA,
       affectedSwitch: env[AFFECTED_SWITCH_VARIABLE],
       eventPayload: () => readEventPayload(env, cwd),
       beforeShadow: writeRequired,

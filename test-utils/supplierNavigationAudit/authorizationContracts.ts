@@ -51,7 +51,18 @@ export const AUTH_HELPER_CONTRACTS: readonly { file: string; name: string; hash:
   {
     "file": "convex/utils/tenancy.ts",
     "name": "enforceImpersonationGrant",
-    "hash": "f9996eb8d69ef8134916dcbcbf113974e3dc9fe4b47be6d176f82f43ca1c6d66",
+    "hash": "f02849fdd272416fc014006854ff7a9031b34947c639535423ba95c063c1ba3a",
+    "killRows": [
+      "missing-query",
+      "revoked-query",
+      "boundary-mutation",
+      "live-mutation"
+    ]
+  },
+  {
+    "file": "convex/utils/tenancy.ts",
+    "name": "isGrantOpen",
+    "hash": "5d9893af5334ad8851f1e3b8b1b705137c0b9d11aad6574b98fffe6a8d44ca87",
     "killRows": [
       "missing-query",
       "revoked-query",
@@ -183,7 +194,8 @@ export const AUTH_MODULE_INITIALIZERS: readonly { file: string; hashes: readonly
       "d92672595e01efc96b177b3a645ef554becd8cd0bce42e99d9f179487b15d801",
       // SCRUM-1195 adds CHEQUE_DUPLICATE_BANK_NUMBER to AppErrorCode (refusal code only; no authorization helper or decision changes). Superseded f1980a2a...: re-measured from the analyser at this commit.
       // SCRUM-974 B2 adds CHEQUE_FACE_NOT_SHOWN to AppErrorCode and drops one history comment line (refusal code only; no authorization helper or decision changes). Superseded 5ebfd584...: re-measured from the analyser at this commit.
-      "d64e1f558f5581487544b0a24cbf9ad7d91dd05072cd676c54ea701d6aac35c0"
+      // SCRUM-974 D1 adds CHEQUE_REVIEW_REQUIRED to AppErrorCode (refusal code only; no authorization helper or decision changes). Superseded d64e1f55...: re-measured from the analyser at this commit.
+      "f785fe2b4c41109c55f07fafa56fb33411111543d5875fb8488292f5c72499f4"
     ]
   },
   {

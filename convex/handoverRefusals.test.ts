@@ -7,7 +7,9 @@ import { describe, expect, test, vi } from "vitest";
 import { seedCashApplicationDeal } from "../test-utils/cashApplicationDealFixture";
 import { registerHandover } from "../test-utils/convexTest";
 import { G, H, newApplication, seedFinancedDealership } from "../test-utils/financedDealFixture";
+import { recordFirstPaymentForHandover } from "../test-utils/firstPaymentEvidenceFixture";
 import { legacyFinancingMinor } from "../test-utils/legacyFinancing";
+import { thrownBy } from "../test-utils/thrownBy";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { handoverFitnessRefusals, handoverMoneyRefusals, type HandoverRefusal } from "./domains/deal/handoverRefusals";
@@ -26,6 +28,8 @@ const DAY = 86_400_000;
 const A = 12_500_000;
 const F = 11_000_000;
 const P = 1_740_000;
+/** Held by the dealership: below the excess, the rest of P confirmed as paid to the finance company. */
+const HELD = 100_000;
 
 const seed = (tag: string, sourced = false) =>
   seedFinancedDealership(tag, { modules: MODULES, ownerPerms: PERMS, label: "S1206", vinPrefix: "VIN1206", actors: {}, sourced });
@@ -57,16 +61,16 @@ async function approvedDeal(tag: string, o: { firstPaymentMinor?: number; direct
   return { ...ids, t: s.t, as: s.owner.as, s, quoteId };
 }
 
-/** An approval above the approved value on a consigned car, which the close cannot post (SCRUM-1202). */
+/** An approval above the approved value by more than the deposit held, which the close cannot post. */
 async function unpostableExcessDeal(tag: string) {
-  const s = await seed(tag, true);
+  const s = await seed(tag);
   const quoteId = await s.owner.as.mutation(api.quotes.saveQuote, {
     orgId: s.orgId, customerId: s.customerId, vehicleId: s.vehicleId, mode: "CONFIGURED_FINANCE_COMPANY",
     companyId: s.companyId, customerEligibilityStatusIds: [s.customerStatusId],
     vehiclePrice: A / 1000, downPayment: P / 1000, totalFinancedAmount: (A - P) / 1000, termMonths: 48,
   });
   const depositId = await s.owner.as.mutation(api.deposits.create, {
-    orgId: s.orgId, quoteId, amount: P / 1000, method: "CASH", idempotencyKey: `s1206-deposit-${tag}`,
+    orgId: s.orgId, quoteId, amount: HELD / 1000, method: "CASH", idempotencyKey: `s1206-deposit-${tag}`,
   });
   const applicationId = await s.owner.as.mutation(api.applications.createFromQuote, { orgId: s.orgId, quoteId });
   const ids = { orgId: s.orgId, applicationId };
@@ -78,6 +82,7 @@ async function unpostableExcessDeal(tag: string) {
   });
   await s.owner.as.mutation(api.applications.updateStatus, { ...ids, status: "UNDER_REVIEW" });
   await s.approver.as.mutation(api.applications.updateStatus, { ...ids, status: "APPROVED" });
+  await recordFirstPaymentForHandover({ verifier: s.approver.as, api, ...ids });
   return { ...ids, t: s.t, as: s.owner.as, quoteId, depositId };
 }
 
@@ -114,15 +119,6 @@ async function entries(d: Deal, group: "fitness" | "money") {
 }
 const codes = async (d: Deal, group: "fitness" | "money") => (await entries(d, group)).map((e) => e.code);
 
-/** The error data the command refuses with, or `"ACCEPTED"`. */
-async function thrownBy(call: Promise<unknown>): Promise<unknown> {
-  try {
-    await call;
-  } catch (error) {
-    return (error as { data?: unknown }).data;
-  }
-  return "ACCEPTED";
-}
 const handOver = (d: Deal) => registerHandover(d.as, api, d.orgId, d.applicationId);
 const handOverWithStamp = (d: Deal, economicsStamp?: string) =>
   d.as.mutation(api.applications.registerVehicleHandover, {

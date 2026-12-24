@@ -18,13 +18,16 @@ import { openSealedKey } from "../draftLifecycle";
 import { dealershipToday } from "../expenseProposalRequest";
 import { readSealedProviderKey, sealedProviderKeyValidator } from "../keyStore";
 import type { LeadReadingProvider } from "../provider";
-import { isLeadShadowEnabledForOrg } from "../settings";
+import { isBeingDeleted, isLeadShadowEnabledForOrg } from "../settings";
 import { decideLeadReply, type LeadVehicleFacts } from "./decideLeadReply";
 import { LEAD_INTENTS, parseLeadReading } from "./leadReading";
 import { buildLeadReadingSystemPrompt } from "./leadReadingPrompt";
 
 const RECENT_DM_LIMIT = 10;
 const EARLIER_REPLY_LIMIT = 50;
+
+// The car's name is stored once, as `vehicleLabel`. Every other fact the decision sees is stored.
+type StoredFactKey = Exclude<keyof LeadVehicleFacts, "make" | "model" | "year"> | "vin";
 
 export const leadShadowEventValidator = v.union(
   v.object({ platform: v.literal("instagram"), eventId: v.id("instagramEvents") }),
@@ -68,10 +71,6 @@ async function readDmEvent(ctx: QueryCtx, event: LeadShadowEvent) {
   const customer = await ctx.db.get(row.customerId);
   if (customer?.orgId !== row.orgId) return null;
   return { orgId: row.orgId, customerId: row.customerId, externalId: row.externalId, vehicleId: row.vehicleId };
-}
-
-function isBeingDeleted(org: Doc<"organizations">): boolean {
-  return org.deletionRequestedAt !== undefined || org.destructivePurgeStartedAt !== undefined;
 }
 
 /**
@@ -204,10 +203,11 @@ export async function recordLeadShadowReply(
     )
     .order("desc")
     .take(EARLIER_REPLY_LIMIT);
+  const facts = vehicle ? vehicleFacts(vehicle) : null;
   const decision = decideLeadReply({
     reading: outcome.reading,
     locale: outcome.locale,
-    vehicle: vehicle ? vehicleFacts(vehicle) : null,
+    vehicle: facts,
     dealership: { name: settings?.dealershipName ?? "", address: settings?.dealershipAddress ?? null, hours: null },
     // No opening hours are stored, so the reply uses the in-hours wording, which promises no time.
     withinHours: true,
@@ -216,6 +216,17 @@ export async function recordLeadShadowReply(
   await ctx.db.insert("leadAgentShadowReplies", {
     ...base,
     vehicleLabel: vehicle ? supplierVehicleLabel(vehicle) : undefined,
+    // `Record` requires optional facts too, so a new one cannot be left out without a compile error.
+    vehicleFacts: facts
+      ? ({
+          vin: vehicle?.vin,
+          status: facts.status,
+          mileage: facts.mileage,
+          color: facts.color,
+          transmission: facts.transmission,
+          inspectionPassed: facts.inspectionPassed,
+        } satisfies Record<StoredFactKey, unknown>)
+      : undefined,
     status: "recorded",
     locale: outcome.locale,
     intents: outcome.reading.intents,

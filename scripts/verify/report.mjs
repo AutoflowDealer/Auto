@@ -208,7 +208,7 @@ function skipReason(run, jobs) {
   if (run.conclusion === "cancelled") return "the run was cancelled";
   if (ended(startJob) === "skipped") return "the run was not for a pull request from this repository (a fork, or a push)";
   if (ended(startJob) === "success" && ended(prepareJob) === "skipped") {
-    return "the Playwright run that started it did not succeed, or named no pull request";
+    return "the Playwright run that started it did not succeed, or named no pull request, or its head was superseded";
   }
   const failed = [startJob, prepareJob, ...buildJobs, screenPlanJob].find((name) => ended(name) !== "success");
   if (failed) return `an earlier job did not succeed: ${failed} ended ${ended(failed)}`;

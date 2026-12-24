@@ -124,6 +124,7 @@ import type * as aiAdmin from "../aiAdmin.js";
 import type * as aiAssistant from "../aiAssistant.js";
 import type * as aiDrafts from "../aiDrafts.js";
 import type * as applications from "../applications.js";
+import type * as approvalFeed from "../approvalFeed.js";
 import type * as approvals from "../approvals.js";
 import type * as bankAccounts from "../bankAccounts.js";
 import type * as bankBalanceBackfill from "../bankBalanceBackfill.js";
@@ -214,6 +215,7 @@ import type * as domains_ai_leadAgent_leadReading from "../domains/ai/leadAgent/
 import type * as domains_ai_leadAgent_leadReadingPrompt from "../domains/ai/leadAgent/leadReadingPrompt.js";
 import type * as domains_ai_leadAgent_replySentences from "../domains/ai/leadAgent/replySentences.js";
 import type * as domains_ai_leadAgent_shadowJob from "../domains/ai/leadAgent/shadowJob.js";
+import type * as domains_ai_leadAgent_shadowRating from "../domains/ai/leadAgent/shadowRating.js";
 import type * as domains_ai_leadAgent_shadowTrigger from "../domains/ai/leadAgent/shadowTrigger.js";
 import type * as domains_ai_provider from "../domains/ai/provider.js";
 import type * as domains_ai_settings from "../domains/ai/settings.js";
@@ -332,6 +334,7 @@ import type * as prepaidExpenses from "../prepaidExpenses.js";
 import type * as purgeTestRecords from "../purgeTestRecords.js";
 import type * as pushSend from "../pushSend.js";
 import type * as pushSubscriptions from "../pushSubscriptions.js";
+import type * as quoteBoard from "../quoteBoard.js";
 import type * as quotes from "../quotes.js";
 import type * as rateLimit from "../rateLimit.js";
 import type * as receiptEvidenceBackfill from "../receiptEvidenceBackfill.js";
@@ -382,6 +385,9 @@ import type * as utils_activeApplicationDocuments from "../utils/activeApplicati
 import type * as utils_approvalExcessLeg from "../utils/approvalExcessLeg.js";
 import type * as utils_approvalExcessPlan from "../utils/approvalExcessPlan.js";
 import type * as utils_approvalExcessProfit from "../utils/approvalExcessProfit.js";
+import type * as utils_approvalKindsMoney from "../utils/approvalKindsMoney.js";
+import type * as utils_approvalKindsSales from "../utils/approvalKindsSales.js";
+import type * as utils_approvalShared from "../utils/approvalShared.js";
 import type * as utils_auditLog from "../utils/auditLog.js";
 import type * as utils_authorityDispatchScheduler from "../utils/authorityDispatchScheduler.js";
 import type * as utils_bankAccountGuards from "../utils/bankAccountGuards.js";
@@ -401,6 +407,7 @@ import type * as utils_cashDepositRecoveryBalances from "../utils/cashDepositRec
 import type * as utils_cashDepositRecoveryCase from "../utils/cashDepositRecoveryCase.js";
 import type * as utils_cashDepositRecoveryLedger from "../utils/cashDepositRecoveryLedger.js";
 import type * as utils_cashDraftCorrection from "../utils/cashDraftCorrection.js";
+import type * as utils_cashNoCosts from "../utils/cashNoCosts.js";
 import type * as utils_cashSalePilotGate from "../utils/cashSalePilotGate.js";
 import type * as utils_cashSaleRecognition from "../utils/cashSaleRecognition.js";
 import type * as utils_chartTypes from "../utils/chartTypes.js";
@@ -424,6 +431,7 @@ import type * as utils_commitments_messages from "../utils/commitments/messages.
 import type * as utils_commitments_ownership from "../utils/commitments/ownership.js";
 import type * as utils_commitments_restoration from "../utils/commitments/restoration.js";
 import type * as utils_configChoiceLimits from "../utils/configChoiceLimits.js";
+import type * as utils_conversationAccess from "../utils/conversationAccess.js";
 import type * as utils_correctionChart from "../utils/correctionChart.js";
 import type * as utils_costBearer from "../utils/costBearer.js";
 import type * as utils_creationEconomics from "../utils/creationEconomics.js";
@@ -556,6 +564,7 @@ import type * as utils_manualJournalValidation from "../utils/manualJournalValid
 import type * as utils_marketplaceMatching from "../utils/marketplaceMatching.js";
 import type * as utils_marketplaceWeeklyReportEmail from "../utils/marketplaceWeeklyReportEmail.js";
 import type * as utils_materialization from "../utils/materialization.js";
+import type * as utils_messageMembership from "../utils/messageMembership.js";
 import type * as utils_messageView from "../utils/messageView.js";
 import type * as utils_metaText from "../utils/metaText.js";
 import type * as utils_money from "../utils/money.js";
@@ -666,6 +675,7 @@ import type * as utils_quoteDepositPosting from "../utils/quoteDepositPosting.js
 import type * as utils_quoteDepositSettledAway from "../utils/quoteDepositSettledAway.js";
 import type * as utils_quoteEconomicsAnchor from "../utils/quoteEconomicsAnchor.js";
 import type * as utils_quoteIntakeRefusals from "../utils/quoteIntakeRefusals.js";
+import type * as utils_quoteStep from "../utils/quoteStep.js";
 import type * as utils_quotedCommercialDeal from "../utils/quotedCommercialDeal.js";
 import type * as utils_receiptVoidEligibility from "../utils/receiptVoidEligibility.js";
 import type * as utils_receiptVoidMessages from "../utils/receiptVoidMessages.js";
@@ -927,6 +937,7 @@ declare const fullApi: ApiFromModules<{
   aiAssistant: typeof aiAssistant;
   aiDrafts: typeof aiDrafts;
   applications: typeof applications;
+  approvalFeed: typeof approvalFeed;
   approvals: typeof approvals;
   bankAccounts: typeof bankAccounts;
   bankBalanceBackfill: typeof bankBalanceBackfill;
@@ -1017,6 +1028,7 @@ declare const fullApi: ApiFromModules<{
   "domains/ai/leadAgent/leadReadingPrompt": typeof domains_ai_leadAgent_leadReadingPrompt;
   "domains/ai/leadAgent/replySentences": typeof domains_ai_leadAgent_replySentences;
   "domains/ai/leadAgent/shadowJob": typeof domains_ai_leadAgent_shadowJob;
+  "domains/ai/leadAgent/shadowRating": typeof domains_ai_leadAgent_shadowRating;
   "domains/ai/leadAgent/shadowTrigger": typeof domains_ai_leadAgent_shadowTrigger;
   "domains/ai/provider": typeof domains_ai_provider;
   "domains/ai/settings": typeof domains_ai_settings;
@@ -1135,6 +1147,7 @@ declare const fullApi: ApiFromModules<{
   purgeTestRecords: typeof purgeTestRecords;
   pushSend: typeof pushSend;
   pushSubscriptions: typeof pushSubscriptions;
+  quoteBoard: typeof quoteBoard;
   quotes: typeof quotes;
   rateLimit: typeof rateLimit;
   receiptEvidenceBackfill: typeof receiptEvidenceBackfill;
@@ -1185,6 +1198,9 @@ declare const fullApi: ApiFromModules<{
   "utils/approvalExcessLeg": typeof utils_approvalExcessLeg;
   "utils/approvalExcessPlan": typeof utils_approvalExcessPlan;
   "utils/approvalExcessProfit": typeof utils_approvalExcessProfit;
+  "utils/approvalKindsMoney": typeof utils_approvalKindsMoney;
+  "utils/approvalKindsSales": typeof utils_approvalKindsSales;
+  "utils/approvalShared": typeof utils_approvalShared;
   "utils/auditLog": typeof utils_auditLog;
   "utils/authorityDispatchScheduler": typeof utils_authorityDispatchScheduler;
   "utils/bankAccountGuards": typeof utils_bankAccountGuards;
@@ -1204,6 +1220,7 @@ declare const fullApi: ApiFromModules<{
   "utils/cashDepositRecoveryCase": typeof utils_cashDepositRecoveryCase;
   "utils/cashDepositRecoveryLedger": typeof utils_cashDepositRecoveryLedger;
   "utils/cashDraftCorrection": typeof utils_cashDraftCorrection;
+  "utils/cashNoCosts": typeof utils_cashNoCosts;
   "utils/cashSalePilotGate": typeof utils_cashSalePilotGate;
   "utils/cashSaleRecognition": typeof utils_cashSaleRecognition;
   "utils/chartTypes": typeof utils_chartTypes;
@@ -1227,6 +1244,7 @@ declare const fullApi: ApiFromModules<{
   "utils/commitments/ownership": typeof utils_commitments_ownership;
   "utils/commitments/restoration": typeof utils_commitments_restoration;
   "utils/configChoiceLimits": typeof utils_configChoiceLimits;
+  "utils/conversationAccess": typeof utils_conversationAccess;
   "utils/correctionChart": typeof utils_correctionChart;
   "utils/costBearer": typeof utils_costBearer;
   "utils/creationEconomics": typeof utils_creationEconomics;
@@ -1359,6 +1377,7 @@ declare const fullApi: ApiFromModules<{
   "utils/marketplaceMatching": typeof utils_marketplaceMatching;
   "utils/marketplaceWeeklyReportEmail": typeof utils_marketplaceWeeklyReportEmail;
   "utils/materialization": typeof utils_materialization;
+  "utils/messageMembership": typeof utils_messageMembership;
   "utils/messageView": typeof utils_messageView;
   "utils/metaText": typeof utils_metaText;
   "utils/money": typeof utils_money;
@@ -1469,6 +1488,7 @@ declare const fullApi: ApiFromModules<{
   "utils/quoteDepositSettledAway": typeof utils_quoteDepositSettledAway;
   "utils/quoteEconomicsAnchor": typeof utils_quoteEconomicsAnchor;
   "utils/quoteIntakeRefusals": typeof utils_quoteIntakeRefusals;
+  "utils/quoteStep": typeof utils_quoteStep;
   "utils/quotedCommercialDeal": typeof utils_quotedCommercialDeal;
   "utils/receiptVoidEligibility": typeof utils_receiptVoidEligibility;
   "utils/receiptVoidMessages": typeof utils_receiptVoidMessages;

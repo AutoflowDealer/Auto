@@ -265,7 +265,7 @@ describe("SCRUM-757 native judge with GitHub API boundary fixtures", () => {
     { label: "failed execution", result: "failure", published: false },
     { label: "superseded workflow", freshness: "new-attempt", published: false },
     { label: "different artifact attempt", artifactPatch: { name: "trusted-g5-evidence-123-2" }, published: false },
-    { label: "quarantined publication", duplicateOnFinish: true, published: false },
+    { label: "record copied by a re-run", duplicateOnFinish: true, published: true },
   ])("publishes the exact replay receipt only for a verified run: $label", async ({
     published, producerAttempt = "1", moved, result, freshness, artifactPatch, duplicateOnFinish,
   }) => {
@@ -285,6 +285,7 @@ describe("SCRUM-757 native judge with GitHub API boundary fixtures", () => {
       },
     });
     const output = records[0].output as { summary: string };
+    for (const record of records) expect(record.output).toEqual(output);
     expect(summary.includes("Verified browser replay")).toBe(published);
     expect(output.summary.includes("Verified browser replay")).toBe(published);
     expect(output.summary.includes("g8-owned-cash-delivery-screen")).toBe(published);

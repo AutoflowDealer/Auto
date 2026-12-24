@@ -42,6 +42,7 @@ import {
   requestedVehicleSourceTypeChange,
   throwVehicleSourceShape,
   normalizeSourcedCostUpdate,
+  vehicleRequestCost,
 } from "./utils/vehicleSourceShape";
 import type { SupplierSnapshot } from "./utils/supplierRegistry";
 import {
@@ -532,9 +533,7 @@ export const resolve = mutation({
         // Mirrors vehicles.create: sourced vehicles carry their cost in
         // sourceCost, not purchasePrice, but the vehicle record still stores
         // purchasePrice so downstream reads stay consistent either way.
-        const effectivePurchasePrice = isSourced
-          ? (payload.sourceCost ?? payload.purchasePrice)
-          : payload.purchasePrice;
+        const effectivePurchasePrice = vehicleRequestCost(isSourced, payload);
         const {
           purchasePaymentMethod,
           bankAccountId,

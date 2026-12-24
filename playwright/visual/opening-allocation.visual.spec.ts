@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 // Real opening components, synthetic SDK values, compiled app CSS. No app server or live finance data.
 const ROOT = resolve(__dirname, "../..");
@@ -103,8 +104,8 @@ test("opening allocation, review and posted readback paint in EN/AR at phone and
           }
           if (state === "review" || state === "prepaid-review" || state === "stock-review" || state === "remaining-review")
             await expect(page.getByTestId("opening-balance-approve")).toBeEnabled();
-          await page.screenshot({ path: info.outputPath(`opening-${state}-${locale}-${width}.png`),
-            fullPage: true, animations: "disabled" });
+          await captureWithDiagnostics(page, { path: info.outputPath(`opening-${state}-${locale}-${width}.png`),
+            fullPage: true, animations: "disabled" }, () => info.outputPath(`capture-failure-${state}-${locale}-${width}.json`));
         } finally { await context.close(); }
       }
     }

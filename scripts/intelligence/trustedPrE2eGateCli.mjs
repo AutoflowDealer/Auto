@@ -201,16 +201,11 @@ const safeJson = (value) =>
     .replaceAll("`", "\\u0060")
     .replaceAll("<", "\\u003c");
 
-const REFUSALS = {
-  quarantined: "The PR gate has unproven or duplicate records; it stays failed.",
-  unconfirmed:
-    "The gate record created by this run could not be confirmed; rerun the admission job.",
-};
 // A job that publishes nothing must not look green.
-const refusal = (outcome) => ({
+const refusal = () => ({
   conclusion: "failure",
   refusal: true,
-  reason: REFUSALS[outcome] ?? "The PR gate could not be updated.",
+  reason: "The gate record created by this run could not be confirmed; rerun the admission job.",
 });
 
 async function isCurrentEvidenceArtifact(api, env) {
@@ -437,7 +432,7 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
       mode,
       summary: "Trusted scope evaluation pending.",
     });
-    return outcome === "written" ? undefined : refusal(outcome);
+    return outcome === "written" ? undefined : refusal();
   }
   // Only initialize creates a record that this same invocation later updates.
   // GitHub's commit listing lags a fresh POST, so the id is carried explicitly
@@ -449,8 +444,7 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
       mode,
       summary: "Trusted scope evaluation pending.",
     });
-    if (outcome !== "written")
-      return refusal(outcome);
+    if (outcome !== "written") return refusal();
     ownRecordId = record?.id;
   }
   let verdict = {
@@ -532,11 +526,11 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
         reason: "The trusted workflow or triggering execution has been superseded or cannot be verified.",
       };
     // A green consumer requires its full-suite job AND successful preflight.
+    // Admission has no preflight run to judge, so a pending suite says it is waiting.
     if (plan.inScope && event.workflow_run?.conclusion !== "success")
-      verdict = {
-        conclusion: "failure",
-        reason: "The secret-free PR preflight did not succeed.",
-      };
+      verdict = { conclusion: "failure", reason: awaitingSuite && !event.workflow_run
+        ? "The authenticated suite has no result yet. It runs only after the PR preflight succeeds, and this check stays failed until it passes."
+        : "The secret-free PR preflight did not succeed." };
   } catch {
     // Error objects may contain token-bearing requests or candidate text.
     console.error(
@@ -568,7 +562,7 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
     summary: summary + replaySummary,
     ownRecordId,
   });
-  if (outcome !== "written") return refusal(outcome);
+  if (outcome !== "written") return refusal();
   if (replaySummary) appendFileSync(env.GITHUB_STEP_SUMMARY, replaySummary);
   return awaitingSuite ? { ...verdict, awaitingSuite } : verdict;
 }

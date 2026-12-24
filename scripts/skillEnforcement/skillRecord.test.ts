@@ -3,20 +3,34 @@
  * made from session transcripts, not typed text. Each refusal cell has a
  * matching pass cell.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { constants } from "node:buffer";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { evaluate } from "./prSkillEvidence.mjs";
-import { buildRecord, redact, run, secretIn } from "./skillRecord.mjs";
+import { buildRecord, linesOf, readRecords, redact, run, secretIn } from "./skillRecord.mjs";
 import { parseRecord, RECORD_REQUIRED_FROM, renderRecord } from "./skillRecordFormat.mjs";
 import { check } from "./checkPrSkillEvidence.mjs";
 import { fillSigned, SEAT2_REVIEW_URL, SEAT2_UUID, SHA40 } from "./skillEvidenceFixtures";
-import { agentCall, asyncAgentCall, BODY, simplifyCall, SKILL_BODIES, skillRun, touches, typedCommand } from "./skillRecordFixtures";
+import { agentCall, asyncAgentCall, BODY, heldEntry, heldSkill, reloadedRun, reminder, simplifyCall, SKILL_BODIES, skillRun, sourceText, touches, typedCommand } from "./skillRecordFixtures";
 
 const SESSION = "11111111-2222-4333-8444-555555555555";
+// The real functions, except that a test can have the session's own file refused: chmod cannot do that on Windows.
+const refused = vi.hoisted(() => ({ code: "" }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const openSync = (file: string, flags: string) => {
+    if (refused.code && file.endsWith(`${SESSION}.jsonl`)) throw Object.assign(new Error(refused.code), { code: refused.code });
+    return actual.openSync(file, flags);
+  };
+  return { ...actual, default: { ...actual, openSync }, openSync };
+});
+afterEach(() => {
+  refused.code = "";
+});
 const build = (text: string, extra: Record<string, unknown> = {}) =>
-  buildRecord({ transcripts: [{ session: SESSION, agent: "-", text }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
+  buildRecord({ transcripts: [{ session: SESSION, agent: "-", records: readRecords(text.split("\n")) }], skillBodies: SKILL_BODIES, personalDirs: ["/home/u/.claude"], notBefore: 0, ...extra });
 const names = (text: string, extra: Record<string, unknown> = {}) => build(text, extra).lines.map((l) => l.skill).sort();
 const join = (...parts: string[]) => parts.join("\n");
 const simplified = join(simplifyCall("s1", "2026-12-23T01:00:00.000Z"), agentCall("a1", "m1", "Reuse: no findings."), agentCall("a2", "m1", "Efficiency: no changes needed."));
@@ -99,6 +113,88 @@ describe("buildRecord", () => {
     expect(() => build(noTime)).toThrow(/timestamp/);
     const unlinked = skillRun("tdd", "c1").replace('"sourceToolUseID":"c1",', "");
     expect(() => build(unlinked)).toThrow(/sourceToolUseID/);
+  });
+  test("a skill that was loaded earlier counts for the repeated call, with that call's id and time", () => {
+    const name = "tmp/auto-x:tdd";
+    const later = "2026-12-23T02:00:00.000Z";
+    const text = join(skillRun("tdd", "c1", "2026-12-23T01:00:00.000Z", { name }), heldSkill("tdd", { name }), reloadedRun(name, "c2", later));
+    const { lines } = build(text, { notBefore: Date.parse("2026-12-23T01:30:00.000Z") });
+    expect(lines.map((l) => [l.skill, l.call, l.time])).toEqual([["tdd", "c2", later]]);
+    expect(names(join(heldSkill("tdd"), reloadedRun("/tdd", "c2")))).toEqual(["tdd"]);
+  });
+  test("a repeated call is refused when no earlier reminder holds a text of that name", () => {
+    const reload = reloadedRun("tdd", "c2");
+    for (const text of [reload, join(reload, heldSkill("tdd")), join(skillRun("tdd", "c1"), reload), join(heldSkill("blast-radius"), reload),
+      join(heldSkill("tdd"), heldSkill("blast-radius"), reload), join(heldSkill("tdd", { name: "tmp/auto-x:tdd" }), reload),
+      join(heldSkill("tdd"), reloadedRun("tdd", "c2", undefined, "blast-radius"))]) {
+      expect(() => build(text)).toThrow(/sourceToolUseID/);
+    }
+  });
+  test.each(["tdd", "simplify"])("a repeated /%s is refused when the reminder is missing, malformed, empty or ambiguous", (skill) => {
+    const again = join(reloadedRun(skill, "c2"), agentCall("a1", "m1", "Reuse: no findings."));
+    const entry = { name: skill, path: `bundled:${skill}`, content: "Review target: x" };
+    expect(() => build(again)).toThrow(/sourceToolUseID/);
+    for (const skills of [undefined, {}, [], [null], [{ ...entry, content: undefined }], [{ ...entry, content: " " }],
+      [{ ...entry, path: `projectSettings:${skill}` }], [{ ...entry, path: undefined }], [entry, heldEntry(skill)], [heldEntry(skill), heldEntry(skill)]]) {
+      expect(() => build(join(reminder(skills), again))).toThrow(/sourceToolUseID/);
+    }
+  });
+  test("a repeated call is judged by a newer load of that skill, not by the older reminder", () => {
+    const after = { notBefore: Date.parse("2026-12-23T01:30:00.000Z") };
+    const again = (...before: string[]) => names(join(...before, reloadedRun("tdd", "c9", "2026-12-23T02:00:00.000Z")), after);
+    const called = (body: string) => skillRun("tdd", "c1", undefined, { body });
+    const typed = (body: string) =>
+      join(typedCommand("tdd"), JSON.stringify({ type: "user", isMeta: true, message: { content: sourceText("tdd", { body }) } }));
+    const same = `${BODY("tdd")}\n\n\nARGUMENTS: the diff`;
+    for (const load of [called, typed]) {
+      expect(again(heldSkill("tdd"), load("# Changed"))).toEqual([]);
+      expect(again(heldSkill("tdd"), load(same))).toEqual(["tdd"]);
+      expect(again(load("# Changed"), heldSkill("tdd"))).toEqual(["tdd"]);
+    }
+    expect(again(heldSkill("tdd"), typed(same), called("# Changed"))).toEqual([]);
+    expect(again(heldSkill("tdd"), called("# Changed"), typed(same))).toEqual(["tdd"]);
+  });
+  test("a repeated call is refused when the newer text came from a call that failed or has no result", () => {
+    const [call, result, text] = skillRun("tdd", "c1").split("\n");
+    const [, failed] = skillRun("tdd", "c1", undefined, { isError: true }).split("\n");
+    expect(names(join(heldSkill("tdd"), call, result, text, reloadedRun("tdd", "c2")))).toEqual(["tdd"]);
+    for (const load of [join(call, failed, text), join(call, text)]) {
+      expect(() => build(join(heldSkill("tdd"), load, reloadedRun("tdd", "c2")))).toThrow(/sourceToolUseID/);
+    }
+    expect(names(join(heldSkill("tdd"), call, failed, reloadedRun("tdd", "c2")))).toEqual(["tdd"]);
+  });
+  test("of two newer loads, the one whose text arrived last decides", () => {
+    const [callA, resultA, changed] = skillRun("tdd", "c1", undefined, { body: "# Changed" }).split("\n");
+    const [callB, resultB, same] = skillRun("tdd", "c2").split("\n");
+    const after = { notBefore: Date.parse("2026-12-23T01:30:00.000Z") };
+    const again = (...texts: string[]) =>
+      names(join(heldSkill("tdd"), callA, callB, resultA, resultB, ...texts, reloadedRun("tdd", "c9", "2026-12-23T02:00:00.000Z")), after);
+    expect(again(same, changed)).toEqual([]);
+    expect(again(changed, same)).toEqual(["tdd"]);
+  });
+  test("a load of another skill with the same short name does not replace the reminder", () => {
+    const other = skillRun("tdd", "c1", undefined, { name: "other:tdd", body: "# Changed" });
+    expect(names(join(heldSkill("tdd"), other, reloadedRun("tdd", "c2")))).toEqual(["tdd"]);
+  });
+  test.each([
+    ["altered", { body: "# Another skill" }],
+    ["cut short", { body: `${BODY("tdd").slice(0, -4)}\n\n[... skill content truncated for compaction...]` }],
+    ["from a personal folder", { dir: "/home/u/.claude/skills/tdd" }],
+  ])("a repeated call does not count when the text in the latest reminder is %s", (_label, over) => {
+    const text = join(skillRun("tdd", "c0", "2026-12-23T00:00:01.000Z"), heldSkill("tdd"), heldSkill("tdd", over),
+      reloadedRun("tdd", "c2", "2026-12-23T02:00:00.000Z"));
+    expect(names(text, { notBefore: Date.parse("2026-12-23T01:00:00.000Z") })).toEqual([]);
+  });
+  test("a repeated call that did load a text is judged by that text", () => {
+    const own = skillRun("tdd", "c2", undefined, { body: "# Another skill" });
+    expect(names(join(heldSkill("tdd"), reloadedRun("tdd", "c2"), own))).toEqual([]);
+  });
+  test("a repeated /simplify is the built-in only when the reminder holds no copy's text", () => {
+    const agent = agentCall("a1", "m1", "Reuse: no findings.");
+    const again = join(reloadedRun("simplify", "s1"), agent);
+    const builtIn = { name: "simplify", path: "bundled:simplify", content: "Review target: x" };
+    expect(names(join(reminder([heldEntry("tdd"), builtIn]), again))).toEqual(["simplify"]);
+    expect(names(join(heldSkill("simplify", { dir: "/home/u/.claude/skills/simplify" }), again))).toEqual([]);
   });
 });
 
@@ -274,6 +370,69 @@ describe("the command", () => {
     expect(run(["--write", body], io)).toBe(0);
     expect(out.join("\n")).toContain(`- tdd | session ${SESSION} | agent a9 | call c1 |`);
     expect(run(["--verify", "--body", body], io)).toBe(0);
+  });
+  test("finds a session whose project folder is a link to another folder", () => {
+    const { io, body } = setup(session());
+    renameSync(path.join(dir, "projects", "any-folder-name"), path.join(dir, "elsewhere"));
+    symlinkSync(path.join(dir, "elsewhere"), path.join(dir, "projects", "any-folder-name"), "junction");
+    expect(run(["--write", body], io)).toBe(0);
+  });
+  test("a session file that is a link to nothing does not hide the subagents' files", () => {
+    const { io, body } = setup(session());
+    const main = path.join(dir, "projects", "any-folder-name", `${SESSION}.jsonl`);
+    rmSync(main);
+    symlinkSync(path.join(dir, "gone"), main, "junction");
+    expect(run(["--write", body], io)).toBe(0);
+  });
+  // A transcript that is there but cannot be read may hold the run that the record must show.
+  test.each([
+    ["the session's file", "", `${SESSION}.jsonl`, "EISDIR"],
+    ["a subagent's file", path.join(SESSION, "subagents"), "agent-b1.jsonl", "EISDIR"],
+  ])("%s that cannot be read stops the command", (_name, folder, file, code) => {
+    const { io, body } = setup(session());
+    const transcript = path.join(dir, "projects", "any-folder-name", folder, file);
+    rmSync(transcript, { force: true });
+    mkdirSync(transcript);
+    expect(() => run(["--write", body], io)).toThrow(code);
+  });
+  test("a listed subagent file that is a link to nothing stops the command", () => {
+    const { io, body } = setup(session());
+    run(["--write", body], io);
+    symlinkSync(path.join(dir, "gone"), path.join(dir, "projects", "any-folder-name", SESSION, "subagents", "agent-b1.jsonl"), "junction");
+    expect(() => run(["--write", body], io)).toThrow("ENOENT");
+    expect(() => run(["--verify", "--body", body], io)).toThrow("ENOENT");
+  });
+  test.each(["EACCES", "EPERM"])("a transcript that the system refuses to open with %s stops the command", (code) => {
+    const { io, body } = setup(session());
+    refused.code = code;
+    expect(() => run(["--write", body], io)).toThrow(code);
+  });
+  test("what a session writes during the git lookups does not change its record", () => {
+    const { io, body } = setup(session());
+    const transcript = path.join(dir, "projects", "any-folder-name", SESSION, "subagents", "agent-a9.jsonl");
+    const [started, launched] = skillRun("tdd", "c7").split("\n");
+    const git = (...args: string[]) => {
+      if (args[0] === "cat-file") appendFileSync(transcript, `\n${started}\n${launched}`);
+      return io.git(...args);
+    };
+    expect(run(["--write", body], { ...io, git })).toBe(0);
+  });
+  test("reads a transcript that is longer than the longest string Node can hold", () => {
+    const { io, body } = setup("");
+    const transcript = path.join(dir, "projects", "any-folder-name", `${SESSION}.jsonl`);
+    const line = `${JSON.stringify({ type: "progress", data: "x".repeat(4_000_000) })}\n`;
+    for (let written = 0; written <= constants.MAX_STRING_LENGTH; written += line.length) appendFileSync(transcript, line);
+    appendFileSync(transcript, session());
+    expect(run(["--write", body], io)).toBe(0);
+    expect(run(["--verify", "--body", body], io)).toBe(0);
+  }, 120_000); // It writes 540 MB and reads them twice: 4 s here, against the default limit of 5 s.
+  test("a character that two reads split is read whole", () => {
+    dir = mkdtempSync(path.join(tmpdir(), "record-"));
+    const file = path.join(dir, "transcript.jsonl");
+    // Lines of 3,501 bytes and characters of 2 and 3 bytes, so that reads of any even size end inside lines and characters.
+    const expected = [...Array.from({ length: 3000 }, (_, i) => `${"\u0633\u20ac".repeat(700)}${i % 10}`), "", "the last line, without a line end"];
+    writeFileSync(file, expected.join("\n"));
+    expect([...linesOf(file)]).toEqual(expected);
   });
   test("a body file that does not exist yet is created, and another read error stands", () => {
     const { io, body } = setup(session());

@@ -14,7 +14,7 @@ const SHA = "a".repeat(40);
 const ATTEMPT = { runId: 100, runAttempt: 2, startedAt: "2026-12-22T09:00:00Z", completedAt: "2026-12-22T11:00:00Z" };
 
 type Step = { "timeout-minutes"?: number; name?: string; id?: string; if?: string; uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown>; "continue-on-error"?: boolean };
-type Workflow = { jobs: Record<string, { "timeout-minutes"?: number; environment?: string; permissions?: Record<string, string>; steps: Step[] }> };
+type Workflow = { jobs: Record<string, { "timeout-minutes"?: number; environment?: string; permissions?: Record<string, string>; "continue-on-error"?: boolean; steps: Step[] }> };
 const read = (name: string) => readFileSync(path.resolve(`.github/workflows/${name}`), "utf8");
 const named = (steps: Step[], name: string) => {
   const found = steps.filter((s) => s.name === name);
@@ -171,5 +171,173 @@ describe("the comparison step's real shell", { timeout: 60_000 }, () => {
   });
   test("a recheck that crashes is UNAVAILABLE too", () => {
     expect(run({ recheck: 1 })).toMatchObject({ status: 3, output: "code=3\n" });
+  });
+});
+
+// SCRUM-1234: the same comparison, on the change itself, inside the required type-check job.
+describe("type-check compares the change's calls with the deployed backend", () => {
+  const workflow = parseYaml(read("test.yml")) as Workflow;
+  const job = workflow.jobs["type-check"];
+  const step = () => named(job.steps, "Contract-skew evidence drift in this change");
+  const onEvents = "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
+
+  test("its only extra permission reads Actions, and it holds no Convex credential", () => {
+    expect(job.permissions).toEqual({ contents: "read", actions: "read" });
+    expect(JSON.stringify(job)).not.toMatch(/secrets\.|CONVEX_/);
+    expect(job.environment).toBeUndefined();
+  });
+  test("it runs on pull requests and merge groups and takes the released evidence", () => {
+    const locate = named(job.steps, "Find the live spec of the last production release");
+    const download = named(job.steps, "Download the live spec of that release");
+    const published = named((parseYaml(read("contract-skew.yml")) as Workflow).jobs.detect.steps, "Download that release's live spec");
+    expect(locate.if).toBe(onEvents);
+    expect(locate.run).toBe("node scripts/contractSkew/liveEvidence.mjs locate live-evidence/live-function-spec.json");
+    expect([download.uses, download.with]).toEqual([published.uses, published.with]);
+    expect(step().if).toBe(onEvents);
+    expect(step().env).toEqual({
+      EXPECTED_INSTANCE: INSTANCE,
+      DEPLOYED_SHA: "${{ steps.deployed.outputs.sha }}",
+      DEPLOY_ATTEMPT: "${{ steps.deployed.outputs.attempt }}",
+      DOWNLOAD_OUTCOME: "${{ steps.download.outcome }}",
+      MERGE_GROUP_BASE_SHA: "${{ github.event.merge_group.base_sha }}",
+      GITHUB_TOKEN: "${{ github.token }}",
+    });
+    expect(step().run).not.toMatch(/--spec |--current|--allow-workstation|\$\{\{/);
+  });
+  test("the GitHub calls before the comparison are time-boxed", () => {
+    expect(named(job.steps, "Find the live spec of the last production release")["timeout-minutes"]).toBe(5);
+    expect(named(job.steps, "Download the live spec of that release")["timeout-minutes"]).toBe(5);
+  });
+  test("its failure cannot be ignored", () => {
+    expect(step()["continue-on-error"]).toBeUndefined();
+    expect(job["continue-on-error"]).toBeUndefined();
+  });
+
+  type Stubs = {
+    event?: string;
+    outcome?: string;
+    cli?: number;
+    recheck?: number;
+    verdict?: number;
+    /** Exit of `prVerdict.mjs --has-drift`: 0 when the report lists drift. */
+    drift?: number;
+    diff?: number;
+    install?: number;
+    baseCli?: number;
+  };
+  const shell = (options: Stubs) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "skew-pr-step-"));
+    mkdirSync(path.join(dir, "live-evidence"));
+    writeFileSync(path.join(dir, "live-evidence", "live-function-spec.json"), "{}");
+    writeFileSync(path.join(dir, "skew-report-base.json"), "committed by the change");
+    writeFileSync(
+      path.join(dir, "step.sh"),
+      [
+        // The programs the step starts that reach outside its directory: `git`, `node` and `pnpm`.
+        `ROOT="$PWD"`,
+        `git() { echo "git $*" >> "$ROOT/calls"; case "$1" in rev-parse) echo "base-of-$3" ;; worktree) mkdir -p "$4" ;; *) printf 'a.ts\\0'; return ${options.diff ?? 0} ;; esac; }`,
+        `pnpm() { echo "pnpm $*" >> "$ROOT/calls"; return ${options.install ?? 0}; }`,
+        `node() { case "$*" in *recheck) echo recheck >> "$ROOT/calls"; return ${options.recheck ?? 0} ;; *--has-drift) return ${options.drift ?? 1} ;; *prVerdict.mjs*) echo "verdict $*" >> "$ROOT/calls"; return ${options.verdict ?? 0} ;; esac`,
+        `  if [ "$PWD" = "$ROOT" ]; then echo "compare $*" >> "$ROOT/calls"; echo COMPARATOR; echo '::error::from the change'; return ${options.cli ?? 0}; fi`,
+        `  echo "compare-base $*" >> "$ROOT/calls"; echo '::error::from the base'; echo BASE > skew-report.json; return ${options.baseCli ?? 0}; }`,
+        step().run ?? "",
+      ].join("\n")
+    );
+    const r = spawnSync(BASH, ["-e", "step.sh"], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 60_000,
+      env: {
+        ...process.env,
+        GITHUB_EVENT_NAME: options.event ?? "pull_request",
+        MERGE_GROUP_BASE_SHA: options.event === "merge_group" ? SHA : "",
+        EXPECTED_INSTANCE: INSTANCE,
+        DEPLOYED_SHA: SHA,
+        DEPLOY_ATTEMPT: JSON.stringify(ATTEMPT),
+        DOWNLOAD_OUTCOME: options.outcome ?? "success",
+        RUNNER_TEMP: path.join(dir, "runner").replaceAll("\\", "/"),
+      },
+    });
+    const text = (...file: string[]) => {
+      try {
+        return readFileSync(path.join(dir, ...file), "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw error;
+      }
+    };
+    return {
+      status: r.status,
+      log: r.stdout,
+      calls: text("calls") ?? "",
+      kept: existsSync(path.join(dir, "live-evidence", "live-function-spec.json")),
+      baseSpec: text("runner", "skew-base", "live-evidence", "live-function-spec.json"),
+      baseReport: text("skew-report-base.json"),
+    };
+  };
+
+  test("a pull request is compared with the base parent of its merge commit", () => {
+    const r = shell({ cli: 10 });
+    expect(r.calls).toContain("diff --no-renames --name-only -z base-of-HEAD^1 HEAD");
+    expect(r.calls).toContain("prVerdict.mjs --exit-code 10 --base-exit-code \n");
+  });
+  test("drift compares the base tree too, with the same spec and arguments", () => {
+    const r = shell({ cli: 10, drift: 0, baseCli: 10 });
+    const lines = r.calls.split("\n");
+    expect(r.calls).toMatch(/git worktree add --detach \S+\/runner\/skew-base base-of-HEAD\^1\n/);
+    expect(r.calls).toContain("pnpm install --frozen-lockfile --ignore-scripts --prefer-offline");
+    const [head, base] = ["compare ", "compare-base "].map((start) => lines.find((l) => l.startsWith(start))?.slice(start.length));
+    expect(base).toBe(head);
+    expect(base).toContain("--live-evidence live-evidence/live-function-spec.json");
+    expect([r.baseSpec, r.baseReport]).toEqual(["{}", "BASE\n"]);
+    expect(r.calls).toContain("--exit-code 10 --base-exit-code 10\n");
+    expect(r.log).not.toMatch(/^::/m);
+  });
+  test("without drift the base is not compared, and a report the change committed is removed", () => {
+    const r = shell({ cli: 0 });
+    expect(r.calls).not.toMatch(/worktree|pnpm|compare-base/);
+    expect(r.baseReport).toBeNull();
+  });
+  test.each([1, 3, 137])("a base comparison that ends with %i hands that code to the verdict", (baseCli) => {
+    expect(shell({ cli: 10, drift: 0, baseCli }).calls).toContain(`--exit-code 10 --base-exit-code ${baseCli}\n`);
+  });
+  test("a base install that fails leaves no base report and no usable exit code", () => {
+    const r = shell({ cli: 10, drift: 0, install: 1 });
+    expect(r.calls).not.toContain("compare-base");
+    expect(r.calls).toContain("--exit-code 10 --base-exit-code 1\n");
+    expect(r.baseReport).toBeNull();
+  });
+  test("a changed-file list that git cannot produce fails the step", () => {
+    const r = shell({ diff: 128 });
+    expect(r.status).not.toBe(0);
+    expect(r.calls).not.toContain("verdict");
+  });
+  test("a merge group is compared with its base commit", () => {
+    expect(shell({ event: "merge_group" }).calls).toContain(`diff --no-renames --name-only -z ${SHA} HEAD`);
+  });
+  test("the verdict's refusal fails the step", () => {
+    expect(shell({ cli: 10, verdict: 1 }).status).toBe(1);
+  });
+  test.each([
+    ["a finding", { cli: 7 }, "--exit-code 7 --base-exit-code "],
+    ["a failed comparator", { cli: 1 }, "--exit-code 1 --base-exit-code "],
+    ["a failed base install", { cli: 10, drift: 0, install: 1 }, "--exit-code 10 --base-exit-code 1"],
+    ["a failed base comparison", { cli: 10, drift: 0, baseCli: 1 }, "--exit-code 10 --base-exit-code 1"],
+  ])("a withdrawal after %s hands the verdict both codes and the withdrawal", (_name, stubs, codes) => {
+    expect(shell({ ...stubs, recheck: 3 }).calls).toContain(`${codes} --withdrawn\n`);
+  });
+  test("the log of the comparison is printed without annotations", () => {
+    const r = shell({ cli: 7 });
+    expect(r.log).toContain("COMPARATOR");
+    expect(r.log).toContain("comparator ::error::from the change");
+    expect(r.calls).not.toContain("--withdrawn");
+  });
+  test("a deploy that starts during the base comparison is still seen", () => {
+    const calls = shell({ cli: 10, drift: 0, baseCli: 10 }).calls.split("\n");
+    expect(calls.filter((line) => line === "recheck")).toHaveLength(1);
+    expect(calls.indexOf("recheck")).toBeGreaterThan(calls.findIndex((line) => line.startsWith("compare-base ")));
+  });
+  test("a failed download leaves no partial evidence", () => {
+    expect(shell({ outcome: "failure", cli: 3 }).kept).toBe(false);
   });
 });

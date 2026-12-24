@@ -10,6 +10,8 @@ import TasksPage from "@/app/(dashboard)/[orgId]/tasks/page";
 import MarketplaceRequestsPage from "@/app/(dashboard)/[orgId]/marketplace/requests/page";
 import LeadsPage from "@/app/(dashboard)/[orgId]/leads/page";
 import SocialInboxPage from "@/app/(dashboard)/[orgId]/social-inbox/page";
+import TeamPage from "@/app/(dashboard)/[orgId]/team/page";
+import CustomersPage from "@/app/(dashboard)/[orgId]/customers/page";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
@@ -56,6 +58,12 @@ const pages = [
   { name: "social-inbox", permission: "view:leads", Page: SocialInboxPage, deniedRoles: ["ACCOUNTANT", "SENIOR_ACCOUNTANT"] },
 ] as const;
 
+// Every default role holds these two permissions, so only a custom role can lack them.
+const customRolePages = [
+  { name: "team", permission: "view:users", Page: TeamPage },
+  { name: "customers", permission: "view:customers", Page: CustomersPage },
+] as const;
+
 for (const { name, permission, Page, deniedRoles } of pages) {
   test.each(deniedRoles)(`${name} refuses %s before protected subscriptions mount`, (roleName) => {
     const role = DEFAULT_ROLE_TEMPLATES.find((candidate) => candidate.name === roleName);
@@ -65,7 +73,21 @@ for (const { name, permission, Page, deniedRoles } of pages) {
     expect(() => render(<OrgProvider><LanguageProvider><Page /></LanguageProvider></OrgProvider>)).not.toThrow();
     expect(screen.getByRole("heading", { name: "Access Not Allowed" })).toBeTruthy();
   });
+}
 
+test("a custom role without view:users or view:customers is refused by Team and Customers before protected subscriptions mount", () => {
+  const template = DEFAULT_ROLE_TEMPLATES.find((candidate) => candidate.name === "SALES");
+  if (!template) throw new Error("Missing actual role template");
+  for (const { name, permission, Page } of customRolePages) {
+    expect(template.permissions).toContain(permission);
+    state.membership = { roleName: "CUSTOM", permissions: template.permissions.filter((held) => held !== permission) };
+    expect.soft(() => render(<OrgProvider><LanguageProvider><Page /></LanguageProvider></OrgProvider>), name).not.toThrow();
+    expect.soft(screen.queryByRole("heading", { name: "Access Not Allowed" }), name).not.toBeNull();
+    cleanup();
+  }
+});
+
+for (const { name, Page } of [...pages, ...customRolePages]) {
   test(`${name} waits for membership before protected subscriptions mount`, () => {
     state.membership = undefined;
     expect(() => render(<OrgProvider><LanguageProvider><Page /></LanguageProvider></OrgProvider>)).not.toThrow();

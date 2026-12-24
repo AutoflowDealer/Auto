@@ -11,6 +11,9 @@ import { reportVerdict } from "./trustedPrE2eGateCli.mjs";
 
 const AWAITING =
   "Awaiting the trusted authenticated suite; the head stays uncertified until finish.";
+const NO_RESULT_YET =
+  "The authenticated suite has no result yet. It runs only after the PR preflight succeeds, and this check stays failed until it passes.";
+const PREFLIGHT_FAILED = "The secret-free PR preflight did not succeed.";
 
 function report(verdict: Parameters<typeof reportVerdict>[0]) {
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -26,6 +29,25 @@ describe("admission while the trusted suite result is pending", () => {
     expect(report(verdict)).toEqual({ exitCode: 0, lines: [AWAITING] });
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({ status: "completed", conclusion: "failure" });
+  });
+
+  it("says on admission that the suite has no result yet, and still fails the check", async () => {
+    const { verdict, records, summary } = await scenario({ files: ["app/page.tsx"] });
+    expect(verdict).toMatchObject({ conclusion: "failure", reason: NO_RESULT_YET });
+    expect(records[0]).toMatchObject({ conclusion: "failure", output: { title: NO_RESULT_YET } });
+    const output = records[0].output as { summary: string };
+    expect(output.summary).toContain(NO_RESULT_YET);
+    expect(summary).toContain(NO_RESULT_YET);
+    expect(`${output.summary}${summary}`).not.toContain(PREFLIGHT_FAILED);
+  });
+
+  it.each<[string, Parameters<typeof scenario>[0]]>([
+    ["a preflight run that did not succeed", { files: ["app/page.tsx"], mode: "finish", preflight: "failure", envOverride: { E2E_RESULT: undefined } }],
+    ["a head that moved before admission", { files: ["app/page.tsx"], prPatch: { head: { sha: "c".repeat(40) } } }],
+    ["a fork at admission", { files: ["app/page.tsx"], fork: true }],
+  ])("keeps the published reason for %s", async (_label, options) => {
+    const { records } = await scenario(options);
+    expect(records[0]).toMatchObject({ conclusion: "failure", output: { title: PREFLIGHT_FAILED } });
   });
 
   it("publishes the suite title for an unset finish result and never publishes reasonCode", async () => {
@@ -109,11 +131,11 @@ describe("trusted gate CLI process exit status", { timeout: 60_000 }, () => {
   });
 
   it("exits 1 and prints the reason on a refusal", () => {
-    const { status, stdout, stderr } = runCli("initialize", { STUB_DUPLICATE_RECORDS: "1" });
+    const { status, stdout, stderr } = runCli("initialize", { STUB_UNLISTED_RECORD: "1" });
     expect({ status, stdout, stderr: stderr.trim() }).toEqual({
       status: 1,
       stdout: "",
-      stderr: "The PR gate has unproven or duplicate records; it stays failed.",
+      stderr: "The gate record created by this run could not be confirmed; rerun the admission job.",
     });
   });
 

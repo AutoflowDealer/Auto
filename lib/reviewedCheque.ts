@@ -2,7 +2,7 @@
  * SCRUM-974 - what a screen reviewed about a cheque, as the server's reviewed-state arguments. Capture it when the
  * dialog opens. Nothing is sent for what the screen was not shown, so the server's own refusal speaks.
  */
-import { chequeFace, type LiveChequeView } from "@/convex/utils/fcCheque";
+import { chequeFace, type LiveChequeView, type ReviewableCheque } from "@/convex/utils/fcCheque";
 import type { Doc } from "@/convex/_generated/dataModel";
 import { isConvexError } from "@/lib/errors";
 import {
@@ -13,10 +13,10 @@ import {
   type MoneyLocale,
 } from "@/lib/moneyDisplay";
 
-export type { LiveChequeView };
+export type { LiveChequeView, ReviewableCheque };
 
-function reviewedOne(live: Extract<LiveChequeView, { kind: "ONE" }>) {
-  return { expectedStatus: live.status, ...(live.face === "NOT_SHOWN" ? {} : { expectedFace: live.face }) };
+function reviewedOne(cheque: ReviewableCheque) {
+  return { expectedStatus: cheque.status, ...(cheque.face === "NOT_SHOWN" ? {} : { expectedFace: cheque.face }) };
 }
 
 /** For a deal command that names no cheque: which one was seen, or that there was none. */
@@ -26,9 +26,22 @@ export function reviewedLiveCheque(live: LiveChequeView | undefined) {
   return { expectedChequeId: live.id, ...reviewedOne(live) };
 }
 
+/**
+ * The cheque an attestation names, as the screen has it: the target the server serves for it, or, from a backend that
+ * serves none, the live cheque when it is that one.
+ */
+export function namedCheque(
+  chequeId: string,
+  target: ReviewableCheque | null | undefined,
+  live: LiveChequeView | undefined,
+): ReviewableCheque | undefined {
+  if (target?.id === chequeId) return target;
+  return live?.kind === "ONE" && live.id === chequeId ? live : undefined;
+}
+
 /** For a command that names its cheque: only what was shown about that same cheque. */
-export function reviewedNamedCheque(live: LiveChequeView | undefined, chequeId: string) {
-  return live?.kind === "ONE" && live.id === chequeId ? reviewedOne(live) : {};
+export function reviewedNamedCheque(cheque: ReviewableCheque | undefined) {
+  return cheque ? reviewedOne(cheque) : {};
 }
 
 type Face = ReturnType<typeof chequeFace>;

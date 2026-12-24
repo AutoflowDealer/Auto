@@ -94,6 +94,52 @@ test.each(["PURCHASE", "OPENING_STOCK"] as const)(
   },
 );
 
+async function otherOrgCompanyId(t: Awaited<ReturnType<typeof setup>>["t"]) {
+  return t.run(async (ctx) => {
+    const orgId = await ctx.db.insert("organizations", { name: "Other fixture", createdAt: Date.now() });
+    return ctx.db.insert("financeCompanies", {
+      orgId, name: "Other finance", profitRate: 0, maxTermMonths: 36, gracePeriodMonths: 0, isActive: true,
+    });
+  });
+}
+
+test.each(["PURCHASE", "OPENING_STOCK"] as const)(
+  "%s refuses another organization's valuation company before writing",
+  async (acquisitionPosting) => {
+    const { t, orgId, owner } = await setup();
+    const companyId = await otherOrgCompanyId(t);
+    const row = { ...car, purchasePrice: 8_000 };
+    await expect(owner.mutation(api.vehicles.importBulk, {
+      orgId, acquisitionPosting, importId: "foreign-company",
+      ...(acquisitionPosting === "PURCHASE" ? { purchasePaymentMethod: "CASH" as const } : {}),
+      vehicles: [
+        { ...row, rowId: 1, valuations: [{ companyName: "Named finance", valuationAmount: 9_000 }] },
+        { ...row, rowId: 2, vin: "1HGCM82633A000002", valuations: [{ companyId, valuationAmount: 9_000 }] },
+      ],
+    })).rejects.toThrow(/Finance company not found/);
+    await t.run(async (ctx) => {
+      expect(await ctx.db.query("vehicles").collect()).toEqual([]);
+      expect(await ctx.db.query("vehicleValuations").collect()).toEqual([]);
+      expect(await ctx.db.query("financeCompanies").collect()).toMatchObject([{ _id: companyId }]);
+    });
+  },
+);
+
+test("refreshing an existing VIN refuses another organization's valuation company", async () => {
+  const { t, orgId, owner } = await setup();
+  const companyId = await otherOrgCompanyId(t);
+  const command = { orgId, acquisitionPosting: "OPENING_STOCK" as const };
+  const row = { ...car, rowId: 1, purchasePrice: 8_000 };
+  const own = { companyName: "Own finance", valuationAmount: 9_000 };
+  await owner.mutation(api.vehicles.importBulk, { ...command, vehicles: [{ ...row, valuations: [own] }] });
+  await expect(owner.mutation(api.vehicles.importBulk, {
+    ...command,
+    vehicles: [{ ...row, valuations: [{ ...own, valuationAmount: 11_000 }, { companyId, valuationAmount: 5_000 }] }],
+  })).rejects.toThrow(/Finance company not found/);
+  expect(await t.run((ctx) => ctx.db.query("vehicleValuations").collect()))
+    .toMatchObject([{ orgId, valuationAmount: 9_000 }]);
+});
+
 test.each([true, false])("tracked opening refuses a mixed VIN collision (sourced first: %s)", async (sourcedFirst) => {
   const { t, orgId, owner } = await setup();
   const stock = { ...car, rowId: 1, purchasePrice: 8_000 };

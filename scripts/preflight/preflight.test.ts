@@ -138,7 +138,7 @@ describe("runPreflight", () => {
   it("runs every applicable check, cheapest first, and passes with exit code 0", async () => {
     const h = await run({ changed: [["M", "convex/deals.ts"]] });
     expect(h.code).toBe(0);
-    expect(h.results.map((r) => r.id)).toEqual(["api-dts", "guardrails", "baseline-evidence", "eslint", "sonar-lint", "execution-pins", "picomatch-backport", "inventories", "typecheck", "tests"]);
+    expect(h.results.map((r) => r.id)).toEqual(["api-dts", "guardrails", "baseline-evidence", "eslint", "sonar-lint", "execution-pins", "picomatch-backport", "inventories", "typecheck", "tests", "prove-red"]);
     expect(byId(h, "api-dts").status).toBe("PASS");
     expect(byId(h, "typecheck").detail).toMatch(/typecheck:convex/);
     expect(byId(h, "tests").status).toBe("NOT APPLICABLE");
@@ -169,7 +169,7 @@ describe("runPreflight", () => {
       changed: [["M", "convex/deals.ts"]],
       outcomes: { guardrails: { status: 1, stdout: "FAIL file too large" }, eslint: { status: 1, stdout: "1 error" } },
     });
-    expect(h.results.map((r) => r.id)).toEqual(["api-dts", "guardrails", "baseline-evidence", "eslint", "sonar-lint", "execution-pins", "picomatch-backport", "inventories", "typecheck", "tests"]);
+    expect(h.results.map((r) => r.id)).toEqual(["api-dts", "guardrails", "baseline-evidence", "eslint", "sonar-lint", "execution-pins", "picomatch-backport", "inventories", "typecheck", "tests", "prove-red"]);
     expect(h.results.filter((r) => r.status === "FAIL").map((r) => r.id)).toEqual(["guardrails", "eslint"]);
     expect(h.calls.map((c) => c.id)).toEqual(expect.arrayContaining(["baseline-evidence", "typecheck-convex"]));
     expect(h.code).toBe(1);
@@ -224,6 +224,26 @@ describe("runPreflight", () => {
     const call = h.calls.find((c) => c.id === "tests");
     expect(call?.args).toEqual(expect.arrayContaining(["run", "--maxWorkers=1", "./convex/deals.test.ts"]));
     expect(byId(h, "tests").status).toBe("PASS");
+  });
+
+  it("--tests reports unproven hunks from stdout however much stderr follows, and FAILs when it could not check", async () => {
+    const stdout = "UNPROVEN: convex/deals.ts:3 (tests stay green without this change)\nchecked 1 hunk(s), 1 without proof\n";
+    const stderr = "warning: LF will be replaced by CRLF\n".repeat(40);
+    const changed: Array<[string, string]> = [["M", "convex/deals.test.ts"]];
+    const reported = byId(await run({ changed, tests: true, outcomes: { "prove-red": { status: 0, stdout, stderr } } }), "prove-red");
+    expect(reported).toMatchObject({ status: "PASS", detail: "checked 1 hunk(s), 1 without proof", warnings: [stdout.split("\n")[0]] });
+    const failed = byId(await run({ changed, tests: true, outcomes: { "prove-red": { status: 1, stdout: "not checked: x", stderr } } }), "prove-red");
+    expect(failed).toMatchObject({ status: "FAIL", detail: "not checked: x" });
+  });
+
+  it("never calls a prove-red run that checked nothing a PASS", async () => {
+    const changed: Array<[string, string]> = [["M", "convex/deals.ts"], ["A", "convex/deals.test.ts"]];
+    const step = async (stdout: string) => byId(await run({ changed, tests: true, outcomes: { "prove-red": { status: 0, stdout } } }), "prove-red");
+    expect((await step("")).status).toBe("FAIL");
+    const nothing = "nothing to check: 1 changed test file(s), 0 changed hunk(s)";
+    expect(await step(nothing)).toMatchObject({ status: "NOT APPLICABLE", detail: nothing });
+    const [skipped, noneRan] = ["not loaded: convex/deals.ts:2 (does not compile)", "checked 0 hunk(s), 0 without proof; 1 not run (listed above)"];
+    expect(await step(`${skipped}\n${noneRan}`)).toMatchObject({ status: "NOT APPLICABLE", detail: noneRan, warnings: [skipped] });
   });
 
   it("--tests with no changed test file is NOT APPLICABLE with the reason", async () => {
