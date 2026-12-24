@@ -10,7 +10,7 @@
  *     (components/applications/cockpit/useClosingReadiness.ts)
  *   - a function reference held in a const alias behind
  *     `as unknown as {...}` and then handed to `useQuery`
- *     (components/search/GlobalSearchModal.tsx)
+ *     (the search window, until SCRUM-1207)
  */
 import { useMemo } from "react";
 import { useQueries, useQuery } from "convex/react";

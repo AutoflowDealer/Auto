@@ -24,7 +24,7 @@ const searchMessages = defineBilingualMessages({
   FindCustomerAndLeads: ["A customer and their leads", "عميل واهتماماته"],
   FindCustomerBy: ["By first name or last name. Type one of them", "باسمه الأول أو اسم عيلته. اكتب واحد منهم"],
   FindDeal: ["A deal", "صفقة"],
-  FindDealBy: ["By its number, even one digit", "برقمها، حتى لو خانة وحدة"],
+  FindDealBy: ["By its exact number", "برقمها بالزبط"],
   FindKeys: [
     "{keys} opens the search from any page. The arrow keys move through the results.",
     "{keys} بتفتح البحث من أي صفحة، وبالأسهم بتتنقل بين النتائج.",
@@ -51,10 +51,10 @@ const searchMessages = defineBilingualMessages({
   FindLeads: ["Leads", "المهتمين"],
   FindDealCash: ["Cash deal", "صفقة كاش"],
   FindDealFinanced: ["Financed deal", "صفقة تمويل"],
-  FindFirstFive: ["These are the first five.", "هدول أول خمسة."],
-  FindAllCars: ["Open all cars", "افتح كل السيارات"],
-  FindAllCustomers: ["Open all customers", "افتح كل العملاء"],
-  FindAllLeads: ["Open all leads", "افتح كل المهتمين"],
+  FindUpToFive: ["We show up to five here.", "منعرض هون لحد خمسة."],
+  FindAllCars: ["Open the cars page", "افتح صفحة السيارات"],
+  FindAllCustomers: ["Open the customers page", "افتح صفحة العملاء"],
+  FindAllLeads: ["Open the leads page", "افتح صفحة المهتمين"],
 
   // Nothing found
   FindLookedAt: [

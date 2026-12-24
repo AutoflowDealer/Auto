@@ -10,12 +10,17 @@ import { findsAnything, lookedThrough, type Found, type SearchAccess } from "./s
 const REST_MS = 300;
 
 /** What the server said for these words; `found` is null when it could not answer. */
-type Answer = Readonly<{ words: string; found: Found | null }>;
+type Answer = Readonly<{
+  words: string;
+  found: Found | null;
+  /** The question it answered is no longer held, so the server does not keep it up to date. */
+  old?: true;
+}>;
 export type Finding = Readonly<{ words: string; found: Found }>;
 export type Searching =
   | { state: "nothingTyped" }
   | { state: "tooLittle" }
-  /** `before` is the last answer. It is for other words and must be shown as such. */
+  /** `before` is the last answer. It is for other words, or was asked for earlier, and must be shown as such. */
   | { state: "searching"; words: string; before: Finding | null }
   | { state: "failed" }
   | ({ state: "answered" } & Finding);
@@ -54,7 +59,9 @@ export function useFound(orgId: Id<"organizations">, access: SearchAccess | null
     if (answer?.words === words && !answer.found) retry();
   }
 
-  const worthAsking = access && findsAnything(lookedThrough(asked, access));
+  const worthAsking = access !== null && findsAnything(lookedThrough(asked, access));
+  // Going back to earlier words asks again. Until that is answered, the earlier answer is only what came before.
+  useEffect(() => () => setAnswer((last) => last && { ...last, old: true }), [asked, attempt, worthAsking]);
   const reading: ReactNode = asked && worthAsking && (
     <MoneySurfaceErrorBoundary
       key={`${attempt}:${asked}`}
@@ -71,7 +78,7 @@ function whereItStands(words: string, access: SearchAccess | null, answer: Answe
   if (!words) return { state: "nothingTyped" };
   if (access && !findsAnything(lookedThrough(words, access))) return { state: "tooLittle" };
   const before = answer?.found ? { words: answer.words, found: answer.found } : null;
-  if (!access || answer?.words !== words) return { state: "searching", words, before };
+  if (!access || answer?.words !== words || answer.old) return { state: "searching", words, before };
   return before ? { state: "answered", ...before } : { state: "failed" };
 }
 

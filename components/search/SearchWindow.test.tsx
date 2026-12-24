@@ -260,7 +260,7 @@ describe("results", () => {
     ]);
     expect(within(screen.getByRole("dialog")).getAllByRole("list").map((list) => list.getAttribute("aria-labelledby")
       && document.getElementById(list.getAttribute("aria-labelledby")!)!.textContent)).toEqual(["Deals", "Cars", "Customers", "Leads"]);
-    expect(said()?.replace(/[\u2068\u2069]/g, "")).toBe("8 results for “12”");
+    expect(said()?.replace(/[\u2068\u2069]/g, "")).toBe("8 results for “12”. There may be more");
   });
 
   test("a cash deal opens its sale", () => {
@@ -272,14 +272,31 @@ describe("results", () => {
     expect(state.asked[0]).toEqual({ orgId: "org1", query: "7" });
   });
 
-  test("five in a group are called the first five, with the way to the whole list; four are not", () => {
+  test("five in a group say that no more are shown, with the way to the page; four do not", () => {
     state.answers.Kia = found({ vehicles: ["1", "2", "3", "4", "5"].map((id) => car(id)), customers: ["1", "2", "3", "4"].map((id) => customer(id)) });
     openWindow();
     search("Kia");
-    expect(text()!.match(/first five/g)).toHaveLength(1);
-    expect(link(/Open all cars/).getAttribute("href")).toBe("/org1/vehicles");
+    expect(text()!.match(/up to five/g)).toHaveLength(1);
+    expect(link(/Open the cars page/).getAttribute("href")).toBe("/org1/vehicles");
     expect(opens()).not.toContain("/org1/customers");
+  });
+
+  test("only a deal number is a complete answer: with names there may be more, however few came back", () => {
+    state.answers.Kia = found({ vehicles: [car("1")] });
+    state.answers["7"] = found({ deals: [{ kind: "sale", id: "sale1", dealNumber: 7 }] });
+    openWindow();
+    search("Kia");
     expect(said()).toMatch(/There may be more$/);
+    search("7");
+    expect(said()?.replace(/[\u2068\u2069]/g, "")).toBe("1 result for “7”");
+  });
+
+  test("a window that closed because nothing may be searched stays closed when the permission is back", () => {
+    openWindow();
+    push(() => (state.membership = { isSystemOwnerRole: false, permissions: [] }));
+    expect(searchWindow()).toBeNull();
+    push(() => (state.membership = { isSystemOwnerRole: false, permissions: EVERYTHING }));
+    expect(searchWindow()).toBeNull();
   });
 
   test("opening a result closes the window; opening it in another tab does not", () => {
@@ -352,6 +369,29 @@ describe("while searching", () => {
     type("Kia");
     pass(400);
     expect(opens()).toEqual(["/org1/vehicles/1"]);
+  });
+
+  test.each([
+    ["results", () => found({ vehicles: [car("1")] })],
+    ["nothing", () => found()],
+    ["a failure", () => new Error("down")],
+  ])("going back to a word that gave %s asks again and does not call the earlier answer the current one", (_, earlier) => {
+    state.answers.Kia = earlier();
+    openWindow();
+    search("Kia");
+    expect(said()).not.toBe("");
+    delete state.answers.Kia;
+    search("Kia R");
+    type("Kia");
+    for (const wait of [0, 400]) {
+      pass(wait);
+      expect(text()).toMatch(/Searching for/);
+      expect(said()).toBe("");
+      expect(text()).not.toMatch(/nothing|could not/);
+    }
+    push(() => (state.answers.Kia = found({ vehicles: [car("2")] })));
+    expect(opens()).toEqual(["/org1/vehicles/2"]);
+    expect(said()).toMatch(/1 result/);
   });
 
   test("the first search says that it is searching, not that nothing was found", () => {
@@ -473,7 +513,7 @@ test("in Arabic the window reads from the right and the numbers keep their own d
   expect(screen.getByRole("dialog", { name: "شو بدك تلاقي؟" }).dir).toBe("rtl");
   expect(box().getAttribute("aria-label")).toBe("ابحث عن سيارة أو عميل أو صفقة");
   search("12");
-  expect(said()?.replace(/[\u2068\u2069]/g, "")).toBe("نتيجتين على «12»");
+  expect(said()?.replace(/[\u2068\u2069]/g, "")).toBe("نتيجتين على «12». ممكن يكون في غيرهم");
   expect(screen.getByText("D-000012").tagName).toBe("BDI");
   expect(text()).toContain("على الطريق · رقم الشاصي \u2068KNADE22100000001\u2069");
 });

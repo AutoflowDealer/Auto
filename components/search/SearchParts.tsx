@@ -95,7 +95,7 @@ export function Results({ t, groups, onOpen }: Readonly<{
       </ul>
       {all && (
         <p className="flex flex-wrap items-center gap-x-2 border-t">
-          <span className="text-muted-foreground">{t("FindFirstFive")}</span>
+          <span className="text-muted-foreground">{t("FindUpToFive")}</span>
           <Link href={all.href} prefetch={false} onClick={onOpen} className={textLink}>{all.label}</Link>
         </p>
       )}

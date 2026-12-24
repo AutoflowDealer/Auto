@@ -9,7 +9,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { CouldNotSearch, NothingFound, Results, RowsLoading, WhatCanBeFound } from "./SearchParts";
 import { opensSearch } from "./searchKeys";
-import { groupsOf, howMany, isolated, searchLabel, tooLittle, typeHere, type SearchAccess } from "./searchView";
+import { groupsOf, howMany, isolated, lookedThrough, searchLabel, tooLittle, typeHere, type SearchAccess } from "./searchView";
 import { useFound } from "./useFound";
 
 type Props = Readonly<{
@@ -115,7 +115,8 @@ function SearchBody({ orgId, access, box, onOpenResult }: Pick<Props, "orgId" | 
   function settled(): string {
     if (searching.state === "tooLittle" && access) return tooLittle(wording, access);
     if (searching.state === "failed") return t("FindFailed");
-    return searching.state === "answered" ? howMany(wording, searching.words, groups) : "";
+    if (searching.state !== "answered" || !access) return "";
+    return howMany(wording, searching.words, groups, lookedThrough(searching.words, access));
   }
 
   function moveThroughResults(event: KeyboardEvent) {

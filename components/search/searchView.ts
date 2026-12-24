@@ -12,7 +12,10 @@ import { realVin } from "@/lib/realVin";
 export type Found = FunctionReturnType<typeof api.search.globalSearch>;
 export type FoundCar = Found["vehicles"][number];
 
-/** The server gives no more than five of each, and does not say whether there are more. */
+/**
+ * The server gives no more than five of each. It also stops early, among the names it compares and
+ * among a customer's leads, and does not say when it did: fewer than five may not be all either.
+ */
 const MOST_OF_A_KIND = 5;
 /** Below this the server looks at deal numbers only. */
 const SHORTEST_NAME = 2;
@@ -163,9 +166,10 @@ export function groupsOf(said: Wording, orgId: string, found: Found, access: Sea
 }
 
 /** "7 results for “Kia”", which is also what a screen reader hears. */
-export function howMany(said: Wording, words: string, groups: readonly Group[]): string {
+export function howMany(said: Wording, words: string, groups: readonly Group[], looked: SearchAccess): string {
   const count = groups.reduce((sum, { rows }) => sum + rows.length, 0);
   if (count === 0) return interpolate(said.t("FindNone"), { words: isolated(words) });
   const line = counted(said, "FindCount", count, { words: isolated(words) });
-  return groups.some(({ all }) => all) ? interpolate(said.t("FindCountMore"), { found: line }) : line;
+  // Only a deal's number is looked up exactly.
+  return looked.cars || looked.customers ? interpolate(said.t("FindCountMore"), { found: line }) : line;
 }

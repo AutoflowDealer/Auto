@@ -88,6 +88,8 @@ export function TopNav() {
   // Null while the permissions load: the search is there, and names no kind yet.
   const findable = myMembership === undefined ? null : searchAccess(isOwner, permissions);
   const canSearch = findable === null || findsAnything(findable);
+  // Getting the permission back must not open the window by itself.
+  if (!canSearch && searchOpen) setSearchOpen(false);
   const searchName = searchLabel({ t, locale }, findable);
   const logoUrl = useQuery(
     api.orgSettings.getLogoUrl,
