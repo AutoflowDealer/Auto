@@ -140,7 +140,7 @@ describe("a repeated call that links the re-invocation sentence", () => {
 describe("a compaction that leaves some texts to reload", () => {
   const held = reminder([heldEntry("tdd")]);
   const again = reinvokedRun("tdd", "c3", T3);
-  test("the reminder just before the reload list still holds its texts", () => {
+  test("the parent reminder of a reload list still holds its texts", () => {
     expect(calls(join(held, reloadList("unslop"), again), AFTER_T1)).toEqual(["c3"]);
     expect(calls(join(reminder([heldEntry("tdd", { body: "# Changed" })]), reloadList("unslop"), again), AFTER_T1)).toEqual([]);
   });
@@ -149,12 +149,23 @@ describe("a compaction that leaves some texts to reload", () => {
     refuses(join(skillRun("tdd", "c1", T1), reloadList("tdd"), again), AFTER_T1);
     refuses(join(skillRun("tdd", "c1", T1), reminder([]), again), AFTER_T1);
   });
-  test("an earlier compaction's reminder is not used for a reload list that stands alone", () => {
-    refuses(join(held, touches("/repo/a.ts"), reloadList("unslop"), again), AFTER_T1);
+  test("the reminder is found when Claude Code wrote other records before the reload list", () => {
+    const other = JSON.stringify({ type: "attachment", uuid: "other-1", timestamp: T1, attachment: { type: "task_status" } });
+    expect(calls(join(held, other, reloadList("unslop"), again), AFTER_T1)).toEqual(["c3"]);
+  });
+  test("a reload list without its parent reminder holds nothing", () => {
+    const user = JSON.stringify({ type: "user", uuid: "reminder-1", timestamp: T1, message: { content: "hello" } });
+    refuses(join(held.replace("reminder-1", "reminder-0"), user, reloadList("unslop"), again), AFTER_T1);
+    for (const parent of ['"parentUuid":"reminder-2",', '"parentUuid":null,', ""]) {
+      const alone = reloadList("unslop").replace('"parentUuid":"reminder-1",', parent);
+      refuses(join(held, alone, again), AFTER_T1);
+      refuses(join(held.replace('"uuid":"reminder-1",', ""), alone, again), AFTER_T1);
+    }
   });
   test("a second list that is not only a reload list decides alone", () => {
     const mixed = reloadList("tdd").replace('"skills":[]', `"skills":[${JSON.stringify(heldEntry("unslop"))}]`);
-    for (const second of [reminder([]), reminder([heldEntry("unslop")]), mixed]) refuses(join(held, second, again), AFTER_T1);
+    const empty = reloadList("tdd").replace('"skillsToReload":["tdd"],', "");
+    for (const second of [reminder([]), reminder([heldEntry("unslop")]), mixed, empty]) refuses(join(held, second, again), AFTER_T1);
   });
   test("a reminder without a list of skills is refused, with a reload list after it too", () => {
     for (const skills of [undefined, null, "tdd", {}]) refuses(join(reminder(skills), reloadList("unslop"), again), AFTER_T1);

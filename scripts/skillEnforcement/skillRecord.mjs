@@ -236,10 +236,11 @@ const isReminder = (record) => record?.type === "attachment" && record.attachmen
 const isReloadList = ({ attachment }) =>
   Array.isArray(attachment.skills) && attachment.skills.length === 0 && Array.isArray(attachment.skillsToReload);
 
-/** The skills that the reminder at `at` lists. A list of skills to reload holds no text: the reminder just before it does. */
+/** The skills that the reminder at `at` lists. A list of skills to reload holds no text: the reminder that is its parent does. */
 function listedAt(records, at) {
-  const paired = isReloadList(records[at]) && isReminder(records[at - 1]);
-  return records[paired ? at - 1 : at].attachment.skills;
+  const last = records[at];
+  const parent = isReloadList(last) && last.parentUuid ? records.find((r) => r.uuid === last.parentUuid && isReminder(r)) : undefined;
+  return (parent ?? last).attachment.skills;
 }
 
 /**

@@ -37,11 +37,12 @@ export function skillRun(skill: string, id: string, timestamp = AT,
 }
 
 /** The reminder after a compaction: the skills whose text the session still holds. */
-export const reminder = (skills?: unknown) => lines({ type: "attachment", timestamp: AT, attachment: { type: "invoked_skills", skills } });
+export const reminder = (skills?: unknown) =>
+  lines({ type: "attachment", uuid: "reminder-1", timestamp: AT, attachment: { type: "invoked_skills", skills } });
 
-/** What Claude Code 2.1.354 writes right after that reminder: the skills whose text the session no longer holds. */
+/** What Claude Code 2.1.354 writes after that reminder, as its child: the skills whose text the session no longer holds. */
 export const reloadList = (...names: string[]) => lines({
-  type: "attachment", timestamp: AT,
+  type: "attachment", uuid: "reload-list-1", parentUuid: "reminder-1", timestamp: AT,
   attachment: { type: "invoked_skills", skills: [], skillsToReload: names, reloadTexts: names.map((name) => ({ name, path: `projectSettings:${name}`, content: "cut" })) },
 });
 
