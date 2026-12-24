@@ -1,6 +1,7 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { getOrgCurrency, hookCollectionRefund, hookReceivableCancelled } from "../accounting/workflowHooks";
+import { assertValidAccountingDate } from "../utils/accountingDate";
 import { requireActiveBankInCurrency } from "../utils/bankAccountGuards";
 import { assertDifferentActors } from "../utils/financialGuards";
 import { runWithIdempotency } from "../utils/idempotency";
@@ -74,8 +75,9 @@ export async function requestApprovalHandler(
     // approval time, so neither gate alone is load-bearing.
     assertRefundableReceivableStatus(receivable.status);
   }
-  if (args.requestType === "RESCHEDULE" && !args.requestedDueDate) {
-    throw new ConvexError("New due date is required for reschedule requests.");
+  if (args.requestType === "RESCHEDULE") {
+    if (!args.requestedDueDate) throw new ConvexError("New due date is required for reschedule requests.");
+    assertValidAccountingDate(args.requestedDueDate, "New due date");
   }
 
   const existing = await ctx.db
@@ -175,6 +177,10 @@ export async function respondToApprovalHandler(
   // request created before the switch is not payable and a stored replay is refused too.
   // REJECTED is never refused: rejecting spends nothing.
   if (args.status === "APPROVED" && request.requestType === "REFUND") assertLegacyCollectionRefundAllowed();
+  // A request stored before dates were checked is not approvable; rejecting it stays possible.
+  if (args.status === "APPROVED" && request.requestType === "RESCHEDULE" && request.requestedDueDate !== undefined) {
+    assertValidAccountingDate(request.requestedDueDate, "New due date");
+  }
   return await runWithIdempotency(
     ctx,
     {
