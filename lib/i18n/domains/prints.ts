@@ -32,21 +32,16 @@ const printMessages = defineBilingualMessages({
   PaperPayment: ["Price and payment", "الثمن وطريقة السداد"],
   PaperTaxes: ["Taxes", "الضرائب"],
   PaperConfirm: ["Both parties confirm", "أقرّ الطرفان بما يلي"],
-  PaperTermCondition: [
-    "The buyer has inspected the vehicle and accepts it in its present condition at the time of signing.",
-    "عاين المشتري المركبة وقبلها بحالتها الراهنة وقت التوقيع.",
-  ],
+  // The terms say what the contract said before the new look. New ones need a lawyer and the owner first.
+  PaperTermReceipt: ["The buyer acknowledges receipt of this contract.", "يُقرّ المشتري باستلام هذا العقد."],
   PaperTermWarranty: [
-    "The seller gives no guarantee or warranty for the vehicle, expressed or implied, other than what this contract states.",
-    "لا يقدّم البائع أي ضمان أو كفالة للمركبة، صراحةً أو ضمناً، عدا ما ورد في هذا العقد.",
+    "There is no guarantee or warranty, expressed or implied, for the vehicle described above.",
+    "لا يوجد ضمان أو كفالة، صريحة أو ضمنية، للمركبة الموصوفة أعلاه.",
   ],
+  PaperTermCondition: ["The vehicle is sold in \"AS IS\" condition.", "تُباع المركبة بحالتها \"كما هي\"."],
   PaperTermOdometer: [
-    "To the best of the seller's knowledge, the odometer reading above is the actual distance the vehicle has covered.",
-    "قراءة العداد المذكورة أعلاه هي، في حدود علم البائع، المسافة الفعلية التي قطعتها المركبة.",
-  ],
-  PaperTermTransfer: [
-    "Both parties will complete the transfer of ownership at the licensing department.",
-    "يتعهد الطرفان بإتمام نقل الملكية لدى دائرة الترخيص.",
+    "The seller certifies that, to the best of their knowledge, the odometer reading above is the actual mileage of the vehicle, unless indicated otherwise.",
+    "يُقرّ البائع بأن قراءة العداد المذكورة أعلاه هي، في حدود علمه، المسافة الفعلية التي قطعتها المركبة، ما لم يُشر إلى خلاف ذلك.",
   ],
   PaperSellerSign: ["Seller, signature and stamp", "توقيع البائع وختمه"],
   PaperBuyerSign: ["Buyer:", "توقيع المشتري:"],

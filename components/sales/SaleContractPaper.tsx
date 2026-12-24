@@ -125,7 +125,7 @@ export function SaleContractPaper({ sale, economics, scale, branding }: Readonly
         <section className="break-inside-avoid">
           <PaperHeading>{t("PaperConfirm")}</PaperHeading>
           <ol className="list-decimal space-y-0.5 ps-5">
-            {["PaperTermCondition", "PaperTermWarranty", "PaperTermOdometer", "PaperTermTransfer"].map((term) => (
+            {["PaperTermReceipt", "PaperTermWarranty", "PaperTermCondition", "PaperTermOdometer"].map((term) => (
               <li key={term}>{t(term)}</li>
             ))}
           </ol>
