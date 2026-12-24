@@ -120,7 +120,8 @@ export function CustomFieldsSection({ orgId, entityType, entityId, onChange, dra
             {field.fieldType === "select" ? (
               <Select
                 value={shown[field._id] ?? ""}
-                onValueChange={(v) => handleChange(field._id, v)}
+                // Radix sends "" by itself for a value with no item. No item can be "", so nobody chose it.
+                onValueChange={(v) => v !== "" && handleChange(field._id, v)}
               >
                 <SelectTrigger>
                   <SelectValue placeholder={`Select ${field.fieldName}`} />
