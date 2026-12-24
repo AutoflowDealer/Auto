@@ -19,7 +19,7 @@ export function AmountRefusal({
 }) {
   if (amount.trim() === "" || parseMajor(amount, scale) !== null) return null;
   return (
-    <p role="alert" className="text-xs font-medium text-destructive">
+    <p role="alert" className="font-medium text-destructive">
       {t(
         parseTypedAmount(amount, scale).tooPrecise
           ? "AmountTooPrecise"

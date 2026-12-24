@@ -2468,3 +2468,18 @@ Every test is in `convex/chequeReviewedState.test.ts`, except the deal-page read
 | Two live cheques, one with no recorded face | `MANY`, and the attestation target's own state; the caller attests it | "with two live cheques the target is still served, and its holder without finance access can attest it" |
 | Held and deposited cheques, only correct available, same caller | `MANY`, which the correct window will not send from | "a held and a deposited cheque leave only correct, and its manager without finance access is told there are two" |
 | Another organization's member reads the deal | Nothing: `null` in their organization, `UNAUTHORIZED` in this one | "another organization's member is served nothing about the deal" |
+
+## SCRUM1210-stored-dates
+
+A due date or cheque date that is not a whole number of milliseconds a `Date` can hold is refused before anything is
+stored (`docs/adr/2026-12-24-scrum1210-stored-dates.md`). Serial `convex-test` evidence only, in
+`convex/collectionsStoredDates.scrum1210.test.ts`.
+
+| Scenario | Expected result | Bound serial Convex harness test |
+| --- | --- | --- |
+| Create a receivable | Refused, nothing stored | "createReceivable refuses it and stores nothing" |
+| Create a payment plan, bad first or last due date | Refused, nothing stored | "createInstallmentPlan refuses a bad first or last due date and stores nothing" |
+| Register a cheque | Refused, nothing stored | "registerCheque refuses it and stores nothing" |
+| Replace a cheque | Refused, old cheque unchanged | "replaceCheque refuses it and leaves the old cheque as it was" |
+| Request a reschedule | Refused, nothing stored | "requestApproval refuses it for a reschedule and stores nothing" |
+| Approve a reschedule stored before the rule | Refused, receivable and request unchanged; rejecting works | "respondToApproval refuses to approve a stored reschedule that has it, and still rejects it" |

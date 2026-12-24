@@ -50,7 +50,7 @@ export function VoidForm({
       }}
     >
       <p className="font-medium text-destructive">{t(copy.title)}</p>
-      <p className="text-xs text-muted-foreground">{t(copy.note)}</p>
+      <p className="text-muted-foreground">{t(copy.note)}</p>
       <div className="space-y-1.5">
         <Label htmlFor="void-reason">{t("VoidReasonLabel")}</Label>
         <Input
@@ -61,7 +61,7 @@ export function VoidForm({
         />
       </div>
       {error && (
-        <p role="alert" className="text-xs font-medium text-destructive">
+        <p role="alert" className="font-medium text-destructive">
           {error}
         </p>
       )}
@@ -69,7 +69,7 @@ export function VoidForm({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="lg"
           disabled={submitting}
           onClick={onCancel}
         >
@@ -77,7 +77,7 @@ export function VoidForm({
         </Button>
         <Button
           type="submit"
-          size="sm"
+          size="lg"
           variant="destructive"
           disabled={submitting || !reason.trim()}
         >

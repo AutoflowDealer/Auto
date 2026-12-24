@@ -1,0 +1,21 @@
+{
+  "id": "collections-register-cheque-refuses-an-unreal-cheque-date",
+  "fingerprint": "8dafe6b456abf5b8ec91e83702f809f6e0d2011a7ab90c0ab5d4f6a34982d0a2",
+  "domain": "money",
+  "level": "backend",
+  "status": "active",
+  "source": { "hunter": "scripted", "runId": "scrum1210-stored-dates", "firstSeen": "2026-12-24" },
+  "steps": [
+    { "actor": { "role": "FINANCE", "org": "A" }, "action": "collections.registerCheque", "input": { "chequeDate": "NOT_A_DATE" } }
+  ],
+  "expected": [
+    { "observable": "step1.refused", "value": true },
+    { "observable": "step1.writes.rowCount", "value": 0 }
+  ],
+  "rulings": [ { "id": "SCRUM-760#c22465", "digest": "689dad8b9d6c5ccb59e1cf37e13e0439e09ad0712b13facbfd4305bd325c2519" } ],
+  "impl": {
+    "file": "convex/collectionsStoredDates.scrum1210.test.ts",
+    "testName": "registerCheque refuses it and stores nothing"
+  },
+  "matrixRow": "SCRUM1210-stored-dates"
+}

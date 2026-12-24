@@ -5,7 +5,8 @@
  * shows up as a key or as the wrong words rather than as a plausible default.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { dictionaries } from "@/lib/i18n/dictionaries";
@@ -185,7 +186,10 @@ describe.each(["en", "ar"] as const)("the customer's invoice tile (%s)", (locale
   test("a caller without finance sees only the qualitative state, with no amount", () => {
     stubs.locale = locale;
     mount(ownedCashDeal({ state: "OPEN", outstandingMinor: null, currency: "JOD" }, false));
-    expect(screen.getByTestId("deal-customer-invoice-state").textContent).toContain(copy.open);
+    // Without the money cells the state is said by the closed "car and people" section's own line.
+    const section = screen.getByTestId("deal-section-car");
+    expect(section.textContent).toContain(dictionaries[locale].DealPageCustomerInvoiceOpen);
+    expect(section.textContent).not.toMatch(/8[,.]?000/);
     expect(screen.queryByTestId("deal-customer-invoice")).toBeNull();
   });
 });

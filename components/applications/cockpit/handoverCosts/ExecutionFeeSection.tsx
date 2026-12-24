@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, CheckCheck } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
+import { groupHeading, rowButton, rowList, rowWarning, sectionNote } from "../SectionRows";
 import type {
   ExecutionFeeForm,
   HandoverCostLine,
@@ -12,7 +13,7 @@ import type {
   HandoverExecutionFee,
   ActualHandoverCost,
 } from "./types";
-import { FEE_TYPE_LABEL, STATUS_LABEL, selectClass } from "./constants";
+import { feeTypeLabelKey, STATUS_LABEL, selectClass } from "./constants";
 import {
   type ExecutionFeeAccess,
   executionFeeAccess,
@@ -102,7 +103,7 @@ export function ExecutionFeeSection({
     fee.eligibleFeeIds.includes(line._id),
   );
   const describe = (line: HandoverCostLine) =>
-    `${line.description || t(FEE_TYPE_LABEL[line.feeType] ?? line.feeType)} · ${
+    `${line.description || t(feeTypeLabelKey(line.feeType))} · ${
       line.actualAmountMinor === undefined
         ? t("FactUnavailable")
         : money(line.actualAmountMinor, line.currency)
@@ -152,7 +153,7 @@ export function ExecutionFeeSection({
 
   return (
     <section
-      className="space-y-2 rounded-md border p-3 text-sm"
+      className="space-y-2"
       data-testid="deal-execution-fee"
     >
       {mode === "RECORD" && onRecord ? (
@@ -221,31 +222,17 @@ export function ExecutionFeeSection({
         />
       ) : (
         <>
-          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-            <div className="min-w-0 space-y-1">
-              <p className="font-medium">{t("ExecutionFeeLabel")}</p>
-              <p className="text-xs text-muted-foreground">
-                {t("ExecutionFeeNote")}
-              </p>
-            </div>
-            <div className="space-y-1 text-end">
-              {figures(
-                "deal-execution-fee-variance",
-                "deal-execution-fee-actual",
-              )}
-            </div>
-          </div>
+          <h4 className={groupHeading}>{t("ExecutionFeeLabel")}</h4>
+          {figures("deal-execution-fee-variance", "deal-execution-fee-actual")}
+          <p className={sectionNote}>{t("ExecutionFeeNote")}</p>
           {fee.withheld && (
-            <p
-              className="text-xs text-amber-700 dark:text-amber-400"
-              data-testid="deal-execution-fee-withheld"
-            >
+            <p className={rowWarning} data-testid="deal-execution-fee-withheld">
               {t("ProfitExecutionFeeUnclassified")}
             </p>
           )}
           {fee.unrecorded && (
             <p
-              className="text-xs text-amber-700 dark:text-amber-400"
+              className={sectionNote}
               data-testid="deal-execution-fee-unrecorded"
             >
               {t("ExecutionFeeUnrecorded")}
@@ -256,27 +243,24 @@ export function ExecutionFeeSection({
             eligible.length === 0 &&
             lines.length > 0 && (
               <p
-                className="text-xs text-muted-foreground"
+                className={sectionNote}
                 data-testid="deal-execution-fee-recorded-elsewhere"
               >
                 {t("ExecutionFeeRecordedElsewhere")}
               </p>
             )}
           {bound && (
-            // A div, not a p: the badge is a block-level element.
             <div
-              className="text-xs text-muted-foreground"
+              className={sectionNote}
               data-testid="deal-execution-fee-linked"
             >
-              <Badge variant="outline" className="me-1.5">
-                {t(STATUS_LABEL[bound.status] ?? bound.status)}
-              </Badge>
-              {t("ExecutionFeeLinkedTo")}: <bdi>{describe(bound)}</bdi>
+              {t("ExecutionFeeLinkedTo")}: <bdi>{describe(bound)}</bdi> ·{" "}
+              <span>{t(STATUS_LABEL[bound.status] ?? "CostNotRecorded")}</span>
             </div>
           )}
           {bound && !sameCurrency && (
             <p
-              className="text-xs text-amber-700 dark:text-amber-400"
+              className={rowWarning}
               data-testid="deal-execution-fee-currency"
             >
               {t("HandoverCostCurrencyDiffers")}
@@ -287,7 +271,7 @@ export function ExecutionFeeSection({
             !canReconcile &&
             available("RECONCILE", { ...access, canReconcile: true }) && (
               <p
-                className="text-xs text-muted-foreground"
+                className={sectionNote}
                 data-testid="deal-execution-fee-reconcile-waiting"
               >
                 {t("ReconcileNeedsAccountant")}
@@ -299,30 +283,30 @@ export function ExecutionFeeSection({
             sameCurrency &&
             !mayUndoCheck(bound.status, canReconcile) && (
               <p
-                className="text-xs text-muted-foreground"
+                className={sectionNote}
                 data-testid="deal-execution-fee-reconciled-handoff"
               >
                 {t("ReconciledNeedsAccountant")}
               </p>
             )}
           {bound && sameCurrency && (
-            <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {available("RECONCILE") && (
                 <Button
                   type="button"
-                  size="sm"
+                  variant="outline"
+                  className={rowButton}
                   disabled={busy}
                   onClick={() => onOpenForm("RECONCILE")}
                 >
-                  <CheckCheck className="h-4 w-4 me-1.5" />
                   {t("ReconcileDealFee")}
                 </Button>
               )}
               {available("CORRECT") && (
                 <Button
                   type="button"
-                  size="sm"
                   variant="outline"
+                  className={rowButton}
                   disabled={busy}
                   onClick={() => onOpenForm("CORRECT")}
                 >
@@ -332,9 +316,8 @@ export function ExecutionFeeSection({
               {available("REMOVE") && (
                 <Button
                   type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="text-destructive hover:text-destructive"
+                  variant="outline"
+                  className={rowButton}
                   disabled={busy}
                   onClick={() => onOpenForm("REMOVE")}
                 >
@@ -344,7 +327,7 @@ export function ExecutionFeeSection({
             </div>
           )}
           {canManage && fee.unrecorded && (
-            <div className="flex flex-wrap items-end justify-end gap-2">
+            <div className={cn("flex flex-wrap items-end gap-2", rowList)}>
               {onLink && eligible.length > 0 && (
                 <>
                   <div className="min-w-48 flex-1 space-y-1.5">
@@ -370,8 +353,8 @@ export function ExecutionFeeSection({
                   </div>
                   <Button
                     type="button"
-                    size="sm"
                     variant="outline"
+                    className={rowButton}
                     disabled={linking || linkId === ""}
                     onClick={async () => {
                       setLinking(true);
@@ -400,7 +383,8 @@ export function ExecutionFeeSection({
               {onRecord && (
                 <Button
                   type="button"
-                  size="sm"
+                  variant="outline"
+                  className={rowButton}
                   disabled={linking}
                   onClick={() => setMode("RECORD")}
                 >
@@ -410,7 +394,7 @@ export function ExecutionFeeSection({
             </div>
           )}
           {linkError && (
-            <p role="alert" className="text-xs font-medium text-destructive">
+            <p role="alert" className={rowWarning}>
               {linkError}
             </p>
           )}
@@ -419,16 +403,14 @@ export function ExecutionFeeSection({
             onUnlink &&
             bound.directPayment === undefined &&
             bound.handoverPayment !== "PAID_CUSTODY" && (
-              <div className="flex justify-end">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setMode("UNLINK")}
-                >
-                  {t("ExecutionFeeUnlink")}
-                </Button>
-              </div>
+              <Button
+                type="button"
+                variant="outline"
+                className={rowButton}
+                onClick={() => setMode("UNLINK")}
+              >
+                {t("ExecutionFeeUnlink")}
+              </Button>
             )}
         </>
       )}

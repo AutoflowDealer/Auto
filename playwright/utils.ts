@@ -288,7 +288,8 @@ export async function createVehicle(
   const vin = testVin();
 
   await gotoOrgRoute(page, "vehicles");
-  await page.getByRole("button", { name: "Add Vehicle", exact: true }).click();
+  // Someone who may not add a car directly asks for it, by the same form.
+  await page.getByRole("button", { name: /^(Add a car|Ask to add a car)$/ }).click();
 
   const dialog = page.getByRole("dialog");
   await expect(

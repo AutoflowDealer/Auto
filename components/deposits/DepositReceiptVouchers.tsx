@@ -63,7 +63,7 @@ export function DepositReceiptVouchers({
       {receipts.length > 1 && (
         <select
           aria-label={t("ReceiptVoucherTitle")}
-          className="min-w-0 max-w-full rounded-md border bg-background px-3 py-2 text-sm"
+          className="min-w-0 max-w-full rounded-md border bg-background px-3 py-2 text-base"
           value={depositId ?? ""}
           disabled={downloading}
           onChange={(event) => selectReceipt(event.target.value)}
@@ -78,16 +78,16 @@ export function DepositReceiptVouchers({
         </select>
       )}
       {receipts.length === 1 && selected?.status && (
-        <span className="text-xs text-muted-foreground">{t(STATUS_LABEL[selected.status])}</span>
+        <span className="text-sm text-muted-foreground">{t(STATUS_LABEL[selected.status])}</span>
       )}
-      {truncated && <span className="text-xs text-muted-foreground">{t("DepositReceiptHistoryTruncated")}</span>}
+      {truncated && <span className="text-sm text-muted-foreground">{t("DepositReceiptHistoryTruncated")}</span>}
       {voucher ? (
         <>
           <Button type="button" variant="outline" disabled={downloading} onClick={() => void download()}>
             <Receipt className="size-4" aria-hidden />
             {t("DownloadReceiptVoucher")}
           </Button>
-          <span className="text-xs text-muted-foreground"><bdi>{voucher.voucherNumber}</bdi></span>
+          <span className="text-sm text-muted-foreground"><bdi>{voucher.voucherNumber}</bdi></span>
           <ReceiptVoucherPrintTemplate
             key={voucher._id}
             voucherNumber={voucher.voucherNumber}

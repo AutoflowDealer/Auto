@@ -133,11 +133,6 @@ const salesQuotationMessages = defineBilingualMessages({
   MarginLabel: ["Margin", "هامش الربح"],
   CreateAndSelectVehicle: ["Create & select this vehicle", "إنشاء المركبة واختيارها"],
   CreatingSourcingVehicle: ["Creating sourced vehicle…", "جاري إنشاء المركبة المورَّدة…"],
-  SourcingVehicleForSaleHint: [
-    "sourcing a replacement unit — choose a payment type to continue.",
-    "توريد وحدة بديلة — اختر نوع الدفع للمتابعة.",
-  ],
-  LoadingVehicleDetails: ["Loading vehicle details…", "جاري تحميل تفاصيل المركبة…"],
   AddAnotherVehicle: ["Add another vehicle", "إضافة مركبة أخرى"],
   TotalVehiclesCount: ["Total", "الإجمالي"],
   SelectAllVehiclesInQuote: [
