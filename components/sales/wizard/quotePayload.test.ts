@@ -13,7 +13,8 @@ test("SCRUM-862: draft DTO keeps all durable values and canonical rows through t
   const source = { ...durable, sourceLikeVehicle: { make: "Synthetic seed" }, unrelated: true,
     vehicleItems: durable.vehicleItems?.map(item => ({ ...item, unrelated: true })) };
   const dto = toStored(fromStored(source));
-  expect(Object.keys(dto).sort()).toEqual(Object.keys(wizardDraftDataValidator.fields).sort());
+  const byName = (a: string, b: string) => a.localeCompare(b);
+  expect(Object.keys(dto).sort(byName)).toEqual(Object.keys(wizardDraftDataValidator.fields).sort(byName));
   const wire = jsonToConvex(JSON.parse(JSON.stringify(convexToJson(dto))));
   expect(wire).toEqual(durable);
   expect(source).toHaveProperty("sourceLikeVehicle");
