@@ -433,7 +433,6 @@ export const dealStageMessages = defineBilingualMessages({
    */
   DealTypeLabel: ["Deal type", "نوع الصفقة"],
   DealNumberLabel: ["Deal number", "رقم الصفقة"],
-  DealNumberSearchResult: ["Deal", "صفقة"],
   DealReferenceApplication: ["Application ID", "مرجع الطلب"],
   DealReferenceSale: ["Sale ID", "مرجع البيع"],
   CopyDealReference: ["Copy reference", "نسخ المرجع"],

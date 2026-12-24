@@ -138,6 +138,31 @@ describe("one entry per deal", () => {
     expect(rows[0].source).toEqual({ kind: "APPLICATION", id: "app_1" });
   });
 
+  test("each row says what its date is, so a creation or sale date is never read as an update or a wait", () => {
+    const rows = mergeDealRows([app(), app({ _id: "app_2", updatedAt: undefined })], [sale()], "org1", t, fmt);
+    expect(rows.map((row) => [row.since, row.sinceKind])).toEqual([
+      [2_000, "UPDATED"],
+      [1_000, "CREATED"],
+      [3_000, "SALE_DATE"],
+    ]);
+  });
+
+  test("a sale whose application was not served is marked so; one served with it, or with none, is not", () => {
+    const linked = { status: "CLOSED", hasPendingDepositResolution: false };
+    const rows = mergeDealRows(
+      [],
+      [
+        sale({ _id: "a", status: "COMPLETED", applicationId: "app_9" }),
+        sale({ _id: "b", status: "COMPLETED", applicationId: "app_8", linkedApplication: linked }),
+        sale({ _id: "c", status: "COMPLETED" }),
+      ],
+      "org1",
+      t,
+      fmt
+    );
+    expect(rows.map((row) => row.applicationUnread)).toEqual([true, false, false]);
+  });
+
   test("a cash row carries its list-served price and its sale as the cockpit source", () => {
     const rows = mergeDealRows([], [sale()], "org1", t, fmt);
     expect(rows[0]).toMatchObject({ amountLabel: "12000 JD", source: { kind: "SALE", id: "sale_1" } });

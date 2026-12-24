@@ -1,6 +1,6 @@
 {
   "id": "role-routes-mount-after-authority",
-  "fingerprint": "19d95b9e3d5da1dda35f4bba29f30b64da87cc6d5befe4b130fa56b6bf9a21a5",
+  "fingerprint": "a519fdb0370ce493257a51ba842f56a8fb4039c65a5ccc30a0b095536ee6da9f",
   "domain": "screen",
   "level": "browser",
   "status": "active",
@@ -23,7 +23,7 @@
           "reports",
           "commissions",
           "sales",
-          "sales/sales",
+          "deals",
           "tasks",
           "marketplace/requests",
           "leads",

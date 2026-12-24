@@ -26,7 +26,6 @@ const e2eLocalStorage = {
   "autoflow-locale": "en",
   dealer_website_onboarding_seen_v1: "1",
   feature_spotlight_seen_v3: "1",
-  global_search_onboarding_seen_v1: "1",
   messenger_onboarding_seen_v1: "1",
 } as const;
 const e2eLocalStorageEntries = Object.entries(e2eLocalStorage);

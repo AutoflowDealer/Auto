@@ -21,7 +21,6 @@ export const shellMessages = defineBilingualMessages({
   NavExpenses: ["Expenses", "المصاريف"],
   NavTeam: ["Team", "الفريق"],
 
-  ShellSearch: ["Search vehicles, customers, deals...", "ابحث عن سيارة أو عميل أو صفقة"],
   ShellFeedback: ["Send Feedback", "ابعت ملاحظة"],
   ShellWhatsNew: ["What's New", "شو الجديد"],
 
