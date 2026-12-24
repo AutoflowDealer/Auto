@@ -27,6 +27,7 @@ test("a refusal is shown in the dialog, and what was typed stays", async () => {
   renameDialog(async () => {
     throw new ConvexError("The list is full.");
   }, closed);
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Name")));
   type("Radio ad");
   press("Save");
 
