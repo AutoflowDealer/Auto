@@ -80,7 +80,8 @@ export function StatusPanel({ id, turn, calm, sentence, values = {}, className, 
 /** Nothing is needed, said in green. Only when everything this page checks was read whole. */
 export function CalmLine({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <p className="flex items-center gap-3 rounded-[18px] bg-[#eaf3ee] px-5 py-3.5 font-bold text-[#2c664c] dark:bg-[#1a2b22] dark:text-[#93d3b2]">
+    // The mark tells the screen check (playwright/role-audit/readiness.ts) that a page with no button or link is ready.
+    <p data-testid="calm-line" className="flex items-center gap-3 rounded-[18px] bg-[#eaf3ee] px-5 py-3.5 font-bold text-[#2c664c] dark:bg-[#1a2b22] dark:text-[#93d3b2]">
       <Check aria-hidden strokeWidth={3} className="size-5 shrink-0" />
       {children}
     </p>

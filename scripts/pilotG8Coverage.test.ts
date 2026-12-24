@@ -24,14 +24,20 @@ test("G8 explorer declares twelve pilot starts and consumes the plan", () => {
   expect(calls).toContain("pilotExplorerStarts");
 });
 
-test("G8 Accounting traversal reaches the register, collections and each report beyond Overview", () => {
-  expect(PILOT_ACCOUNTING_VIEWS.map(v => `${v.section}/${v.tabs.join("/")}`)).toEqual([
-    "overview/", "receivables/claims", "receivables/collections/receivables", "receivables/collections/cheques",
-    "receivables/collections/paymentLinks", "receivables/collections/cashDrawer", "receivables/collections/payments",
-    "receivables/collections/reports", "receivables/collections/approvals", "cash/", "journal/register", "journal/manual", "reconcile/",
+test("G8 Accounting traversal reaches the register, collections and each report beyond the front page", () => {
+  expect(PILOT_ACCOUNTING_VIEWS.map(v => `${v.part}/${v.tabs.join("/")}`)).toEqual([
+    "/", "finance-dues/", "dues/receivables", "cheques/cheques", "dues/paymentLinks", "drawer/cashDrawer", "dues/payments",
+    "dues/reports", "dues/approvals", "cash/", "journal/", "manual/", "close/",
     "statements/trialBalance", "statements/incomeStatement", "statements/balanceSheet", "statements/vatReturn",
-    "assets/fixedAssets", "assets/prepaid", "assets/equity", "settings/",
+    "assets/", "prepaid/", "partners/", "setup/",
   ]);
+});
+
+test("the Accounting traversal's scenario record names the pages and tabs the traversal opens", () => {
+  const record = JSON.parse(readFileSync("regression/scenarios/screen/g8-accounting-workspace-traversal.scenario.json", "utf8"));
+  const { pages, nestedReaders } = record.steps[0].input;
+  expect(pages).toEqual([...new Set(PILOT_ACCOUNTING_VIEWS.map(view => view.part || "front"))]);
+  expect(nestedReaders).toEqual(PILOT_ACCOUNTING_VIEWS.flatMap(view => view.tabs));
 });
 
 /** Project names reachable through `dependencies`, i.e. the config's dependency graph. */

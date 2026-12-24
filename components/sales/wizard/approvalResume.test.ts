@@ -30,8 +30,9 @@ describe("buildInitialDraftFromApproval", () => {
     const draft = buildInitialDraftFromApproval("vehicle-1", FULL_SNAPSHOT);
 
     expect(draft.vehicleId).toBe("vehicle-1");
-    expect(draft.vehiclePrice).toBe(25_000);
-    expect(draft.desiredProfit).toBe(100);
+    // SCRUM-1255: one price. The approved profit is part of it, once.
+    expect(draft.vehiclePrice).toBe(25_100);
+    expect(draft.desiredProfit).toBe(0);
     expect(draft.downPayment).toBe(5_000);
     expect(draft.termMonths).toBe(60);
     expect(draft.selectedCompanyId).toBe("company-1");
@@ -78,7 +79,7 @@ describe("buildInitialDraftFromApproval", () => {
       expect(
         draft,
         `snapshot field "${field}" is not restored on resume`,
-      ).toHaveProperty(field, FULL_SNAPSHOT[field]);
+      ).toHaveProperty(field, { ...FULL_SNAPSHOT, vehiclePrice: 25_100, desiredProfit: 0 }[field]);
     }
   });
 
@@ -95,7 +96,7 @@ describe("buildInitialDraftFromApproval", () => {
       desiredProfit: 500,
     });
 
-    expect(draft.vehiclePrice).toBe(10_000);
+    expect(draft.vehiclePrice).toBe(10_500);
     expect(draft.manualProfitRate).toBeUndefined();
     expect(draft.manualIncludesCommissionInDebt).toBeUndefined();
   });

@@ -37,15 +37,15 @@ vi.mock("convex/react", async () => {
       if (args === "skip") return undefined;
       const name = getFunctionName(reference);
       if (name === "users:getMe") return { _id: "me", name: "Dana Haddad" };
-      if (name === "directMessages:listConversations")
-        return [
+      if (name === "directMessages:listMyConversations")
+        return { hasMore: false, unreadCount: 0, unreadIsExact: true, conversations: [
           {
             _id: "c1", type: "DM", hasUnread: false, isMuted: false,
             lastMessageAt: Date.UTC(2026, 9, 12), lastMessageBody: "See you at the showroom",
             lastMessageSenderId: "u2",
             members: [{ _id: "me", name: "Dana Haddad" }, { _id: "u2", name: "Sam Khoury" }],
           },
-        ];
+        ] };
       return undefined;
     },
     usePaginatedQuery: () => ({ results: [], status: "Exhausted", loadMore: () => undefined }),

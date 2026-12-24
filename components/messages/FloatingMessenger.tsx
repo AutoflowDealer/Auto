@@ -9,6 +9,7 @@ import { Id } from "@/convex/_generated/dataModel";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { MESSENGER_TRIGGER_ID, useMessenger } from "./MessengerContext";
 import { FloatingChatWindow } from "./FloatingChatWindow";
+import { FIRST_CHATS } from "./chatLimits";
 import { TeamDirectory } from "./TeamDirectory";
 import { playSound } from "@/lib/messageSounds";
 import { cn } from "@/lib/utils";
@@ -114,9 +115,10 @@ function FloatingMessengerInner({ orgId }: Props) {
   const [panelEl, setPanelEl] = useState<HTMLDivElement | null>(null);
 
   const me = useQuery(api.users.getMe);
-  const conversations = useQuery(api.directMessages.listConversations, {
+  const conversations = useQuery(api.directMessages.listMyConversations, {
     orgId,
-  });
+    limit: FIRST_CHATS,
+  })?.conversations;
   const markDelivered = useMutation(api.directMessages.markDelivered);
   const currentUserId = me?._id;
 

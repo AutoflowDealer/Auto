@@ -22,7 +22,8 @@ const WIDE_MATRIX = [["en", "desktop"], ["ar", "phone"]];
 /**
  * One screen to drive. The plan file carries these to the spec.
  * @typedef {{ feature: string, route: string, role: string, language: "en" | "ar", viewport: "desktop" | "phone",
- *   size: { width: number, height: number }, expect: "ready" | "denied" }} Cell
+ *   size: { width: number, height: number }, expect: "ready" | "denied",
+ *   lands: string }} Cell  `lands` is where the screen is judged: another route when the page only forwards
  */
 
 /** One fixed order, so a plan does not depend on the order of its input. */
@@ -78,6 +79,7 @@ function cellsFor(feature, roles, matrix) {
         viewport,
         size: VIEWPORTS[viewport],
         expect: feature.access.allowed.includes(role) ? "ready" : "denied",
+        lands: feature.landsOn ?? feature.route,
       })),
   );
   // Screen by screen: another screen's cells must not hide one that lost its own.

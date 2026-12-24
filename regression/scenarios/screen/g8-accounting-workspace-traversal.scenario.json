@@ -16,28 +16,34 @@
       },
       "action": "accounting.traverse",
       "input": {
-        "sections": [
-          "overview",
-          "receivables",
+        "pages": [
+          "front",
+          "finance-dues",
+          "dues",
+          "cheques",
+          "drawer",
           "cash",
           "journal",
-          "reconcile",
+          "manual",
+          "close",
           "statements",
           "assets",
-          "settings"
+          "prepaid",
+          "partners",
+          "setup"
         ],
         "nestedReaders": [
-          "claims",
-          "collections",
-          "register",
-          "manual",
+          "receivables",
+          "cheques",
+          "paymentLinks",
+          "cashDrawer",
+          "payments",
+          "reports",
+          "approvals",
           "trialBalance",
           "incomeStatement",
           "balanceSheet",
-          "vatReturn",
-          "fixedAssets",
-          "prepaid",
-          "equity"
+          "vatReturn"
         ],
         "roles": "OWNER_MANAGER_SALES_RECEPTION_ACCOUNTANT_SENIOR_ACCOUNTANT",
         "locales": "EN_AR",
@@ -61,7 +67,7 @@
     "file": "playwright/tests/audit-role-access.spec.ts",
     "testName": "pilot Accounting traversal paints every section and nested reader"
   },
-  "fingerprint": "c8165af3f054156a0c0dc23ab2b4b9c6d645cafb83986b4fb58cc2dcb7f263ac",
+  "fingerprint": "3404cc305b097a8f3b3f8d53a3b04fe8b3475951286986d44e16e9ae5776fac5",
   "sourceGlobs": [
     "app/**/accounting/**",
     "components/accounting/**",

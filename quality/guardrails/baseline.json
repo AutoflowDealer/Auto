@@ -4,7 +4,6 @@
   "sizeCeilings": {
     "app/(dashboard)/[orgId]/commissions/page.tsx": 1204,
     "app/(dashboard)/[orgId]/reports/page.tsx": 1349,
-    "app/(dashboard)/[orgId]/settings/general/page.tsx": 609,
     "app/(dashboard)/[orgId]/settings/website/page.tsx": 1099,
     "app/(dashboard)/[orgId]/sourcing/client.tsx": 632,
     "app/(dashboard)/[orgId]/team/page.tsx": 661,
@@ -36,7 +35,6 @@
     "apps/mobile/src/features/workspace/salesWizard/SalesWizardScreen.tsx": 2619,
     "components/accounting/CollectionsTab.tsx": 2461,
     "components/accounting/FixedAssetsTab.tsx": 921,
-    "components/accounting/GeneralLedgerTab.tsx": 768,
     "components/accounting/PartnerEquityTab.tsx": 816,
     "components/accounting/PrepaidExpensesTab.tsx": 1402,
     "components/accounting/collections/CashDrawerPanel.tsx": 647,

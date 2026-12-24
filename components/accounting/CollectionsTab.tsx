@@ -63,6 +63,9 @@ import { RetainedCreditRefundsSection } from "./RetainedCreditRefundsSection";
 import { MoneySurfaceErrorBoundary } from "./MoneySurfaceErrorBoundary";
 import { isClearedChequeReturnDisabled } from "@/convex/utils/postDeliveryDoorContainment";
 import { isLegacyCollectionRefundDisabled } from "@/convex/utils/legacyCollectionRefundContainment";
+import { collectionLabel, statusBadgeClass } from "./collections/collectionLabels";
+import { reportDatesProblem } from "@/lib/reportRange";
+import { ReportDatesAlert } from "./ReportDatesAlert";
 
 /** SCRUM-760: returning a cheque the bank already CLEARED is blocked server-side for the pilot. */
 const returnBlockedByPilot = (cheque: { status: string }) => cheque.status === "CLEARED" && isClearedChequeReturnDisabled();
@@ -103,24 +106,7 @@ function dateInputToMs(value: string) {
   return dateInputToUtcMs(value);
 }
 
-function statusBadgeClass(status: string) {
-  if (["PAID", "CLEARED", "APPROVED", "SENT"].includes(status)) return "bg-emerald-100 text-emerald-800 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-200 dark:hover:bg-emerald-950/50";
-  if (["OVERDUE", "RETURNED", "REJECTED", "FAILED"].includes(status)) return "bg-rose-100 text-rose-800 hover:bg-rose-100 dark:bg-rose-950/50 dark:text-rose-200 dark:hover:bg-rose-950/50";
-  if (["PARTIALLY_PAID", "DEPOSITED", "RESCHEDULED", "SUBMITTED"].includes(status)) return "bg-amber-100 text-amber-800 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-200 dark:hover:bg-amber-950/50";
-  return "bg-muted text-foreground hover:bg-muted";
-}
-
-function sourceLabel(value: string) {
-  return value.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
-function collectionLabel(t: (key: string) => string, value: string) {
-  const key = `CollectionLabel_${value}`;
-  const translated = t(key);
-  return translated === key ? sourceLabel(value) : translated;
-}
-
-export function CollectionsTab() {
+export function CollectionsTab({ tab }: { tab?: "cheques" | "cashDrawer" }) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
   const formatCurrency = useCurrencyFormatter();
@@ -169,13 +155,15 @@ export function CollectionsTab() {
     activeOrgId ? { orgId: activeOrgId } : "skip",
     { initialNumItems: 75 }
   );
+  const dayProblem = reportDatesProblem(dateInputToMs(reportDate), dateInputToMs(reportDate)); // SCRUM-1210
+  const chequeProblem = reportDatesProblem(dateInputToMs(chequeStart), dateInputToMs(chequeEnd));
   const dailyReport = useQuery(
     api.collections.dailyCollectionList,
-    activeOrgId ? { orgId: activeOrgId, businessDate: dateInputToMs(reportDate) } : "skip"
+    activeOrgId && !dayProblem ? { orgId: activeOrgId, businessDate: dateInputToMs(reportDate) } : "skip"
   );
   const chequeReport = useQuery(
     api.collections.upcomingChequeReport,
-    activeOrgId ? { orgId: activeOrgId, startDate: dateInputToMs(chequeStart), endDate: dateInputToMs(chequeEnd) } : "skip"
+    activeOrgId && !chequeProblem ? { orgId: activeOrgId, startDate: dateInputToMs(chequeStart), endDate: dateInputToMs(chequeEnd) } : "skip"
   );
   const aging = useQuery(api.collections.agingReport, activeOrgId ? { orgId: activeOrgId } : "skip");
   const approvals = useQuery(
@@ -260,7 +248,7 @@ export function CollectionsTab() {
         </div>}
       </div>
 
-      <Tabs defaultValue="receivables" className="space-y-4">
+      <Tabs defaultValue={tab ?? "receivables"} className="space-y-4">
         {/* SCRUM-724: seven sub-tabs are ~650px wide; on a phone the strip scrolls
             inside its own frame so Approvals (the refund queue) stays reachable. */}
         <TabsList className="max-w-full justify-start overflow-x-auto bg-muted/50 border border-border">
@@ -507,9 +495,10 @@ export function CollectionsTab() {
             <ReportPanel title={t("DailyCollectionList" as any)}>
               <div className="flex items-end gap-2">
                 <Input type="date" value={reportDate} onChange={(event) => setReportDate(event.target.value)} className="max-w-[180px]" />
-                <div className="text-sm font-semibold text-foreground">{formatCurrency(dailyReport?.total ?? 0)}</div>
+                {!dayProblem && <div className="text-sm font-semibold text-foreground">{formatCurrency(dailyReport?.total ?? 0)}</div>}
               </div>
-              <MethodTotals totals={dailyReport?.totalsByMethod ?? {}} />
+              <ReportDatesAlert problem={dayProblem} single />
+              {!dayProblem && <MethodTotals totals={dailyReport?.totalsByMethod ?? {}} />}
               <IncompleteReportNotice incomplete={dailyReport?.incomplete} net uncertain={dailyReport?.paymentDateUncertain} />
             </ReportPanel>
 
@@ -517,8 +506,9 @@ export function CollectionsTab() {
               <div className="flex flex-wrap items-end gap-2">
                 <Input type="date" value={chequeStart} onChange={(event) => setChequeStart(event.target.value)} className="max-w-[180px]" />
                 <Input type="date" value={chequeEnd} onChange={(event) => setChequeEnd(event.target.value)} className="max-w-[180px]" />
-                <div className="text-sm font-semibold text-foreground">{formatCurrency(chequeReport?.total ?? 0)}</div>
+                {!chequeProblem && <div className="text-sm font-semibold text-foreground">{formatCurrency(chequeReport?.total ?? 0)}</div>}
               </div>
+              <ReportDatesAlert problem={chequeProblem} />
               <div className="max-h-48 overflow-y-auto text-sm">
                 {(chequeReport?.rows ?? []).slice(0, 8).map((cheque: { _id: string; customerName: string; bank: string; chequeNumber: string; amount: number }) => (
                   <div key={cheque._id} className="flex justify-between border-b border-border py-2">
