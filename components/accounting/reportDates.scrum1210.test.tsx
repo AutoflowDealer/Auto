@@ -109,13 +109,18 @@ describe("Financial reports dates (SCRUM-1210)", () => {
     setDate(1, "2026-10-31");
   }
 
-  test.each(RANGE_REPORTS)("%s: an emptied date is explained and not asked, then comes back", (tab, query, body) => {
+  const EMPTIED = RANGE_REPORTS.flatMap(([tab, query, body]) => [
+    [tab, "start", 0, "2026-10-01", query, body] as const,
+    [tab, "end", 1, "2026-10-31", query, body] as const,
+  ]);
+
+  test.each(EMPTIED)("%s: an emptied %s is explained and not asked, then comes back", (tab, _end, field, value, query, body) => {
     open(tab);
-    setDate(0, "");
+    setDate(field, "");
     expect(lastArgs(query)).toBe("skip");
     expect(alertText()).toBe("ReportRangeNotValid");
     expect(screen.queryByText(body)).toBeNull();
-    setDate(0, "2026-10-01");
+    setDate(field, value);
     expect(lastArgs(query)).toEqual({ orgId: "org1", fromDate: dayStart(2026, 10, 1), toDate: dayEnd(2026, 10, 31) });
     expect(alertText()).toBeNull();
     expect(screen.getByText(body)).toBeTruthy();
@@ -192,15 +197,16 @@ describe("Collections report dates (SCRUM-1210)", () => {
   });
 
   test.each([
-    ["an emptied end", "", "ReportRangeNotValid"],
-    ["a start after the end", "2026-09-30", "ReportRangeReversed"],
-  ])("cheque report: %s shows the reason and no total or rows, then comes back", (_label, end, reason) => {
+    ["an emptied start", 1, "", "2026-10-01", "ReportRangeNotValid"],
+    ["an emptied end", 2, "", "2026-10-31", "ReportRangeNotValid"],
+    ["a start after the end", 2, "2026-09-30", "2026-10-31", "ReportRangeReversed"],
+  ])("cheque report: %s shows the reason and no total or rows, then comes back", (_label, field, broken, value, reason) => {
     open();
-    setDate(2, end);
+    setDate(field, broken);
     expect(lastArgs(CHEQUES)).toBe("skip");
     expect(screen.getAllByRole("alert").map((node) => node.textContent)).toContain(reason);
     expect(panel("UpcomingChequeReport")).toBe(`UpcomingChequeReport${reason}`);
-    setDate(2, "2026-10-31");
+    setDate(field, value);
     expect(lastArgs(CHEQUES)).toEqual({ orgId: "org1", startDate: dayStart(2026, 10, 1), endDate: dayStart(2026, 10, 31) });
     expect(screen.getByText(/Layla Haddad/)).toBeTruthy();
     expect(screen.queryByText(reason)).toBeNull();
@@ -238,18 +244,19 @@ describe("Transaction register dates (SCRUM-1210)", () => {
   }
 
   test.each([
-    ["an emptied start", "", "ReportRangeNotValid"],
-    ["a start after the end", "2026-11-01", "ReportRangeReversed"],
-  ])("%s shows the reason and no rows, totals or empty text, then comes back", (_label, start, reason) => {
+    ["an emptied start", 0, "", "2026-10-01", "ReportRangeNotValid"],
+    ["an emptied end", 1, "", "2026-10-31", "ReportRangeNotValid"],
+    ["a start after the end", 0, "2026-11-01", "2026-10-01", "ReportRangeReversed"],
+  ])("%s shows the reason and no rows, totals or empty text, then comes back", (_label, field, broken, value, reason) => {
     open();
-    setDate(0, start);
+    setDate(field, broken);
     expect(lastArgs(LIST)).toBe("skip");
     expect(alertText()).toBe(reason);
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByText(/TxNet/)).toBeNull();
     expect(screen.queryByText("NoTransactionsFound")).toBeNull();
     expect(screen.queryByText("Loading")).toBeNull();
-    setDate(0, "2026-10-01");
+    setDate(field, value);
     expect(lastArgs(LIST)).toEqual({ orgId: "org1", startDate: dayStart(2026, 10, 1), endDate: dayEnd(2026, 10, 31) });
     expect(screen.getByText("Walk-in receipt")).toBeTruthy();
     expect(alertText()).toBeNull();
