@@ -44,22 +44,12 @@ export const dealStageMessages = defineBilingualMessages({
    * step they cannot take. AutoFlow never approves or evaluates a financing
    * request; it writes down what the finance company decided.
    */
-  StageMirrorNote: [
-    "This step is the finance company's. AutoFlow records what they decide — it does not approve financing.",
-    "هذه الخطوة على شركة التمويل. يسجّل أوتوفلو ما تُقرّره، ولا يمنح موافقة على التمويل.",
-  ],
-
   /** A DEALER stage that is genuinely ready — nothing outstanding, nothing awaited. */
   StageReadyToProceed: [
     "Nothing is outstanding on this step.",
     "لا يوجد ما ينتظر إكماله في هذه الخطوة.",
   ],
 
-  /** Handover stage ready: all requirements met, prompt operator to register vehicle handover. */
-  StageReadyForHandoverAction: [
-    "All handover requirements are complete. When the vehicle is handed over to the customer, register handover here.",
-    "جميع متطلبات التسليم مكتملة. عند تسليم المركبة للعميل، سجّل التسليم هنا.",
-  ],
 
   /**
    * Waiting on THEM, and it says so. Deliberately not "payment is outstanding",
@@ -431,12 +421,6 @@ export const dealStageMessages = defineBilingualMessages({
    * beside it is the one the server issues per organization (SCRUM-808,
    * `formatDealNumber`), never one formatted on the screen from the id.
    */
-  DealTypeLabel: ["Deal type", "نوع الصفقة"],
-  DealNumberLabel: ["Deal number", "رقم الصفقة"],
-  DealReferenceApplication: ["Application ID", "مرجع الطلب"],
-  DealReferenceSale: ["Sale ID", "مرجع البيع"],
-  CopyDealReference: ["Copy reference", "نسخ المرجع"],
-  DealReferenceCopied: ["Reference copied", "تم نسخ المرجع"],
   DealVehicleCardHeading: ["Vehicle details", "معلومات المركبة"],
   DealVehicleNoPhoto: ["No vehicle photo", "لا توجد صورة للمركبة"],
   DealVehicleColor: ["Colour", "اللون"],
