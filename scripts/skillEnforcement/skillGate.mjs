@@ -20,6 +20,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyPaths, invokedSkills, requiredSkills } from "./policy.mjs";
 import { pushPreflightProblem, withoutComments } from "./pushPreflight.mjs";
+import { asLines, linesOf } from "./transcriptLines.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 
 const UNKNOWN_BASE = { sensitive: ["(changed files unknown)"], gate: [], code: ["(unknown)"] };
@@ -530,19 +531,37 @@ function preflightProblem({ tool_input: ti = {}, cwd = process.cwd() }, exe) {
   return pushPreflightProblem(command, steps, cwd, exe ? (dir) => makeGit(dir, exe) : null);
 }
 
-export function decide(input, transcriptText, exe = gitExecutable()) {
+/** The transcript's lines, read only when asked for. */
+function* lazyTranscript(readTranscript, file) {
+  yield* asLines(readTranscript(file));
+}
+
+/**
+ * Any error while the transcript is read or judged is no proof of any skill, so
+ * the refusal names the skills. A crash would not say what to do.
+ */
+function provenSkills(transcript) {
+  try {
+    return invokedSkills(transcript);
+  } catch (error) {
+    console.error("skill gate: cannot prove any skill from the transcript", error);
+    return new Set();
+  }
+}
+
+export function decide(input, transcript, exe = gitExecutable()) {
   const steps = stepsFor(input, exe);
   // Only a shell command pushes local commits; the GitHub API tools do not.
   const preflight = input.tool_name === "Bash" ? preflightProblem(input, exe) : null;
   if (steps.length === 0) return preflight;
-  const have = invokedSkills(transcriptText);
-  const problems = [];
-  for (const { step, files } of steps) {
-    const classes = files ? classifyPaths(files) : UNKNOWN_BASE;
-    for (const { skill, why } of requiredSkills(step, classes)) {
-      if (!have.has(skill)) problems.push(`  - ${skill} (${why}) before ${step}`);
-    }
-  }
+  const needed = steps.flatMap(({ step, files }) =>
+    requiredSkills(step, files ? classifyPaths(files) : UNKNOWN_BASE).map((need) => ({ ...need, step })),
+  );
+  if (needed.length === 0) return preflight;
+  const have = provenSkills(transcript);
+  const problems = needed
+    .filter(({ skill }) => !have.has(skill))
+    .map(({ skill, why, step }) => `  - ${skill} (${why}) before ${step}`);
   if (problems.length === 0) return preflight;
   return [
     "Blocked by the skill gate (.claude/skills/README.md, scripts/skillEnforcement).",
@@ -553,16 +572,15 @@ export function decide(input, transcriptText, exe = gitExecutable()) {
   ].join("\n");
 }
 
-/** Hook entry: JSON in, JSON out. Exported so tests drive it without a process. */
-export function run(rawInput, readTranscript = (p) => readFileSync(p, "utf8"), exe) {
+/**
+ * Hook entry: JSON in, JSON out. Exported so tests drive it without a process.
+ * @param {string} rawInput
+ * @param {(file: string) => string | Iterable<string>} [readTranscript]
+ * @param {string | null} [exe]
+ */
+export function run(rawInput, readTranscript = linesOf, exe) {
   const input = JSON.parse(rawInput);
-  let transcript = "";
-  try {
-    transcript = readTranscript(input.transcript_path);
-  } catch {
-    // No readable transcript means no proof of invocation: the gate still applies.
-  }
-  const reason = decide(input, transcript, exe);
+  const reason = decide(input, lazyTranscript(readTranscript, input.transcript_path), exe);
   if (!reason) return "";
   return JSON.stringify({
     hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason },
