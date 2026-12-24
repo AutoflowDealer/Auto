@@ -42,7 +42,7 @@ export type NamesChanges<Id extends string> = Readonly<{
   reorder?: (ordered: Id[]) => Promise<unknown>;
 }>;
 
-type Asking<Id> = { what: "add" } | { what: "name" | "move" | "hide" | "delete"; row: NameRow<Id> };
+type Asking<Id extends string> = { what: "add" } | { what: "name" | "move" | "hide" | "delete"; row: NameRow<Id> };
 
 /** A settings page that is one list of names: add, rename, move, hide, delete. It sits in a <SettingsFrame>. */
 export function NamesPage<Id extends string>({ rows, words, changes, hideNote, deleteNote, picture, notice }: Readonly<{
