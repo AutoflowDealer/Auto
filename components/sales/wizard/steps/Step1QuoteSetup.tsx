@@ -362,7 +362,6 @@ export default function Step1QuoteSetup({
         return;
       }
     }
-
     if (isBlockedByProfit) {
       return;
     }

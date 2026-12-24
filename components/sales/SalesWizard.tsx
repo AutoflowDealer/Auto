@@ -290,7 +290,7 @@ export function SalesWizard({
           <MoneySurfaceErrorBoundary key={customerId} fallback={null} onError={handleCustomerUnavailable}>
             <CustomerRecordRead
               orgId={activeOrgId as Id<"organizations">}
-              customerId={customerId as Id<"customers">}
+              customerId={customerId}
               onRead={setCustomerRecord}
             />
           </MoneySurfaceErrorBoundary>

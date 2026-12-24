@@ -16,10 +16,11 @@ export function CustomerRecordRead({
   onRead,
 }: {
   orgId: Id<"organizations">;
-  customerId: Id<"customers">;
+  /** Unchecked text (link or saved draft): the query's validator decides. */
+  customerId: string;
   onRead: (customer: Doc<"customers">) => void;
 }) {
-  const customer = useQuery(api.customers.get, { orgId, customerId });
+  const customer = useQuery(api.customers.get, { orgId, customerId: customerId as Id<"customers"> });
 
   useEffect(() => {
     if (customer && customer._id === customerId) onRead(customer);
