@@ -250,7 +250,7 @@ describe("the permission list is read to its last page (I3)", () => {
       return { body: edge === "permissions" ? { ...granted("ads_read"), paging } : { data: [ACCOUNTS[0]], paging } };
     });
     await owner.action(api.ads.metaConnection.connect, { orgId, token: SYNTHETIC_TOKEN });
-    expect((await connection(t))?.pendingAccounts).toHaveLength(2); // guardrail-4-fixture: one account on each of the two pages above
+    expect((await connection(t))?.pendingAccounts).toHaveLength(2);
   });
 
   test("business_management can write to Business Manager, so it refuses the token", async () => {
