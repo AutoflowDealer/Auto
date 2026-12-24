@@ -1065,6 +1065,7 @@
         "convex/vehicleEdits.ts",
         "convex/vehicleLinks.ts",
         "convex/vehicleRequests.ts",
+        "convex/vehicleStock.ts",
         "convex/vehicles.ts",
         "convex/workOrders.ts"
       ],
