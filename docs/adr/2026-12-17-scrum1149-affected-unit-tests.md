@@ -412,6 +412,7 @@ Not verified: a run in GitHub Actions with a selection.
 - **Which record wins.** A file that the pull request changed or added gets the affected run's record. Every other file keeps the base record. A deleted file, and the old name of a renamed file, has no record.
 - **The base is the exact base commit.** Section 4, item 6 allowed the nearest ancestor. An ancestor's report describes other code: a file that main changed in between would carry stale line numbers. The docs-only path already asks for the exact commit. The script refuses a base that is not the first parent of the tested merge.
 - **The base report must prove itself.** Its manifest must name the base commit, a whole-tree mode, and the size and SHA-256 of the file. A base in `affected` mode is refused.
+- **The two reports need two directories.** The script refuses one directory for both. There, the base report would have replaced the affected one, and its old records would pass as fresh coverage.
 - **Lost coverage stops the step.** If the base covers a changed file that still exists and the affected run has no record of it, the step fails and names the file.
 - **A record of a deleted file stops the step.** If the affected run covers a file that the merge deleted, or the old name of a renamed file, its report is of another tree.
 - **A refusal writes nothing.** The script computes and checks the whole result before the first write. A write that fails also exits 1, but it can leave part of the three files replaced.

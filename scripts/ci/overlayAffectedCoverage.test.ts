@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 import { changedPaths, overlayLcov, runCli } from "./overlayAffectedCoverage.mjs";
 
@@ -245,6 +245,15 @@ describe("runCli", () => {
     expect(fs.existsSync(path.join(dir, "tested-merge-sha.txt"))).toBe(false);
     expect(fs.existsSync(path.join(dir, "coverage-provenance.json"))).toBe(false);
     if (given.affected !== null) expect(fs.readFileSync(path.join(dir, "lcov.info"), "utf8")).toBe(given.affected ?? AFFECTED_LCOV);
+  });
+
+  // A base report downloaded over the affected one would pass as fresh coverage of the changed files.
+  test.each(["", `${path.sep}.`])("refuses one directory for both reports (base path ends in %j) and writes nothing", (suffix) => {
+    const { baseDir, argv, env } = setup({ base: rec("convex/mod.ts", 1) });
+    const error = vi.fn();
+    expect(runCli([baseDir, `${baseDir}${suffix}`, ...argv.slice(2)], env, { log: vi.fn(), error }, repo)).toBe(1);
+    expect(error).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("the same directory"));
+    expect(fs.existsSync(path.join(baseDir, "tested-merge-sha.txt"))).toBe(false);
   });
 });
 
