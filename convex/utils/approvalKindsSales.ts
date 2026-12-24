@@ -4,7 +4,9 @@
  */
 import { ConvexError } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
-import { tableKind, vehicleTitle, type ApprovalEntry, type ApprovalEnv, type ApprovalKindSpec } from "./approvalShared";
+import {
+  decidedReader, tableKind, vehicleTitle, type ApprovalEntry, type ApprovalEnv, type ApprovalKindSpec,
+} from "./approvalShared";
 import { confirmationStanding, currentNoCostDeclaration, isCustodian, requireNoCosts } from "./cashNoCosts";
 import { formatDealNumber } from "./dealNumberFormat";
 import { fromMinorUnits } from "./money";
@@ -12,7 +14,8 @@ import { PERMISSIONS } from "./permissions";
 import { isCashBalanceApprovalDisabled } from "./saleDebtContainment";
 import { canReadVehicleCost, projectVehicleEditPayloadForRole } from "./vehicleCostVisibility";
 import {
-  parseVehicleSourceType, requestedVehicleSourceTypeChange, vehicleRequestCost, vehicleUpdateCost,
+  parseVehicleSourceType, requestedVehicleSourceTypeChange, storedVehicleSourceType, vehicleRequestCost,
+  vehicleUpdateCost,
 } from "./vehicleSourceShape";
 
 const profit = tableKind<Doc<"profitApprovalRequests">>({
@@ -20,25 +23,28 @@ const profit = tableKind<Doc<"profitApprovalRequests">>({
   permission: PERMISSIONS.APPROVE_REQUESTS,
   waitingRows: (env, take) => env.ctx.db.query("profitApprovalRequests")
     .withIndex("by_org_status", (q) => q.eq("orgId", env.orgId).eq("status", "PENDING")).take(take),
-  entry: (env, row) => ({
-    id: row._id,
-    askedAt: row.createdAt,
-    askedBy: row.salespersonId,
-    details: async () => {
-      const vehicle = await env.vehicle(row.vehicleId);
-      return {
-        vehicleId: vehicle?._id,
-        vehicleLabel: vehicleTitle(vehicle),
-        approvalBlocked: !vehicle || vehicle.isDeleted === true ? true : undefined,
-        ...(row.salePriceMinor !== undefined && row.currency
-          ? { amount: fromMinorUnits(row.salePriceMinor, row.currency), currency: row.currency }
-          : {}),
-        ...(canReadVehicleCost(env.role)
-          ? { requestedProfit: row.requestedProfit, minimumProfit: row.minimumProfit }
-          : { withheld: ["PROFIT" as const] }),
-      };
-    },
-  }),
+  asked: (row) => ({ id: row._id, askedAt: row.createdAt, askedBy: row.salespersonId }),
+  details: async (env, row) => {
+    const vehicle = await env.vehicle(row.vehicleId);
+    return {
+      vehicleId: vehicle?._id,
+      vehicleLabel: vehicleTitle(vehicle),
+      approvalBlocked: !vehicle || vehicle.isDeleted === true ? true : undefined,
+      ...(row.salePriceMinor !== undefined && row.currency
+        ? { amount: fromMinorUnits(row.salePriceMinor, row.currency), currency: row.currency }
+        : {}),
+      ...(canReadVehicleCost(env.role)
+        ? { requestedProfit: row.requestedProfit, minimumProfit: row.minimumProfit }
+        : { withheld: ["PROFIT" as const] }),
+    };
+  },
+  history: {
+    rows: (env, before) => env.ctx.db.query("profitApprovalRequests")
+      .withIndex("by_org_respondedAt", (q) => q.eq("orgId", env.orgId).gt("respondedAt", 0).lt("respondedAt", before))
+      .order("desc"),
+    at: (row) => row.respondedAt,
+    answer: (row) => ({ decidedBy: row.approvedBy, refused: row.status === "REJECTED", note: row.notes }),
+  },
 });
 
 const deposit = tableKind<Doc<"depositRequests">>({
@@ -46,64 +52,101 @@ const deposit = tableKind<Doc<"depositRequests">>({
   permission: PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT,
   waitingRows: (env, take) => env.ctx.db.query("depositRequests")
     .withIndex("by_org_status", (q) => q.eq("orgId", env.orgId).eq("status", "PENDING")).take(take),
-  entry: (env, row) => ({
-    id: row._id,
-    askedAt: row.requestedAt,
-    askedBy: row.requestedBy,
-    details: async () => {
-      const vehicle = await env.vehicle(row.vehicleId);
-      return {
-        amount: row.amount,
-        currency: row.currency,
-        reason: row.note,
-        ...(await env.customer(row.customerId)),
-        vehicleId: vehicle?._id,
-        vehicleLabel: vehicleTitle(vehicle),
-      };
-    },
-  }),
+  asked: (row) => ({ id: row._id, askedAt: row.requestedAt, askedBy: row.requestedBy }),
+  details: async (env, row) => {
+    const vehicle = await env.vehicle(row.vehicleId);
+    return {
+      amount: row.amount,
+      currency: row.currency,
+      reason: row.note,
+      ...(await env.customer(row.customerId)),
+      vehicleId: vehicle?._id,
+      vehicleLabel: vehicleTitle(vehicle),
+    };
+  },
+  history: {
+    rows: (env, before) => env.ctx.db.query("depositRequests")
+      .withIndex("by_org_resolvedAt", (q) => q.eq("orgId", env.orgId).gt("resolvedAt", 0).lt("resolvedAt", before))
+      .order("desc"),
+    at: (row) => row.resolvedAt,
+    // Withdrawing also writes a time and a person, and answers nothing.
+    answer: (row) => row.status === "WITHDRAWN"
+      ? null
+      : { decidedBy: row.resolvedBy, refused: row.status === "REJECTED", note: row.resolutionReason },
+  },
 });
+
+/** What a vehicle edit request says besides its cost, as far as this role may read it. */
+async function vehicleEditSays(env: ApprovalEnv, row: Doc<"vehicleEdits">) {
+  const vehicle = row.vehicleId ? await env.vehicle(row.vehicleId) : null;
+  const shown = projectVehicleEditPayloadForRole(row.payload, env.role);
+  const kept = (["purchasePrice", "sourceCost", "minimumProfit"] as const)
+    .some((field) => row.payload[field] !== undefined && shown[field] === undefined);
+  const said = {
+    requestType: row.type,
+    vehicleId: vehicle?._id,
+    vehicleLabel: vehicleTitle(vehicle) ?? vehicleTitle(shown),
+    amount: shown.sellingPrice,
+    currency: shown.sellingPrice === undefined ? undefined : await env.currency(),
+    minimumProfit: shown.minimumProfit,
+    reason: shown.notes,
+    ...(kept ? { withheld: ["COST" as const] } : {}),
+  };
+  return { vehicle, said };
+}
+
+/** A waiting edit, judged against the car as it is now. */
+async function vehicleEditDetails(env: ApprovalEnv, row: Doc<"vehicleEdits">) {
+  const { vehicle, said } = await vehicleEditSays(env, row);
+  // The cost `vehicleEdits.resolve` would record for the ownership this request leads to.
+  let cost: ReturnType<typeof vehicleUpdateCost>;
+  // Approval refuses an edit that changes who owns the car, whoever answers it.
+  let changesOwnership = false;
+  if (row.type === "CREATE") {
+    cost = vehicleRequestCost(parseVehicleSourceType(row.payload.sourceType) === "SOURCED", row.payload);
+  } else if (vehicle) {
+    changesOwnership = requestedVehicleSourceTypeChange(vehicle, row.payload) !== null;
+    if (!changesOwnership) cost = vehicleUpdateCost(vehicle, row.payload);
+  }
+  // A block that comes from the cost would tell a role without cost that the two costs differ.
+  const seesCost = canReadVehicleCost(env.role);
+  return {
+    ...said,
+    approvalBlocked: changesOwnership || (seesCost && cost === "REFUSED") ? true : undefined,
+    purchaseCost: seesCost && cost !== "REFUSED" ? cost : undefined,
+  };
+}
+
+/** A decided edit: the cost it asked for, whatever the car says by now. */
+async function decidedVehicleEditDetails(env: ApprovalEnv, row: Doc<"vehicleEdits">) {
+  const { vehicle, said } = await vehicleEditSays(env, row);
+  const sourceType = parseVehicleSourceType(row.payload.sourceType) ?? storedVehicleSourceType(vehicle?.sourceType);
+  return {
+    ...said,
+    purchaseCost: canReadVehicleCost(env.role)
+      ? vehicleRequestCost(sourceType === "SOURCED", row.payload)
+      : undefined,
+  };
+}
 
 const vehicleEdit = tableKind<Doc<"vehicleEdits">>({
   kind: "VEHICLE_EDIT",
   permission: PERMISSIONS.EDIT_VEHICLES,
   waitingRows: (env, take) => env.ctx.db.query("vehicleEdits")
     .withIndex("by_org_status", (q) => q.eq("orgId", env.orgId).eq("status", "PENDING")).take(take),
-  entry: (env, row) => ({
-    id: row._id,
-    askedAt: row.createdAt,
-    askedBy: row.requestedBy,
-    details: async () => {
-      const vehicle = row.vehicleId ? await env.vehicle(row.vehicleId) : null;
-      const shown = projectVehicleEditPayloadForRole(row.payload, env.role);
-      const kept = (["purchasePrice", "sourceCost", "minimumProfit"] as const)
-        .some((field) => row.payload[field] !== undefined && shown[field] === undefined);
-      // The cost `vehicleEdits.resolve` would record for the ownership this request leads to.
-      let cost: ReturnType<typeof vehicleUpdateCost>;
-      // Approval refuses an edit that changes who owns the car, whoever answers it.
-      let changesOwnership = false;
-      if (row.type === "CREATE") {
-        cost = vehicleRequestCost(parseVehicleSourceType(row.payload.sourceType) === "SOURCED", row.payload);
-      } else if (vehicle) {
-        changesOwnership = requestedVehicleSourceTypeChange(vehicle, row.payload) !== null;
-        if (!changesOwnership) cost = vehicleUpdateCost(vehicle, row.payload);
-      }
-      // A block that comes from the cost would tell a role without cost that the two costs differ.
-      const seesCost = canReadVehicleCost(env.role);
-      return {
-        requestType: row.type,
-        vehicleId: vehicle?._id,
-        vehicleLabel: vehicleTitle(vehicle) ?? vehicleTitle(shown),
-        amount: shown.sellingPrice,
-        currency: shown.sellingPrice === undefined ? undefined : await env.currency(),
-        approvalBlocked: changesOwnership || (seesCost && cost === "REFUSED") ? true : undefined,
-        purchaseCost: seesCost && cost !== "REFUSED" ? cost : undefined,
-        minimumProfit: shown.minimumProfit,
-        reason: shown.notes,
-        ...(kept ? { withheld: ["COST" as const] } : {}),
-      };
-    },
-  }),
+  asked: (row) => ({ id: row._id, askedAt: row.createdAt, askedBy: row.requestedBy }),
+  details: vehicleEditDetails,
+  history: {
+    rows: (env, before) => env.ctx.db.query("vehicleEdits")
+      .withIndex("by_org_resolvedAt", (q) => q.eq("orgId", env.orgId).gt("resolvedAt", 0).lt("resolvedAt", before))
+      .order("desc"),
+    at: (row) => row.resolvedAt,
+    // A car saved directly is its own answer, written by one mutation: nobody asked for it.
+    answer: (row) => row.requestedBy === row.resolvedBy && row.createdAt === row.resolvedAt
+      ? null
+      : { decidedBy: row.resolvedBy, refused: row.status === "REJECTED" },
+    details: decidedVehicleEditDetails,
+  },
 });
 
 const vehicleStatus = tableKind<Doc<"vehicleStatusRequests">>({
@@ -111,15 +154,18 @@ const vehicleStatus = tableKind<Doc<"vehicleStatusRequests">>({
   permission: PERMISSIONS.EDIT_VEHICLES,
   waitingRows: (env, take) => env.ctx.db.query("vehicleStatusRequests")
     .withIndex("by_org_status", (q) => q.eq("orgId", env.orgId).eq("status", "PENDING")).take(take),
-  entry: (env, row) => ({
-    id: row._id,
-    askedAt: row.createdAt,
-    askedBy: row.requestedBy,
-    details: async () => {
-      const vehicle = await env.vehicle(row.vehicleId);
-      return { requestType: row.requestedStatus, reason: row.notes, vehicleId: vehicle?._id, vehicleLabel: vehicleTitle(vehicle) };
-    },
-  }),
+  asked: (row) => ({ id: row._id, askedAt: row.createdAt, askedBy: row.requestedBy }),
+  details: async (env, row) => {
+    const vehicle = await env.vehicle(row.vehicleId);
+    return { requestType: row.requestedStatus, reason: row.notes, vehicleId: vehicle?._id, vehicleLabel: vehicleTitle(vehicle) };
+  },
+  history: {
+    rows: (env, before) => env.ctx.db.query("vehicleStatusRequests")
+      .withIndex("by_org_resolvedAt", (q) => q.eq("orgId", env.orgId).gt("resolvedAt", 0).lt("resolvedAt", before))
+      .order("desc"),
+    at: (row) => row.resolvedAt,
+    answer: (row) => ({ decidedBy: row.resolvedBy, refused: row.status === "REJECTED" }),
+  },
 });
 
 const cashBalance = tableKind<Doc<"cashSaleBalanceApprovals">>({
@@ -128,35 +174,46 @@ const cashBalance = tableKind<Doc<"cashSaleBalanceApprovals">>({
   personOnly: true,
   waitingRows: (env, take) => env.ctx.db.query("cashSaleBalanceApprovals")
     .withIndex("by_org_status", (q) => q.eq("orgId", env.orgId).eq("status", "PENDING")).take(take),
-  entry: async (env, row) => {
+  asked: (row) => ({ id: row._id, askedAt: row.requestedAt, askedBy: row.requestedBy }),
+  gate: async (env, row) => {
     // `decideBalanceApproval` needs the application before it takes either answer.
-    const app = await env.ctx.db.get(row.applicationId);
-    if (app?.orgId !== env.orgId) return null;
+    const app = await env.application(row.applicationId);
+    if (!app) return null;
     const own = row.requestedBy === env.userId || app.salespersonId === env.userId;
+    // The owner may approve his own (recorded as such); anyone else is refused.
+    return { waitsForOther: own && !env.isOwner };
+  },
+  details: async (env, row) => {
+    const app = await env.application(row.applicationId);
+    const vehicle = await env.vehicle(row.vehicleId);
     return {
-      id: row._id,
-      askedAt: row.requestedAt,
-      askedBy: row.requestedBy,
-      // The owner may approve his own (recorded as such); anyone else is refused.
-      waitsForOther: own && !env.isOwner,
-      details: async () => {
-        const vehicle = await env.vehicle(row.vehicleId);
-        return {
-          amount: fromMinorUnits(row.balanceMinor, row.currency),
-          invoiceAmount: fromMinorUnits(row.invoiceMinor, row.currency),
-          paidAmount: fromMinorUnits(row.appliedMinor, row.currency),
-          currency: row.currency,
-          promisedDate: row.promisedDate,
-          reason: row.reason,
-          applicationId: app._id,
-          ...(await env.customer(row.customerId)),
-          vehicleId: vehicle?._id,
-          vehicleLabel: vehicleTitle(vehicle),
-          approvalBlocked: isCashBalanceApprovalDisabled() ? true : undefined,
-        };
-      },
+      amount: fromMinorUnits(row.balanceMinor, row.currency),
+      invoiceAmount: fromMinorUnits(row.invoiceMinor, row.currency),
+      paidAmount: fromMinorUnits(row.appliedMinor, row.currency),
+      currency: row.currency,
+      promisedDate: row.promisedDate,
+      reason: row.reason,
+      applicationId: app?._id,
+      ...(await env.customer(row.customerId)),
+      vehicleId: vehicle?._id,
+      vehicleLabel: vehicleTitle(vehicle),
+      approvalBlocked: isCashBalanceApprovalDisabled() ? true : undefined,
     };
   },
+  history: {
+    rows: (env, before) => env.ctx.db.query("cashSaleBalanceApprovals")
+      .withIndex("by_org_decidedAt", (q) => q.eq("orgId", env.orgId).gt("decidedAt", 0).lt("decidedAt", before))
+      .order("desc"),
+    at: (row) => row.decidedAt,
+    // CONSUMED, SUPERSEDED and CANCELLED come after an approval and leave it standing.
+    answer: (row) => ({ decidedBy: row.decidedBy, refused: row.status === "REJECTED", note: row.decisionNotes }),
+  },
+});
+
+/** The live queue shows the deal number and nothing else. */
+const noCostSays = (app: Doc<"financeApplications">) => ({
+  subject: formatDealNumber(app.dealNumber) ?? `#${String(app._id).slice(-4)}`,
+  applicationId: app._id,
 });
 
 /** Declared and unconfirmed closeouts judged in one call, oldest first. */
@@ -184,12 +241,7 @@ async function noCostEntry(env: ApprovalEnv, app: Doc<"financeApplications">): P
     askedAt: declaration.declaredAt,
     askedBy: declaration.declaredBy,
     waitsForOther: custodian || (own && !ownerSelf),
-    // The live queue shows the deal number and nothing else.
-    details: async () => ({
-      subject: formatDealNumber(app.dealNumber) ?? `#${String(app._id).slice(-4)}`,
-      applicationId: app._id,
-      declarationVersion: declaration.version,
-    }),
+    details: async () => ({ ...noCostSays(app), declarationVersion: declaration.version }),
   };
 }
 
@@ -206,6 +258,23 @@ const noCosts: ApprovalKindSpec = {
       .filter((entry): entry is ApprovalEntry => entry !== null);
     return { entries: found.slice(0, take), more: found.length > take || apps.length > NO_COST_SCAN };
   },
+  decided: decidedReader<Doc<"financeApplications">>(
+    (app) => ({
+      id: app._id,
+      askedAt: app.cashNoCostCloseout?.declaredAt ?? 0,
+      askedBy: app.cashNoCostCloseout?.declaredBy,
+    }),
+    {
+      rows: (env, before) => env.ctx.db.query("financeApplications")
+        .withIndex("by_org_noCostConfirmedAt", (q) => q.eq("orgId", env.orgId)
+          .gt("cashNoCostCloseout.confirmation.at", 0).lt("cashNoCostCloseout.confirmation.at", before))
+        .order("desc"),
+      at: (app) => app.cashNoCostCloseout?.confirmation?.at,
+      // A confirmation that a later cost invalidated was still given.
+      answer: (app) => ({ decidedBy: app.cashNoCostCloseout?.confirmation?.by, refused: false }),
+    },
+    async (_env, app) => noCostSays(app),
+  ),
 };
 
 export const SHOWROOM_KINDS: ApprovalKindSpec[] = [profit, deposit, vehicleEdit, vehicleStatus, cashBalance, noCosts];

@@ -545,5 +545,6 @@ export const financeApplicationsTables = {
     // SCRUM-1207: declared and not yet confirmed "no costs" closeouts, oldest first.
     .index("by_org_status_noCost", [
       "orgId", "status", "cashNoCostCloseout.confirmation.at", "cashNoCostCloseout.declaredAt",
-    ]),
+    ])
+    .index("by_org_noCostConfirmedAt", ["orgId", "cashNoCostCloseout.confirmation.at"]),
 };
