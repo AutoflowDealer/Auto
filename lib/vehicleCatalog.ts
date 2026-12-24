@@ -20,22 +20,22 @@ export const VEHICLE_MAKES: CanonicalMake[] = [
   {
     name: "Toyota",
     aliases: ["تويوتا"],
-    popularModels: ["Corolla", "Camry", "Yaris", "RAV4", "Land Cruiser", "Prado", "Hilux", "C-HR", "Avalon", "Corolla Cross"],
+    popularModels: ["Corolla", "Camry", "Yaris", "RAV4", "Land Cruiser", "Prado", "Hilux", "C-HR", "Avalon", "Corolla Cross", "bZ3", "bZ4X"],
   },
   {
     name: "Hyundai",
     aliases: ["هيونداي", "هيونداى", "هيوندا", "هيونداي"],
-    popularModels: ["Elantra", "Sonata", "Tucson", "Accent", "Santa Fe", "Kona", "Ioniq", "Ioniq 5", "Venue", "Avante"],
+    popularModels: ["Elantra", "Sonata", "Tucson", "Accent", "Santa Fe", "Kona", "Ioniq", "Ioniq 5", "Venue", "Avante", "Encino"],
   },
   {
     name: "Kia",
     aliases: ["كيا"],
-    popularModels: ["Sportage", "Cerato", "Picanto", "Rio", "Optima", "K5", "Sorento", "Soul", "Niro", "Seltos"],
+    popularModels: ["Sportage", "Cerato", "Picanto", "Rio", "Optima", "K5", "Sorento", "Soul", "Niro", "Seltos", "EV5"],
   },
   {
     name: "Nissan",
-    aliases: ["نيسان"],
-    popularModels: ["Sunny", "Sentra", "Altima", "Qashqai", "X-Trail", "Patrol", "Kicks", "Leaf", "Micra"],
+    aliases: ["نيسان", "nesan"],
+    popularModels: ["Sunny", "Sentra", "Altima", "Qashqai", "X-Trail", "Patrol", "Kicks", "Leaf", "Micra", "Sylphy"],
   },
   {
     name: "Honda",
@@ -170,7 +170,7 @@ export const VEHICLE_MAKES: CanonicalMake[] = [
   {
     name: "BYD",
     aliases: ["بي واي دي", "بايد", "بي وای دي"],
-    popularModels: ["Atto 3", "Seal", "Dolphin", "Han", "Song Plus", "Qin"],
+    popularModels: ["Atto 3", "Seal", "Dolphin", "Han", "Song Plus", "Qin", "Yuan Plus", "Sealion 5", "Seagull"],
   },
   {
     name: "MG",
@@ -199,8 +199,38 @@ export const VEHICLE_MAKES: CanonicalMake[] = [
   },
   {
     name: "Changan",
-    aliases: ["شانجان", "تشانجان", "شانغان"],
-    popularModels: ["CS35 Plus", "CS75 Plus", "Eado", "Alsvin", "UNI-T", "UNI-K"],
+    aliases: ["شانجان", "تشانجان", "شانغان", "chanjan"],
+    popularModels: ["CS35 Plus", "CS75 Plus", "Eado", "Alsvin", "UNI-T", "UNI-K", "E-Star"],
+  },
+  {
+    name: "Dongfeng",
+    aliases: ["dong feng", "دونج فينج", "دونغ فينغ", "دونج فنج"],
+    popularModels: ["NanoBox"],
+  },
+  {
+    name: "Neta",
+    aliases: ["نيتا"],
+    popularModels: ["V", "U", "X"],
+  },
+  {
+    name: "Leapmotor",
+    aliases: ["leap motor", "ليب موتور", "ليبموتور"],
+    popularModels: ["T03"],
+  },
+  {
+    name: "Weltmeister",
+    aliases: ["weltmaster", "ولتماستر", "ويلتماستر"],
+    popularModels: ["EV5"],
+  },
+  {
+    name: "ARCFOX",
+    aliases: ["arc fox", "ارك فوكس", "اركفوكس"],
+    popularModels: ["T1"],
+  },
+  {
+    name: "JM",
+    aliases: ["jmev"],
+    popularModels: ["EV3"],
   },
   {
     name: "JAC",
@@ -312,6 +342,38 @@ const MODEL_ALIASES: Record<string, string> = {
   "رنج روفر": "Range Rover",
   "ديفندر": "Defender",
   "ديسكفري": "Discovery",
+  // Electric cars sold in this market. "بني" (brown), "بيني" (between me) and
+  // "سلفي" (salafi) are ordinary words and are deliberately not aliases.
+  "benni": "E-Star",
+  "benni estar": "E-Star",
+  "benni e star": "E-Star",
+  "estar": "E-Star",
+  "e star": "E-Star",
+  "e stra": "E-Star",
+  "ستار": "E-Star",
+  "استار": "E-Star",
+  "nano": "NanoBox",
+  "nano box": "NanoBox",
+  "نانو": "NanoBox",
+  "نانو بوكس": "NanoBox",
+  "selfy": "Sylphy",
+  "silphy": "Sylphy",
+  "سيلفي": "Sylphy",
+  "نيتا يو": "U",
+  "نيتا اكس": "X",
+  "تي 03": "T03",
+  "بي زد 3": "bZ3",
+  "bz 3": "bZ3",
+  "بي زد 4 اكس": "bZ4X",
+  "bz 4x": "bZ4X",
+  "انسينو": "Encino",
+  "اي في 5": "EV5",
+  "اي في 3": "EV3",
+  "يوان بلس": "Yuan Plus",
+  "سيليون 5": "Sealion 5",
+  "سيجال": "Seagull",
+  "سيغال": "Seagull",
+  "dolphin mini": "Seagull",
 };
 
 /**
@@ -329,6 +391,14 @@ function normalizeToken(input: string): string {
     .replace(/ى/g, "ي")
     .replace(/ة/g, "ه")
     .replace(/\s+/g, " ");
+}
+
+/** The words of a free text, each folded like a catalogue token. */
+export function catalogWords(text: string): string[] {
+  return text
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .map(normalizeToken)
+    .filter(Boolean);
 }
 
 const makeByAlias: Map<string, string> = (() => {
@@ -354,6 +424,10 @@ const modelByAlias: Map<string, string> = (() => {
   }
   return map;
 })();
+
+/** Every known make and model spelling with its canonical name, for reading names inside a sentence. */
+export const MAKE_SPELLINGS: ReadonlyMap<string, string> = makeByAlias;
+export const MODEL_SPELLINGS: ReadonlyMap<string, string> = modelByAlias;
 
 /** Canonical English make name for any known spelling, or null if unrecognized. */
 export function normalizeMake(input: string | null | undefined): string | null {

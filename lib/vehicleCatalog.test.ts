@@ -58,3 +58,39 @@ describe("vehicleCatalog", () => {
     expect(new Set(names).size).toBe(names.length);
   });
 });
+
+describe("vehicleCatalog: electric cars sold in this market", () => {
+  it.each([
+    ["شانجان", "Changan"],
+    ["CHANJAN", "Changan"],
+    ["دونج فينج", "Dongfeng"],
+    ["Nesan", "Nissan"],
+    ["نيتا", "Neta"],
+    ["ليب موتور", "Leapmotor"],
+    ["WELTMASTER", "Weltmeister"],
+    ["arcfox", "ARCFOX"],
+    ["jm", "JM"],
+  ])("folds the make %s into %s", (input, make) => {
+    expect(normalizeMake(input)).toBe(make);
+  });
+
+  it.each([
+    ["نانو بوكس", "NanoBox"],
+    ["النانو", "NanoBox"],
+    ["Nano Box", "NanoBox"],
+    ["ستار", "E-Star"],
+    ["استار", "E-Star"],
+    ["E star", "E-Star"],
+    ["E STRA", "E-Star"],
+    ["Benni", "E-Star"],
+    ["سيلفي", "Sylphy"],
+    ["selfy", "Sylphy"],
+    ["سيجال", "Seagull"],
+  ])("folds the model %s into %s", (input, model) => {
+    expect(normalizeModel(input)).toBe(model);
+  });
+
+  it.each(["بني", "بيني", "سلفي"])("leaves the ordinary word %s unrecognised", (word) => {
+    expect(normalizeModel(word)).toBe(word);
+  });
+});
