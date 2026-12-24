@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import GeneralPage from "@/app/(dashboard)/[orgId]/settings/general/page";
+import { DEFAULT_SETTINGS } from "@/convex/orgSettings";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 
 const en: Record<string, string> = dictionaries.en;
@@ -138,10 +139,30 @@ test("the limit kept while its approval is off is not overwritten without knowin
   server.settings = { ...server.settings, approvalMinProfitPercent: 7 };
   rerender(<GeneralPage />);
   save();
-  expect((await screen.findByRole("alert")).textContent).toContain(`${en.SetDetEmpty} (7%)`);
+  expect((await screen.findByRole("alert")).textContent).toContain("It is now: \u2068off (the saved limit is 7%)\u2069.");
   expect(server.sent).toEqual([]);
   save();
   await waitFor(() => expect(sent()).toEqual([{ approvalThresholdEnabled: true, approvalMinProfitPercent: 5 }]));
+  await settled();
+});
+
+test.each([
+  ["the approval, switched off without a limit", { approvalThresholdEnabled: true, approvalMinProfitPercent: undefined }, { approvalThresholdEnabled: false }],
+  ["a way of selling the form has no word for", {}, { enabledPaymentTypes: ["CASH", "INSTALLMENT", "TRADE_IN"] }],
+])("%s, is not overwritten without knowing it", async (_name, before, theirs) => {
+  server.settings = { ...server.settings, ...before };
+  const { rerender } = render(<GeneralPage />);
+  type("SetDetLowest", "5");
+  fireEvent.click(screen.getByLabelText(en.SetDetHow_cash));
+  server.settings = { ...server.settings, ...theirs };
+  rerender(<GeneralPage />);
+  save();
+  expect(await screen.findAllByRole("alert")).toHaveLength(1);
+  expect(server.sent).toEqual([]);
+  save();
+  await waitFor(() => expect(sent()).toEqual([
+    { enabledPaymentTypes: ["CASH"], approvalThresholdEnabled: true, approvalMinProfitPercent: 5 },
+  ]));
   await settled();
 });
 
@@ -150,12 +171,13 @@ test("the first settings saved elsewhere, with what the server uses by itself, s
   const { rerender } = render(<GeneralPage />);
   type("SetDetLowest", "5");
   type("SetDetCurrency", "SAR");
-  server.settings = { currency: "JOD", currencySymbol: "د.أ", enabledPaymentTypes: ["CASH", "INSTALLMENT"], approvalThresholdEnabled: false };
+  fireEvent.click(screen.getByLabelText(en.SetDetHow_cash));
+  server.settings = { ...DEFAULT_SETTINGS };
   rerender(<GeneralPage />);
   save();
   confirm();
   await waitFor(() => expect(sent()).toEqual([
-    { currency: "SAR", currencySymbol: "ر.س", approvalThresholdEnabled: true, approvalMinProfitPercent: 5 },
+    { currency: "SAR", currencySymbol: "ر.س", enabledPaymentTypes: ["CASH"], approvalThresholdEnabled: true, approvalMinProfitPercent: 5 },
   ]));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
@@ -242,6 +264,19 @@ describe("the currency", () => {
     expect(screen.getByRole("alert").textContent).toContain(now);
     expect([field("SetDetCurrency").value, field("SetDetPhone").value]).toEqual(["SAR", "07 000"]);
     await waitFor(() => expect(document.activeElement).toBe(field(key)));
+  });
+  test("the approval switched off, without a limit, while the question was open: nothing goes out", async () => {
+    server.settings = { ...server.settings, approvalMinProfitPercent: undefined };
+    const { rerender } = render(<GeneralPage />);
+    type("SetDetLowest", "5");
+    type("SetDetCurrency", "SAR");
+    save();
+    server.settings = { ...server.settings, approvalThresholdEnabled: false };
+    rerender(<GeneralPage />);
+    confirm();
+    await closedQuestion();
+    expect(server.sent).toEqual([]);
+    await waitFor(() => expect(document.activeElement).toBe(field("SetDetLowest")));
   });
   test("a field nobody here touched moved: it still saves, without that field", async () => {
     askedWhile({ dealershipAddress: "New street" });

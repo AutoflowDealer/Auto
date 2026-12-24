@@ -15,10 +15,10 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { NameFields, PlaceFields, SellingFields } from "./DetailsFields";
 import {
-  changedFields, comparedForm, knowing, readChanges, shownForm, storedForm, unseen, withEdit,
+  changedFields, comparedForm, knowing, readChanges, shownForm, storedForm, withEdit,
   type Changes, type Edits, type Field, type Problem, type Settings,
 } from "./detailsForm";
-import { currencyName, detailInWords } from "./detailWords";
+import { currencyName, storedInWords } from "./detailWords";
 import { LogoField } from "./LogoField";
 
 type OrgId = Id<"organizations">;
@@ -68,9 +68,7 @@ function DetailsForm({ orgId, settings }: Readonly<{ orgId: OrgId; settings: Set
   function problemWith(field: Field): string | undefined {
     const key = problems[field];
     if (key !== "SetDetMoved") return key && t(key);
-    const behind = unseen(settings, field);
-    const now = detailInWords(t, field, stored[field]);
-    return interpolate(t(key), { value: inText(behind ? `${now} (${behind})` : now) });
+    return interpolate(t(key), { value: inText(storedInWords(t, field, settings)) });
   }
   /** What to send, read from what is stored at this moment; null when a field needs another look. */
   function readNow(moved: Partial<Record<Field, Problem>> = {}): Changes | null {

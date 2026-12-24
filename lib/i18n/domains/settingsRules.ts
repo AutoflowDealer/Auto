@@ -226,6 +226,7 @@ const settingsRulesMessages = defineBilingualMessages({
   SetDetWhatsApp: ["Automatic WhatsApp messages are not ready yet.", "رسائل واتساب التلقائية لسا مش جاهزة."],
   SetDetMoved: ["Someone changed this meanwhile. It is now: {value}. Save again to use yours.", "حدا غيّرها بهالوقت. هلأ صارت: {value}. احفظ كمان مرة إذا بدك تغييرك."],
   SetDetEmpty: ["empty", "فاضية"],
+  SetDetLowestOff: ["off (the saved limit is {limit}%)", "موقّفة (الحد المحفوظ {limit}%)"],
   SetDetSame: ["No changes yet", "ما في تغييرات لسا"],
   SetDetDirty: ["Your changes are not saved yet", "تغييراتك لسا ما انحفظت"],
   SetDetFix: ["Some answers need a look first.", "في خانات بدها تعديل أول."],

@@ -1,6 +1,6 @@
 import type { Translate } from "@/lib/i18n/dictionaries";
 import { interpolate } from "@/lib/i18n/interpolate";
-import type { Field } from "./detailsForm";
+import { storedForm, storedSymbol, type Field, type Settings } from "./detailsForm";
 import { COLOURS, COUNTRIES, CURRENCIES } from "./places";
 
 type CountryId = (typeof COUNTRIES)[number]["id"];
@@ -15,7 +15,7 @@ export function currencyName(t: Translate, code: string): string {
 }
 
 /** What a field holds, the way the form says it: a stored code is no answer to read. */
-export function detailInWords(t: Translate, field: Field, stored: string): string {
+function detailInWords(t: Translate, field: Field, stored: string): string {
   if (!stored) return t("SetDetEmpty");
   switch (field) {
     case "sells":
@@ -40,4 +40,14 @@ export function detailInWords(t: Translate, field: Field, stored: string): strin
     default:
       return stored;
   }
+}
+
+/** What a field holds now, with what a save of it replaces and the form does not show. */
+export function storedInWords(t: Translate, field: Field, settings: Settings): string {
+  const now = detailInWords(t, field, storedForm(settings)[field]);
+  if (field === "currency") return `${now} (${storedSymbol(settings)})`;
+  const limit = settings?.approvalMinProfitPercent;
+  if (field === "lowest" && !settings?.approvalThresholdEnabled && limit !== undefined)
+    return interpolate(t("SetDetLowestOff"), { limit: String(limit) });
+  return now;
 }

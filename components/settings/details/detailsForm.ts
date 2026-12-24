@@ -54,21 +54,20 @@ export function storedForm(settings: Settings): Form {
   };
 }
 
-/** What is stored behind a field without being shown in it, and is replaced when that field is saved. */
-export function unseen(settings: Settings, field: Field): string {
-  // The symbol the server uses when nothing is stored is the one of JOD, like the currency itself.
-  if (field === "currency") return settings?.currencySymbol ?? CURRENCY_SYMBOLS.JOD;
-  const percentKept = settings?.approvalThresholdEnabled ? undefined : settings?.approvalMinProfitPercent;
-  return field === "lowest" && percentKept !== undefined ? `${percentKept}%` : "";
-}
+/** The stored symbol, or the one the server uses when nothing is stored: that of JOD, like the currency itself. */
+export const storedSymbol = (settings: Settings) => settings?.currencySymbol ?? CURRENCY_SYMBOLS.JOD;
 
-/** Everything a save of each field replaces, to tell whether someone else changed it. Only for comparing. */
+/**
+ * Everything a save of each field replaces, to tell whether someone else changed it. Only for comparing.
+ * A field whose save (`readField`) writes more than the form shows is compared by every stored value it replaces.
+ */
 export function comparedForm(settings: Settings): Form {
   const stored = storedForm(settings);
   return {
     ...stored,
-    currency: `${stored.currency} ${unseen(settings, "currency")}`,
-    lowest: `${stored.lowest} ${unseen(settings, "lowest")}`,
+    currency: JSON.stringify([stored.currency, storedSymbol(settings)]),
+    sells: JSON.stringify(settings?.enabledPaymentTypes ?? HOW.both),
+    lowest: JSON.stringify([settings?.approvalThresholdEnabled ?? false, settings?.approvalMinProfitPercent]),
   };
 }
 
