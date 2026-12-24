@@ -35,7 +35,7 @@
     "apps/mobile/src/features/workspace/modules/vehicles.tsx": 1267,
     "apps/mobile/src/features/workspace/modules/website.tsx": 769,
     "apps/mobile/src/features/workspace/salesWizard/SalesWizardScreen.tsx": 2619,
-    "components/accounting/CollectionsTab.tsx": 2461,
+    "components/accounting/CollectionsTab.tsx": 1048,
     "components/accounting/FixedAssetsTab.tsx": 921,
     "components/accounting/PartnerEquityTab.tsx": 816,
     "components/accounting/PrepaidExpensesTab.tsx": 1402,
