@@ -4,7 +4,6 @@
   "sizeCeilings": {
     "app/(dashboard)/[orgId]/commissions/page.tsx": 1204,
     "app/(dashboard)/[orgId]/reports/page.tsx": 1349,
-    "app/(dashboard)/[orgId]/settings/general/page.tsx": 609,
     "app/(dashboard)/[orgId]/settings/integrations/client.tsx": 1372,
     "app/(dashboard)/[orgId]/settings/website/page.tsx": 1099,
     "app/(dashboard)/[orgId]/sourcing/client.tsx": 632,
@@ -60,8 +59,6 @@
     "components/sales/wizard/steps/Step4QuoteSuccess.tsx": 739,
     "components/suppliers/management/SupplierDetailScreen.tsx": 681,
     "components/suppliers/management/SupplierStatementSection.tsx": 614,
-    "components/ui/sidebar.tsx": 724,
-    "components/vehicles/VehicleDetailsDialog.tsx": 1909,
     "components/vehicles/VehicleDialog.tsx": 1690,
     "components/vehicles/VehicleImportDialog.tsx": 1235,
     "convex/accounting/accountSnapshots.ts": 937,
@@ -442,16 +439,6 @@
       "rule": "components-no-convex-utils",
       "from": "components/vehicles/ApprovalOwnershipChooser.tsx",
       "to": "convex/utils/vehicleSourceShape"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/vehicles/VehicleDetailsDialog.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/vehicles/VehicleDetailsDialog.tsx",
-      "to": "convex/utils/rt11DoorContainment"
     },
     {
       "rule": "components-no-convex-utils",

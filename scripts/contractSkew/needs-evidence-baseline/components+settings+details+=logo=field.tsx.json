@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "file": "components/settings/details/LogoField.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/settings/details/LogoField.tsx",
+      "callSiteId": "components/settings/details/LogoField.tsx:30:13",
+      "functionId": "orgSettings:upsert",
+      "contractPath": "logoStorageId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (id) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "ee2744010316ae1d",
+      "multiplicity": 1,
+      "rationale": "The logo upload of the dealership details page, moved here from settings/general/page.tsx (SCRUM-1207). logoStorageId is the answer of uploadedStorageId, which throws unless the upload answered ok with a non-blank string storageId, so upsert is not called without one. The validator is an optional _storage id. That the string is such an id rests on the upload endpoint; the type is a cast, not proof.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 implementer source review 2026-12-24, not an owner attestation: the same call and argument as the reviewed entry of settings/general/page.tsx, which this change removes; evidence-blobs [[\"components/settings/details/LogoField.tsx\",\"67b74f7ebb0758317b2021039c55a87b11e576bb\"],[\"convex/orgSettings.ts\",\"e362b5dd8033dad7ba0c0c8db0a43079f4d94257\"]]"
+    }
+  ]
+}

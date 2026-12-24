@@ -2,35 +2,28 @@
  * A refused Convex query throws while React renders, and the dashboard error boundary
  * then replaces the whole vehicles page. These render the real dialogs as each default
  * role against a mocked server that refuses what the real one refuses (see
- * `convex/vehiclePageRoleReads.test.ts`).
+ * `convex/vehiclePageRoleReads.test.ts`). The car's own page has its cells in
+ * `page/VehiclePageRetries.test.tsx`.
  *
  * NON-PILOT-CERTIFYING: opens the closed consignment buy-out to cover its bank rule.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { Profiler } from "react";
+import { useState } from "react";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
-import {
-  currentTab as current, detailsNav as nav, detailsSections as sections, expectShowing, reachBankPayment,
-  showingSections as showing, stillThere,
-} from "@/test-utils/vehicleDialogScreens";
+import { reachBankPayment } from "@/test-utils/vehicleDialogScreens";
 import { readRefusal } from "@/test-utils/vehiclePageReadRules";
 
 const state = vi.hoisted(() => ({
   permissions: [] as string[],
-  hasSocialInbox: true,
   testDrives: [] as Array<Record<string, unknown>>,
   completed: [] as unknown[],
   listReads: [] as string[],
   listsLoading: false,
   permissionsLoading: false,
-  planRefused: false,
-  planPending: false,
   planOrgs: [] as unknown[],
   orgId: "org_1",
-  reads: [] as string[],
-  deposits: [] as unknown[],
   customers: [] as unknown[],
   staff: [] as unknown[],
 }));
@@ -39,19 +32,11 @@ vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   const answer = (reference: never, args: { purpose?: string }) => {
     const name = getFunctionName(reference);
-    state.reads.push(name);
     const key = args?.purpose ? `${name}:${args.purpose}` : name;
-    const refusal = readRefusal(key, state.permissions, state.hasSocialInbox);
+    const refusal = readRefusal(key, state.permissions, true);
     if (refusal) throw new ConvexError(refusal);
-    if (name === "subscriptions:getMySubscription") {
-      if (state.planRefused) throw new ConvexError("Forbidden: the plan read is refused");
-      return { planDetails: { gates: { socialInbox: state.hasSocialInbox } } };
-    }
-    if (name === "vehicles:getRelations") {
-      return { testDrives: state.testDrives, workOrders: [], leads: [], sales: [], tasks: [], expenses: [] };
-    }
+    if (name === "subscriptions:getMySubscription") return { planDetails: { gates: { socialInbox: true } } };
     if (name === "vehicles:getPurchaseCostLockState") return { locked: false };
-    if (name === "deposits:listByVehicle") return state.deposits;
     return undefined;
   };
   return {
@@ -61,7 +46,6 @@ vi.mock("convex/react", async () => {
     useQueries: (queries: Record<string, { query: never; args: { purpose?: string; orgId?: unknown } }>) =>
       Object.fromEntries(Object.entries(queries).map(([id, { query, args }]) => {
         state.planOrgs.push(args.orgId);
-        if (state.planPending) return [id, undefined];
         try {
           return [id, answer(query, args)];
         } catch (error) {
@@ -73,7 +57,7 @@ vi.mock("convex/react", async () => {
       // As Convex does, a skipped query also reports that its first page is loading.
       if (args === "skip") return page([], "LoadingFirstPage");
       const name = getFunctionName(reference);
-      const refusal = readRefusal(name, state.permissions, state.hasSocialInbox);
+      const refusal = readRefusal(name, state.permissions, true);
       if (refusal) throw new ConvexError(refusal);
       state.listReads.push(name);
       if (state.listsLoading) return page([], "LoadingFirstPage");
@@ -106,7 +90,6 @@ vi.mock("@/hooks/use-permissions", () => ({
   }),
 }));
 vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("@/components/work_orders/WorkOrderDialog", () => ({ WorkOrderDialog: () => null }));
 vi.mock("@/components/custom-fields/CustomFieldsSection", () => ({
   CustomFieldsSection: () => null,
   useSaveCustomFieldValues: () => async () => undefined,
@@ -121,9 +104,10 @@ vi.mock("@/components/payments/PaymentMethodSelect", async (importOriginal) => {
   };
 });
 
-import { VehicleDetailsDialog } from "./VehicleDetailsDialog";
-import { VehicleDialog } from "./VehicleDialog";
+import { CompleteDriveButton, LogTestDriveButton } from "@/components/test_drives/TestDriveButtons";
+import { TestDriveDialog } from "@/components/test_drives/TestDriveDialog";
 import { useVehicleMarketingAccess } from "@/hooks/useVehicleMarketingAccess";
+import { VehicleDialog } from "./VehicleDialog";
 
 vi.stubGlobal("ResizeObserver", class {
   observe() {}
@@ -144,262 +128,73 @@ function signInAs(role: string) {
   state.permissions = [...template.permissions];
 }
 
-function openDetails() {
-  render(<VehicleDetailsDialog vehicle={vehicle} open onOpenChange={() => undefined} canViewPurchasePrice={false} />);
+/** The test drive buttons and their dialog, joined as the car's page joins them. */
+function Drives() {
+  const [open, setOpen] = useState(false);
+  const [drive, setDrive] = useState<Record<string, unknown> | null>(null);
+  const show = (chosen: Record<string, unknown> | null) => {
+    setDrive(chosen);
+    setOpen(true);
+  };
+  return (
+    <>
+      <LogTestDriveButton onClick={() => show(null)} />
+      {state.testDrives.map((each) => (
+        <CompleteDriveButton key={String(each._id)} onClick={() => show(each)} />
+      ))}
+      <TestDriveDialog open={open} onOpenChange={setOpen} vehicleId={"veh_1" as never} testDrive={drive} />
+    </>
+  );
 }
-
-const marketingTab = () => screen.queryByRole("button", { name: "Marketing" });
+const openDrives = () => render(<Drives />);
 
 beforeEach(() => {
-  state.hasSocialInbox = true;
   state.testDrives = [];
   state.completed = [];
   state.listReads = [];
   state.listsLoading = false;
   state.permissionsLoading = false;
-  state.planRefused = false;
-  state.planPending = false;
   state.planOrgs = [];
   state.orgId = "org_1";
-  state.reads = [];
-  state.deposits = [];
   state.customers = [{ _id: "cust_1", firstName: "Dana", lastName: "K" }];
   state.staff = [{ userId: "user_1", userName: "Sam Seller" }];
 });
 afterEach(cleanup);
 
-// The first test here pays the dialog's cold first render, which passed 5 s on a loaded machine.
-describe("vehicle details, by default role", { timeout: 30_000 }, () => {
-  test.each(ROLE_NAMES)("%s can open a vehicle; Marketing is offered only with view:settings", (role) => {
-    signInAs(role);
-    openDetails();
-    expect(screen.getByRole("button", { name: "Overview" })).toBeTruthy();
-    const offered = state.permissions.includes("view:settings");
-    expect(marketingTab() !== null).toBe(offered);
-    expect(screen.queryByText("InstagramNotConnected") !== null).toBe(false);
+describe("whether a car's advertising may be read", () => {
+  const access = (open = true) => renderHook(() => useVehicleMarketingAccess(open));
+
+  test("view:settings without view:vehicle_info is refused: the post history is refused", () => {
+    state.permissions = ["view:vehicles", "view:settings"];
+    expect(access().result.current).toBe("refused");
+    expect(state.planOrgs).toEqual([]);
   });
 
-  test("a plan without Social Inbox opens the vehicle without the Marketing tab", () => {
-    signInAs("OWNER");
-    state.hasSocialInbox = false;
-    openDetails();
-    expect(screen.getByRole("button", { name: "Overview" })).toBeTruthy();
-    expect(marketingTab()).toBeNull();
-  });
-});
-
-test("a refused plan read opens the vehicle without Marketing", () => {
-  signInAs("MANAGER");
-  state.planRefused = true;
-  openDetails();
-  expect(screen.getByRole("button", { name: "Overview" })).toBeTruthy();
-  expect(marketingTab()).toBeNull();
-});
-
-test.each(["view:vehicle_tasks", "view:vehicle_test_drives"])(
-  "%s without view:vehicle_info still lands on Overview, with the held deposit's actions",
-  (permission) => {
-    state.permissions = ["view:vehicles", permission, "approve:requests"];
-    state.deposits = [{ _id: "dep_1", amount: 1000, status: "HELD", releaseCount: 0 }];
-    openDetails();
-    // Not "hidden": the actions have to be in a section that is showing.
-    for (const name of ["Refund", "Forfeit"]) expect(screen.getByRole("button", { name })).toBeTruthy();
-  },
-);
-
-test("view:settings without view:vehicle_info offers no Marketing: its post history is refused", () => {
-  state.permissions = ["view:vehicles", "view:settings"];
-  openDetails();
-  expect(marketingTab()).toBeNull();
-});
-
-describe("losing Marketing while it is showing", () => {
-  const details = (open: boolean, id = "veh_1") => (
-    <VehicleDetailsDialog
-      vehicle={{ ...(vehicle as object), _id: id } as never}
-      open={open}
-      onOpenChange={() => undefined}
-      canViewPurchasePrice={false}
-    />
-  );
-  const showMarketing = () => {
-    signInAs("MANAGER");
-    const view = render(details(true));
-    fireEvent.click(screen.getByRole("button", { name: "Marketing" }));
-    return view;
-  };
-  const without = (permission: string) => state.permissions.filter((held) => held !== permission);
-
-  test("the permission is removed", () => {
-    const view = showMarketing();
-    state.permissions = without("view:settings");
-    view.rerender(details(true));
-    expectShowing("Overview");
-  });
-
-  test("the plan loses Social Inbox", () => {
-    const view = showMarketing();
-    state.hasSocialInbox = false;
-    view.rerender(details(true));
-    expectShowing("Overview");
-  });
-
-  test("closing and opening another vehicle", () => {
-    const view = showMarketing();
-    state.permissions = without("view:settings");
-    view.rerender(details(false));
-    view.rerender(details(true, "veh_2"));
-    expectShowing("Overview");
-  });
-
-  test("without view:vehicle_info it falls back to a tab this person still has", () => {
-    const view = showMarketing();
-    state.permissions = ["view:vehicles", "view:vehicle_tasks"];
-    view.rerender(details(true));
-    expectShowing("Operations");
-  });
-
-  test("any other tab that stops being offered falls back the same way", () => {
-    const view = showMarketing();
-    fireEvent.click(screen.getByRole("button", { name: "Operations" }));
-    state.permissions = state.permissions.filter(
-      (held) => held !== "view:vehicle_tasks" && held !== "view:vehicle_work_orders",
-    );
-    view.rerender(details(true));
-    expectShowing("Overview");
-  });
-
-  const marketingReads = () => state.reads.filter((name) => /Integrations|socialPosting/.test(name));
-
-  const WORLDS = {
-    allowed: () => undefined,
-    refused: () => void (state.hasSocialInbox = false),
-    unknown: () => void (state.planPending = true),
-  };
-  const CASES = (["allowed", "refused", "unknown"] as const).flatMap((access) =>
-    [false, true].flatMap((loading) =>
-      ["Overview", "SalesActivity", "Operations", "Financials", "Marketing"].map(
-        (tab) => [access, loading, tab] as const,
-      ),
-    ),
-  );
-
-  test.each(CASES)("plan %s, permissions loading %s, %s chosen: one group shows", (access, loading, tab) => {
-    signInAs("MANAGER");
-    const view = render(details(true));
-    const overview = showing();
-    fireEvent.click(nav().getByRole("button", { name: tab }));
-    const chosen = showing();
-    WORLDS[access]();
-    state.permissionsLoading = loading;
-    state.reads = [];
-    view.rerender(details(true));
-    // Only a known "no" moves anyone: permissions still loading are not one.
-    const lost = tab === "Marketing" && access === "refused" && !loading;
-    const expected = stillThere(lost ? overview : chosen);
-    expect(expected.length).toBeGreaterThan(0);
-    expect(showing()).toEqual(expected);
-    const unknown = loading || access === "unknown";
-    if (tab === "Marketing" && unknown) {
-      expect(current()).toBe("Marketing");
-      const [section] = sections().filter((each) => !each.closest("[hidden]"));
-      expect(within(section as HTMLElement).getByText("Loading")).toBeTruthy();
-      expect(marketingReads()).toEqual([]);
-    } else {
-      expect(current()).toBe(loading ? null : lost ? "Overview" : tab);
-      if (unknown) expect(nav().queryByRole("button", { name: "Marketing" })).toBeNull();
-    }
-  });
-
-  /** The current tab and the showing sections, at every committed render of the open dialog. */
-  const recorded = () => {
-    const renders: Array<[string | null, Array<string | null | undefined>]> = [];
-    // Reopening builds new nodes, so the showing section is known by its heading.
-    const snapshot = (): (typeof renders)[number] => [
-      current(),
-      sections().filter((each) => !each.closest("[hidden]")).map((each) => each.querySelector("h2")?.textContent),
-    ];
-    const record = () => renders.push(snapshot());
-    const profiled = (open: boolean) => (
-      <Profiler id="details" onRender={() => open && screen.queryByLabelText("VehicleDetailsSections") && record()}>
-        {details(open)}
-      </Profiler>
-    );
-    return { renders, snapshot, profiled };
-  };
-
-  test("a closed dialog does not know, even when a permission is missing", () => {
+  test("while it is closed nothing is known, even when a permission is missing", () => {
     signInAs("RECEPTION");
-    expect(renderHook(() => useVehicleMarketingAccess(false)).result.current).toBe("unknown");
-  });
-
-  test.each([true, false])("view:settings withdrawn while closed, restored before reopening: %s", (restored) => {
-    signInAs("MANAGER");
-    const full = [...state.permissions];
-    const { renders, snapshot, profiled } = recorded();
-    const view = render(profiled(true));
-    const overview = snapshot();
-    fireEvent.click(nav().getByRole("button", { name: "Marketing" }));
-    view.rerender(profiled(false));
-    state.permissions = without("view:settings");
-    view.rerender(profiled(false));
-    if (restored) state.permissions = full;
-    view.rerender(profiled(false));
-    renders.length = 0;
-    view.rerender(profiled(true));
-    expect(renders.length).toBeGreaterThan(0);
-    for (const render of renders) expect(render).toEqual(restored ? ["Marketing", ["Marketing"]] : overview);
-  });
-
-  test("reopening while the plan is unanswered keeps Marketing at every render", () => {
-    signInAs("MANAGER");
-    const { renders, profiled } = recorded();
-    const view = render(profiled(true));
-    fireEvent.click(nav().getByRole("button", { name: "Marketing" }));
-    view.rerender(profiled(false));
-    renders.length = 0;
-    state.planPending = true;
-    view.rerender(profiled(true));
-    state.planPending = false;
-    view.rerender(profiled(true));
-    expect(renders.length).toBeGreaterThan(1);
-    for (const render of renders) expect(render).toEqual(["Marketing", ["Marketing"]]);
-  });
-
-  test("after a known no, a later unknown does not bring Marketing back", () => {
-    const view = showMarketing();
-    state.hasSocialInbox = false;
-    view.rerender(details(true));
-    state.permissionsLoading = true;
-    view.rerender(details(true));
-    state.permissionsLoading = false;
-    state.hasSocialInbox = true;
-    view.rerender(details(true));
-    expectShowing("Overview");
+    expect(access(false).result.current).toBe("unknown");
   });
 
   test("another organisation asks for its own plan", () => {
-    const view = showMarketing();
+    signInAs("MANAGER");
+    const view = access();
     state.orgId = "org_2";
     state.planOrgs = [];
-    view.rerender(details(true));
+    view.rerender();
     expect(new Set(state.planOrgs)).toEqual(new Set(["org_2"]));
   });
 });
 
-describe("test drive rights withdrawn while the dialog is open", () => {
+describe("test drive rights withdrawn while the dialog is open", { timeout: 30_000 }, () => {
   const DENIED = "AccessNotAllowedActionDescription";
-  const details = () => (
-    <VehicleDetailsDialog vehicle={vehicle} open onOpenChange={() => undefined} canViewPurchasePrice={false} />
-  );
   const submit = (name: "StartDrive" | "CompleteDrive") =>
     screen.getAllByRole("button", { name, hidden: true }).at(-1) as HTMLButtonElement;
   const open = async (action: "LogTestDrive" | "CompleteDrive") => {
     signInAs("MANAGER");
     state.testDrives = [inProgress];
-    const view = render(details());
+    const view = openDrives();
     await click(action);
-    return () => view.rerender(details());
+    return () => view.rerender(<Drives />);
   };
   const without = (permission: string) => state.permissions.filter((held) => held !== permission);
   const choose = (picker: HTMLElement, option: string) => {
@@ -482,31 +277,25 @@ const inProgress = {
   customerName: "Dana K", salespersonName: "Sam Seller",
 };
 
-describe("test drives on a vehicle", () => {
-  test("a custom role without view:customers or view:users can still open a vehicle", () => {
-    state.permissions = ["view:vehicles", "view:vehicle_info"];
-    openDetails();
-    expect(screen.getByRole("button", { name: "Overview" })).toBeTruthy();
-  });
-
+describe("test drives on a vehicle", { timeout: 30_000 }, () => {
   test.each(ROLE_NAMES)("%s is offered only the test drive actions the server accepts", (role) => {
     signInAs(role);
     state.testDrives = [inProgress];
-    openDetails();
+    openDrives();
     expect(button("LogTestDrive") !== null).toBe(state.permissions.includes("create:sales"));
     expect(button("CompleteDrive") !== null).toBe(state.permissions.includes("edit:sales"));
   });
 
   test("logging needs both lists as well as create:sales", () => {
     state.permissions = ["view:vehicles", "create:sales", "view:customers"];
-    openDetails();
+    openDrives();
     expect(button("LogTestDrive")).toBeNull();
   });
 
   test("edit:sales alone can still complete a drive, without the lists", async () => {
     state.permissions = ["view:vehicles", "edit:sales"];
     state.testDrives = [inProgress];
-    openDetails();
+    openDrives();
     await click("CompleteDrive");
     expect(shownChoices()).toEqual(["Dana K", "Sam Seller"]);
     await act(async () => {
@@ -518,7 +307,7 @@ describe("test drives on a vehicle", () => {
   test("the lists are there on every opening and a saved drive keeps its choices", async () => {
     signInAs("MANAGER");
     state.testDrives = [inProgress];
-    openDetails();
+    openDrives();
     expect(state.listReads, "nothing is read while the dialog is closed").not.toContain("memberships:list");
     for (const attempt of [1, 2]) {
       await click("LogTestDrive");
@@ -537,7 +326,7 @@ describe("test drives on a vehicle", () => {
   test("a new drive says the lists are loading, not that they are empty", async () => {
     signInAs("MANAGER");
     state.listsLoading = true;
-    openDetails();
+    openDrives();
     await click("LogTestDrive");
     for (const picker of pickers("LogTestDriveDesc")) {
       fireEvent.click(picker);
@@ -551,7 +340,7 @@ describe("test drives on a vehicle", () => {
     signInAs("MANAGER");
     state.listsLoading = true;
     state.testDrives = [inProgress];
-    openDetails();
+    openDrives();
     await click("CompleteDrive");
     expect(shownChoices()).toEqual(["Dana K", "Sam Seller"]);
   });
@@ -561,7 +350,7 @@ describe("test drives on a vehicle", () => {
     state.customers = [{ _id: "cust_2", firstName: "Omar", lastName: "A" }];
     state.staff = [{ userId: "user_2", userName: "Lina Lead" }];
     state.testDrives = [inProgress];
-    openDetails();
+    openDrives();
     await click("CompleteDrive");
     expect(shownChoices()).toEqual(["Dana K", "Sam Seller"]);
   });

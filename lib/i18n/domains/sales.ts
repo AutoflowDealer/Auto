@@ -1,4 +1,4 @@
-import { refundApprovalQueueMessages, customerMoneyMountMessages } from "./sales/dealCustomerMoney";
+import { customerMoneyMountMessages } from "./sales/dealCustomerMoney";
 import { dealCommissionMessages } from "./sales/dealCommissions";
 import { quoteWizardQaMessages, quotationUnavailableMessages } from "./sales/quotationWizard";
 import { saleWizardMessages } from "./sales/saleWizard";
@@ -28,7 +28,6 @@ import { dealPageMessages } from "./sales/dealPage";
 
 // Keep each locale's spread order to preserve dictionary precedence.
 export const salesEn = {
-  ...refundApprovalQueueMessages.en,
   ...dealCommissionMessages.en,
   ...customerMoneyMountMessages.en,
   ...quoteWizardQaMessages.en,
@@ -63,7 +62,6 @@ export const salesEn = {
 };
 
 export const salesAr = {
-  ...refundApprovalQueueMessages.ar,
   ...dealCommissionMessages.ar,
   ...customerMoneyMountMessages.ar,
   ...quoteWizardQaMessages.ar,
