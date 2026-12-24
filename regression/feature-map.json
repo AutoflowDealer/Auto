@@ -449,6 +449,7 @@
       "sources": [
         "app/(dashboard)/[orgId]/settings/finance/**",
         "app/(dashboard)/[orgId]/settings/layout.tsx",
+        "components/settings/finance/**",
         "convex/documents.ts",
         "convex/finance.ts",
         "convex/orgCustomerStatuses.ts",

@@ -7,6 +7,8 @@
  * quotation solver refuses to guess it (OFFSET_RULE_UNKNOWN), so every company
  * created through the product left every quote uncalculated — which is what
  * held the Trusted Main E2E, and with it the production deploy, red.
+ *
+ * SCRUM-1207: asked of the form that replaced the old dialog.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -31,7 +33,7 @@ vi.mock("convex/react", () => ({
 vi.mock("@/convex/_generated/api", () => ({
   api: {
     finance: { createCompany: "finance:createCompany", updateCompany: "finance:updateCompany" },
-    orgCustomerStatuses: { list: "orgCustomerStatuses:list" },
+    orgSettings: { get: "orgSettings:get" },
   },
 }));
 
@@ -43,11 +45,8 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({ t: (key: string) => key, locale: "en", isRtl: false }),
 }));
 
-vi.mock("@/components/ui/sonner", () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
-}));
-
-import { FinanceCompanyDialog } from "./FinanceCompanyDialog";
+import type { Company } from "./finance/companyTerms";
+import { AddCompanyDialog, TermsDialog } from "./finance/TermsDialog";
 
 afterEach(() => {
   cleanup();
@@ -55,40 +54,50 @@ afterEach(() => {
   mutations.update.mockClear();
 });
 
-const RULE = "FirstPaymentOffsetRule";
+const shared = { orgId: "org_1" as never, companies: [], kinds: [], onClose: () => {} };
 
 function existing(rule: boolean | undefined) {
   return {
-    _id: "company_1" as never,
+    _id: "company_1",
     name: "National Finance",
     profitRate: 0,
     maxTermMonths: 72,
     gracePeriodMonths: 0,
     isActive: true,
     customerFirstPaymentOffsetsUnfinancedShare: rule,
-  };
+  } as unknown as Company;
 }
 
+const terms = (rule: boolean | undefined) => <TermsDialog {...shared} company={existing(rule)} />;
+
 function ruleSelect() {
-  return screen.getByLabelText(RULE) as HTMLSelectElement;
+  return screen.getByLabelText(/^FinCoOffsets/) as HTMLSelectElement;
 }
 
 function optionValues() {
   return Array.from(ruleSelect().options).map((option) => option.value);
 }
 
+function write(label: RegExp, value: string) {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+}
+
 async function createWith(choice?: "yes" | "no") {
-  render(<FinanceCompanyDialog open onOpenChange={() => {}} />);
-  fireEvent.change(document.querySelectorAll("input")[0], { target: { value: "National Finance" } });
+  render(<AddCompanyDialog {...shared} />);
+  write(/^FinCoName/, "National Finance");
+  write(/^FinCoRate/, "0");
+  write(/^FinCoTerm/, "72");
+  write(/^FinCoGrace/, "0");
+  fireEvent.click(screen.getByLabelText("FinCoWhoEveryone"));
   if (choice) fireEvent.change(ruleSelect(), { target: { value: choice } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  fireEvent.click(screen.getByRole("button", { name: "FinCoAdd" }));
   await waitFor(() => expect(mutations.create).toHaveBeenCalled());
   return mutations.create.mock.calls[0][0];
 }
 
 describe("the first-payment offset rule", () => {
   test("is offered by the form, by its label, and starts not confirmed on a new company", () => {
-    render(<FinanceCompanyDialog open onOpenChange={() => {}} />);
+    render(<AddCompanyDialog {...shared} />);
     expect(ruleSelect().value).toBe("");
     expect(optionValues()).toEqual(["", "yes", "no"]);
   });
@@ -110,26 +119,24 @@ describe("the first-payment offset rule", () => {
   test("shows a stored answer, and does not offer to unset it", () => {
     // updateCompany reads an omitted rule as "leave it alone", so offering
     // "Not confirmed" here would save as a success while the old rule stayed.
-    render(<FinanceCompanyDialog open onOpenChange={() => {}} company={existing(false)} />);
+    render(terms(false));
     expect(ruleSelect().value).toBe("no");
     expect(optionValues()).toEqual(["yes", "no"]);
   });
 
   test("a rule saved elsewhere while the dialog is open never makes it display an answer it will not send", () => {
-    const { rerender } = render(
-      <FinanceCompanyDialog open onOpenChange={() => {}} company={existing(undefined)} />
-    );
+    const { rerender } = render(terms(undefined));
     // Same company, reactive prop update: the form keeps what it opened with.
-    rerender(<FinanceCompanyDialog open onOpenChange={() => {}} company={existing(true)} />);
+    rerender(terms(true));
     expect(ruleSelect().value).toBe("");
     expect(optionValues()).toEqual(["", "yes", "no"]);
   });
 
   test("can be confirmed on an existing company that never had it", async () => {
-    render(<FinanceCompanyDialog open onOpenChange={() => {}} company={existing(undefined)} />);
+    render(terms(undefined));
     expect(ruleSelect().value).toBe("");
     fireEvent.change(ruleSelect(), { target: { value: "yes" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "FinCoTermsOk" }));
     await waitFor(() => expect(mutations.update).toHaveBeenCalled());
     expect(mutations.update.mock.calls[0][0]).toMatchObject({
       id: "company_1",
@@ -138,8 +145,10 @@ describe("the first-payment offset rule", () => {
   });
 
   test("an existing company left unconfirmed saves without the rule", async () => {
-    render(<FinanceCompanyDialog open onOpenChange={() => {}} company={existing(undefined)} />);
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    render(terms(undefined));
+    // Something has to change: an unchanged form sends nothing at all.
+    write(/^FinCoName/, "National Finance Group");
+    fireEvent.click(screen.getByRole("button", { name: "FinCoTermsOk" }));
     await waitFor(() => expect(mutations.update).toHaveBeenCalled());
     expect(mutations.update.mock.calls[0][0].customerFirstPaymentOffsetsUnfinancedShare).toBeUndefined();
   });

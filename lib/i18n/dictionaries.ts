@@ -9,6 +9,7 @@ import { salesEn, salesAr } from "./domains/sales";
 import { financeCockpitErrors } from "./domains/financeCockpitErrors";
 import { settingsEn, settingsAr } from "./domains/settings";
 import { settingsListsEn, settingsListsAr } from "./domains/settingsLists";
+import { financeCompaniesEn, financeCompaniesAr } from "./domains/financeCompanies";
 import { expensesEn, expensesAr } from "./domains/expenses";
 import { reportsEn, reportsAr } from "./domains/reports";
 import { chatEn, chatAr } from "./domains/chat";
@@ -67,6 +68,7 @@ const en = {
   ...financeCockpitErrors.en,
   ...settingsEn,
   ...settingsListsEn,
+  ...financeCompaniesEn,
   ...expensesEn,
   ...reportsEn,
   ...chatEn,
@@ -144,6 +146,7 @@ const ar: Record<keyof typeof en, string> = {
   ...financeCockpitErrors.ar,
   ...settingsAr,
   ...settingsListsAr,
+  ...financeCompaniesAr,
   ...expensesAr,
   ...reportsAr,
   ...chatAr,

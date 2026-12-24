@@ -1,0 +1,221 @@
+import { defineBilingualMessages } from "../defineBilingualMessages";
+
+/**
+ * The finance companies page and the kinds of customer work (SCRUM-1207).
+ * A sentence about what a change does has to be true in the code that uses the value.
+ */
+const financeCompaniesMessages = defineBilingualMessages({
+  FinCoTitle: ["Finance companies", "شركات التمويل"],
+  FinCoNote: ["What each one takes, and what it asks the customer for.", "قديش بتاخذ كل شركة، وشو بتطلب من العميل."],
+  FinCoFailed: ["The finance companies could not be loaded.", "ما قدرنا نجيب شركات التمويل."],
+  FinCoAdd: ["Add a company", "ضيف شركة"],
+  FinCoEmptyTitle: ["No finance companies yet", "ما في شركات تمويل لسا"],
+  FinCoEmptyNote: ["Add the companies you deal with, so the team can use them in quotes.", "ضيف الشركات اللي بتتعامل معها، عشان الفريق يستعملها بعروض السعر."],
+
+  // What is needed now
+  FinCoTurn: ["Your turn", "الدور عليك"],
+  FinCoNeedsFee: ["{name} [has no fee written]", "{name} [ناقصها رسم التنفيذ]"],
+  FinCoNeedsFeeWhy: ["A quote with it cannot be saved until you write its fee, or say it takes none.", "ما بينحفظ عرض سعر عليها لحد ما تكتب الرسم، أو تحكي إنها ما بتاخذ رسم."],
+  FinCoFillFee: ["Fill in the fee", "اكتب الرسم"],
+  FinCoNeedsAnswer: ["{name} [still needs an answer]", "{name} [ناقصها جواب]"],
+  FinCoNeedsAnswerWhy: [
+    "Quotes can be saved. Later, the deal needs the share it pays and how it counts the first payment, to work out the amount to ask it for.",
+    "عروض السعر بتنحفظ. بس بعدين الصفقة بدها نسبة اللي بتدفعه الشركة وكيف بتحسب الدفعة الأولى، عشان نحسب المبلغ اللي بنطلبه منها.",
+  ],
+  FinCoCompleteTerms: ["Complete the terms", "كمّل الشروط"],
+  FinCoAlso: ["The same goes for {names}.", "ونفس الشي {names}."],
+  FinCoAllReady: ["Every company in use has what a deal needs from its terms.", "كل الشركات الشغّالة شروطها كاملة."],
+  FinCoAllStopped: ["[All finance companies are stopped]", "[كل شركات التمويل موقوفة]"],
+  FinCoAllStoppedWhy: ["No new quote can use one of them. Open a company below to bring it back.", "ما بينفع عرض سعر جديد على ولا وحدة. افتح شركة من تحت ورجّعها."],
+  FinCoNoKindShown: ["[No kind of customer work is shown]", "[ما في ولا شغل عميل مبيّن]"],
+  FinCoNoKindShownWhy: [
+    "A quote with one of these companies asks what work the customer does. With none to choose, it cannot be saved.",
+    "عرض السعر على شركة من هدول بيسأل شو بيشتغل العميل. وبدون ولا خيار، ما بينحفظ.",
+  ],
+
+  // One company
+  FinCoLine: ["Takes {rate}% a year, up to {months}", "بتاخذ {rate}% بالسنة، لحد {months}"],
+  FinCoStatus_ready: ["Ready", "جاهزة"],
+  FinCoStatus_noFee: ["Fee missing", "ناقصها الرسم"],
+  FinCoStatus_stopsLater: ["Answer missing", "ناقصها جواب"],
+  FinCoStatus_stopped: ["Stopped", "موقوفة"],
+  FinCoWhy_noFee: ["No quote can be saved with it until its fee is written.", "ما بينحفظ عليها عرض سعر لحد ما ينكتب الرسم."],
+  FinCoWhy_stopsLater: [
+    "Quotes can be saved with it. The deal later needs what is still missing here.",
+    "عروض السعر بتنحفظ عليها. بس الصفقة بعدين بدها اللي ناقص هون.",
+  ],
+  FinCoWhy_stopped: ["New quotes cannot use it.", "ما بتنفع لعروض سعر جديدة."],
+  FinCoNotSet: ["Not written", "مش مكتوب"],
+  FinCoNotAnswered: ["Not answered yet", "لسا ما في جواب"],
+  FinCoYes: ["Yes", "آه"],
+  FinCoNo: ["No", "لا"],
+  FinCoFactGrace: ["Months before the first instalment", "أشهر قبل أول قسط"],
+  FinCoFactFee: ["Execution fee", "رسم التنفيذ"],
+  FinCoFactShare: ["Pays of the approved amount", "بتدفع من المبلغ الموافق عليه"],
+  FinCoFactMost: ["Most it lends of the car's value", "أكثر شي بتموّله من تقدير السيارة"],
+  FinCoFactOffsets: ["First payment counts toward the rest", "الدفعة الأولى بتنحسب من الباقي"],
+  FinCoFactInsurance: ["Insurance a year", "التأمين بالسنة"],
+  FinCoFactCommission: ["Commission", "العمولة"],
+  FinCoFactWho: ["Accepts", "بتقبل"],
+
+  // Its terms
+  FinCoAddTitle: ["Add a finance company", "ضيف شركة تمويل"],
+  FinCoAddNote: ["Write what the company told you. What you do not know yet can stay empty.", "اكتب اللي حكتلك ياه الشركة. واللي لسا ما بتعرفه خلّيه فاضي."],
+  FinCoTerms: ["Change the terms", "غيّر الشروط"],
+  FinCoTermsTitle: ["The company's terms", "شروط الشركة"],
+  FinCoTermsNote: ["The new terms are for new quotes. Quotes already saved keep theirs.", "الشروط الجديدة لعروض السعر الجديدة. المحفوظة بتضل على شروطها."],
+  FinCoTermsOk: ["Save the terms", "احفظ الشروط"],
+  FinCoSaved: ["The terms of {name} were saved.", "حفظنا شروط {name}."],
+  FinCoName: ["Name of the company", "اسم الشركة"],
+  FinCoRate: ["Its profit a year, %", "ربحها بالسنة، %"],
+  FinCoTerm: ["Longest term, in months", "أطول مدة، بالأشهر"],
+  FinCoGrace: ["Months before the first instalment", "أشهر قبل أول قسط"],
+  FinCoGraceHint: ["Write 0 if there are none.", "اكتب 0 إذا ما في."],
+  FinCoFee: ["Execution fee, {currency}", "رسم التنفيذ، {currency}"],
+  FinCoFeeHint: ["Added to what the customer finances. Write 0 if it takes none.", "بنضاف على مبلغ التمويل. اكتب 0 إذا ما بتاخذ."],
+  FinCoShare: ["Share of the approved amount it pays, %", "نسبة اللي بتدفعه من المبلغ الموافق عليه، %"],
+  FinCoShareHint: ["The deal needs it to work out what to ask the company for.", "الصفقة بدها ياها عشان نحسب شو نطلب من الشركة."],
+  FinCoMost: ["Most it lends of the car's recorded value, %", "أكثر شي بتموّله من تقدير السيارة المسجّل، %"],
+  FinCoMostHint: ["Checked only when the car has a value recorded for this company.", "بنفحصها بس إذا في تقدير مسجّل للسيارة عند هالشركة."],
+  FinCoOffsets: [
+    "Does the customer's first payment count toward the part the company does not pay?",
+    "الدفعة الأولى من العميل بتنحسب من الجزء اللي ما بتدفعه الشركة؟",
+  ],
+  FinCoOffsetsHint: ["Until it is answered, the deal does not suggest the amount to ask for.", "لحد ما ينجاوب، الصفقة ما بتقترح المبلغ اللي بنطلبه."],
+  FinCoInsurance: ["Insurance a year, %", "التأمين بالسنة، %"],
+  FinCoCommission: ["Commission, {currency}", "العمولة، {currency}"],
+  FinCoOnCommission: ["Does the company take its profit on the commission too?", "الشركة بتاخذ ربح على العمولة كمان؟"],
+  FinCoOnCommissionHint: ["Until it is answered, quotes count profit on it.", "لحد ما ينجاوب، عروض السعر بتحسب عليها ربح."],
+  FinCoWho: ["Whose work does it accept?", "بتقبل مين من العملاء؟"],
+  FinCoWhoEveryone: ["Everyone", "الكل"],
+  FinCoWhoSome: ["Only some", "ناس معيّنين"],
+  FinCoWhoNobodySaid: ["Decided when you bring it back", "بتقرر لما ترجّعها"],
+  FinCoWhoNoneLeft: ["Nobody on the list now", "ما ضل حدا من القائمة"],
+  FinCoKindsLoading: ["Loading the kinds of work. Try again in a moment.", "عم نجيب أنواع الشغل. جرّب بعد لحظة."],
+  FinCoNoKinds: ["No kind of work is shown now.", "ما في ولا نوع شغل مبيّن هلأ."],
+  FinCoToKinds: ["Go to the kinds of work", "روح على أنواع الشغل"],
+
+  // What is wrong with a field
+  FinCoNeedNumber: ["Write a number.", "اكتب رقم."],
+  FinCoNotANumber: ["Write it as a plain number, such as 4.5.", "اكتبه رقم عادي، مثل 4.5."],
+  FinCoTooPrecise: ["It has too many decimals.", "فيه منازل عشرية أكثر من اللازم."],
+  FinCoWholeMonths: ["Write whole months.", "اكتب أشهر كاملة بدون كسور."],
+  FinCoTermRange: ["At least 1 month.", "شهر واحد عالأقل."],
+  FinCoGraceTooLong: ["It must be shorter than the longest term.", "لازم تكون أقل من أطول مدة."],
+  FinCoShareRange: ["More than 0 and up to 100.", "أكثر من 0 ولحد 100."],
+  FinCoShareAboveMost: ["It cannot be more than the most it lends.", "ما بصير تكون أكثر من أعلى نسبة بتموّلها."],
+  FinCoCannotClear: ["This is already saved and cannot be emptied. Write another number.", "هاد محفوظ من قبل وما بينفضى. اكتب رقم ثاني."],
+  FinCoNeedAnswer: ["Choose an answer.", "اختار جواب."],
+  FinCoNeedWho: ["Say who the company accepts.", "احكي مين بتقبل الشركة."],
+  FinCoNeedKind: ["Choose at least one kind of work.", "اختار نوع شغل واحد عالأقل."],
+
+  // Changed by somebody else meanwhile
+  FinCoChangedElsewhere: [
+    "Somebody changed this company after you opened it. You can load its latest terms here; what you typed will be cleared.",
+    "حدا غيّر هالشركة بعد ما فتحتها. بتقدر تجيب آخر شروط محفوظة هون، بس اللي كتبته بنمسح.",
+  ],
+  FinCoTakeLatest: ["Load the latest terms", "هات آخر الشروط"],
+  FinCoLatestShown: ["These are the latest saved terms.", "هاي آخر شروط محفوظة."],
+
+  // The fee alone
+  FinCoFeeTitle: ["Its execution fee", "رسم التنفيذ عندها"],
+  FinCoFeeNote: ["It is added to what the customer finances.", "بنضاف على مبلغ تمويل العميل."],
+  FinCoFeeAsk: ["Does it take a fee?", "بتاخذ رسم؟"],
+  FinCoFeeYes: ["Yes, it does", "آه، بتاخذ"],
+  FinCoFeeNo: ["No fee", "ما بتاخذ"],
+  FinCoFeeOk: ["Save the fee", "احفظ الرسم"],
+  FinCoFeeSaved: ["The fee of {name} was saved.", "حفظنا رسم {name}."],
+
+  // Stopping it, and bringing it back
+  FinCoStop: ["Stop using it", "وقّف التعامل"],
+  FinCoStopTitle: ["Stop using this company?", "توقّف التعامل مع هالشركة؟"],
+  FinCoStopNote: [
+    "New quotes will not be able to use it. Quotes and deals already saved keep their terms, and you can bring it back any time.",
+    "عروض السعر الجديدة ما رح تقدر تستعملها. العروض والصفقات المحفوظة بتضل على شروطها، وبتقدر ترجّعها بأي وقت.",
+  ],
+  FinCoStopped: ["{name} is stopped now.", "وقّفنا {name}."],
+  FinCoBringBack: ["Bring it back", "رجّعها"],
+  FinCoBackTitle: ["Bring this company back?", "ترجّع هالشركة؟"],
+  FinCoBackNote: ["It comes back with the terms saved here. Say who it accepts.", "بترجع بالشروط المحفوظة هون. احكي مين بتقبل."],
+  FinCoBack: ["{name} can be used in quotes again.", "رجعت {name} لعروض السعر."],
+
+  // The worked example
+  FinCoExample: ["The same car at each company", "نفس السيارة عند كل شركة"],
+  FinCoExampleNote: [
+    "Only an example: a car for {price}, a first payment of {first}, over {months}. The limit on the car's value is not checked here.",
+    "مثال بس: سيارة بـ {price}، دفعة أولى {first}، على {months}. حد التمويل من تقدير السيارة مش محسوب هون.",
+  ],
+  FinCoColCompany: ["Company", "الشركة"],
+  FinCoColFinances: ["Finances", "بتموّل"],
+  FinCoColInstalment: ["Instalment a month", "القسط بالشهر"],
+  FinCoFeeMissing: ["Fee missing", "ناقصها الرسم"],
+  FinCoLongestTerm: ["Its longest term is {months}", "أطول مدة عندها {months}"],
+
+  // The papers
+  FinCoPapers: ["Papers the customer brings", "الأوراق اللي بجيبها العميل"],
+  FinCoPapersNote: ["Changes here reach open finance deals too.", "أي تغيير هون بوصل صفقات التمويل المفتوحة كمان."],
+  FinCoPapersNone: ["No papers are asked for yet.", "ما في أوراق مطلوبة لسا."],
+  FinCoPapersFailed: ["The papers could not be loaded.", "ما قدرنا نجيب الأوراق."],
+  FinCoPaperAll: ["All companies", "كل الشركات"],
+  FinCoPaperUnknown: ["A company not on this page", "شركة مش موجودة بهالصفحة"],
+  FinCoPaperRequired: ["Required", "ضرورية"],
+  FinCoPaperIfAny: ["If available", "إذا موجودة"],
+  FinCoPaperRequiredNow: [
+    "A deal cannot be approved or closed without it, unless it is waived there.",
+    "الصفقة ما بتنقبل ولا بتتسكّر بدونها، إلا إذا انعفى منها العميل بالصفقة.",
+  ],
+  FinCoPaperAdd: ["Add a paper", "ضيف ورقة"],
+  FinCoPaperAddTitle: ["Which paper is needed?", "شو الورقة المطلوبة؟"],
+  FinCoPaperAddNote: ["Open deals it applies to will ask for it too.", "الصفقات المفتوحة اللي بتنطبق عليها رح تطلبها كمان."],
+  FinCoPaperName: ["Name of the paper", "اسم الورقة"],
+  FinCoPaperWhose: ["Which company asks for it?", "أي شركة بتطلبها؟"],
+  FinCoPaperNeed: ["Is it required?", "ضرورية؟"],
+  FinCoPaperNeedHint: ["Without a required one, a deal cannot be approved or closed unless it is waived.", "بدون الضرورية، الصفقة ما بتنقبل ولا بتتسكّر إلا إذا انعفى منها العميل."],
+  FinCoPaperAbout: ["A note for the salesperson", "ملاحظة للبائع"],
+  FinCoPaperTaken: ["This company already asks for it.", "هالشركة طالبتها من قبل."],
+  FinCoPaperRemove: ["Remove", "شيلها"],
+  FinCoPaperRemoveTitle: ["Stop asking for this paper?", "ما عاد نطلب هالورقة؟"],
+  FinCoPaperRemoveNote: ["Open deals stop asking for it too. Files already uploaded stay.", "الصفقات المفتوحة كمان ما رح تطلبها. الملفات المرفوعة بتضل."],
+
+  // The kinds of customer work, on the lead sources page
+  KindPageTitle: ["Where customers come from and what they do", "من وين بيجوا العملاء وشو بيشتغلوا"],
+  KindFailed: ["The kinds of work could not be loaded.", "ما قدرنا نجيب أنواع الشغل."],
+  KindTitle: ["What work the customer does", "شو بيشتغل العميل"],
+  KindNote: ["Finance companies decide by it who they accept.", "شركات التمويل بتقرر عليها مين بتقبل."],
+  KindAdd: ["Add a kind of work", "ضيف نوع شغل"],
+  KindAddTitle: ["What work do they do?", "شو بيشتغلوا؟"],
+  KindLabel: ["Name of the work", "اسم الشغل"],
+  KindExample: ["Example: army", "مثال: جيش"],
+  KindRenameTitle: ["Rename this kind of work", "غيّر اسم نوع الشغل"],
+  KindRenameNote: ["Companies that accept it still accept it. Quotes already saved keep the old name.", "الشركات اللي بتقبله بتضل تقبله. وعروض السعر المحفوظة بضل فيها الاسم القديم."],
+  KindHiddenNow: ["It is not offered in new quotes.", "ما بينعرض بعروض السعر الجديدة."],
+  KindHideNote: ["It will not be offered in new quotes.", "ما بينعرض بعدها بعروض السعر الجديدة."],
+  KindDeleteNote: ["It leaves this list for good. Quotes already saved keep its name.", "بروح من هالقائمة نهائياً. عروض السعر المحفوظة بضل فيها اسمه."],
+  KindLastShown: [
+    "It is the only one shown: after this no quote with a finance company from this page can be saved until you show another.",
+    "هاد الوحيد المبيّن: بعدها ما بينحفظ عرض سعر على شركة من شركاتك لحد ما ترجّع واحد.",
+  ],
+  KindCompaniesUnknown: [
+    "We could not check yet which finance companies this would stop.",
+    "لسا ما قدرنا نفحص أي شركات تمويل ممكن توقف.",
+  ],
+  KindWillStop: ["These will have nobody left to accept and will stop: {names}.", "هدول ما بضل عندهم حدا يقبلوه ورح يوقفوا: {names}."],
+  KindWillLose: ["These will no longer accept it: {names}.", "هدول ما رح يضلوا يقبلوه: {names}."],
+  KindNotPutBack: ["Bringing it back later does not put it back with them.", "وإذا رجّعته بعدين، ما برجع عندهم لحاله."],
+  KindEmptyTitle: ["No kinds of work here yet", "ما في أنواع شغل هون لسا"],
+  KindEmptyNote: [
+    "A quote with one of your finance companies asks for it. Start with the ready list, or add your own.",
+    "عرض السعر على شركة من شركاتك بيسأل عنه. ابدأ بالقائمة الجاهزة، أو ضيف من عندك.",
+  ],
+  KindAllHidden: [
+    "All kinds of work are hidden, so no quote with one of your finance companies can be saved. Show at least one.",
+    "كل أنواع الشغل مخبّاية، فما بينحفظ عرض سعر على شركة من شركاتك. رجّع واحد عالأقل.",
+  ],
+  KindStopped: ["{name} stopped: nobody was left for it to accept.", "وقفت {name}: ما ضل عندها حدا تقبله."],
+  KindDecide: ["Decide who {name} accepts", "قرّر مين بتقبل {name}"],
+  KindLost: ["They no longer accept it: {names}.", "ما عادوا يقبلوه: {names}."],
+  KindToCompanies: ["Go to the finance companies", "روح على شركات التمويل"],
+});
+
+export const financeCompaniesEn = financeCompaniesMessages.en;
+export const financeCompaniesAr = financeCompaniesMessages.ar;

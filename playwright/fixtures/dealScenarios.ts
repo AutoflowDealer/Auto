@@ -6,10 +6,13 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { createCustomer, gotoOrgRoute, testDataSuffix, testVin } from "../utils";
 import {
   CUSTOMER_STATUS,
+  addFinanceCompany,
   approveCreditDecision,
   dismissOverlays,
+  financeCompanyRow,
   hideFloatingButtons,
   openDealDetails,
+  openFinanceCompanies,
   recordFirstPaymentEvidence,
 } from "./financedDeal";
 import { closedMark, dealsListRow, exactlyOneOf, openDealSections, pressDealOption } from "./dealPageEither";
@@ -57,31 +60,14 @@ export async function ensureCompany(
   page: Page,
   company: { name: string; ltvPercent: number },
 ): Promise<void> {
-  await gotoOrgRoute(page, "settings/finance");
-  await dismissOverlays(page);
-  await expect(page.getByRole("button", { name: "Add Status" })).toBeVisible();
-  await hideFloatingButtons(page);
-  // The status must exist before a company can accept it; the configured
-  // fixture creates it, and every scenario run calls that first.
-  await expect(page.getByText(CUSTOMER_STATUS, { exact: true }).first()).toBeVisible();
-
-  const row = page.getByRole("row").filter({ hasText: company.name }).first();
-  const exists = await row
+  // The kind of work it accepts must exist first; the configured fixture creates it, and every
+  // scenario run calls that before this.
+  await openFinanceCompanies(page);
+  const exists = await financeCompanyRow(page, company.name)
     .waitFor({ state: "visible", timeout: 10_000 })
     .then(() => true)
     .catch(() => false);
-  if (exists) return;
-
-  await page.getByRole("button", { name: "Add Company" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.locator("#company-name").fill(company.name);
-  await dialog.locator("#default-ltv-percent").fill(String(company.ltvPercent));
-  await dialog.locator("#admin-fees").fill("0");
-  await dialog.locator("#first-payment-offset-rule").selectOption("yes");
-  await dialog.getByLabel(CUSTOMER_STATUS).first().check();
-  await dialog.locator("#default-ltv-percent").press("Enter");
-  await expect(dialog).not.toBeVisible();
-  await expect(page.getByText(company.name, { exact: true }).first()).toBeVisible();
+  if (!exists) await addFinanceCompany(page, { name: company.name, adminFees: "0", ltvPercent: String(company.ltvPercent) });
 }
 
 /**

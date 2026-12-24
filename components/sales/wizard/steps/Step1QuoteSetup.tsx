@@ -631,7 +631,7 @@ export default function Step1QuoteSetup({
               </p>
             ) : customerStatusOptions.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                {t("NoCustomerStatusesConfigured" as any) ?? "No customer statuses configured yet — set them up in Finance Settings."}
+                {t("NoCustomerStatusesConfigured" as any) ?? "No customer statuses configured yet — set them up in Settings, under Lead sources."}
               </p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4">
