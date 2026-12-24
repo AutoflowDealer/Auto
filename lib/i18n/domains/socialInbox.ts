@@ -79,7 +79,7 @@ export const socialInboxEn = {
 };
 
 export const socialInboxAr = {
-  SocialInbox: "صندوق التواصل الاجتماعي",
+  SocialInbox: "رسائل السوشال",
   SocialInboxDesc: "جميع تعليقات ورسائل إنستغرام المباشرة عبر مركباتك في مكان واحد.",
   Sender: "المرسل",
   Kind: "النوع",

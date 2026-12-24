@@ -17,6 +17,7 @@ vi.mock("convex/react", async () => {
       if (name === "notifications:list") return [];
       return null;
     },
+    useQueries: () => ({}),
     useMutation: () => vi.fn(),
     useAction: () => vi.fn(),
     usePaginatedQuery: () => ({ results: [], status: "Exhausted", loadMore: vi.fn() }),

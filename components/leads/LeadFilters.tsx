@@ -3,65 +3,8 @@ import { SlidersHorizontal } from "lucide-react";
 import { outlineButton } from "@/components/page-kit/styles";
 import { NativeSelect } from "@/components/tasks/TaskFields";
 import { counted } from "@/components/dashboard/showroom/wording";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import type { Locale } from "@/lib/i18n/dictionaries";
 import { cn } from "@/lib/utils";
 import { SHOWS, SORTS, type LeadQueue, type Show, type Sort } from "./useLeadQueue";
-
-/** The social inbox's list of choices. */
-export function Choice({
-  label,
-  value,
-  options,
-  onChange,
-  q,
-  short,
-  disabled,
-}: {
-  label: string;
-  value?: string;
-  options: [string, string][];
-  onChange: (v: string) => void;
-  q: { locale: Locale };
-  short?: string;
-  disabled?: boolean;
-}) {
-  return (
-    <Select
-      dir={q.locale === "ar" ? "rtl" : "ltr"}
-      value={value}
-      onValueChange={onChange}
-      disabled={disabled}
-    >
-      <SelectTrigger
-        aria-label={label}
-        className="h-10 min-w-0 rounded-xl max-sm:text-xs max-sm:px-2 [&>span]:truncate"
-      >
-        <SelectValue placeholder={label}>
-          {short && value === "ALL" ? (
-            <>
-              <span className="sm:hidden">{short}</span>
-              <span className="hidden sm:inline">{options[0]?.[1]}</span>
-            </>
-          ) : undefined}
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent>
-        {options.map(([k, v]) => (
-          <SelectItem key={k} value={k}>
-            {v}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
 
 const pressed = "aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-(--show-page)";
 const selectLook =

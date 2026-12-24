@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -23,11 +24,12 @@ interface Props {
 }
 
 function MobileChat({
+  orgId,
   id,
   userId,
   onClose,
   name,
-}: {
+}: Props & {
   id: Id<"dmConversations">;
   userId: Id<"users">;
   onClose: () => void;
@@ -35,8 +37,6 @@ function MobileChat({
 }) {
   const { t } = useLanguage();
   const [compact, setCompact] = useState(false);
-  // Keep the draft with this keyed window while its modal and read subscription are closed.
-  const draft = useState("");
   const resume = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -91,9 +91,9 @@ function MobileChat({
           </button>
           {!compact && (
             <ChatThread
+              orgId={orgId}
               conversationId={id}
               currentUserId={userId}
-              mobileDraft={draft}
             />
           )}
         </SheetContent>
@@ -241,6 +241,7 @@ function FloatingMessengerInner({ orgId }: Props) {
         {openChats.map((id, i) => (
           <FloatingChatWindow
             key={id}
+            orgId={orgId}
             conversationId={id}
             currentUserId={me._id}
             index={i}
@@ -274,12 +275,21 @@ function FloatingMessengerInner({ orgId }: Props) {
             onStart={setDialogMode}
             onSelect={handleSelectConversation}
           />
+          <Link
+            prefetch={false}
+            href={`/${orgId}/messages`}
+            onClick={closeList}
+            className="shrink-0 border-t p-3 text-center text-sm font-semibold hover:bg-muted"
+          >
+            {t("TalkOpenPage")}
+          </Link>
         </div>
       )}
       {/* ── Mobile: full-screen chat sheet ───────────────────────────────────── */}
       {mobileOpenId && (
         <MobileChat
           key={mobileOpenId}
+          orgId={orgId}
           id={mobileOpenId}
           userId={me._id}
           name={title || t("InboxTeam")}
@@ -291,7 +301,6 @@ function FloatingMessengerInner({ orgId }: Props) {
       {dialogMode && (
         <NewConversationDialog
           orgId={orgId}
-          open={true}
           mode={dialogMode}
           onClose={() => setDialogMode(null)}
           onConversationCreated={(id) => {

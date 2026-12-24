@@ -29,11 +29,8 @@ vi.mock("@/components/custom-fields/CustomFieldsSection", () => ({
   CustomFieldsSection: () => null,
   useSaveCustomFieldValues: () => async () => undefined,
 }));
-/** These two stand in for the real dialogs: the same element afterwards means the dialog was never unmounted. */
+/** This stands in for the real dialog: the same element afterwards means the dialog was never unmounted. */
 type Told = Readonly<{ open: boolean; vehicle: { _id: string } | null }>;
-vi.mock("@/components/vehicles/VehicleDetailsDialog", () => ({
-  VehicleDetailsDialog: ({ open, vehicle }: Told) => <p data-testid="details">{open ? `open on ${vehicle?._id}` : `closed on ${vehicle}`}</p>,
-}));
 vi.mock("@/components/vehicles/VehicleHistoryDialog", () => ({
   VehicleHistoryDialog: ({ open, vehicle }: Told) => <p data-testid="history">{open ? `open on ${vehicle?._id}` : `closed on ${vehicle}`}</p>,
 }));
@@ -87,14 +84,14 @@ test("a car whose saving got no answer is sent again under the same key after th
   expect(second.args.idempotencyKey).toBe(first.args.idempotencyKey);
 });
 
-test.each(["details", "history"] as const)("the %s dialog keeps what it holds between one opening and the next", (kind) => {
-  const { rerender } = render(dialogs({ kind, car: { _id: "car1" } }));
-  const first = screen.getByTestId(kind);
+test("the history dialog keeps what it holds between one opening and the next", () => {
+  const { rerender } = render(dialogs({ kind: "history", car: { _id: "car1" } }));
+  const first = screen.getByTestId("history");
   expect(first.textContent).toBe("open on car1");
   rerender(dialogs(null));
-  expect(screen.getByTestId(kind)).toBe(first);
+  expect(screen.getByTestId("history")).toBe(first);
   expect(first.textContent).toBe("closed on null");
-  rerender(dialogs({ kind, car: { _id: "car1" } }));
-  expect(screen.getByTestId(kind)).toBe(first);
+  rerender(dialogs({ kind: "history", car: { _id: "car1" } }));
+  expect(screen.getByTestId("history")).toBe(first);
   expect(first.textContent).toBe("open on car1");
 });

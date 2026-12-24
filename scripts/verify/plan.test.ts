@@ -16,6 +16,8 @@ const map = JSON.parse(readFileSync(path.join(root, "regression/feature-map.json
 const NOTES = `${DOCS_ONLY_PREFIXES[0]}notes.md`;
 const changedFile = (file: string) => ({ status: "M", path: file, oldMode: "100644", newMode: "100644" });
 const plan = (...files: string[]) => planVerify({ changed: files.map(changedFile), map });
+/** A screen whose address names one record cannot be opened by a plan. */
+const opened = map.features.filter((feature: { route: string }) => !feature.route.replace("[orgId]", "").includes("["));
 const routes = (result: ReturnType<typeof plan>) => [...new Set(result.cells.map((cell) => cell.route))];
 
 describe("verify plan", () => {
@@ -41,8 +43,8 @@ describe("verify plan", () => {
   ])("%s selects every mapped screen, in the narrower matrix it names", (file) => {
     const result = plan(file);
     expect(result.scope).toBe("ALL");
-    expect(routes(result)).toHaveLength(map.features.length);
-    expect(result.cells).toHaveLength(map.features.length * 6 * 2);
+    expect(routes(result)).toHaveLength(opened.length);
+    expect(result.cells).toHaveLength(opened.length * 6 * 2);
     expect(new Set(result.cells.map((cell) => `${cell.language} ${cell.viewport}`))).toEqual(
       new Set(["en desktop", "ar phone"]),
     );
@@ -103,6 +105,20 @@ describe("verify plan", () => {
   test("a changed page that is only listed as pending is named as not exercised", () => {
     const page = map.pending[0];
     expect(plan(page).notExercised).toContain(`${page}: changed, but not mapped`);
+  });
+
+  test("a screen of one record gets no cell, is named, and its own files widen the plan", () => {
+    const page = "app/(dashboard)/[orgId]/vehicles/[vehicleId]/page.tsx";
+    const left = "/[orgId]/vehicles/[vehicleId]: needs the address of one record, so no cell opens it";
+    const own = plan(page);
+    expect(own.scope).toBe("ALL");
+    expect(routes(own)).toHaveLength(opened.length);
+    expect(routes(own)).not.toContain("/[orgId]/vehicles/[vehicleId]");
+    expect(own.notExercised).toContain(left);
+    const shared = plan("components/vehicles/a.tsx");
+    expect(routes(shared)).toEqual(["/[orgId]/vehicles"]);
+    expect(shared.notExercised).toContain(left);
+    expect(plan("components/accounting/FixedAssetsTab.tsx").notExercised).not.toContain(left);
   });
 
   test("documentation no test reads is not applicable", () => {

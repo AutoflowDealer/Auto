@@ -19,6 +19,7 @@ import { SEARCH_KEYS, useKeyHint } from "@/components/search/searchKeys";
 import { findsAnything, searchAccess, searchLabel } from "@/components/search/searchView";
 import { SearchWindow } from "@/components/search/SearchWindow";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { useWaitingCount } from "@/components/approvals/useApprovalReads";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -96,11 +97,7 @@ export function TopNav() {
     activeOrgId ? { orgId: activeOrgId } : "skip",
   );
 
-  const canSeeApprovals = permissions.includes("approve:requests");
-  const pendingCount = useQuery(
-    api.approvals.countPending,
-    activeOrgId && canSeeApprovals ? { orgId: activeOrgId } : "skip",
-  );
+  const waitingCount = useWaitingCount(activeOrgId, permissions);
 
   const { toggleList, isListOpen } = useMessenger();
   const unreadMessages = useQuery(
@@ -176,7 +173,7 @@ export function TopNav() {
                     permissions={permissions}
                     isOwner={isOwner}
                     density="drawer"
-                    badges={{ Approvals: pendingCount }}
+                    badges={{ Approvals: waitingCount }}
                     onNavigate={() => setIsMobileMenuOpen(false)}
                   />
                 </div>

@@ -41,11 +41,13 @@ import { adsEn, adsAr } from "./domains/ads";
 import { tasksEn, tasksAr } from "./domains/tasks";
 import { quotesEn, quotesAr } from "./domains/quotes";
 import { vehicleLotEn, vehicleLotAr } from "./domains/vehicleLot";
+import { vehiclePageEn, vehiclePageAr } from "./domains/vehiclePage";
 import { teamChatEn, teamChatAr } from "./domains/teamChat";
 import { alertsEn, alertsAr } from "./domains/alerts";
 import { leadsDeskEn, leadsDeskAr } from "./domains/leadsDesk";
 import { leadDeskEn, leadDeskAr } from "./domains/leadDesk";
 import { searchEn, searchAr } from "./domains/search";
+import { socialDeskEn, socialDeskAr } from "./domains/socialDesk";
 
 export type Locale = "en" | "ar";
 
@@ -93,11 +95,13 @@ const en = {
   ...tasksEn,
   ...quotesEn,
   ...vehicleLotEn,
+  ...vehiclePageEn,
   ...teamChatEn,
   ...alertsEn,
   ...leadsDeskEn,
   ...leadDeskEn,
   ...searchEn,
+  ...socialDeskEn,
 };
 
 /**
@@ -164,11 +168,13 @@ const ar: Record<keyof typeof en, string> = {
   ...tasksAr,
   ...quotesAr,
   ...vehicleLotAr,
+  ...vehiclePageAr,
   ...teamChatAr,
   ...alertsAr,
   ...leadsDeskAr,
   ...leadDeskAr,
   ...searchAr,
+  ...socialDeskAr,
 };
 
 export const dictionaries = {
