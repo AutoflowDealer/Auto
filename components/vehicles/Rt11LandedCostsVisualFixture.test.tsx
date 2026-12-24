@@ -50,7 +50,7 @@ test.each(["en", "ar"] as const)("RT11 landed cost markup %s", (locale) => {
   const t = dictionaries[locale];
   for (const state of ["paid", "negative", "positive", "loading", "empty"]) {
     fixture.state = state;
-    render(<OrgProvider><LanguageProvider><CarAttempts><VehiclePage linkValue="vehicle-a" /></CarAttempts></LanguageProvider></OrgProvider>);
+    render(<OrgProvider><LanguageProvider><CarAttempts><main className="p-3 sm:p-4 md:p-6 lg:p-8"><VehiclePage linkValue="vehicle-a" /></main></CarAttempts></LanguageProvider></OrgProvider>);
     const row = screen.getByText(t.CarRowCosts).closest("details")!;
     row.open = true;
     fireEvent(row, new Event("toggle"));
