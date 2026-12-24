@@ -481,7 +481,16 @@ test.each([
   const now = panel().replace(/[\u2066-\u2069]/g, "");
   expect(now).toContain("held for Lina Aziz");
   expect(now).toContain("but the car is still held.");
-  expect(now).not.toContain("Release it, or sell it");
+  expect(now).not.toContain("before you sell it");
+});
+
+test("a reservation that ended, alone in the list, does not send anyone to sell the car: another hold may be missing", () => {
+  state.answers["vehicleLinks:getSupplierTarget"] = car({ status: "RESERVED" });
+  state.answers["vehicles:getReservationHistory"] = [reservation({ expiresAt: NOW - DAY })];
+  render(page());
+  const now = panel().replace(/[\u2066-\u2069]/g, "");
+  expect(now).toContain("Check what holds it before you sell it");
+  expect(now).not.toContain("or sell it");
 });
 
 test("reserving is offered only to someone who gets the form", async () => {
@@ -499,6 +508,10 @@ test("a payout nobody confirmed has no buttons once the approval right is taken 
   const { rerender } = render(page());
   const row = openRow(en.CarRowHold);
   await act(async () => press(en.Forfeit, row));
+  // The notice comes up when a different decision is tried while the first has no answer.
+  type(choices("CARD", row)[0]!, "CARD");
+  type(choices("bank1", row)[0]!, "bank1");
+  await act(async () => press(en.Refund, row));
   expect(button(en.PayoutUnconfirmedRetry)).toBeTruthy();
   state.permissions = MANAGER.filter((one) => one !== "approve:requests");
   rerender(page());

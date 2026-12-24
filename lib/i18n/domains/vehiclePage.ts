@@ -50,7 +50,7 @@ const vehiclePageMessages = defineBilingualMessages({
   CarNowArchived: ["It is [in the archive], out of the stock", "[بالأرشيف]، مش من المخزون"],
   CarNowHeld: ["It is [held]", "[محجوزة]"],
   CarNowHeldFor: ["It is [held for {customer}]", "[محجوزة لـ{customer}]"],
-  CarNowHoldOver: ["A hold on it [ended on {date}]. Release it, or sell it", "في حجز عليها [خلص يوم {date}]. فكّ الحجز، أو كمّل البيعة"],
+  CarNowHoldOver: ["A hold on it [ended on {date}]. Check what holds it before you sell it", "في حجز عليها [خلص يوم {date}]. شوف شو حاجزها قبل ما تبيعها"],
   CarHoldOverStill: ["Another hold ended on {date}, but the car is still held.", "في حجز ثاني خلص يوم {date}، بس السيارة لسا محجوزة."],
   CarNowSold: ["It is [sold]", "[انباعت]"],
   CarNowSoldTo: ["It is [sold to {customer}]", "[انباعت لـ{customer}]"],
