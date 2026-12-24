@@ -15,7 +15,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { NameFields, PlaceFields, SellingFields } from "./DetailsFields";
 import {
-  changedFields, knowing, readChanges, shownForm, storedForm, withEdit,
+  changedFields, comparedForm, knowing, readChanges, shownForm, storedForm, unseen, withEdit,
   type Changes, type Edits, type Field, type Problem, type Settings,
 } from "./detailsForm";
 import { currencyName, detailInWords } from "./detailWords";
@@ -62,21 +62,23 @@ function DetailsForm({ orgId, settings }: Readonly<{ orgId: OrgId; settings: Set
   }, [failedTries, asked]);
 
   function set(field: Field, text: string) {
-    setEdits((now) => withEdit(now, field, text, stored));
+    setEdits((now) => withEdit(now, field, text, comparedForm(settings)));
     setProblems(({ [field]: _answered, ...others }) => others);
   }
   function problemWith(field: Field): string | undefined {
     const key = problems[field];
     if (key !== "SetDetMoved") return key && t(key);
-    return interpolate(t(key), { value: inText(detailInWords(t, field, stored[field])) });
+    const behind = unseen(settings, field);
+    const now = detailInWords(t, field, stored[field]);
+    return interpolate(t(key), { value: inText(behind ? `${now} (${behind})` : now) });
   }
   /** What to send, read from what is stored at this moment; null when a field needs another look. */
   function readNow(moved: Partial<Record<Field, Problem>> = {}): Changes | null {
-    const read = readChanges(stored, edits);
+    const read = readChanges(settings, edits);
     const found = { ...read.problems, ...moved };
     setProblems(found);
     if (Object.keys(found).length === 0) return read.changes;
-    setEdits((now) => knowing(now, stored));
+    setEdits((now) => knowing(now, comparedForm(settings)));
     setFailedTries((count) => count + 1);
     return null;
   }

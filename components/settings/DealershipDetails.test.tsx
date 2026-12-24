@@ -131,6 +131,35 @@ test("a field a colleague changed meanwhile is not overwritten without knowing i
   await settled();
 });
 
+test("the limit kept while its approval is off is not overwritten without knowing it", async () => {
+  server.settings = { ...server.settings, approvalThresholdEnabled: false };
+  const { rerender } = render(<GeneralPage />);
+  type("SetDetLowest", "5");
+  server.settings = { ...server.settings, approvalMinProfitPercent: 7 };
+  rerender(<GeneralPage />);
+  save();
+  expect((await screen.findByRole("alert")).textContent).toContain(`${en.SetDetEmpty} (7%)`);
+  expect(server.sent).toEqual([]);
+  save();
+  await waitFor(() => expect(sent()).toEqual([{ approvalThresholdEnabled: true, approvalMinProfitPercent: 5 }]));
+  await settled();
+});
+
+test("the first settings saved elsewhere, with what the server uses by itself, stop no save here", async () => {
+  server.settings = null;
+  const { rerender } = render(<GeneralPage />);
+  type("SetDetLowest", "5");
+  type("SetDetCurrency", "SAR");
+  server.settings = { currency: "JOD", currencySymbol: "د.أ", enabledPaymentTypes: ["CASH", "INSTALLMENT"], approvalThresholdEnabled: false };
+  rerender(<GeneralPage />);
+  save();
+  confirm();
+  await waitFor(() => expect(sent()).toEqual([
+    { currency: "SAR", currencySymbol: "ر.س", approvalThresholdEnabled: true, approvalMinProfitPercent: 5 },
+  ]));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
 test("what a colleague chose is said by its name, never by its code", async () => {
   const { rerender } = render(<GeneralPage />);
   fireEvent.click(screen.getByLabelText(en.SetDetHow_cash));
@@ -204,6 +233,7 @@ describe("the currency", () => {
     ["another changed field", { dealershipPhone: "06 999" }, "SetDetPhone", "06 999"],
     ["the currency", { currency: "AED" }, "SetDetCurrency", "UAE dirham"],
     ["the currency, to the one asked for", { currency: "SAR" }, "SetDetCurrency", "Saudi riyal"],
+    ["the symbol alone", { currencySymbol: "JD" }, "SetDetCurrency", "Jordanian dinar (JD)"],
   ])("%s moved while the question was open: nothing goes out, and the field says so", async (_name, theirs, key, now) => {
     askedWhile(theirs);
     confirm();

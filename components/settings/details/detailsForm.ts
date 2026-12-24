@@ -21,7 +21,7 @@ const FIELDS = [
 ] as const;
 export type Field = (typeof FIELDS)[number];
 export type Form = Readonly<Record<Field, string>>;
-/** What was typed, and what was stored when the typing began. */
+/** What was typed, and what was stored (`comparedForm`) when the typing began. */
 export type Edits = Partial<Record<Field, Readonly<{ text: string; from: string }>>>;
 export type Problem = "SetDetNeedName" | "SetDetNeedPercent" | "SetDetKeepNumber" | "SetDetNeedDays" | "SetDetMoved";
 
@@ -54,6 +54,24 @@ export function storedForm(settings: Settings): Form {
   };
 }
 
+/** What is stored behind a field without being shown in it, and is replaced when that field is saved. */
+export function unseen(settings: Settings, field: Field): string {
+  // The symbol the server uses when nothing is stored is the one of JOD, like the currency itself.
+  if (field === "currency") return settings?.currencySymbol ?? CURRENCY_SYMBOLS.JOD;
+  const percentKept = settings?.approvalThresholdEnabled ? undefined : settings?.approvalMinProfitPercent;
+  return field === "lowest" && percentKept !== undefined ? `${percentKept}%` : "";
+}
+
+/** Everything a save of each field replaces, to tell whether someone else changed it. Only for comparing. */
+export function comparedForm(settings: Settings): Form {
+  const stored = storedForm(settings);
+  return {
+    ...stored,
+    currency: `${stored.currency} ${unseen(settings, "currency")}`,
+    lowest: `${stored.lowest} ${unseen(settings, "lowest")}`,
+  };
+}
+
 /** A text the way it is saved, so that two that save the same count as the same. */
 const cleaned = (field: Field, text: string) => (field === "phones" ? phonesToText(parsePhoneLines(text)) : text.trim());
 const isSame = (field: Field, one: string, other: string) => cleaned(field, one) === cleaned(field, other);
@@ -72,9 +90,9 @@ export const changedFields = (stored: Form, edits: Edits): Field[] =>
   });
 
 /** One more typed text. The first one of a field remembers what was stored then. */
-export const withEdit = (edits: Edits, field: Field, text: string, stored: Form): Edits => ({
+export const withEdit = (edits: Edits, field: Field, text: string, compared: Form): Edits => ({
   ...edits,
-  [field]: { text, from: edits[field]?.from ?? stored[field] },
+  [field]: { text, from: edits[field]?.from ?? compared[field] },
 });
 
 function percent(text: string): number | undefined {
@@ -131,13 +149,14 @@ function readField(field: Field, typed: string): Read {
 }
 
 /** Only what changed, ready to send; or what stands in the way, field by field. */
-export function readChanges(stored: Form, edits: Edits): { changes: Changes; problems: Partial<Record<Field, Problem>> } {
+export function readChanges(settings: Settings, edits: Edits): { changes: Changes; problems: Partial<Record<Field, Problem>> } {
+  const compared = comparedForm(settings);
   let changes: Changes = {};
   const problems: Partial<Record<Field, Problem>> = {};
-  for (const field of changedFields(stored, edits)) {
+  for (const field of changedFields(storedForm(settings), edits)) {
     const edit = edits[field];
     if (!edit) continue;
-    const read: Read = isSame(field, edit.from, stored[field]) ? readField(field, edit.text) : { problem: "SetDetMoved" };
+    const read: Read = isSame(field, edit.from, compared[field]) ? readField(field, edit.text) : { problem: "SetDetMoved" };
     if ("problem" in read) problems[field] = read.problem;
     else changes = { ...changes, ...read.send };
   }
@@ -145,11 +164,11 @@ export function readChanges(stored: Form, edits: Edits): { changes: Changes; pro
 }
 
 /** The same edits, now knowing what is stored: a second save after "someone changed this" is a decision. */
-export function knowing(edits: Edits, stored: Form): Edits {
+export function knowing(edits: Edits, compared: Form): Edits {
   const next: Edits = {};
   for (const field of FIELDS) {
     const edit = edits[field];
-    if (edit) next[field] = { text: edit.text, from: stored[field] };
+    if (edit) next[field] = { text: edit.text, from: compared[field] };
   }
   return next;
 }
