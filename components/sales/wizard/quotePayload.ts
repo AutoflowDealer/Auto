@@ -1,24 +1,9 @@
+import { fromStored, toStored } from "./saleDraft";
 import { OTHER_COMPANY_ID, PaymentType, WizardData } from "./types";
 
 /** Autosave transports only the governed durable draft fields. */
 export function buildWizardDraftData(data: WizardData) {
-  return {
-    vehicleId: data.vehicleId,
-    vehiclePrice: data.vehiclePrice,
-    desiredProfit: data.desiredProfit,
-    downPayment: data.downPayment,
-    termMonths: data.termMonths,
-    selectedCompanyId: data.selectedCompanyId,
-    manualProfitRate: data.manualProfitRate,
-    manualInsuranceRate: data.manualInsuranceRate,
-    manualExecutionCommission: data.manualExecutionCommission,
-    manualExecutionFees: data.manualExecutionFees,
-    manualIncludesCommissionInDebt: data.manualIncludesCommissionInDebt,
-    recipientName: data.recipientName,
-    customerStatuses: data.customerStatuses,
-    leadId: data.leadId,
-    vehicleItems: data.vehicleItems?.map(item => ({ vehicleId: item.vehicleId, unitPrice: item.unitPrice })),
-  };
+  return toStored(fromStored(data));
 }
 
 export type QuoteMode =
@@ -51,9 +36,18 @@ export function buildWizardQuotePayload({
   recipientName?: string;
   manualProviderName?: string;
 }) {
-  const isManualFinance = wizardData.selectedCompanyId === OTHER_COMPANY_ID;
+  // A cash quote carries no finance figure, whatever the draft held.
+  const isCash = paymentType === "CASH";
+  const isManualFinance = !isCash && wizardData.selectedCompanyId === OTHER_COMPANY_ID;
+  // Several cars: the price is the sum of the cars sent, never a separate figure.
+  const items = wizardData.vehicleItems;
+  const isMulti = !!items && items.length > 1;
+  const desiredProfit = isMulti ? 0 : wizardData.desiredProfit || 0;
+  const vehiclePrice = isMulti
+    ? items.reduce((sum, item) => sum + item.unitPrice, 0)
+    : wizardData.vehiclePrice + desiredProfit;
   const mode: QuoteMode =
-    paymentType === "CASH"
+    isCash
       ? "CASH"
       : isManualFinance
         ? "MANUAL_FINANCE_COMPANY"
@@ -67,22 +61,19 @@ export function buildWizardQuotePayload({
     vehicleItems: wizardData.vehicleItems,
     customerId,
     leadId: wizardData.leadId || undefined,
-    companyId:
-      paymentType === "CASH" || isManualFinance
-        ? undefined
-        : wizardData.selectedCompanyId,
+    companyId: isCash || isManualFinance ? undefined : wizardData.selectedCompanyId,
     customerEligibilityStatusIds:
       mode === "CONFIGURED_FINANCE_COMPANY" && wizardData.customerStatuses
         ? (wizardData.customerStatuses as any)
         : undefined,
     mode,
-    vehiclePrice: wizardData.vehiclePrice + (wizardData.desiredProfit || 0),
+    vehiclePrice,
     // Sent separately from the folded-in price so the backend can check it
     // against the vehicle's minimum profit — the price alone cannot be
     // decomposed once the user edits it.
-    desiredProfit: wizardData.desiredProfit || 0,
-    downPayment: wizardData.downPayment,
-    termMonths: wizardData.termMonths,
+    desiredProfit,
+    downPayment: isCash ? 0 : wizardData.downPayment,
+    termMonths: isCash ? 0 : wizardData.termMonths,
     totalFinancedAmount: selectedResult.totalFinancedAmount,
     monthlyInstallment: selectedResult.monthlyInstallment,
     profitRateApplied: selectedResult.profitRateApplied,

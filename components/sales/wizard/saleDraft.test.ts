@@ -1,0 +1,53 @@
+import { describe, expect, test } from "vitest";
+import { fromStored, saleDraftReducer, saleTotal, toDraft, toStored, type SaleDraftAction } from "./saleDraft";
+import type { WizardData } from "./types";
+
+const base: WizardData = { vehicleId: "a", vehiclePrice: 20_000, desiredProfit: 500, downPayment: 1_000, termMonths: 60 };
+const rows = [{ vehicleId: "a", unitPrice: 19_000 }, { vehicleId: "b", unitPrice: 12_000 }];
+
+describe("a stored sale read back", () => {
+  test("one car: the price and the desired profit become its one price", () => {
+    const draft = fromStored(base);
+    expect(draft.lines).toEqual([{ vehicleId: "a", unitPrice: 20_500 }]);
+    expect(draft.desiredProfit).toBe(0);
+    expect(saleTotal(draft)).toBe(20_500);
+  });
+
+  test("several cars: each stored price is final and nothing is added", () => {
+    const draft = fromStored({ ...base, vehiclePrice: 31_000, vehicleItems: rows });
+    expect(draft.lines).toEqual(rows);
+    expect(saleTotal(draft)).toBe(31_000);
+  });
+
+  test.each([base, { ...base, vehiclePrice: 31_000, vehicleItems: rows }])("reading twice is reading once", (data) => {
+    const once = fromStored(data);
+    expect(fromStored(toStored(once))).toEqual(once);
+  });
+
+  test("the stored shape has the rows only for several cars and the total is their sum", () => {
+    expect(toStored(fromStored(base))).toMatchObject({ vehicleId: "a", vehiclePrice: 20_500, desiredProfit: 0, vehicleItems: undefined });
+    expect(toStored(toDraft({ ...base, vehiclePrice: 1, vehicleItems: rows }))).toMatchObject({ vehiclePrice: 31_000, vehicleItems: rows });
+  });
+});
+
+describe("an edit clears the chosen company", () => {
+  const chosen = toDraft({ ...base, selectedCompanyId: "company_1" });
+  const edits: SaleDraftAction[] = [
+    { type: "setLines", lines: rows },
+    { type: "setPrice", price: 18_000 },
+    { type: "setDesiredProfit", desiredProfit: 1 },
+    { type: "setDownPayment", downPayment: 2_000 },
+    { type: "setTermMonths", termMonths: 48 },
+    { type: "toggleStatus", statusId: "status_1" },
+  ];
+
+  test.each(edits)("$type", (action) => {
+    expect(saleDraftReducer(chosen, action).selectedCompanyId).toBeUndefined();
+  });
+
+  test("choosing a company and editing its manual terms keep it", () => {
+    const picked = saleDraftReducer(toDraft(base), { type: "selectCompany", companyId: "company_2" });
+    expect(saleDraftReducer(picked, { type: "setManual", terms: { manualProfitRate: 6 } }))
+      .toMatchObject({ selectedCompanyId: "company_2", manualProfitRate: 6 });
+  });
+});

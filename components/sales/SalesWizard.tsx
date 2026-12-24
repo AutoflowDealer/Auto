@@ -21,6 +21,9 @@ import { toast } from "@/components/ui/sonner";
 
 import type { WizardData, PaymentType, WizardLaunchSeed } from "@/components/sales/wizard/types";
 import { buildWizardDraftData } from "@/components/sales/wizard/quotePayload";
+import { fromStored, toStored } from "@/components/sales/wizard/saleDraft";
+import { CustomerRecordRead } from "@/components/sales/wizard/components/CustomerRecordRead";
+import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
 
 export interface WizardDraft {
   paymentType: PaymentType;
@@ -30,12 +33,17 @@ export interface WizardDraft {
   savedAt: number;
 }
 
+/** A review needs its customer, so a sale saved without one resumes no later than step 2. */
+function resumeStep(draft: WizardDraft) {
+  return draft.selectedCustomerId ? draft.currentStep : Math.min(draft.currentStep, 2);
+}
+
 export function SalesWizard({
   paymentType,
   onClose,
   initialDraft,
   resumeDraft,
-  initialCustomer,
+  initialCustomerId,
   saveOnOpen = true,
 }: {
   paymentType: PaymentType;
@@ -45,7 +53,7 @@ export function SalesWizard({
   /** Direct resume from the sales page draft card — restores step + customer */
   resumeDraft?: WizardDraft;
   /** Pre-selected customer when launching from a lead's context */
-  initialCustomer?: Doc<"customers"> | null;
+  initialCustomerId?: string;
   /**
    * False when a link opened the wizard: following an address must write
    * nothing, so the first draft waits until the person completes a step.
@@ -65,9 +73,9 @@ export function SalesWizard({
     activeOrgId && !skipDbDraftQuery ? { orgId: activeOrgId as Id<"organizations"> } : "skip"
   );
 
-  const [currentStep, setCurrentStep] = useState(() => resumeDraft?.currentStep ?? 1);
+  const [currentStep, setCurrentStep] = useState(() => (resumeDraft ? resumeStep(resumeDraft) : 1));
   const [wizardData, setWizardData] = useState<WizardData>(() => {
-    if (resumeDraft) return { ...resumeDraft.wizardData };
+    if (resumeDraft) return toStored(fromStored(resumeDraft.wizardData));
     return {
       vehicleId: initialDraft?.vehicleId ?? "",
       vehiclePrice: initialDraft?.vehiclePrice ?? 0,
@@ -90,24 +98,28 @@ export function SalesWizard({
   const [pendingSourceLike, setPendingSourceLike] = useState(
     resumeDraft ? undefined : initialDraft?.sourceLikeVehicle
   );
-  const [selectedCustomer, setSelectedCustomer] = useState<Doc<"customers"> | null>(
-    resumeDraft ? null : initialCustomer ?? null
+  // SCRUM-1255: the wizard holds the customer by id and reads the record.
+  const [customerId, setCustomerId] = useState<string | undefined>(
+    resumeDraft ? resumeDraft.selectedCustomerId ?? undefined : initialCustomerId
   );
+  const [customerRecord, setCustomerRecord] = useState<Doc<"customers"> | null>(null);
+  const [customerUnavailable, setCustomerUnavailable] = useState(false);
+  const selectedCustomer = customerRecord && customerRecord._id === customerId ? customerRecord : null;
+  const isCustomerPending = !!customerId && !selectedCustomer;
 
-  // Draft only stores selectedCustomerId — re-fetch the full customer doc to restore it.
-  const resumeCustomerId = resumeDraft?.selectedCustomerId;
-  const resumeCustomer = useQuery(
-    api.customers.get,
-    activeOrgId && resumeCustomerId
-      ? { orgId: activeOrgId as Id<"organizations">, customerId: resumeCustomerId as Id<"customers"> }
-      : "skip"
-  );
+  function handleSelectCustomer(customer: Doc<"customers"> | null) {
+    setCustomerRecord(customer);
+    setCustomerId(customer?._id);
+    setCustomerUnavailable(false);
+  }
 
-  useEffect(() => {
-    if (resumeDraft && resumeCustomer) {
-      setSelectedCustomer(resumeCustomer);
-    }
-  }, [resumeDraft, resumeCustomer]);
+  function handleCustomerUnavailable() {
+    // A finished quote keeps the record it was made with.
+    if (currentStep === 4) return;
+    setCustomerId(undefined);
+    setCustomerUnavailable(true);
+    setCurrentStep((step) => Math.min(step, 2));
+  }
   const [finalQuoteData, setFinalQuoteData] = useState<{
     quoteId: Id<"quotes">;
     selectedVehicle?: Doc<"vehicles">;
@@ -152,7 +164,7 @@ export function SalesWizard({
         paymentType,
         currentStep,
         wizardData: buildWizardDraftData(wizardData),
-        selectedCustomerId: selectedCustomer?._id,
+        selectedCustomerId: customerId,
       }).catch(() => {
         if (active) reportAutosaveFailure();
       });
@@ -161,12 +173,13 @@ export function SalesWizard({
     return () => { active = false; clearTimeout(timer); };
     // saveDraftMutation is stable; omitting it avoids a spurious extra save
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeOrgId, paymentType, currentStep, wizardData, selectedCustomer, showResumePrompt]);
+  }, [activeOrgId, paymentType, currentStep, wizardData, customerId, showResumePrompt]);
 
   function handleResumeDraft() {
     if (!storedDraft) return;
-    setWizardData(storedDraft.wizardData);
-    setCurrentStep(storedDraft.currentStep);
+    setWizardData(toStored(fromStored(storedDraft.wizardData)));
+    setCustomerId(storedDraft.selectedCustomerId ?? undefined);
+    setCurrentStep(resumeStep(storedDraft));
     setShowResumePrompt(false);
   }
 
@@ -267,14 +280,35 @@ export function SalesWizard({
           />
         )}
 
-        {currentStep === 2 && (
-          <Step2Customer
-            paymentType={paymentType}
-            selectedCustomer={selectedCustomer}
-            onSelectCustomer={setSelectedCustomer}
-            onNext={() => setCurrentStep(3)}
-            onBack={() => setCurrentStep(1)}
-          />
+        {activeOrgId && customerId && (
+          <MoneySurfaceErrorBoundary key={customerId} fallback={null} onError={handleCustomerUnavailable}>
+            <CustomerRecordRead
+              orgId={activeOrgId as Id<"organizations">}
+              customerId={customerId as Id<"customers">}
+              onRead={setCustomerRecord}
+            />
+          </MoneySurfaceErrorBoundary>
+        )}
+
+        {(currentStep === 2 || currentStep === 3) && isCustomerPending && (
+          <p className="text-sm text-muted-foreground" aria-busy="true">{t("Loading")}</p>
+        )}
+
+        {currentStep === 2 && !isCustomerPending && (
+          <>
+            {customerUnavailable && (
+              <p role="alert" className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-700 dark:text-amber-300">
+                {t("WizardCustomerUnavailable")}
+              </p>
+            )}
+            <Step2Customer
+              paymentType={paymentType}
+              selectedCustomer={selectedCustomer}
+              onSelectCustomer={handleSelectCustomer}
+              onNext={() => setCurrentStep(3)}
+              onBack={() => setCurrentStep(1)}
+            />
+          </>
         )}
 
         {currentStep === 3 && selectedCustomer && (

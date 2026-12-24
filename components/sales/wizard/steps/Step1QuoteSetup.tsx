@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useReducer } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -25,6 +25,7 @@ import VehiclePicker, { type SourceVehicleData } from "../components/VehiclePick
 import { VehicleLineItemsPicker } from "../components/VehicleLineItemsPicker";
 import { usePickerAvailability } from "../hooks/usePickerAvailability";
 import type { VehicleLineItem, WizardLaunchSeed } from "../types";
+import { saleDraftReducer, saleTotal, toDraft, type SaleDraftAction } from "../saleDraft";
 import { FinancePanel } from "../components/FinancePanel";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -86,43 +87,21 @@ export default function Step1QuoteSetup({
 
   const isCash = paymentType === "CASH";
 
-  const [selectedCompanyId, setSelectedCompanyId] = useState<
-    string | undefined
-  >(initialData.selectedCompanyId);
-
-  const [manualProfitRate, setManualProfitRate] = useState(
-    initialData.manualProfitRate || 0
-  );
-  const [manualInsuranceRate, setManualInsuranceRate] = useState(
-    initialData.manualInsuranceRate || 0
-  );
-  const [manualExecutionCommission, setManualExecutionCommission] = useState(
-    initialData.manualExecutionCommission || 0
-  );
-  const [manualExecutionFees, setManualExecutionFees] = useState<number | undefined>(
-    initialData.manualExecutionFees
-  );
-  const [manualIncludesCommissionInDebt, setManualIncludesCommissionInDebt] = useState(
-    initialData.manualIncludesCommissionInDebt ?? true
-  );
-
-  const [customerStatuses, setCustomerStatuses] = useState<string[]>(
-    initialData.customerStatuses || []
-  );
+  // SCRUM-1255: one draft owns the cars, their prices and the chosen company.
+  const [draft, dispatch] = useReducer(saleDraftReducer, initialData, toDraft);
+  const { selectedCompanyId, manualExecutionFees, lines: vehicleItems } = draft;
+  const manualProfitRate = draft.manualProfitRate || 0;
+  const manualInsuranceRate = draft.manualInsuranceRate || 0;
+  const manualExecutionCommission = draft.manualExecutionCommission || 0;
+  const manualIncludesCommissionInDebt = draft.manualIncludesCommissionInDebt ?? true;
+  const customerStatuses = useMemo(() => draft.customerStatuses ?? [], [draft.customerStatuses]);
 
   // An edit that changes the offers clears the chosen company. Say so, rather
   // than let Next fail later with no visible cause (SCRUM-628 F-26).
   const [companyResetByEdit, setCompanyResetByEdit] = useState(false);
-  const resetCompanySelection = () => {
+  const edit = (action: SaleDraftAction) => {
     if (selectedCompanyId !== undefined) setCompanyResetByEdit(true);
-    setSelectedCompanyId(undefined);
-  };
-
-  const toggleStatus = (id: string) => {
-    setCustomerStatuses((prev) =>
-      prev.includes(id) ? prev.filter((s) => s !== id) : [...prev, id]
-    );
-    resetCompanySelection(); // Reset selection when requirements change
+    dispatch(action);
   };
 
   // Undefined while loading: "none configured" is only true once the list has
@@ -183,7 +162,7 @@ export default function Step1QuoteSetup({
   });
 
   const selectCompany = (id: string) => {
-    setSelectedCompanyId(id);
+    dispatch({ type: "selectCompany", companyId: id });
     setCompanyResetByEdit(false);
     // Only the "pick a company" error is answered by picking one; a company's
     // own refusal (status not accepted, fees missing) stays until Next re-checks.
@@ -205,18 +184,10 @@ export default function Step1QuoteSetup({
   // for now). vehicleId/vehiclePrice above stay in sync as the first item /
   // total so the rest of this form's logic (which is entirely single-vehicle)
   // doesn't need to change.
-  const [vehicleItems, setVehicleItems] = useState<VehicleLineItem[]>(
-    () => initialData.vehicleItems ?? [{ vehicleId: initialData.vehicleId, unitPrice: initialData.vehiclePrice || 0 }]
-  );
-
   const handleVehicleItemsChange = (items: VehicleLineItem[]) => {
-    setVehicleItems(items);
     form.setValue("vehicleId", items[0]?.vehicleId ?? "");
-    form.setValue(
-      "vehiclePrice",
-      items.reduce((sum, item) => sum + (item.unitPrice || 0), 0)
-    );
-    resetCompanySelection();
+    form.setValue("vehiclePrice", saleTotal({ ...draft, lines: items }));
+    edit({ type: "setLines", lines: items });
   };
 
   // Resolve against the merged picker list, not just AVAILABLE stock — a sourced
@@ -485,7 +456,7 @@ export default function Step1QuoteSetup({
                     onChange={(id, price) => {
                       field.onChange(id);
                       form.setValue("vehiclePrice", price);
-                      resetCompanySelection();
+                      edit({ type: "setLines", lines: [{ vehicleId: id, unitPrice: price }] });
                     }}
                     onSourceVehicle={async (data) => {
                       if (!activeOrgId) throw new Error("No org selected");
@@ -530,7 +501,7 @@ export default function Step1QuoteSetup({
                     disabled={isCash && vehicleItems.length > 1}
                     onChange={(e) => {
                       field.onChange(e);
-                      resetCompanySelection();
+                      edit({ type: "setPrice", price: Number(e.target.value) || 0 });
                     }}
                   />
                 </FormControl>
@@ -560,7 +531,7 @@ export default function Step1QuoteSetup({
                         {...field}
                         onChange={(e) => {
                           field.onChange(e);
-                          resetCompanySelection();
+                          edit({ type: "setDesiredProfit", desiredProfit: Number(e.target.value) || 0 });
                         }}
                       />
                     </FormControl>
@@ -578,6 +549,10 @@ export default function Step1QuoteSetup({
                       <Input
                         type="number"
                         {...field}
+                        onChange={(e) => {
+                          field.onChange(e);
+                          edit({ type: "setDownPayment", downPayment: Number(e.target.value) || 0 });
+                        }}
                         // Only set when true: an explicit `undefined` would override
                         // FormControl's aria-invalid for schema errors (Slot merge order).
                         {...(downPaymentCoversPrice ? { "aria-invalid": true } : {})}
@@ -607,7 +582,7 @@ export default function Step1QuoteSetup({
                         {...field}
                         onChange={(e) => {
                           field.onChange(e);
-                          resetCompanySelection();
+                          edit({ type: "setTermMonths", termMonths: Number(e.target.value) || 0 });
                         }}
                       />
                     </FormControl>
@@ -640,7 +615,7 @@ export default function Step1QuoteSetup({
                     <Checkbox
                       id={`status-${option._id}`}
                       checked={customerStatuses.includes(option._id)}
-                      onCheckedChange={() => toggleStatus(option._id)}
+                      onCheckedChange={() => edit({ type: "toggleStatus", statusId: option._id })}
                     />
                     <label
                       htmlFor={`status-${option._id}`}
@@ -685,14 +660,14 @@ export default function Step1QuoteSetup({
             customerStatuses={customerStatuses}
             manualProfitRate={manualProfitRate}
             manualInsuranceRate={manualInsuranceRate}
-            onChangeManualProfitRate={setManualProfitRate}
-            onChangeManualInsuranceRate={setManualInsuranceRate}
+            onChangeManualProfitRate={(value) => dispatch({ type: "setManual", terms: { manualProfitRate: value } })}
+            onChangeManualInsuranceRate={(value) => dispatch({ type: "setManual", terms: { manualInsuranceRate: value } })}
             manualExecutionCommission={manualExecutionCommission}
-            onChangeManualExecutionCommission={setManualExecutionCommission}
+            onChangeManualExecutionCommission={(value) => dispatch({ type: "setManual", terms: { manualExecutionCommission: value } })}
             manualExecutionFees={manualExecutionFees}
-            onChangeManualExecutionFees={setManualExecutionFees}
+            onChangeManualExecutionFees={(value) => dispatch({ type: "setManual", terms: { manualExecutionFees: value } })}
             manualIncludesCommissionInDebt={manualIncludesCommissionInDebt}
-            onChangeManualIncludesCommissionInDebt={setManualIncludesCommissionInDebt}
+            onChangeManualIncludesCommissionInDebt={(value) => dispatch({ type: "setManual", terms: { manualIncludesCommissionInDebt: value } })}
           />
         )}
 

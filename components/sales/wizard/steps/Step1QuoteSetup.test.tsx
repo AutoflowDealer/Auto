@@ -84,8 +84,15 @@ vi.mock("../components/VehiclePicker", async () => {
   };
 });
 vi.mock("../components/VehicleLineItemsPicker", () => ({
-  VehicleLineItemsPicker: ({ initialSourceData }: { initialSourceData?: { make: string } }) => (
-    <div data-testid="line-items-picker" data-source-make={initialSourceData?.make ?? ""} />
+  VehicleLineItemsPicker: ({ initialSourceData, items, onChange }: {
+    initialSourceData?: { make: string };
+    items: { vehicleId: string; unitPrice: number }[];
+    onChange: (items: { vehicleId: string; unitPrice: number }[]) => void;
+  }) => (
+    <div data-testid="line-items-picker" data-source-make={initialSourceData?.make ?? ""}>
+      <button type="button" data-testid="add-car" onClick={() => onChange([...items, { vehicleId: "vehicle_2", unitPrice: 12_000 }])} />
+      <button type="button" data-testid="remove-second-car" onClick={() => onChange(items.slice(0, 1))} />
+    </div>
   ),
 }));
 vi.mock("../components/FinancePanel", () => ({ FinancePanel: () => null }));
@@ -335,5 +342,31 @@ describe("SCRUM-746: the source-like seed reaches the vehicle picker", () => {
   test("control: no seed, no auto-open data", () => {
     renderWith("CASH");
     expect(screen.getByTestId("line-items-picker").getAttribute("data-source-make")).toBe("");
+  });
+});
+
+describe("SCRUM-1255: one price per car", () => {
+  const field = (container: HTMLElement, name: string) => container.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+
+  test("a typed cash price survives adding a second car and removing it", async () => {
+    stubs.verdict = { status: "NOT_REQUIRED", margin: 1, minimumProfit: 0 };
+    const onNext = vi.fn();
+    const { container } = render(<Step1QuoteSetup paymentType="CASH" onNext={onNext}
+      initialData={{ vehicleId: VEHICLE, vehiclePrice: 20_000, desiredProfit: 0, downPayment: 0, termMonths: 0 }} />);
+    fireEvent.change(field(container, "vehiclePrice"), { target: { value: "19000" } });
+    fireEvent.click(screen.getByTestId("add-car"));
+    expect(field(container, "vehiclePrice").value).toBe("31000");
+    fireEvent.click(screen.getByTestId("remove-second-car"));
+    expect(field(container, "vehiclePrice").value).toBe("19000");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: dictionaries.en.Next })); });
+    expect(onNext.mock.calls[0][0]).toMatchObject({ vehiclePrice: 19_000, vehicleItems: undefined });
+  });
+
+  test("changing the first payment clears the chosen company and says so", () => {
+    stubs.verdict = { status: "NOT_REQUIRED", margin: 1, minimumProfit: 0 };
+    const { container } = render(<Step1QuoteSetup paymentType="INSTALLMENT" onNext={vi.fn()}
+      initialData={{ vehicleId: VEHICLE, vehiclePrice: 11_100, desiredProfit: 0, downPayment: 1_000, termMonths: 60, selectedCompanyId: "company_1" }} />);
+    fireEvent.change(field(container, "downPayment"), { target: { value: "2000" } });
+    expect(screen.getByTestId("finance-company-reset-notice")).toBeTruthy();
   });
 });
