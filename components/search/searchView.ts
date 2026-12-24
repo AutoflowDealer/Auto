@@ -139,7 +139,7 @@ export function groupsOf(said: Wording, orgId: string, found: Found, access: Sea
   });
   const customers = found.customers.map((customer): Row => ({
     id: customer.id,
-    href: to(`customers?highlightId=${customer.id}`),
+    href: to(`customers/${customer.id}`),
     name: `${customer.firstName ?? ""} ${customer.lastName ?? ""}`.trim() || t("UnknownCustomer"),
     facts: factLine([customer.phone && isolated(customer.phone), customer.email && isolated(customer.email)]),
   }));

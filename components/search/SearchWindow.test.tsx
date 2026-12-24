@@ -255,8 +255,8 @@ describe("results", () => {
       ["Kia Rio 1 2021For sale · VIN KNADE22100000001", "/org1/vehicles/1"],
       ["Kia Rio 2 2021Held", "/org1/vehicles/2"],
       ["Kia Rio 3 2021Unknown", "/org1/vehicles/3"],
-      ["Sample Buyer c10790000001 · buyer@example.com", "/org1/customers?highlightId=c1"],
-      ["Sample Buyer c2", "/org1/customers?highlightId=c2"],
+      ["Sample Buyer c10790000001 · buyer@example.com", "/org1/customers/c1"],
+      ["Sample Buyer c2", "/org1/customers/c2"],
       ["Sample Buyer c1Test drive", "/org1/leads/l1"],
       ["Unknown customerUnknown", "/org1/leads/l2"],
     ]);
