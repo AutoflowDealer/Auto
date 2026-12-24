@@ -57,7 +57,10 @@ function useUnmoved({ orgId, quote, context }: Pick<Props, "orgId" | "quote" | "
   const convex = useConvex();
   return async () => {
     const now = await convex.query(api.quotes.get, { orgId, quoteId: quote.quoteId });
-    const open = await convex.query(api.quoteBoard.open, { orgId, ...(!context.named && { mine: true }) });
+    // Two calls, not a spread: the contract check reads each call's arguments.
+    const open = context.named
+      ? await convex.query(api.quoteBoard.open, { orgId })
+      : await convex.query(api.quoteBoard.open, { orgId, mine: true });
     const row = open.rows.find((one) => one.quoteId === quote.quoteId);
     if (!unmoved(quote.step, now) || row?.step !== quote.step) throw new Moved(context.wording.t("QuoMoved"));
   };
