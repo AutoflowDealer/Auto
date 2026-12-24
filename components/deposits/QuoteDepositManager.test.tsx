@@ -41,6 +41,8 @@ import { convexTestWithComponents } from "../../test-utils/convexTest";
 import schema from "../../convex/schema";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import { PERMISSIONS } from "@/lib/permissions";
+import { pageAccess } from "../customers/page/customerPageView";
 
 // SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
 // cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
@@ -673,17 +675,15 @@ describe("the role that cannot reach this screen at all", () => {
   test("the mount is gated on the permission the query requires", () => {
     // Asserted against the source because rendering the whole customer page
     // would prove less: it is the gate that matters, and it is one condition.
-    const dialog = readFileSync(
+    const row = readFileSync(
       join(process.cwd(), "components/customers/page/QuotesRow.tsx"),
       "utf8"
     );
-    expect(dialog).toContain("PERMISSIONS.VIEW_SALES");
-    expect(dialog).toContain("<QuoteDepositManager");
-    // The alternation this replaces could only ever match its own trivial
-    // branch — the real source has a wrapping div between the gate and the
-    // component — so it asserted nothing about the two being connected.
-    const mountIndex = dialog.indexOf("<QuoteDepositManager");
-    const enclosing = dialog.slice(Math.max(0, mountIndex - 400), mountIndex);
-    expect(enclosing).toContain("canViewSales &&");
+    const gate = row.indexOf("if (!access.deals) return null;");
+    expect(gate).toBeGreaterThan(-1);
+    expect(row.indexOf("<QuoteDepositManager")).toBeGreaterThan(gate);
+    // That gate is the sales permission, and nothing else opens it.
+    expect(pageAccess((asked) => asked === PERMISSIONS.VIEW_SALES).deals).toBe(true);
+    expect(pageAccess((asked) => asked !== PERMISSIONS.VIEW_SALES).deals).toBe(false);
   });
 });
