@@ -21,7 +21,7 @@ import { parseRawDiff } from "./unitTestSelection.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
 // Only reports of a whole tree can be a base; an "affected" one would pass its own gaps on.
-const BASE_MODES = ["full", "queue-reuse", "docs-only"];
+const BASE_MODES = new Set(["full", "queue-reuse", "docs-only"]);
 
 /**
  * The source path and normalised text of one record: its `TN:`/`SF:` lines up to `end_of_record`
@@ -57,7 +57,7 @@ function parseRecords(text, label) {
     records.set(source, record);
     lines = [];
   };
-  for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
+  for (const line of text.replaceAll("\r\n", "\n").split("\n")) {
     if (lines.length === 0 && line === "") continue;
     lines.push(line);
     if (line === "end_of_record") close();
@@ -119,7 +119,7 @@ function readBaseReport(dir, baseSha) {
   // The bytes, not the decoded text: decoding replaces invalid UTF-8, and the digest must be of the file.
   const lcov = readFileSync(path.join(dir, "lcov.info"));
   const { mode } = readMatchingManifest({ dir, lcov, expected: { sha: baseSha }, label: "base" });
-  if (!BASE_MODES.includes(mode)) throw new Error("base coverage manifest field 'mode' does not match");
+  if (!BASE_MODES.has(mode)) throw new Error("base coverage manifest field 'mode' does not match");
   return lcov.toString("utf8");
 }
 
