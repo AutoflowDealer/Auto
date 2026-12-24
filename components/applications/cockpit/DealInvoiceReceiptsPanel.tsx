@@ -2,7 +2,6 @@
 
 import { useId, useState, type ReactNode } from "react";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
-import { Wallet } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { PERMISSIONS } from "@/convex/utils/permissions";
@@ -12,14 +11,16 @@ import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import { getCodedErrorMessage } from "@/lib/errors";
 import { dateInputToUtcMs, economicDateInputToMs, economicTodayDateInput, todayDateInput } from "@/lib/dateInput";
 import { formatMoneyDisplay, moneyDisplayScale, parseTypedAmount } from "@/lib/moneyDisplay";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ReceiptBankSelect, useReceiptBankOptions } from "@/components/accounting/ReceiptBankSelect";
 import { ClearChequeBankDialog } from "@/components/accounting/ClearChequeBankDialog";
+import { DealInvoiceChequeRow, type SaleInvoiceCheque } from "./DealInvoiceChequeRow";
+import { reviewedFaceRow } from "@/lib/reviewedCheque";
 import { DealPendingInvoiceReceipts, type PendingReceiptNotice } from "./DealPendingInvoiceReceipts";
 import { DealInvoiceChequeEntry } from "./DealInvoiceChequeEntry";
+import { Amount, groupHeading } from "./SectionRows";
 
 type ReceiptMethod = "CASH" | "BANK_TRANSFER";
 type PaymentAttempt = {
@@ -34,7 +35,7 @@ function BalanceRow({ label, value }: Readonly<{ label: string; value: string }>
     <div className="flex items-baseline justify-between gap-4 py-1.5">
       <dt className="min-w-0 text-muted-foreground">{label}</dt>
       <dd className="shrink-0 whitespace-nowrap font-medium">
-        <bdi dir="ltr" className="tabular-nums">{value}</bdi>
+        <Amount>{value}</Amount>
       </dd>
     </div>
   );
@@ -75,7 +76,7 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
   const [chequeNumber, setChequeNumber] = useState("");
   const [chequeAmount, setChequeAmount] = useState("");
   const [chequeDate, setChequeDate] = useState(todayDateInput);
-  const [clearTarget, setClearTarget] = useState<{ id: Id<"postDatedCheques">; label: string } | null>(null);
+  const [clearTarget, setClearTarget] = useState<SaleInvoiceCheque | null>(null);
   const [reserveAmount, setReserveAmount] = useState("");
   const [selectedMovement, setSelectedMovement] = useState("");
   const [paymentAttempt, setPaymentAttempt] = useState<PaymentAttempt | null>(null);
@@ -245,14 +246,14 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
     } finally { setBusy(false); }
   }
 
-  async function onAdvanceCheque(chequeId: Id<"postDatedCheques">, chequeAmountMajor: number) {
+  async function onAdvanceCheque(cheque: SaleInvoiceCheque) {
     // A held cheque is deposited only while the live invoice can still cover it.
     // Clearing a deposited cheque uses the separate bank-selection dialog.
     if (!canManage || busy) return;
-    if (!invoiceCoversCheque(chequeAmountMajor)) return;
+    if (!invoiceCoversCheque(cheque.amount)) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      await depositCheque({ orgId, chequeId });
+      await depositCheque({ orgId, chequeId: cheque.chequeId, ...reviewedFaceRow(cheque) });
       setNotice(t("DealReceiptChequeDepositNotice"));
     } catch (error_) {
       showFailure(error_, "DealReceiptChequeActionFailed");
@@ -317,27 +318,12 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
             onBank={setChequeBank} onNumber={setChequeNumber} onDate={setChequeDate} onAmount={setChequeAmount}
             onRegister={onRegisterCheque} />
           {cheques.status === "LoadingFirstPage" && <p className="text-sm">{t("Loading")}</p>}
-          {cheques.results.length > 0 && <ul className="space-y-2 text-sm">{cheques.results.map((cheque) => {
-            const held = cheque.status === "HELD";
-            const depositable = held && invoiceCoversCheque(cheque.amount);
-            const uncovered = held && status.saleStatus === "COMPLETED" && receiptCurrencyMatches && !depositable;
-            return (
-              <li key={cheque.chequeId} className="flex flex-wrap items-center gap-2 rounded-md border p-2">
-                <span><bdi dir="ltr">{cheque.bank} #{cheque.chequeNumber}</bdi></span>
-                <bdi dir="ltr" className="tabular-nums">{formatMoneyDisplay(cheque.amount, status.receiptCurrency, locale)}</bdi>
-                <span>{t(held ? "DealReceiptChequeHeld" : "DealReceiptChequeDeposited")}</span>
-                {status.saleStatus === "CANCELLED" && <span className="text-muted-foreground">
-                  {t(held ? "RetainedCreditChequeCancelledHeld" : "RetainedCreditChequeBecomesCredit")}</span>}
-                {uncovered && <span className="text-muted-foreground">{t("DealReceiptChequeExceedsInvoice")}</span>}
-                {canManage && (!held || depositable) &&
-                  <Button size="sm" variant="outline" disabled={busy}
-                    onClick={() => held
-                      ? onAdvanceCheque(cheque.chequeId, cheque.amount)
-                      : setClearTarget({ id: cheque.chequeId, label: `${cheque.bank} #${cheque.chequeNumber}` })}>
-                    {t(held ? "DealReceiptDepositCheque" : "DealReceiptClearCheque")}</Button>}
-              </li>
-            );
-          })}</ul>}
+          {cheques.results.length > 0 && <ul className="space-y-2 text-sm">{cheques.results.map((cheque) => (
+            <DealInvoiceChequeRow key={cheque.chequeId} cheque={cheque} saleStatus={status.saleStatus}
+              currency={status.receiptCurrency} currencyMatches={receiptCurrencyMatches} canManage={canManage} busy={busy}
+              depositable={cheque.status === "HELD" && invoiceCoversCheque(cheque.amount)}
+              onDeposit={() => onAdvanceCheque(cheque)} onClear={() => setClearTarget(cheque)} />
+          ))}</ul>}
           {cheques.status === "CanLoadMore" && <Button size="sm" variant="outline"
             onClick={() => cheques.loadMore(20)}>{t("LoadMore")}</Button>}
         </section>
@@ -422,21 +408,15 @@ export function DealInvoiceReceiptsPanel({ orgId, saleId }: Readonly<{
   else body = <p className="text-sm text-muted-foreground">{t("DealReceiptNoInvoice")}</p>;
 
   return (
-    <Card className="mt-6" data-testid="deal-invoice-receipts">
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <Wallet className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-          {t("DealReceiptPanelTitle")}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        {body}
-        <ClearChequeBankDialog orgId={orgId} chequeId={clearTarget?.id ?? null}
-          chequeLabel={clearTarget?.label ?? ""} onClose={() => setClearTarget(null)}
-          onCleared={() => { setError(""); setNotice(t("DealReceiptChequeClearedToCredit")); }} />
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        {notice && <output className="block text-sm">{notice}</output>}
-      </CardContent>
-    </Card>
+    <div className="mt-6 space-y-5" data-testid="deal-invoice-receipts">
+      <h4 className={groupHeading}>{t("DealReceiptPanelTitle")}</h4>
+      {body}
+      <ClearChequeBankDialog orgId={orgId} chequeId={clearTarget?.chequeId ?? null}
+        chequeLabel={clearTarget ? `${clearTarget.bank} #${clearTarget.chequeNumber}` : ""}
+        reviewed={clearTarget ? reviewedFaceRow(clearTarget) : undefined} onClose={() => setClearTarget(null)}
+        onCleared={() => { setError(""); setNotice(t("DealReceiptChequeClearedToCredit")); }} />
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      {notice && <output className="block">{notice}</output>}
+    </div>
   );
 }

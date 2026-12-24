@@ -9,6 +9,7 @@ import {
   deriveForwardState,
   forwardCancelRefusal,
 } from "../../utils/financeCompanyForward";
+import { hasPendingSetOffRequest } from "../../utils/financeSetOffRead";
 import { deriveDealStages } from "../../utils/financingEconomics";
 import {
   isManualFinanceApplication,
@@ -32,7 +33,7 @@ export async function readCockpitWorkflow(
   // SCRUM-447 D0/D6: the LIVE finance-company cheque(s) for this deal. A cheque
   // registered as the payment method counts as "registered" only while a live
   // row exists — a retired (returned/cancelled/replaced) one does not.
-  const linkedCheques = await chequesForApplication(ctx, app._id);
+  const linkedCheques = await chequesForApplication(ctx, app.orgId, app._id);
   const liveFcCheques = linkedCheques.filter(isLiveFcCheque);
   const chequeMethodRegistered = app.expectedPaymentMethod === "CHEQUE";
   const chequeFaceUnrecorded =
@@ -91,10 +92,11 @@ export async function readCockpitWorkflow(
     cancelAuthorityFor(app.status, planVersion).every((tier) =>
       tier.every((permission) => role.permissions.includes(permission)),
     );
+  // SCRUM-1198: a waiting set-off request bars the cancel too, whoever is looking.
   const cancelForwardOk =
     app.status !== "CLOSED" ||
     !isForwardPlanVersion(planVersion) ||
-    forwardCancelRefusal(forwardProof) === null;
+    (forwardCancelRefusal(forwardProof) === null && !(await hasPendingSetOffRequest(ctx, app)));
   const disbursementCheque = clearedDisbursementCheque(linkedCheques, app);
   const stages = deriveDealStages({
     cashDeal,

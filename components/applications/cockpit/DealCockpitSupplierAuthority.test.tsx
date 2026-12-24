@@ -18,7 +18,8 @@ import { ALL_PERMISSIONS } from "@/convex/utils/permissions";
  * an OWNER display name alone grants no action.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render as renderTree, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { renderOpened } from "./page/__fixtures__/openDealPage";
 import type { ReactElement } from "react";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import type { api } from "@/convex/_generated/api";
@@ -60,10 +61,13 @@ const stubs = vi.hoisted(() => ({
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
-    // The cockpit reads closing readiness through the non-throwing useQueries (SCRUM-414 R2).
-    useQueries: (queries: Record<string, { query: never }>) =>
+    // Side reads go through the non-throwing useQueries; a skipped read is absent from the request.
+    useQueries: (queries: Record<string, { query: never; args: unknown }>) =>
       Object.fromEntries(
-        Object.entries(queries).map(([key, { query }]) => [key, stubs.queryResults.get(getFunctionName(query))])
+        Object.entries(queries).map(([key, { query, args }]) => {
+          stubs.queryArgs.set(getFunctionName(query), args);
+          return [key, stubs.queryResults.get(getFunctionName(query))];
+        })
       ),
     useConvexAuth: () => ({ isAuthenticated: true }),
     useQuery: (reference: never, args: unknown) => {
@@ -91,13 +95,13 @@ test.each([false, true])("SCRUM-902 financed cost query requires cost grant=%s",
   stubs.queryResults.set("dealWorkspace:financedDealCockpit", financedDirectDeal());
   render(<DealCockpit orgId={ORG} applicationId={APP} />);
   expect(stubs.queryArgs.get("financeDealCosts:listDealCosts"))
-    .toEqual(granted ? { orgId: ORG, applicationId: APP } : "skip");
+    .toEqual(granted ? { orgId: ORG, applicationId: APP } : undefined);
 });
 
 type FinancedDealCockpitData = Extract<DealCockpitData, { dealKind: "FINANCED" }>;
 type CashDealCockpitData = NonNullable<(typeof api.sales.dealCockpit)["_returnType"]>;
 
-function render(element: ReactElement) { return renderTree(element, { wrapper: OrgProvider }); }
+function render(element: ReactElement) { return renderOpened(element, { wrapper: OrgProvider }); }
 
 const ORG = "org1" as Id<"organizations">;
 const SALE = "sale_7731" as Id<"sales">;
@@ -198,6 +202,7 @@ function financedDirectDeal(): FinancedDealCockpitData {
     chequeNeedsCorrection: false,
     chequeNeedsAccountingReview: false,
     chequeFaceAttested: false,
+    fcCheque: { live: { kind: "NONE" }, attestTarget: null },
     supplierSettlementRouteRequired: false,
     economicsRecorded: true,
     economicsStamp: "fixture-economics-stamp",
@@ -305,7 +310,7 @@ test("supplier concession query is skipped without cost access and mounted with 
   });
   stubs.membership = { roleName: "Custom", permissions: ["view:sales", "view:finance_applications", "view:finance"] };
   const { rerender } = render(<DealCockpit orgId={ORG} applicationId={APP} />);
-  expect(stubs.queryArgs.get("financingEconomics:supplierConcessionBasis")).toBe("skip");
+  expect(stubs.queryArgs.get("financingEconomics:supplierConcessionBasis")).toBeUndefined();
   expect(screen.queryByTestId("gap-supplier-entitlement")).toBeNull();
   stubs.membership.permissions.push("view:cost_price");
   rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
@@ -534,7 +539,8 @@ describe.each(PATHS)("$path withholds the settlement on a DISPUTED claim, and sa
     const tree = mount();
     tree.serveSupplierReceipt({ actionable: false, reason: "CLAIM_NOT_OPEN" });
     expect(settleButton()).toBeNull();
-    expect(screen.queryByRole("status")).toBeNull();
+    // Live regions may be mounted empty; none of them says anything.
+    expect(screen.queryAllByRole("status").map((region) => region.textContent).join("")).toBe("");
   });
 });
 

@@ -1,239 +1,178 @@
-import {
-  Plus,
-  Users,
-  Clock3,
-  Handshake,
-  UserRoundPlus,
-  LayoutList,
-  Kanban,
-  Trophy,
-  Activity,
-  SearchX,
-} from "lucide-react";
-import { OverviewPanel, IconTile } from "@/components/ui/OverviewPanel";
-import { QueueTile } from "@/components/ui/QueueTile";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { LEAD_STAGES } from "@/convex/constants";
-
-import { LeadColumns, LeadRow } from "./LeadRow";
+"use client";
+import Link from "next/link";
+import { ChevronDown } from "lucide-react";
+import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
+import { mainButton, outlineButton, panel } from "@/components/page-kit/styles";
+import { counted } from "@/components/dashboard/showroom/wording";
+import { cn } from "@/lib/utils";
+import { ClosedLeads } from "./ClosedLeads";
 import { LeadDialogs } from "./LeadDialogs";
+import { LeadTools, SelectedLeads } from "./LeadFilters";
+import { LeadCard, LeadRow } from "./LeadRow";
+import { LeadBones } from "./LeadBones";
+import { LeadStatus, LIST_ID } from "./LeadStatus";
+import type { Lead, Place } from "./leadView";
 import { useLeadQueue, type LeadQueue } from "./useLeadQueue";
-import { LeadFilters } from "./LeadFilters";
-import { StageBadge } from "./LeadStage";
-import Loading from "@/app/(dashboard)/[orgId]/leads/loading";
-const tiles = [
-  ["all", "LeadTotalTile", Users, "text-indigo-100"],
-  ["active", "LeadActiveTile", Activity, "text-sky-200"],
-  ["new", "LeadFresh", UserRoundPlus, "text-teal-200"],
-  ["quiet", "LeadQuietTile", Clock3, "text-amber-200"],
-  ["closing", "LeadClosingTile", Handshake, "text-violet-200"],
-  ["won", "LeadWonTile", Trophy, "text-emerald-200"],
-] as const;
-function Pipeline({ q }: { q: LeadQueue }) {
+import { useLeadPage, type LeadPage } from "./useLeadReads";
+
+const PLACES = ["waiting", "first", "quiet", "moving"] as const satisfies readonly Place[];
+
+function Rows({ leads, q }: Readonly<{ leads: readonly Lead[]; q: LeadQueue }>) {
+  const { orgId, said } = q.page;
+  const marked = new Set(q.selected.map(({ id }) => id));
   return (
-    <div
-      className="flex snap-x gap-3 overflow-x-auto pb-3"
-      role="region"
-      aria-label={q.t("LeadProgress")}
-      tabIndex={0}
-    >
-      {LEAD_STAGES.filter(
-        (stage) => q.stageFilter === "ALL" || stage === q.stageFilter,
-      ).map((stage) => (
-        <section
-          key={stage}
-          className="w-72 max-w-[95%] shrink-0 snap-start rounded-2xl bg-muted/60 p-2"
-        >
-          <h3 className="flex items-center justify-between px-2 py-2 text-sm font-semibold">
-            <StageBadge stage={stage} />
-            {q.leadsByStage[stage].length}
-          </h3>
-          <ul className="space-y-2">
-            {q.leadsByStage[stage].map((lead) => (
-              <LeadRow key={lead._id} lead={lead} q={q} />
-            ))}
-          </ul>
-          {!q.leadsByStage[stage].length && (
-            <p className="p-4 text-center text-sm text-muted-foreground">
-              {q.t("EmptyStage")}
-            </p>
-          )}
-        </section>
+    <ul>
+      {leads.map((lead) => (
+        <LeadRow
+          key={lead.id}
+          lead={lead}
+          said={said}
+          orgId={orgId}
+          waits={q.waits}
+          highlighted={q.highlighted === lead.id}
+          mark={q.selecting ? { on: marked.has(lead.id), toggle: () => q.toggle(lead.id) } : undefined}
+        />
       ))}
+    </ul>
+  );
+}
+
+/** Whoever needs something first is on top. Another order is one plain list. */
+function List({ q }: Readonly<{ q: LeadQueue }>) {
+  const { access, said } = q.page;
+  const { t } = said;
+  if (q.sort !== "turn")
+    return (
+      <div className="border-t">
+        <Rows leads={q.shown} q={q} />
+      </div>
+    );
+  return PLACES.filter((place) => q.shownGroups[place].length > 0).map((place) => {
+    const leads = q.shownGroups[place];
+    const nobody = place === "quiet" ? leads.filter((lead) => !lead.seller) : [];
+    return (
+      <section key={place} aria-labelledby={`leads-${place}`}>
+        <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-2 border-b pb-2 pt-6">
+          <h3 id={`leads-${place}`} className="text-[1.0625rem] font-extrabold">
+            {t(`ProspectGroup_${place}`)}
+          </h3>
+          <span className="text-[0.9375rem] text-muted-foreground">
+            {leads.length}
+            {nobody.length > 0 && ` · ${counted(said, "ProspectOfThemNobody", nobody.length)}`}
+          </span>
+          {nobody.length > 0 && access.edit && access.people && (
+            <button type="button" aria-haspopup="dialog" onClick={() => q.setDialog({ kind: "give", leads: nobody })} className={cn(outlineButton, "px-4")}>
+              {counted(said, "ProspectShare", nobody.length)}
+            </button>
+          )}
+        </div>
+        <Rows leads={leads} q={q} />
+      </section>
+    );
+  });
+}
+
+/** The same leads by stage, in as many columns as fit. Nothing scrolls sideways, and any stage can be folded. */
+function Board({ q }: Readonly<{ q: LeadQueue }>) {
+  const { orgId, access, said, openStages } = q.page;
+  const { t, stageName } = said;
+  const marked = new Set(q.selected.map(({ id }) => id));
+  // A stage the dealership switched off is still shown while someone is in it.
+  const stages = [...new Set([...openStages, ...q.shown.map(({ stage }) => stage)])];
+  return (
+    <div className="mt-5 grid items-start gap-3 @min-[620px]:grid-cols-2 @min-[940px]:grid-cols-3">
+      {stages.map((stage) => {
+        const leads = q.shown.filter((lead) => lead.stage === stage);
+        return (
+          <details key={stage} open className={cn(panel, "group min-w-0 p-3")}>
+            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-lg px-1 focus-visible:outline-2 focus-visible:outline-(--show-accent-text) [&::-webkit-details-marker]:hidden">
+              <h3 className="font-extrabold">{stageName(stage)}</h3>
+              <span className="text-muted-foreground">{leads.length}</span>
+              <ChevronDown aria-hidden className="ms-auto size-5 text-muted-foreground group-open:rotate-180" />
+            </summary>
+            {leads.length > 0 ? (
+              <ul className="mt-1 space-y-2">
+                {leads.map((lead) => (
+                  <LeadCard
+                    key={lead.id}
+                    lead={lead}
+                    said={said}
+                    orgId={orgId}
+                    waits={q.waits}
+                    highlighted={q.highlighted === lead.id}
+                    mark={q.selecting ? { on: marked.has(lead.id), toggle: () => q.toggle(lead.id) } : undefined}
+                    onMove={access.edit ? () => q.setDialog({ kind: "stage", leads: [lead] }) : undefined}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="px-1 pb-1 text-sm text-muted-foreground">{t("ProspectStageEmpty")}</p>
+            )}
+          </details>
+        );
+      })}
     </div>
   );
 }
-export function LeadInbox() {
-  const q = useLeadQueue();
-  const { t } = q;
-  if (q.loading) return <Loading />;
-  const more = q.leadsStatus !== "Exhausted";
+
+function Inbox({ page }: Readonly<{ page: LeadPage }>) {
+  const q = useLeadQueue(page);
+  const { orgId, access, said } = page;
+  const { t } = said;
+  if (q.loading) return <LeadBones />;
+  const none = q.allRead && q.open.length === 0;
+  // One main button on the page: this one only while nobody needs anything.
+  const quiet = q.reads.quiet.state === "ready" ? q.reads.quiet.data.quietCount : 1;
+  const calm = none || (q.allWaitsRead && q.waits.size === 0 && q.groups.first.length === 0 && quiet === 0 && q.allRead);
+  const close = () => q.setDialog(null);
   return (
-    <div className="mx-auto max-w-[1400px] space-y-3 pb-8 sm:space-y-4 [overflow-wrap:anywhere]">
-      <header className="flex items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold tracking-tight rtl:tracking-normal">
-          {t("LeadProgress")}
-        </h1>
-        {q.canCreateLeads && (
-          <Button
-            className="h-10 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700"
-            onClick={q.handleAddNew}
-          >
-            <Plus />
-            {t("AddLead")}
-          </Button>
-        )}
-      </header>
-      <OverviewPanel
-        featured
-        className="grid grid-cols-3 auto-rows-fr gap-1 rtl:[&_button>span:last-child>span]:whitespace-nowrap rtl:max-sm:[&_button>span:last-child>span]:text-[11px] rtl:[&_button>span:last-child]:justify-center rtl:[&_button>span:last-child>span]:leading-5 p-1.5 sm:p-2 lg:grid-cols-6 max-xl:[&_button>span:first-child]:hidden max-xl:[&_button]:justify-center max-xl:[&_button]:text-center [&_button]:px-1.5 max-sm:[&_button]:py-1"
-      >
-        {tiles.map(([k, label, icon, color]) => (
-          <QueueTile
-            key={k}
-            controls="lead-results"
-            active={q.scope === k}
-            icon={icon}
-            color={color}
-            label={t(label)}
-            count={String(q.counts[k]) + (more ? "+" : "")}
-            onClick={() => {
-              q.setScope(k);
-              q.setStageFilter("ALL");
-            }}
-          />
-        ))}
-      </OverviewPanel>
-      <OverviewPanel className="min-w-0 gap-3 p-3 sm:gap-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="flex items-center gap-1.5 text-base sm:text-lg font-semibold">
-            {t("LeadQueue")}
-            <span
-              role="status"
-              className="rounded-full bg-muted px-2 text-sm tabular-nums"
-            >
-              {q.filteredLeads.length}
-              {more && "+"}
-            </span>
+    <PageFrame className="space-y-6">
+      <PageHead
+        title={t("ProspectTitle")}
+        note={t("ProspectIntro")}
+        action={
+          access.create && (
+            <button type="button" aria-haspopup="dialog" onClick={() => q.setDialog({ kind: "add" })} className={calm ? mainButton : outlineButton}>
+              {t("ProspectAdd")}
+            </button>
+          )
+        }
+      />
+      <LeadStatus q={q} />
+      {q.linkedElsewhere && (
+        <p className={cn(panel, "px-[18px] py-4")}>
+          {t("ProspectElsewhere")}{" "}
+          <Link prefetch={false} href={`/${orgId}/leads/${q.linkedElsewhere}`} className="inline-flex min-h-6 items-center font-bold underline underline-offset-4">
+            {t("ProspectOpenIt")}
+          </Link>
+        </p>
+      )}
+      {!none && (
+        <section aria-labelledby={LIST_ID}>
+          <h2 id={LIST_ID} tabIndex={-1} className="sr-only">
+            {t("ProspectOpenList")}
           </h2>
-          <div className="flex items-center gap-2">
-            {q.canEditLeads && (q.filteredLeads.length > 0 || q.selecting) && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="rounded-xl px-2"
-                disabled={q.isBulkUpdating}
-                aria-pressed={q.selecting}
-                onClick={q.toggleSelecting}
-              >
-                {t(q.selecting ? "LeadDoneSelecting" : "LeadSelectMode")}
-              </Button>
-            )}
-            <div className="flex items-center gap-1 rounded-xl bg-muted p-1">
-              {(
-                [
-                  ["table", "LeadListView", LayoutList],
-                  ["kanban", "LeadBoardView", Kanban],
-                ] as const
-              ).map(([v, key, Icon]) => (
-                <Button
-                  key={v}
-                  aria-pressed={q.view === v}
-                  variant="ghost"
-                  size="sm"
-                  className="rounded-lg px-2 max-sm:[&_svg]:hidden aria-pressed:bg-card aria-pressed:shadow-xs"
-                  onClick={() => q.setView(v)}
-                >
-                  <Icon />
-                  {t(key)}
-                </Button>
-              ))}
-            </div>
-          </div>
-        </div>
-        <LeadFilters q={q} />
-        {more && (
-          <p className="text-xs text-muted-foreground">{t("LeadLoaded")}</p>
-        )}
-        <div id="lead-results">
-          {!q.filteredLeads.length ? (
-            <div className="flex flex-col items-center gap-3 py-12 text-center">
-              <IconTile
-                icon={SearchX}
-                color="bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
-              />
-              <h3 className="font-semibold">
-                {t(
-                  !q.counts.all && q.canCreateLeads && !more
-                    ? "NoLeadsFoundDescription"
-                    : "NoLeadsFound",
-                )}
-              </h3>
-            </div>
-          ) : (
+          <LeadTools q={q} />
+          {q.shown.length > 0 && (q.view === "kanban" ? <Board q={q} /> : <List q={q} />)}
+          <SelectedLeads q={q} />
+          {!q.finding && !q.allRead && (
             <>
-              {q.canEditLeads && q.selecting && (
-                <label className="mb-3 flex w-fit items-center gap-2 text-xs text-muted-foreground">
-                  <Checkbox
-                    className="size-6"
-                    disabled={q.isBulkUpdating}
-                    checked={q.allFilteredSelected}
-                    onCheckedChange={q.toggleAllFilteredLeads}
-                    aria-label={t("SelectAllFilteredLeads")}
-                  />
-                  {t("SelectAllFilteredLeads")}
-                </label>
-              )}
-              {q.view === "table" && <LeadColumns q={q} />}
-              {q.view === "kanban" ? (
-                <Pipeline q={q} />
-              ) : (
-                q.groups.map(
-                  (group) =>
-                    group.rows.length > 0 && (
-                      <section key={group.label}>
-                        {group.label && (
-                          <h3
-                            className={
-                              "flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold " +
-                              (group.label === "LeadRevisit"
-                                ? "bg-amber-500/10 text-amber-900 dark:text-amber-200"
-                                : group.label === "LeadContact"
-                                  ? "bg-teal-500/10 text-teal-800 dark:text-teal-200"
-                                  : "bg-muted text-muted-foreground")
-                            }
-                          >
-                            {t(group.label)}
-                            <span className="rounded-full bg-card px-2">
-                              {group.rows.length}
-                            </span>
-                          </h3>
-                        )}
-                        <ul className="divide-y">
-                          {group.rows.map((lead) => (
-                            <LeadRow key={lead._id} lead={lead} q={q} />
-                          ))}
-                        </ul>
-                      </section>
-                    ),
-                )
-              )}
+              <p className="mt-4 text-muted-foreground">{t("ProspectNotAllRead")}</p>
+              <button type="button" disabled={q.status !== "CanLoadMore"} onClick={q.loadMore} className={cn(outlineButton, "mt-2 w-full")}>
+                {t("WorkMore")}
+              </button>
             </>
           )}
-          {more && (
-            <Button
-              className="mt-3 w-full"
-              variant="outline"
-              disabled={q.leadsStatus !== "CanLoadMore"}
-              onClick={() => q.loadMoreLeads(25)}
-            >
-              {t(q.leadsStatus === "LoadingMore" ? "Loading" : "LoadMore")}
-            </Button>
-          )}
-        </div>
-      </OverviewPanel>
-      <LeadDialogs q={q} />
-    </div>
+        </section>
+      )}
+      <ClosedLeads q={q} />
+      {q.dialog && <LeadDialogs dialog={q.dialog} page={page} editor={q.editor} current={q.current} onClose={close} />}
+    </PageFrame>
   );
+}
+
+/** The leads: whose turn it is, who has waited longest, and everyone who asked and has not bought yet. */
+export function LeadInbox() {
+  const page = useLeadPage();
+  return page ? <Inbox key={page.orgId} page={page} /> : <LeadBones />;
 }

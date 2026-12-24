@@ -59,6 +59,7 @@ import {
   type FinancedSalePlanPayload,
 } from "../accounting/postingRules";
 import { isServerDerivedPlanVersion } from "./financedSalePostingPlan";
+import { freezeFinancedNetRevenue } from "./approvalExcessPlan";
 import {
   assertConcessionBuiltOnCurrentPlan,
   effectiveSupplierEntitlementMinor,
@@ -1037,6 +1038,10 @@ async function resolveReservationDeposits(
   };
 }
 
+/** Asked when the held deposit is larger than the bill and no treatment was stated; the deal page shows it too. */
+export const unappliedDepositMessage = (): string =>
+  `The reservation deposit held on this vehicle is larger than what the dealership billed the customer for it, so part of it would be left unapplied. Record what happens to that money: applied to what they owe the dealership, applied to the supplier settlement, ${DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED ? "refunded, or forfeited." : "refunded, forfeited, or an approved other treatment with a reason."}`;
+
 async function resolveQuoteReservationDeposits(
   ctx: MutationCtx,
   opts: {
@@ -1142,17 +1147,9 @@ async function resolveQuoteReservationDeposits(
       // recorded on consigned sales so an auditor can see which of several
       // possible dispositions applied; on owned stock APPLIED has only ever
       // meant one thing, so nothing is recorded and old rows stay comparable.
-      return await applyHeldDeposits(
-        ctx,
-        opts,
-        isSourced ? "APPLY_TO_DEALER_AMOUNT" : undefined
-      );
+      return await applyHeldDeposits(ctx, opts, isSourced ? "APPLY_TO_DEALER_AMOUNT" : undefined);
     }
-    throw new ConvexError(
-      DEPOSIT_OTHER_TREATMENT_PILOT_DISABLED
-        ? "The reservation deposit held on this vehicle is larger than what the dealership billed the customer for it, so part of it would be left unapplied. Record what happens to that money: applied to what they owe the dealership, applied to the supplier settlement, refunded, or forfeited."
-        : "The reservation deposit held on this vehicle is larger than what the dealership billed the customer for it, so part of it would be left unapplied. Record what happens to that money: applied to what they owe the dealership, applied to the supplier settlement, refunded, forfeited, or an approved other treatment with a reason."
-    );
+    throw new ConvexError(unappliedDepositMessage());
   }
 
   const treatment = stated;
@@ -1803,7 +1800,7 @@ async function beginSaleCompletionSideEffects(
   if (
     prepared.consignedFinancedNetMinor !== undefined &&
     frozenNetRevenueMinor !== undefined &&
-    prepared.consignedFinancedNetMinor !== frozenNetRevenueMinor
+    prepared.consignedFinancedNetMinor !== frozenNetRevenueMinor - (args.financedSalePlan?.approvalExcessMinor ?? 0)
   ) {
     throw new ConvexError(SUPPLIER_CONCESSION_REFUSALS.BASIS_STALE);
   }
@@ -1876,18 +1873,11 @@ async function beginSaleCompletionSideEffects(
     idempotencyKey: args.idempotencyKey,
   });
   if (frozenNetRevenueMinor !== undefined) {
-    if (!Number.isSafeInteger(frozenNetRevenueMinor)) {
-      throw new ConvexError(
-        "This financed sale's net revenue is not a representable amount, so it cannot be recorded. Re-derive the deal's settlement before completing it."
-      );
-    }
-    await ctx.db.patch(saleId, {
-      financedNetRevenue: {
-        minor: frozenNetRevenueMinor,
-        currency: prepared.currency,
-        // K, frozen beside the net so the readers bound the entitlement by what completion did.
-        considerationMinor: serverConsiderationMinor,
-      },
+    await freezeFinancedNetRevenue(ctx, saleId, {
+      minor: frozenNetRevenueMinor,
+      currency: prepared.currency,
+      considerationMinor: serverConsiderationMinor,
+      plan: args.financedSalePlan,
     });
   }
 

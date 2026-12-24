@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { test, expect } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 /**
  * The collapsed phone chat bar is fixed to the bottom edge of EVERY page, so it
@@ -49,7 +50,7 @@ test.beforeAll(async () => {
 });
 
 for (const locale of LOCALES) {
-  test(`a collapsed chat bar leaves the page's primary action clickable · ${locale} · 390px`, async ({ browser }) => {
+  test(`a collapsed chat bar leaves the page's primary action clickable · ${locale} · 390px`, async ({ browser }, testInfo) => {
     const context = await newContainedContext(browser, { viewport: { width: 390, height: 844 } });
     const page = await context.newPage();
     try {
@@ -94,7 +95,7 @@ for (const locale of LOCALES) {
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
       );
       expect(overflow, "sideways scroll").toBeLessThanOrEqual(0);
-      await page.screenshot({ path: resolve(OUT_DIR, `shot-collapsed-${locale}-390.png`), fullPage: true });
+      await captureWithDiagnostics(page, { path: resolve(OUT_DIR, `shot-collapsed-${locale}-390.png`), fullPage: true }, () => testInfo.outputPath("capture-failure.json"));
     } finally {
       await context.close();
     }

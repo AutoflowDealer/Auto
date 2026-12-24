@@ -6,7 +6,7 @@ import { api } from "@/convex/_generated/api";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { Bell, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { barBadge, barButton } from "@/components/layout/shellStyles";
 import { toast } from "@/components/ui/sonner";
 import { Doc, Id } from "@/convex/_generated/dataModel";
 import Link from "next/link";
@@ -125,24 +125,19 @@ export function NotificationsBell() {
     <div className="relative" ref={dropdownRef}>
       {/* The bell is the only entry to Notifications now that the sidebar no
           longer lists it (SCRUM-890), so it needs an accessible name. */}
-      <Button
-        variant="ghost"
-        size="icon"
-        className="relative"
+      <button
+        type="button"
+        className={barButton}
         onClick={() => setOpen(!open)}
         aria-label={t("Notifications")}
         aria-expanded={open}
+        data-bell={notifications ? "loaded" : "loading"} // no badge means zero only once loaded: cross-screen-oracle.spec.ts
       >
-        <Bell className="h-5 w-5 text-muted-foreground" />
+        <Bell className="size-[21px]" aria-hidden="true" />
         {unreadCount > 0 && (
-          <Badge
-            variant="destructive"
-            className="absolute -top-1 -end-1 h-5 w-5 flex items-center justify-center p-0 text-[10px]"
-          >
-            {unreadCount}
-          </Badge>
+          <span className={barBadge}>{unreadCount}</span>
         )}
-      </Button>
+      </button>
 
       {open && (
         <div className="absolute end-0 top-12 mt-2 w-80 bg-background border rounded-md shadow-lg z-50 overflow-hidden">
@@ -155,7 +150,7 @@ export function NotificationsBell() {
             )}
           </div>
 
-          <div className="max-h-80 overflow-y-auto">
+          <div className="max-h-80 overflow-y-auto [scrollbar-width:none]">
             {notifications === undefined ? (
               <div className="p-4 text-center text-sm text-muted-foreground">{t("Loading")}</div>
             ) : notifications.length === 0 ? (
@@ -168,7 +163,7 @@ export function NotificationsBell() {
                   return (
                     <div
                       key={notif._id}
-                      className={`group relative flex items-start gap-3 p-4 border-b last:border-0 hover:bg-muted/50 transition-colors ${!notif.isRead ? 'bg-blue-50/50 dark:bg-blue-950/20' : ''}`}
+                      className={`group relative flex items-start gap-3 p-4 border-b last:border-0 hover:bg-muted/50 transition-colors ${!notif.isRead ? 'bg-(--shell-panel)' : ''}`}
                     >
                       {/* The whole notification is the target, not just the
                           title text. Clicking the message — or the empty space

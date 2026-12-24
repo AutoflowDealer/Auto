@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -30,6 +30,8 @@ import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Textarea } from "@/components/ui/textarea";
 import { getErrorMessage } from "@/lib/errors";
+import { dropDraft, useKeptForm, type KeptForm } from "@/hooks/useKeptForm";
+import { useTestDriveAccess } from "@/hooks/useTestDriveAccess";
 
 const testDriveSchema = z.object({
   customerId: z.string().min(1, "Customer is required"),
@@ -38,33 +40,47 @@ const testDriveSchema = z.object({
   notes: z.string().optional(),
 });
 
-type TestDriveFormValues = z.infer<typeof testDriveSchema>;
+export type TestDriveFormValues = z.infer<typeof testDriveSchema>;
 
 interface TestDriveDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   vehicleId: Id<"vehicles">;
   testDrive?: any | null; // Pass null for new test drive
+  /** Where the typing and "being sent" live when they must outlive this window. */
+  kept?: KeptForm<TestDriveFormValues>;
+  /** Asked when a finished drive is about to be sent: the reason not to, or null. */
+  whyNotComplete?: () => string | null;
 }
 
-export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: TestDriveDialogProps) {
+export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive, kept, whyNotComplete }: TestDriveDialogProps) {
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
 
-  const { results: customers } = usePaginatedQuery(
+  // This dialog stays mounted while closed, so the lists are read only once it is open,
+  // and only by someone the server would answer.
+  const { isLoading: permissionsLoading, canReadCustomers, canReadStaff, canLog, canComplete } = useTestDriveAccess();
+  // The same right as the button that opened the dialog, which can be withdrawn while it is open.
+  const allowed = testDrive ? canComplete : canLog;
+  const { results: customers, status: customersStatus } = usePaginatedQuery(
     api.customers.list,
-    activeOrgId ? { orgId: activeOrgId } : "skip",
+    open && activeOrgId && canReadCustomers ? { orgId: activeOrgId } : "skip",
     { initialNumItems: 100 }
   );
-  const { results: memberships } = usePaginatedQuery(
+  const { results: memberships, status: staffStatus } = usePaginatedQuery(
     api.memberships.list,
-    activeOrgId ? { orgId: activeOrgId } : "skip",
+    open && activeOrgId && canReadStaff ? { orgId: activeOrgId } : "skip",
     { initialNumItems: 100 }
   );
+  // A skipped query reports the same status, so it only means "loading" for a list we read.
+  const customersLoading = permissionsLoading || (canReadCustomers && customersStatus === "LoadingFirstPage");
+  const staffLoading = permissionsLoading || (canReadStaff && staffStatus === "LoadingFirstPage");
+  // A picker without its list says why, never that there is nothing to choose.
+  const customersRefused = canReadCustomers ? undefined : t("NoAccess");
+  const staffRefused = canReadStaff ? undefined : t("NoAccess");
 
   const createTestDrive = useMutation(api.test_drives.create);
   const completeTestDrive = useMutation(api.test_drives.complete);
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const form = useForm<z.infer<typeof testDriveSchema>>({
     resolver: zodResolver(testDriveSchema as any),
@@ -76,26 +92,30 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
     },
   });
 
+  const [isSubmitting, setIsSubmitting] = useKeptForm(form, open, kept);
+  const draftRef = kept?.draftRef;
+  // A window opened again while the first one is still being sent empties once that one is saved.
+  const keptSending = kept?.sending;
+
   useEffect(() => {
-    if (testDrive && open) {
-      form.reset({
-        customerId: testDrive.customerId,
-        salespersonId: testDrive.salespersonId,
-        demoPlateNumber: testDrive.demoPlateNumber || "",
-        notes: testDrive.notes || "",
-      });
-    } else if (open && !testDrive) {
-      form.reset({
-        customerId: "",
-        salespersonId: "",
-        demoPlateNumber: "",
-        notes: "",
-      });
-    }
-  }, [testDrive, open, form]);
+    if (!open) return;
+    form.reset(
+      draftRef?.current ?? {
+        customerId: testDrive?.customerId ?? "",
+        salespersonId: testDrive?.salespersonId ?? "",
+        demoPlateNumber: testDrive?.demoPlateNumber || "",
+        notes: testDrive?.notes || "",
+      },
+    );
+  }, [testDrive, open, form, draftRef, keptSending]);
 
   const onSubmit = async (values: TestDriveFormValues) => {
-    if (!activeOrgId) return;
+    if (!activeOrgId || isSubmitting) return;
+    const reason = testDrive ? whyNotComplete?.() : null;
+    if (reason) {
+      toast.error(reason);
+      return;
+    }
     setIsSubmitting(true);
     try {
       if (testDrive && !testDrive.endTime) {
@@ -120,6 +140,7 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
         });
         toast.success(t("TestDriveStartedSuccess" as any));
       }
+      dropDraft(draftRef);
       onOpenChange(false);
     } catch (error) {
       toast.error(getErrorMessage(error));
@@ -159,6 +180,12 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
                         label: `${c.firstName} ${c.lastName}`,
                         subLabel: c.phone || undefined,
                       })) ?? []}
+                      loading={customersLoading}
+                      loadingLabel={t("Loading")}
+                      emptyLabel={customersRefused}
+                      noResultsLabel={customersRefused}
+                      // A saved drive names its own customer while the list cannot.
+                      selectedFallbackLabel={testDrive?.customerName}
                     />
                   </FormControl>
                   <FormMessage />
@@ -183,6 +210,11 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
                         label: m.userName || m.userEmail,
                         subLabel: m.roleName || undefined,
                       })) ?? []}
+                      loading={staffLoading}
+                      loadingLabel={t("Loading")}
+                      emptyLabel={staffRefused}
+                      noResultsLabel={staffRefused}
+                      selectedFallbackLabel={testDrive?.salespersonName}
                     />
                   </FormControl>
                   <FormMessage />
@@ -218,11 +250,15 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive }: Te
               )}
             />
 
+            {!permissionsLoading && !allowed && (
+              <p role="status" className="text-sm text-muted-foreground">{t("AccessNotAllowedActionDescription")}</p>
+            )}
+
             <div className="flex justify-end gap-2 pt-4">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
                 {t("Cancel" as any)}
               </Button>
-              <Button type="submit" disabled={isSubmitting}>
+              <Button type="submit" disabled={isSubmitting || !allowed}>
                 {isSubmitting ? (t("Saving" as any)) : testDrive ? (t("CompleteDrive" as any)) : (t("StartDrive" as any))}
               </Button>
             </div>

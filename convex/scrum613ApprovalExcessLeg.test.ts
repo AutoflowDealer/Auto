@@ -10,11 +10,15 @@
  */
 import { describe, expect, test, vi } from "vitest";
 import {
-  finalizeAsOwner, insertReceiptBank, payForwardAsOwner, readyDeal, refusalDataOf, seedFinancedDealership,
+  finalizeAsOwner, payForwardAsOwner, readyDeal, refusalDataOf, seedFinancedDealership,
 } from "../test-utils/financedDealFixture";
-import { seedBank } from "../test-utils/bankFixture";
+import {
+  A, COST, E, F, P, PERMS, appOf, confirmDisbursement, excessDeal as sharedExcessDeal, expectLiteralRows,
+  forwardArgs, journalRows, readAll, row, writes, type DealOptions, type Seeded,
+} from "../test-utils/approvalExcessFixture";
 import { registerHandover } from "../test-utils/convexTest";
 import { api } from "./_generated/api";
+import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 
 vi.mock("./rateLimit", () => ({
@@ -26,134 +30,13 @@ vi.mock("./rateLimit", () => ({
 }));
 
 const MODULES = import.meta.glob("./**/*.ts");
-const PERMS = [
-  "create:sales", "view:sales", "edit:sales", "view:vehicles", "create:vehicles", "edit:vehicles",
-  "view:customers", "create:customers", "approve:requests", "view:finance_applications",
-  "create:finance_application", "review:finance_application", "approve:finance_application",
-  "manage:supplier_settlement", "cancel:closed_deal", "confirm:finance_disbursement",
-  "verify:finance_documents", "register:vehicle_handover", "register:expected_payment",
-  "manage:finance", "view:finance", "view:commissions", "manage:commissions", "view:reports", "manage:settings",
-  "view:cost_price",
-];
 
-const A = 12_500_000;
-const F = 11_000_000;
-const P = 1_740_000;
-const E = 240_000;
-const COST = 9_000_000;
-const DAY = 24 * 60 * 60 * 1000;
-
-interface DealOptions {
-  /** Held deposit rows H, in minor units (default: all of P). */
-  heldMinor?: number;
-  /** Confirmed direct payment to the finance company, in minor units. */
-  directMinor?: number;
-  financingMinor?: number;
-  sourced?: boolean;
-  /** After the handover, shrink the held deposit row to this (the first payment is then unproven). */
-  shrinkHeldToMinor?: number;
-}
-
-/** A deal driven through the real mutations to the point where it can be paid forward and finalized. */
-async function excessDeal(tag: string, o: DealOptions = {}) {
-  const heldMinor = o.heldMinor ?? P;
-  const s = await seedFinancedDealership(tag, {
-    modules: MODULES, ownerPerms: PERMS, label: "S613L", vinPrefix: "VIN613L", actors: {}, sourced: o.sourced ?? false,
-    commissionMode: "AUTO_MEMBER",
-  });
-  const quoteId = await s.owner.as.mutation(api.quotes.saveQuote, {
-    orgId: s.orgId, customerId: s.customerId, vehicleId: s.vehicleId, mode: "CONFIGURED_FINANCE_COMPANY",
-    companyId: s.companyId, customerEligibilityStatusIds: [s.customerStatusId],
-    vehiclePrice: A / 1000, downPayment: P / 1000, totalFinancedAmount: (A - P) / 1000, termMonths: 48,
-  });
-  const depositId = await s.owner.as.mutation(api.deposits.create, {
-    orgId: s.orgId, quoteId, amount: heldMinor / 1000, method: "CASH", idempotencyKey: `s613-deposit-${tag}`,
-  });
-  const applicationId = await s.owner.as.mutation(api.applications.createFromQuote, { orgId: s.orgId, quoteId });
-  await s.owner.as.mutation(api.financingEconomics.recordSubmittedQuotation, {
-    orgId: s.orgId, applicationId, submittedQuotationMinor: A, source: "MANUAL_ENTRY",
-  });
-  await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
-    orgId: s.orgId, applicationId, approvedAmountMinor: A, approvedFinancingAmountMinor: o.financingMinor ?? F,
-    basis: "MANUAL", notes: "Approval above the approved value.",
-  });
-  await s.owner.as.mutation(api.applications.updateStatus, { orgId: s.orgId, applicationId, status: "UNDER_REVIEW" });
-  await s.approver.as.mutation(api.applications.updateStatus, { orgId: s.orgId, applicationId, status: "APPROVED" });
-  if (o.directMinor) {
-    await s.approver.as.mutation(api.customerFinanceCompanyPayments.confirmFirstPayment, {
-      orgId: s.orgId, applicationId, amountMinor: o.directMinor, paidAt: Date.now(),
-      reference: "Direct lender receipt", kind: "RECEIPT", idempotencyKey: `s613-direct-${tag}`,
-    });
-  }
-  await registerHandover(s.owner.as, api, s.orgId, applicationId);
-  if (o.shrinkHeldToMinor !== undefined) {
-    // The proof that satisfied the handover is gone: P is more than the deposit rows plus confirmed direct payments.
-    await s.t.run(async (ctx) => {
-      await ctx.db.patch(depositId, { amount: o.shrinkHeldToMinor! / 1000, amountMinor: o.shrinkHeldToMinor });
-      await ctx.db.patch(applicationId, { firstPaymentEvidenceChecked: undefined });
-    });
-  }
-  await s.owner.as.mutation(api.applications.registerExpectedPayment, {
-    orgId: s.orgId, applicationId, method: "BANK_TRANSFER", expectedDate: Date.now(),
-  });
-  const feeId = await s.owner.as.mutation(api.financeDealCosts.recordDealFee, {
-    expectedCurrency: "JOD", idempotencyKey: `s613-fee-${tag}`, orgId: s.orgId, applicationId,
-    feeType: "OTHER_CLOSING_EXPENSE", paidBy: "DEALER", paidTo: "OTHER", accountingTreatment: "SELLING_EXPENSE",
-    deductedFromSettlement: false, actualAmountMinor: 0, description: "No closing costs.",
-  });
-  await s.owner.as.mutation(api.financeDealCosts.reconcileDealFee, {
-    orgId: s.orgId, feeId, notes: "Matched.", expectedActualAmountMinor: 0, expectedActualEvidenceRevision: 0,
-  });
-  return { s, applicationId, quoteId, depositId };
-}
-type Seeded = Awaited<ReturnType<typeof excessDeal>>["s"];
-
-const appOf = (s: Seeded, id: Id<"financeApplications">) => s.t.run((ctx) => ctx.db.get(id));
-
-async function journalRows(s: Seeded) {
-  return await s.t.run(async (ctx) => {
-    const entries = await ctx.db.query("journalEntries").withIndex("by_org", (q) => q.eq("orgId", s.orgId)).collect();
-    const status = new Map(entries.map((entry) => [entry._id, entry.status]));
-    const lines = await ctx.db.query("journalLines").withIndex("by_org", (q) => q.eq("orgId", s.orgId)).collect();
-    return await Promise.all(lines.map(async (line) => ({
-      account: (await ctx.db.get(line.accountId))?.code,
-      currency: line.currency,
-      debit: line.debitMinor,
-      credit: line.creditMinor,
-      entryStatus: status.get(line.journalEntryId),
-    })));
-  });
-}
-type Row = Awaited<ReturnType<typeof journalRows>>[number];
-const row = (account: string, debit: number, credit: number): Row => ({
-  account, currency: "JOD", debit, credit, entryStatus: "POSTED",
-});
-function expectLiteralRows(actual: Row[], expected: Row[]) {
-  const key = (r: Row) => [r.account ?? "", String(r.debit).padStart(12, "0"), String(r.credit).padStart(12, "0"), r.entryStatus].join("|");
-  const order = (a: Row, b: Row) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0);
-  expect([...actual].sort(order)).toEqual([...expected].sort(order));
-  expect(actual.reduce((total, r) => total + r.debit - r.credit, 0)).toBe(0);
-}
-
-/** Row counts of every table a money door could write, to prove "nothing was written". */
-async function writes(s: Seeded) {
-  return await s.t.run(async (ctx) => ({
-    forwards: (await ctx.db.query("financeCompanyForwards").collect()).length,
-    events: (await ctx.db.query("accountingEvents").collect()).length,
-    journals: (await ctx.db.query("journalEntries").collect()).length,
-    sales: (await ctx.db.query("sales").collect()).length,
-  }));
-}
-
-async function forwardArgs(s: Seeded, applicationId: Id<"financeApplications">, expectedAmountMinor: number, key = "fwd") {
-  return {
-    orgId: s.orgId, applicationId, method: "BANK_TRANSFER" as const, bankAccountId: await seedBank(s.t, s.orgId),
-    paidAt: Date.now(), expectedAmountMinor, reference: "S613-FORWARD", idempotencyKey: `s613-${key}-${applicationId}`,
-  };
-}
+/** The shared excess deal, owned car unless a test says otherwise. */
+const excessDeal = (tag: string, o: Omit<DealOptions, "modules"> = {}) =>
+  sharedExcessDeal(tag, { modules: MODULES, ...o });
 
 /** The deal rows of a financed sale that closed with the excess, held in full: A 12,500,000, H 1,740,000. */
-const heldExcessRows = (forward: number): Row[] => [
+const heldExcessRows = (forward: number) => [
   row("1100", P, 0), row("2100", 0, P), // the customer's first payment is held (receipt)
   row("1210", A, 0), // the finance company owes the approved value
   row("2100", P, 0), // the held payment is released to the sale
@@ -189,7 +72,7 @@ describe("SCRUM-613 approval excess: held first payment (all of P with the deale
       forwardContributionPortionMinor: 0, approvalExcessMinor: E,
     });
     expect((await s.t.run((ctx) => ctx.db.get(depositId)))?.status).toBe("APPLIED");
-    expectLiteralRows(await journalRows(s), heldExcessRows(1_500_000));
+    await expectLiteralRows(s, heldExcessRows(1_500_000));
     const sale = await s.t.run((ctx) => ctx.db.get(app!.finalizedSaleId!));
     // Frozen net revenue = A + R + E - D = 12,740,000.
     expect(sale?.financedNetRevenue?.minor).toBe(12_740_000);
@@ -235,7 +118,7 @@ describe("SCRUM-613 approval excess: part of P paid directly to the finance comp
     const { s, applicationId } = await excessDeal("direct", { heldMinor: 1_000_000, directMinor: 740_000 });
     await s.owner.as.mutation(api.financeCompanyForward.recordFinanceCompanyForward, await forwardArgs(s, applicationId, 760_000));
     await finalizeAsOwner(s, applicationId, { payForward: false });
-    expectLiteralRows(await journalRows(s), [
+    await expectLiteralRows(s, [
       row("1100", 1_000_000, 0), row("2100", 0, 1_000_000),
       row("1210", A, 0), row("2100", 1_000_000, 0),
       row("4100", 0, A), row("4100", 0, E),
@@ -248,20 +131,6 @@ describe("SCRUM-613 approval excess: part of P paid directly to the finance comp
 });
 
 describe("SCRUM-613 approval excess: five readers agree on the deal's revenue and profit", () => {
-  async function readAll(s: Seeded, applicationId: Id<"financeApplications">) {
-    const window = { startDate: Date.now() - 30 * DAY, endDate: Date.now() + DAY };
-    const report = await s.owner.as.query(api.reports.getSalesAndProfitReport, { orgId: s.orgId, ...window });
-    const pnl = await s.owner.as.query(api.reports.getProfitAndLoss, { orgId: s.orgId, ...window });
-    const dashboard = await s.owner.as.query(api.dashboard.stats, { orgId: s.orgId, timeRange: "ALL_TIME" });
-    const overview = await s.owner.as.query(api.dealOverview.financedDealOverview, { orgId: s.orgId, applicationId });
-    const income = await s.owner.as.query(api.accountingReports.incomeStatement, {
-      orgId: s.orgId, fromDate: Date.UTC(s.fiscalYear, 0, 1), toDate: Date.UTC(s.fiscalYear, 11, 31, 23, 59, 59, 999),
-    });
-    const app = await appOf(s, applicationId);
-    const sale = await s.t.run((ctx) => ctx.db.get(app!.finalizedSaleId!));
-    return { report, pnl, dashboard, overview, income, sale };
-  }
-
   test("excess deal: journal, frozen net, sales report, P&L, deal page and dashboard all say revenue 12,740,000 and profit 3,740,000", async () => {
     const { s, applicationId } = await excessDeal("five");
     await s.owner.as.mutation(api.financeCompanyForward.recordFinanceCompanyForward, await forwardArgs(s, applicationId, A - F));
@@ -346,7 +215,7 @@ describe("SCRUM-613 approval excess: unsupported shapes refuse with a coded reas
 
   test("a held deposit smaller than the excess refuses with EXCESS_EXCEEDS_HELD_DEPOSIT and writes nothing", async () => {
     // P is all direct (nothing held): H = 0 < E.
-    const { s, applicationId } = await excessDeal("belowE", { heldMinor: 100_000, directMinor: 1_640_000 });
+    const { s, applicationId } = await excessDeal("belowE", { heldMinor: 100_000, directMinor: 1_640_000, handover: "legacy" });
     const before = await writes(s);
     const d = await doors(s, applicationId);
     expect(d.forward?.code).toBe("EXCESS_EXCEEDS_HELD_DEPOSIT");
@@ -354,9 +223,13 @@ describe("SCRUM-613 approval excess: unsupported shapes refuse with a coded reas
     expect(await writes(s)).toEqual(before);
   });
 
-  test("a consigned (SOURCED) vehicle refuses with EXCESS_SHAPE_UNSUPPORTED and writes nothing", async () => {
-    const { s, applicationId } = await excessDeal("sourced", { sourced: true });
-    await s.owner.as.mutation(api.applications.setSupplierSettlementRoute, { orgId: s.orgId, applicationId, route: "THROUGH_DEALERSHIP" });
+  /** A deal whose finance company is entered by hand is still outside what the excess can be posted for. */
+  const manualCompany = (s: Seeded, applicationId: Id<"financeApplications">) =>
+    s.t.run((ctx) => ctx.db.patch(applicationId, { companyId: undefined, quoteModeAtSubmission: "MANUAL_FINANCE_COMPANY" }));
+
+  test("a manual finance company refuses with EXCESS_SHAPE_UNSUPPORTED and writes nothing", async () => {
+    const { s, applicationId } = await excessDeal("manual", { handover: "legacy" });
+    await manualCompany(s, applicationId);
     const before = await writes(s);
     const d = await doors(s, applicationId);
     expect(d.forward?.code).toBe("EXCESS_SHAPE_UNSUPPORTED");
@@ -365,10 +238,101 @@ describe("SCRUM-613 approval excess: unsupported shapes refuse with a coded reas
   });
 
   test("the refusal text no longer promises a correction of the approved financing amount", async () => {
-    const { s, applicationId } = await excessDeal("text", { sourced: true });
-    await s.owner.as.mutation(api.applications.setSupplierSettlementRoute, { orgId: s.orgId, applicationId, route: "THROUGH_DEALERSHIP" });
+    const { s, applicationId } = await excessDeal("text", { handover: "legacy" });
+    await manualCompany(s, applicationId);
     const d = await doors(s, applicationId);
     expect(d.finalize?.message).not.toMatch(/until the approved financing amount is corrected/i);
+  });
+});
+
+describe("SCRUM-1202 handover refuses an approval excess the close cannot post", () => {
+  const refusal = {
+    code: "HANDOVER_APPROVAL_FIGURES_UNPOSTABLE",
+    message: "The approved figures on this deal need the accountant's review before the car can be handed over. Nothing has been changed.",
+  };
+  const handOver = (s: Seeded, applicationId: Id<"financeApplications">, as = s.owner.as) =>
+    registerHandover(as, api, s.orgId, applicationId);
+
+  /** Every row of every table, so "nothing was written" covers more than the deal. */
+  const allRows = (s: Seeded) =>
+    s.t.run(async (ctx) => {
+      const rows = [];
+      for (const table of Object.keys(schema.tables) as (keyof typeof schema.tables)[]) {
+        rows.push([table, await ctx.db.query(table).collect()]);
+      }
+      return rows;
+    });
+
+  async function expectRefusedAndUnchanged(s: Seeded, applicationId: Id<"financeApplications">, as = s.owner.as) {
+    const before = await appOf(s, applicationId);
+    const rowsBefore = await allRows(s);
+    expect(await refusalDataOf(handOver(s, applicationId, as))).toEqual(refusal);
+    const after = await appOf(s, applicationId);
+    expect(after?.vehicleHandoverAt).toBeUndefined();
+    expect(after).toEqual(before);
+    expect(await allRows(s)).toEqual(rowsBefore);
+  }
+
+  test("a consigned (SOURCED) deal with a postable excess is handed over (SCRUM-1229)", async () => {
+    const { s, applicationId } = await excessDeal("ho-sourced", { sourced: true, route: "THROUGH_DEALERSHIP", handover: "none" });
+    await handOver(s, applicationId);
+    expect((await appOf(s, applicationId))?.vehicleHandoverAt).toEqual(expect.any(Number));
+  });
+
+  test("an owned deal whose excess is above the held deposit is refused at handover", async () => {
+    const { s, applicationId } = await excessDeal("ho-belowE", { heldMinor: 100_000, directMinor: 1_640_000, handover: "none" });
+    await expectRefusedAndUnchanged(s, applicationId);
+  });
+
+  test("a postable excess with part of the first payment confirmed direct is handed over, paid forward and finalized", async () => {
+    const { s, applicationId } = await excessDeal("ho-direct", { heldMinor: 1_000_000, directMinor: 740_000, handover: "none" });
+    await handOver(s, applicationId);
+    expect((await appOf(s, applicationId))?.vehicleHandoverAt).toEqual(expect.any(Number));
+    await s.owner.as.mutation(api.applications.registerExpectedPayment, {
+      orgId: s.orgId, applicationId, method: "BANK_TRANSFER", expectedDate: Date.now(),
+    });
+    const feeId = await s.owner.as.mutation(api.financeDealCosts.recordDealFee, {
+      expectedCurrency: "JOD", idempotencyKey: "s1202-fee", orgId: s.orgId, applicationId,
+      feeType: "OTHER_CLOSING_EXPENSE", paidBy: "DEALER", paidTo: "OTHER", accountingTreatment: "SELLING_EXPENSE",
+      deductedFromSettlement: false, actualAmountMinor: 0, description: "No closing costs.",
+    });
+    await s.owner.as.mutation(api.financeDealCosts.reconcileDealFee, {
+      orgId: s.orgId, feeId, notes: "Matched.", expectedActualAmountMinor: 0, expectedActualEvidenceRevision: 0,
+    });
+    await s.owner.as.mutation(api.financeCompanyForward.recordFinanceCompanyForward, await forwardArgs(s, applicationId, 760_000));
+    await finalizeAsOwner(s, applicationId, { payForward: false });
+    expect((await appOf(s, applicationId))?.status).toBe("CLOSED");
+  });
+
+  test("a consigned deal with no excess is handed over as before", async () => {
+    // F = A - P, so E = 0.
+    const { s, applicationId } = await excessDeal("ho-none", { sourced: true, financingMinor: A - P, handover: "none" });
+    await handOver(s, applicationId);
+    expect((await appOf(s, applicationId))?.vehicleHandoverAt).toEqual(expect.any(Number));
+  });
+
+  test("correcting the approval lets the refused deal be handed over", async () => {
+    const { s, applicationId } = await excessDeal("ho-fix", { heldMinor: 100_000, directMinor: 1_640_000, handover: "none" });
+    await expectRefusedAndUnchanged(s, applicationId);
+    await s.approver.as.mutation(api.financingEconomics.reopenApproval, {
+      orgId: s.orgId, applicationId, reason: "Approved financing was recorded wrong.",
+    });
+    await s.approver.as.mutation(api.financingEconomics.approveDealerPurchaseAmount, {
+      orgId: s.orgId, applicationId, approvedAmountMinor: A, approvedFinancingAmountMinor: A - P,
+      basis: "MANUAL", notes: "Corrected approval.",
+    });
+    await handOver(s, applicationId);
+    expect((await appOf(s, applicationId))?.vehicleHandoverAt).toEqual(expect.any(Number));
+  });
+
+  test("a role that may hand over but has no finance access gets the same code and no figure", async () => {
+    const { s, applicationId } = await excessDeal("ho-role", {
+      heldMinor: 100_000, directMinor: 1_640_000, handover: "none",
+      actors: { handler: ["register:vehicle_handover", "view:finance_applications"] },
+    });
+    const handler = (s.actors as Record<string, typeof s.owner>).handler;
+    await expectRefusedAndUnchanged(s, applicationId, handler.as);
+    expect(refusal.message).not.toMatch(/\d|excess/i);
   });
 });
 
@@ -377,10 +341,7 @@ describe("SCRUM-613 approval excess: unwinding the closed deal", () => {
     const { s, applicationId } = await excessDeal("unwind");
     await s.owner.as.mutation(api.financeCompanyForward.recordFinanceCompanyForward, await forwardArgs(s, applicationId, A - F));
     await finalizeAsOwner(s, applicationId, { payForward: false });
-    await s.owner.as.mutation(api.applications.confirmDisbursement, {
-      orgId: s.orgId, applicationId, disbursedAmountMinor: A, idempotencyKey: "s613-unwind-disburse",
-      bankAccountId: await insertReceiptBank(s),
-    });
+    await confirmDisbursement(s, applicationId, A);
     const unwindId = await s.owner.as.mutation(api.dealUnwind.startDealUnwind, {
       orgId: s.orgId, applicationId, reason: "Customer returned the car.", idempotencyKey: "s613-unwind-start",
     });

@@ -23,9 +23,10 @@ export function PreSystemStatusBadge({ status }: Readonly<{ status: PreSystemVie
   return <Badge variant="outline" className={`font-medium ${BADGE_CLASS[status] ?? ""}`}>{t(`PreSystemStatus_${status}`)}</Badge>;
 }
 
-/** A journal id is shown as text, isolated left-to-right, the way the precedent shows its journal number. */
+/** SCRUM-1199: the journal's record id means nothing to a person, so the screen says where the entry is. */
 function JournalRef({ id }: Readonly<{ id: Id<"journalEntries"> | null | undefined }>) {
-  return <span dir="ltr" className="break-all font-mono text-xs">{id ? String(id) : "—"}</span>;
+  const { t } = useLanguage();
+  return <span>{id ? t("JournalPostedSeeLedger") : "—"}</span>;
 }
 
 /**

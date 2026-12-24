@@ -1,7 +1,8 @@
 /**
  * Claude Code PreToolUse hook. Blocks git commit / git push / PR creation
  * (and the GitHub MCP write tools) unless the skills the README table requires
- * for the files involved were invoked earlier in this session.
+ * for the files involved were invoked earlier in this session. A `git push` of
+ * code also needs a passing preflight record (pushPreflight.mjs).
  *
  * Reads the hook JSON on stdin. Evidence is the session transcript: a `Skill`
  * tool call, or a typed /skill command. Deny = JSON permissionDecision on
@@ -18,6 +19,9 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyPaths, invokedSkills, requiredSkills } from "./policy.mjs";
+import { pushPreflightProblem, withoutComments } from "./pushPreflight.mjs";
+import { QUOTED_VALUE, gitStepEnds, gitWords } from "./gitStepReadings.mjs";
+import { asLines, linesOf } from "./transcriptLines.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 
 const UNKNOWN_BASE = { sensitive: ["(changed files unknown)"], gate: [], code: ["(unknown)"] };
@@ -32,18 +36,13 @@ export function gitExecutable(exists = existsSync, resolve = resolveTrustedGitEx
   }
 }
 
-const ARG = String.raw`(?:"[^"]*"|'[^']*'|\S+)`;
+// An option value with its quoted parts, or a run of non-spaces when a quote does not close. The lookahead keeps one reading, so options cannot backtrack.
+const ARG = String.raw`(?=(?<arg>${QUOTED_VALUE}|\S+))\k<arg>`;
+const GIT_OPTIONS = String.raw`((?:\s+(?:-[Cc]\s+${ARG}|-(?![Cc]\s)[\w-]+(?:=\S+)?))*)`;
 const GIT_STEP = new RegExp(
-  String.raw`\bgit(?:\.\w+)?\b((?:\s+(?:-[Cc]\s+${ARG}|--?[\w-]+(?:=\S+)?))*)\s+(commit|push)\b`,
+  String.raw`\bgit(?:\.\w+)?\b${GIT_OPTIONS}\s+(?<step>commit|push)\b`,
   "gi",
 );
-// A match is skipped only when git is an argument to one of these, as in
-// `echo git commit` or `grep 'git push' notes`. Anything else counts: do, then,
-// else, timeout, nice, !, sudo -u x, env, command and bash -c all reach git.
-const TEXT_COMMANDS = new Set(["echo", "printf", "grep", "egrep", "fgrep", "rg"]);
-const SEGMENT_BREAK = /[;&|\n(){`]|\$\(/;
-const isTextArgument = (command, index) =>
-  TEXT_COMMANDS.has(command.slice(0, index).split(SEGMENT_BREAK).pop().trim().split(/\s+/)[0]);
 
 // Commands the scan cannot read: text piped into a shell, eval and its
 // PowerShell forms (iex, Invoke-Expression, `& $cmd`, -Command), a shell -c with
@@ -90,7 +89,6 @@ const RUNS_CODE_WORD = new RegExp(
   String.raw`^(?:bash|sh|zsh|dash|ksh|pwsh|powershell|cmd|eval|iex|invoke-expression|node|python\d*|ruby|perl|php|xargs|parallel|watch|find|start-process|saps|npx|pnpm|npm|yarn|env|sudo|exec|timeout|nice|nohup|time|ssh|su)$`,
   "i",
 );
-const EXECUTES_QUOTED = /\$\(|`/;
 
 function commandWord(segment) {
   const word = segment.trim().split(/\s+/).find((w) => w && !/^\w+=/.test(w) && !SKIPPED_WORDS.has(w)) ?? "";
@@ -98,11 +96,15 @@ function commandWord(segment) {
   return /^[a-z]+(?:\.exe)?$/i.test(word) ? word.replace(/\.exe$/i, "").toLowerCase() : "";
 }
 
-function isTextOnlySegment(text) {
+// The push rule reads more commands as text only: none of these runs a quoted argument.
+const PUSH_TEXT_COMMANDS = /^\s*(?:sed|gh|git\s+(?:log|show|grep))\s/;
+
+function isTextOnlySegment(text, alsoText) {
   // A leading VAR=value can redirect what the tool runs (EDITOR, GH_EDITOR, RIPGREP_CONFIG_PATH, GIT_SSH_COMMAND, ...).
   if (/^\s*\w+=/.test(text)) return false;
   const word = commandWord(text);
   const known =
+    alsoText?.test(text) ||
     TEXT_ONLY_COMMANDS.has(word) ||
     (word === "git" && /\bcommit\b/.test(text)) ||
     (word === "gh" && /^\s*gh\s+(?:pr|issue)\b/.test(text));
@@ -120,17 +122,25 @@ function isTextOnlySegment(text) {
  * The command with quoted text replaced by spaces (same length), only inside a
  * segment that isTextOnlySegment accepts, and never inside a quote that
  * executes (`"$(…)"`, backticks). `grep -rn "eval(" src`, `echo "git push"` and
- * `jira comment add "git push failed"` hold text; `pnpm exec sh -c '…'` holds code.
+ * `jira comment add "git push failed"` hold text; `pnpm exec sh -c '…'` holds code. A backslash
+ * escapes a quote in Bash and not in PowerShell, so text is blanked only when both readings blank it.
  */
-function blankQuotedText(command) {
-  const out = [...command];
+function blankQuotedText(command, alsoText) {
+  const [bash, powershell] = [true, false].map((escapes) => blankAsRead(command, alsoText, escapes));
+  return bash.map((ch, i) => (ch === powershell[i] ? ch : command[i])).join("");
+}
+function blankAsRead(command, alsoText, escapes) {
+  const out = command.split("");
   const spans = []; // [start, end) of each quote-aware segment
   let start = 0;
   let quote = null;
+  let end = command.length; // the first quote that executes: its inner quotes pair differently, so nothing after it is blanked
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
-    if (quote) {
+    if (escapes && ch === "\\" && quote !== "'") i++;
+    else if (quote) {
       if (ch === quote) quote = null;
+      else if (ch === "`" || command.startsWith("$(", i)) end = Math.min(end, i);
     } else if (ch === '"' || ch === "'") quote = ch;
     else if (/[;&|\n(){`]/.test(ch)) {
       spans.push([start, i]);
@@ -140,19 +150,17 @@ function blankQuotedText(command) {
   spans.push([start, command.length]);
   for (const [from, to] of spans) {
     const text = command.slice(from, to);
-    if (!isTextOnlySegment(text)) continue;
+    if (!isTextOnlySegment(text, alsoText)) continue;
     for (let i = from; i < to; i++) {
       const ch = command[i];
       if (ch !== '"' && ch !== "'") continue;
       const close = command.indexOf(ch, i + 1);
-      if (close < 0 || close >= to) break;
-      if (!EXECUTES_QUOTED.test(command.slice(i + 1, close))) {
-        for (let k = i + 1; k < close; k++) out[k] = " ";
-      }
+      if (close < 0 || close >= Math.min(to, end)) break;
+      out.fill(" ", i + 1, close);
       i = close;
     }
   }
-  return out.join("");
+  return out;
 }
 
 // Git subcommands that are not aliases. Anything else after `git` (or any
@@ -168,14 +176,14 @@ const GIT_BUILTINS = new Set([
   "update-index", "update-ref", "verify-commit", "verify-tag", "version", "whatchanged", "worktree", "write-tree",
 ]);
 const GIT_COMMAND = new RegExp(
-  String.raw`${COMMAND_POSITION}(?:[\w./~-]*/)?git(?:\.\w+)?\b((?:\s+(?:-[Cc]\s+${ARG}|--?[\w-]+(?:=\S+)?))*)\s+([^\s;&|()]+)`,
+  String.raw`${COMMAND_POSITION}(?:[\w./~-]*/)?git(?:\.\w+)?\b${GIT_OPTIONS}\s+(?<sub>[^\s;&|()]+)`,
   "gi",
 );
 // The same, once quotes are removed (`git "-c" alias.p=push p`); only the config options are read there.
 const ALIAS_CONFIG = /\bgit\b[^|;&\n]*\s(?:-c\s+alias\.|--config-env)/i;
 const mayBeAlias = (text) =>
   [...text.matchAll(GIT_COMMAND)].some(
-    (m) => /-c\s+alias\.|--config-env/i.test(m[1]) || !GIT_BUILTINS.has(m[2].toLowerCase()),
+    (m) => /-c\s+alias\.|--config-env/i.test(m[1]) || !GIT_BUILTINS.has(m.groups.sub.toLowerCase()),
   );
 const REPO_ENV = /\b(?:GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE)=/;
 const CD = /(?:^|[;&|(\n{])\s*cd\s+("[^"]*"|'[^']*'|[^\s;&|()]+)/g;
@@ -403,13 +411,18 @@ export function gitSteps(original) {
   const command = original.replace(/\\\r?\n/g, "");
   const steps = [];
   const scan = blankQuotedText(command);
+  // For the push rule only: braces would split `gh api repos/{owner}/{repo}` into segments.
+  const mentions = blankQuotedText(command.replace(/\{(\w+)\}/g, "_$1_"), PUSH_TEXT_COMMANDS);
+  const git = gitWords(scan);
+  const named = new Set(); // where each named step ends
   for (const found of scan.matchAll(GIT_STEP)) {
-    if (isTextArgument(scan, found.index)) continue;
+    if (!git.has(found.index)) continue;
+    named.add(found.index + found[0].length);
     // Options are read from the original text: a blanked `-C "my dir"` would lose its path.
     const m = new RegExp(GIT_STEP.source, "i").exec(command.slice(found.index, found.index + found[0].length)) ?? found;
     m.index = found.index;
     const before = command.slice(0, m.index);
-    const step = m[2].toLowerCase();
+    const step = m.groups.step.toLowerCase();
     const args = step === "commit" ? commitArgs(command.slice(m.index + m[0].length)) : { all: false, paths: [], unknown: false };
     const cdAll = [...before.matchAll(CD)].map((d) => unquote(d[1]));
     const cdDirs = cdAll.filter((d) => !DYNAMIC.test(d));
@@ -420,8 +433,13 @@ export function gitSteps(original) {
       opaque: OPAQUE_REPO_OPTION.test(m[1]) || REPO_ENV.test(before) || cdAll.length > cdDirs.length,
       paths: args.paths,
       unknown: args.unknown,
+      ...(mentions[m.index] === " " && { mention: true }),
     });
   }
+  // A push that only another reading of an option value reaches: its folder is unknown, but the push rule must see it.
+  const ends = gitStepEnds(scan);
+  const mentioned = gitStepEnds(mentions).push;
+  for (const end of ends.push) if (!named.has(end)) steps.push({ ...unknownStep("push"), seen: true, mention: !mentioned.has(end) });
   if (/\bgh\s+pr\s+create\b/.test(command)) steps.push({ ...unknownStep("pr"), unknown: false });
   // Quotes do not hide a word from the shell: `rg "--pre" sh` and `"sh" -c` are the same commands.
   const dequoted = scan.replace(/["']/g, "");
@@ -431,12 +449,11 @@ export function gitSteps(original) {
   }
   if (expandsCommandOrSubcommand(original)) steps.push(unknownStep("commit"), unknownStep("push"));
   // A quoted or escaped command word (`"git" push`, `g"it" push`, `git "push"`) is the same
-  // command to the shell. Steps seen only after normalising are unknown: the files cannot be read.
-  const seen = normalizeWords(command);
+  // command to the shell. Steps seen only so, or in another reading of an option value, are unknown.
+  const unquoted = gitStepEnds(normalizeWords(command));
   for (const type of ["commit", "push"]) {
-    const found = [...seen.matchAll(GIT_STEP)].filter((m) => m[2].toLowerCase() === type && !isTextArgument(seen, m.index)).length;
     const have = steps.filter((st) => st.step === type).length;
-    for (let i = have; i < found; i++) steps.push(unknownStep(type));
+    for (let i = have; i < Math.max(ends[type].size, unquoted[type].size); i++) steps.push(unknownStep(type));
   }
   return steps;
 }
@@ -511,36 +528,66 @@ export function stepsFor(input, exe = gitExecutable()) {
   return [];
 }
 
-export function decide(input, transcriptText, exe) {
-  const steps = stepsFor(input, exe);
-  if (steps.length === 0) return null;
-  const have = invokedSkills(transcriptText);
-  const problems = [];
-  for (const { step, files } of steps) {
-    const classes = files ? classifyPaths(files) : UNKNOWN_BASE;
-    for (const { skill, why } of requiredSkills(step, classes)) {
-      if (!have.has(skill)) problems.push(`  - ${skill} (${why}) before ${step}`);
-    }
+/** Why a `git push` in the command is refused, or null. A heredoc body is text, not a push. */
+function preflightProblem({ tool_input: ti = {}, cwd = process.cwd() }, exe) {
+  const command = String(ti.command ?? "");
+  const text = command.replace(HEREDOC, "$1");
+  // A comment's apostrophe would hide what follows it, and in a command with a comment nothing is taken for a mention.
+  const code = withoutComments(text);
+  const steps = gitSteps(code).map((s) => (code === text ? s : { ...s, mention: false }));
+  return pushPreflightProblem(command, steps, cwd, exe ? (dir) => makeGit(dir, exe) : null);
+}
+
+/** The transcript's lines, read only when asked for. */
+function* lazyTranscript(readTranscript, file) {
+  yield* asLines(readTranscript(file));
+}
+
+/**
+ * Any error while the transcript is read or judged is no proof of any skill, so
+ * the refusal names the skills. A crash would not say what to do.
+ */
+function provenSkills(transcript) {
+  try {
+    return invokedSkills(transcript);
+  } catch (error) {
+    console.error("skill gate: cannot prove any skill from the transcript", error);
+    return new Set();
   }
-  if (problems.length === 0) return null;
+}
+
+export function decide(input, transcript, exe = gitExecutable()) {
+  const steps = stepsFor(input, exe);
+  // Only a shell command pushes local commits; the GitHub API tools do not.
+  const preflight = input.tool_name === "Bash" ? preflightProblem(input, exe) : null;
+  if (steps.length === 0) return preflight;
+  const needed = steps.flatMap(({ step, files }) =>
+    requiredSkills(step, files ? classifyPaths(files) : UNKNOWN_BASE).map((need) => ({ ...need, step })),
+  );
+  if (needed.length === 0) return preflight;
+  const have = provenSkills(transcript);
+  const problems = needed
+    .filter(({ skill }) => !have.has(skill))
+    .map(({ skill, why, step }) => `  - ${skill} (${why}) before ${step}`);
+  if (problems.length === 0) return preflight;
   return [
     "Blocked by the skill gate (.claude/skills/README.md, scripts/skillEnforcement).",
     "Invoke these skills with the Skill tool in this session, apply them, then retry:",
     ...new Set(problems),
     "Money and permission fixes also need a red run of the new test before the fix. The PR check verifies the evidence section.",
+    ...(preflight ? ["", preflight] : []),
   ].join("\n");
 }
 
-/** Hook entry: JSON in, JSON out. Exported so tests drive it without a process. */
-export function run(rawInput, readTranscript = (p) => readFileSync(p, "utf8"), exe) {
+/**
+ * Hook entry: JSON in, JSON out. Exported so tests drive it without a process.
+ * @param {string} rawInput
+ * @param {(file: string) => string | Iterable<string>} [readTranscript]
+ * @param {string | null} [exe]
+ */
+export function run(rawInput, readTranscript = linesOf, exe) {
   const input = JSON.parse(rawInput);
-  let transcript = "";
-  try {
-    transcript = readTranscript(input.transcript_path);
-  } catch {
-    // No readable transcript means no proof of invocation: the gate still applies.
-  }
-  const reason = decide(input, transcript, exe);
+  const reason = decide(input, lazyTranscript(readTranscript, input.transcript_path), exe);
   if (!reason) return "";
   return JSON.stringify({
     hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason },

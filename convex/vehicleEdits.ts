@@ -11,7 +11,7 @@ import {
   projectOptionalVehicleForRole,
   projectVehicleEditPayloadForRole,
 } from "./utils/vehicleCostVisibility";
-import { notifyManagers, getActorName } from "./utils/notifications";
+import { notifyManagers, getActorName, toApprove } from "./utils/notifications";
 import { ConvexError } from "convex/values";
 import { maybeAutoPostToInstagram, maybeAutoPostToFacebook } from "./utils/socialAutoPost";
 import { assertStatusChangeAllowed } from "./accounting/scrum1082EstarEvent";
@@ -42,6 +42,7 @@ import {
   requestedVehicleSourceTypeChange,
   throwVehicleSourceShape,
   normalizeSourcedCostUpdate,
+  vehicleRequestCost,
 } from "./utils/vehicleSourceShape";
 import type { SupplierSnapshot } from "./utils/supplierRegistry";
 import {
@@ -229,7 +230,7 @@ export const requestCreate = mutation({
       args.orgId,
       "vehicle.create_requested",
       { actorName, vehicleLabel: `${payload.year} ${payload.make} ${payload.model}` },
-      { link: `/${args.orgId}/vehicles?approvals=true` }
+      toApprove(args.orgId, requestId)
     );
 
     return requestId;
@@ -422,7 +423,7 @@ export const requestUpdate = mutation({
       args.orgId,
       "vehicle.update_requested",
       { actorName, vehicleLabel: `${vehicle.year} ${vehicle.make} ${vehicle.model}` },
-      { link: `/${args.orgId}/vehicles?approvals=true` }
+      toApprove(args.orgId, requestId)
     );
 
     return requestId;
@@ -532,9 +533,7 @@ export const resolve = mutation({
         // Mirrors vehicles.create: sourced vehicles carry their cost in
         // sourceCost, not purchasePrice, but the vehicle record still stores
         // purchasePrice so downstream reads stay consistent either way.
-        const effectivePurchasePrice = isSourced
-          ? (payload.sourceCost ?? payload.purchasePrice)
-          : payload.purchasePrice;
+        const effectivePurchasePrice = vehicleRequestCost(isSourced, payload);
         const {
           purchasePaymentMethod,
           bankAccountId,

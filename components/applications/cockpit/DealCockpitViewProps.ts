@@ -1,4 +1,5 @@
 import type { DisbursementConfirmationDialog } from "../DisbursementConfirmationDialog";
+import type { FcChequePanelProps } from "./FcChequePanel";
 import type { ForwardCorrectionKind } from "../ForwardCorrectionDialog";
 import type {
   ForwardConfirmOutcome,
@@ -19,6 +20,7 @@ import type { DealCommissionsSlot } from "./DealMoneyPanel";
 import type { DealCockpitData } from "./DealStagePresentation";
 import type { DealQuoteDepositReceiptsProps } from "./DealQuoteDepositReceipts";
 import type { StageDeepLink } from "./dealStepView";
+import type { DealDecisionRead } from "./page/useDealPageDecision";
 import type { WorkflowAction } from "./DealWorkflowAction";
 import type { FinanceDecisionFacts } from "./FinanceCompanyDecisionCard";
 import type { FinancingPlanFacts } from "./FinancingPlanPanel";
@@ -45,6 +47,7 @@ import type {
   DepositResolution,
 } from "./StoppedDealDepositsPanel";
 import type { UnwindFinishValues, UnwindStatusView } from "./UnwindDealDialog";
+import type { FailedReads } from "./useSideReadResult";
 import type { PaymentMethod } from "@/components/payments/PaymentMethodSelect";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { PendingPayout } from "@/hooks/usePendingDepositPayouts";
@@ -311,6 +314,8 @@ export type DealCockpitViewProps = Readonly<{
     canResolve: boolean;
     /** Server-derived: nothing on the quote is applied, assigned, awaiting a decision or paid out. */
     faceValueIsReleasable: boolean;
+    /** That answer could not be read, so nothing is releasable. */
+    failed?: boolean;
     resolvingId: string | null;
     onResolve: (
       depositId: string,
@@ -333,6 +338,7 @@ export type DealCockpitViewProps = Readonly<{
       setOff?: ComponentProps<typeof DisbursementConfirmationDialog>["setOff"];
       /** SCRUM-54: present while the receipt must name its bank (not CASH). */
       bank?: ComponentProps<typeof DisbursementConfirmationDialog>["bank"];
+      cheque?: ComponentProps<typeof DisbursementConfirmationDialog>["cheque"];
       onOpenChange: (open: boolean) => void;
       onConfirm: () => void | Promise<void>;
     };
@@ -389,17 +395,6 @@ export type DealCockpitViewProps = Readonly<{
    */
   financeDecision?: FinanceDecisionWiring;
   /**
-   * True while the wiring above can still ARRIVE: permissions, the application
-   * or the economics query have not answered yet. The container computes it from
-   * those queries' real states. It is deliberately NOT derived from the stage:
-   * a caller who is never given a panel (no `view:finance_applications`, so the
-   * economics and closing queries are skipped for good) must not be told to wait
-   * for it. Pending keeps the record closed so it never flashes open and snaps
-   * shut when the step's panel lands; once it is false, a step with no panel
-   * of its own opens the record.
-   */
-  workbenchPending?: boolean;
-  /**
    * The customer's financing plan as the quote recorded it — financed deals
    * only, and only once `applications.get` has arrived. Read-only; separate
    * from the dealer economics in the money panel by design.
@@ -433,6 +428,15 @@ export type DealCockpitViewProps = Readonly<{
     data: FinancedDealOverviewData | null | undefined;
     loading: boolean;
   };
+  /**
+   * Whether the car may leave, as `dealPage.decision` answers it (SCRUM-1206).
+   * Absent on a sale with no application, which that query does not cover.
+   */
+  handoverDecision?: DealDecisionRead;
+  /** Side reads that failed. Their part of the page says so, and the rest works. */
+  failedReads?: FailedReads;
+  /** Receipts against the customer's invoice, drawn with the deal's other papers. */
+  invoiceReceipts?: ReactNode;
   /** The employee cash-custody section with its commands wired — financed deals only. */
   custody?: DealCustodyWiring;
   /** Spells a minor amount IN THE GIVEN currency, for the custody section. */
@@ -528,8 +532,8 @@ export type DealCockpitViewProps = Readonly<{
   canRegisterPayment?: boolean;
   /** SCRUM-447: the finance-company cheque actions (MANAGE_FINANCE gates them via `canCorrectAdvice`). */
   fcCheque?: {
-    onAttest: (faceAmount: string, note: string) => Promise<void>;
-    onCorrect: (reason: string) => Promise<void>;
+    onAttest: FcChequePanelProps["onAttest"];
+    onCorrect: FcChequePanelProps["onCorrect"];
   };
   /**
    * Whether this caller may record a supplier receipt (MANAGE_FINANCE — the

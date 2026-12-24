@@ -92,6 +92,8 @@ describe("the CLI runs the graph in a child process with a hard bound", () => {
     for (const name of ["affectedRealTreeCheck.mjs", "unitTestSelection.mjs", "affectedPlan.mjs", "affectedSelection.mjs", "affectedGraph.mjs"]) {
       fs.copyFileSync(path.join(SCRIPTS, "ci", name), path.join(dir, "scripts", "ci", name));
     }
+    // affectedPlan.mjs counts slices with the slice planner and its committed weights.
+    for (const name of ["coverageSlicePlan.mjs", "coverageWorkload.json"]) fs.copyFileSync(path.join(SCRIPTS, name), path.join(dir, "scripts", name));
     if (spin) fs.appendFileSync(path.join(dir, "scripts", "ci", "affectedGraph.mjs"), "\nwhile (true) {}\n");
     return path.join(dir, "scripts", "ci", "affectedRealTreeCheck.mjs");
   };

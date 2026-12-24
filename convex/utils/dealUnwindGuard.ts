@@ -43,6 +43,27 @@ export async function activeDealUnwindFor(
     .first();
 }
 
+/** Unwinds one application can have had: one per attempt, bounded in practice. */
+const UNWIND_HISTORY_LIMIT = 50;
+
+/** The active unwind, or else the newest one the application has had. */
+export async function latestUnwindFor(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  applicationId: Id<"financeApplications">
+): Promise<Doc<"dealUnwinds"> | null> {
+  const active = await activeDealUnwindFor(ctx, orgId, applicationId);
+  if (active) return active;
+  const rows = await ctx.db
+    .query("dealUnwinds")
+    .withIndex("by_org_application_status", (q) => q.eq("orgId", orgId).eq("applicationId", applicationId))
+    .take(UNWIND_HISTORY_LIMIT);
+  return rows.reduce<Doc<"dealUnwinds"> | null>(
+    (latest, row) => (latest === null || row.startedAt > latest.startedAt ? row : latest),
+    null
+  );
+}
+
 export async function assertNoActiveDealUnwind(
   ctx: QueryCtx,
   orgId: Id<"organizations">,
@@ -70,7 +91,7 @@ export async function paidDealReversalRoute(
   ctx: QueryCtx,
   app: Doc<"financeApplications">
 ): Promise<PaidDealReversalRoute> {
-  const cheques = await chequesForApplication(ctx, app._id);
+  const cheques = await chequesForApplication(ctx, app.orgId, app._id);
   if (
     app.expectedPaymentMethod === "CHEQUE" ||
     cheques.some(

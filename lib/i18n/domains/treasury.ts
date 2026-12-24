@@ -4,8 +4,8 @@ const messages = defineBilingualMessages({
   BankStatementBalance: ["Balance on bank statement", "الرصيد حسب كشف الحساب"],
   BankStatementDate: ["Bank statement date", "تاريخ كشف الحساب"],
   BankStatementBalanceHelp: [
-    "The statement amount is saved for comparison. Post the opening entry in Accounting Setup, or record how the new account was funded.",
-    "يُحفظ مبلغ كشف الحساب للمقارنة. رحّل قيد الافتتاح من إعدادات المحاسبة، أو سجّل مصدر تمويل الحساب الجديد.",
+    "The statement amount is saved for comparison. Post the opening entry under Opening balances and accounts, or record how the new account was funded.",
+    "يُحفظ مبلغ كشف الحساب للمقارنة. رحّل قيد الافتتاح من صفحة أرصدة أول يوم والحسابات، أو سجّل مصدر تمويل الحساب الجديد.",
   ],
   BankStatementAmountInvalid: [
     "Enter a valid amount with the currency's decimal precision.",
@@ -38,11 +38,25 @@ const messages = defineBilingualMessages({
   BankTransferFrom: ["From", "من"],
   BankTransferTo: ["To", "إلى"],
   BankTransferChooseAccount: ["Choose an account", "اختر حساباً"],
+  BankTransferSwap: ["Swap the two accounts", "تبديل الحسابين"],
+  BankTransferBalance: ["Balance", "الرصيد"],
+  BankTransferNoAccounts: [
+    "There is no active bank account to transfer to or from. Add one in Accounting first.",
+    "لا يوجد حساب بنكي نشط للتحويل منه أو إليه. أضف حساباً من صفحة المحاسبة أولاً.",
+  ],
+  BankTransferAccountsUnavailable: [
+    "The accounts could not be loaded. Close this window and try again.",
+    "تعذّر تحميل الحسابات. أغلق هذه النافذة وحاول مرة أخرى.",
+  ],
   BankTransferDate: ["Transfer date", "تاريخ التحويل"],
   BankTransferReference: ["Confirmation reference", "مرجع التأكيد"],
   BankTransferEvidenceHelp: [
     "Enter a transfer that has already been confirmed. Cash transfers require a settled drawer.",
     "سجّل تحويلاً تم تأكيده بالفعل. تتطلب التحويلات النقدية صندوقاً تمت تسويته.",
+  ],
+  BankTransferRepeat: [
+    "Sent before but not confirmed. Recording again won't duplicate it. For a new transfer, change the reference.",
+    "سبق إرسال هذا التحويل ولم يتأكد. إعادة تسجيله لن تكرّره. لتحويل جديد، غيّر المرجع.",
   ],
   BankTransferCurrencyMismatch: ["Choose two accounts in the same currency.", "اختر حسابين بالعملة نفسها."],
   BankTransferRecorded: ["Transfer recorded.", "تم تسجيل التحويل."],
@@ -113,8 +127,6 @@ const messages = defineBilingualMessages({
     "The bank's opening figures changed since this screen loaded. Review them and try again. Nothing was posted.",
     "تغيّرت الأرقام الافتتاحية للبنك منذ تحميل هذه الشاشة. راجعها ثم حاول مرة أخرى. لم يُرحَّل أي شيء.",
   ],
-  DashboardBankTotal: ["Total bank accounts", "إجمالي الحسابات البنكية"],
-  DashboardCashAndBankTotal: ["Total cash and bank accounts", "إجمالي النقد والحسابات البنكية"],
 });
 
 export const treasuryEn = messages.en;

@@ -148,7 +148,7 @@ describe("SCRUM-757 workflow security and coverage wiring", () => {
     const workflow = read("browser-attack-swarm");
     const finish = workflow.jobs["e2e-gate-finish"];
     expect(finish.if).toBe(
-      "always() && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository",
+      "always() && needs.e2e-gate-begin.outputs.superseded != 'true' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository",
     );
     expect(finish.needs).toContain("trusted-e2e");
     // The protected finish step carries its native job identity when the
@@ -209,6 +209,45 @@ describe("SCRUM-757 workflow security and coverage wiring", () => {
     // finish alone cannot leave the previous success standing.
     firstWork("e2e-gate-finish", "trustedPrE2eGateCli.mjs reset");
   });
+  // SCRUM-1151: a swarm for a head that is no longer any PR's head does no work.
+  it("skips the swarm, and writes no check, only when the start job found the head superseded", () => {
+    const jobs = read("browser-attack-swarm").jobs as unknown as Record<string, {
+      if?: string;
+      needs?: string | string[];
+      outputs?: Record<string, string>;
+      steps: Array<{ id?: string; if?: string; run?: string; env?: Record<string, string> }>;
+    }>;
+    const start = jobs["e2e-gate-begin"];
+    const index = (marker: string) => start.steps.findIndex((step) => step.run?.includes(marker));
+    const check = index("scripts/intelligence/swarmHeadSuperseded.mjs");
+    const begin = index("trustedPrE2eGateCli.mjs begin");
+    expect(check).toBeGreaterThan(-1);
+    expect(check).toBeLessThan(begin);
+    expect(start.steps[check].id).toBe("superseded");
+    expect(start.steps[check].env).toEqual({ GITHUB_TOKEN: "${{ github.token }}" });
+    expect(start.steps[begin].if).toBe("steps.superseded.outputs.superseded != 'true'");
+    expect(start.outputs).toEqual({ superseded: "${{ steps.superseded.outputs.superseded }}" });
+
+    const guard = "needs.e2e-gate-begin.outputs.superseded != 'true'";
+    expect(jobs.prepare.if).toContain(guard);
+    expect(jobs["e2e-gate-finish"].if).toContain(guard);
+
+    // With prepare skipped nothing else may start: each other job either has no
+    // status function (a skipped need skips it) or demands something of prepare.
+    const needsOf = (name: string) => [jobs[name].needs ?? []].flat();
+    const reachesPrepare = (name: string): boolean =>
+      name === "prepare" || needsOf(name).some(reachesPrepare);
+    for (const [name, job] of Object.entries(jobs)) {
+      if (["e2e-gate-begin", "prepare", "e2e-gate-finish"].includes(name)) continue;
+      expect(reachesPrepare(name), name).toBe(true);
+      if (/always\(\)|cancelled\(\)|failure\(\)/.test(job.if ?? "")) {
+        expect(job.if, name).toMatch(
+          /needs\.prepare\.(result == 'success'|outputs\.tested_sha != '')/,
+        );
+      }
+    }
+  });
+
   it("serialises publishers per head without the unbounded pull_requests[0] and without a pending-job cancel risk", () => {
     const jobs = read("browser-attack-swarm").jobs;
     const admission = read("authenticated-pr-e2e").jobs.admission;

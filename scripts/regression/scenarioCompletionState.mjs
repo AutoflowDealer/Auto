@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { agreedRecord } from "../intelligence/trustedPrE2eGate.mjs";
 import { resolveLocalScenarioCandidate } from "./scenarioCompletionContext.mjs";
 
 const SHA = /^[a-f0-9]{40}$/u;
@@ -12,7 +13,7 @@ function complete(payload, field) {
 }
 
 /** Read the exact publication destination independently of both producers. */
-export function readScenarioCompletionCandidate({ api, repositoryId, prNumber }) {
+export function readScenarioCompletionCandidate({ api, repositoryId, prNumber, resolveBase }) {
   if (!positiveId(repositoryId) || !positiveId(prNumber)) throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
   const pull = api(`/pulls/${prNumber}`);
   if (pull?.number !== prNumber || pull.state !== "open" || pull.base?.ref !== "main" ||
@@ -24,18 +25,20 @@ export function readScenarioCompletionCandidate({ api, repositoryId, prNumber })
     throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
   }
   const merge = api(`/git/commits/${testedSha}`);
-  if (merge?.sha !== testedSha || merge.parents?.length !== 2 ||
-      merge.parents[0]?.sha !== pull.base.sha || merge.parents[1]?.sha !== pull.head.sha) {
+  if (merge?.sha !== testedSha || merge.parents?.length !== 2 || merge.parents[1]?.sha !== pull.head.sha) {
     throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
   }
+  // The same rule the local producer applies (SCRUM-1215); it throws rather than guess a base.
+  const baseSha = resolveBase({ testedSha, headSha: pull.head.sha, eventBaseSha: pull.base.sha });
+  if (merge.parents[0]?.sha !== baseSha) throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
   return { pull, mergeRef, merge,
-    candidate: { repositoryId, prNumber, baseSha: pull.base.sha, headSha: pull.head.sha, testedSha } };
+    candidate: { repositoryId, prNumber, baseSha, headSha: pull.head.sha, testedSha } };
 }
 
 /** Re-sample before publishing; callbacks never carry a verdict from an earlier attempt. */
-export function readScenarioCompletionState({ api, repositoryId, prNumber, includeBrowser = true }) {
+export function readScenarioCompletionState({ api, repositoryId, prNumber, resolveBase, includeBrowser = true }) {
   if (typeof includeBrowser !== "boolean") throw new Error("SCENARIO_COMPLETION_CONTEXT_INVALID");
-  const { pull, mergeRef, merge, candidate: mergeCandidate } = readScenarioCompletionCandidate({ api, repositoryId, prNumber });
+  const { pull, mergeRef, merge, candidate: mergeCandidate } = readScenarioCompletionCandidate({ api, repositoryId, prNumber, resolveBase });
   let candidate = mergeCandidate;
   const workflow = api("/actions/workflows/scenario-runner.yml");
   if (!positiveId(workflow?.id) || workflow.path !== sourcePath) throw new Error("SCENARIO_COMPLETION_WORKFLOW_INVALID");
@@ -52,7 +55,8 @@ export function readScenarioCompletionState({ api, repositoryId, prNumber, inclu
   if (localRun) {
     if (localRun.id !== matching[0].id) throw new Error("SCENARIO_COMPLETION_RUN_INVALID");
     try {
-      candidate = resolveLocalScenarioCandidate({ pull, run: localRun, mergeRef, merge, repositoryId, workflowId: workflow.id });
+      candidate = resolveLocalScenarioCandidate({ pull, run: localRun, mergeRef, merge, repositoryId, workflowId: workflow.id,
+        baseSha: mergeCandidate.baseSha });
       exactLocal = true;
     } catch {
       // An older base or malformed source cannot supply this merge's evidence.
@@ -63,8 +67,8 @@ export function readScenarioCompletionState({ api, repositoryId, prNumber, inclu
   if (includeBrowser) {
     const publications = complete(api(`/commits/${pull.head.sha}/check-runs?check_name=authenticated-pr-e2e&filter=all&per_page=100`), "check_runs")
       .filter(check => check?.name === "authenticated-pr-e2e" && check.app?.slug === "github-actions");
-    if (publications.length > 1) throw new Error("SCENARIO_COMPLETION_CHECKS_AMBIGUOUS");
-    publication = publications[0] ?? null;
+    publication = agreedRecord(publications);
+    if (publications.length && !publication) throw new Error("SCENARIO_COMPLETION_CHECKS_AMBIGUOUS");
     const source = new RegExp(`^g5:${prNumber}:([1-9][0-9]{0,14}):([1-9][0-9]{0,14})$`, "u").exec(publication?.external_id ?? "");
     producerRun = source ? api(`/actions/runs/${source[1]}`) : null;
   }

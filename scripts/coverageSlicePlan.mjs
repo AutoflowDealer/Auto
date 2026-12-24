@@ -95,3 +95,53 @@ export function unitsFor({ mode, files, batchSize, workload, authorityTest, auth
   });
   return units;
 }
+
+/** Code-unit order, the same on every machine. */
+export const compareKeys = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+// The files `vitest run convex scripts quality` would collect: the runner test pins this against the real
+// `vitest list`, so the two cannot drift apart. "quality" is the guardrail checker (SCRUM-426).
+const SONAR_FILTERS = ["convex", "scripts", "quality"];
+export const sonarCensus = (testFiles) =>
+  testFiles.filter((file) => SONAR_FILTERS.some((filter) => file.toLowerCase().includes(filter)));
+
+/** Files per batch in each mode, unless VITEST_COVERAGE_BATCH_SIZE / VITEST_SONAR_BATCH_SIZE say otherwise. */
+export const DEFAULT_BATCH_SIZES = { unit: 8, sonar: 16 };
+export const MAX_SLICES = 24;
+/** The suite that runs as a unit of its own, and that unit's blob. The runner and the planner both read them here. */
+export const AUTHORITY_TEST = "convex/unifiedDealFeeAuthority.test.ts";
+export const AUTHORITY_BLOB = "unified-deal-authority.json";
+// 185 s of measured work per slice, in the workload model's seconds (the model reads 1.7 times lower).
+const SLICE_TARGET_SECONDS = 1.7 * 185;
+
+/**
+ * SCRUM-1149: how many slices an affected selection is worth, from the units the
+ * runner will plan for it: never more than those units or MAX_SLICES, never
+ * fewer than 2. Null when there is a single unit, which cannot fill two slices.
+ */
+export function affectedSliceCount({ selected, workload }) {
+  const files = selected.filter((file) => file !== AUTHORITY_TEST);
+  const units = onceUnitsFor({ files, sonarFiles: sonarCensus(files), batchSizes: DEFAULT_BATCH_SIZES, workload, authorityTest: AUTHORITY_TEST, authorityBlob: AUTHORITY_BLOB });
+  if (units.length < 2) return null;
+  const seconds = units.reduce((sum, unit) => sum + unit.cost, 0);
+  return Math.min(MAX_SLICES, units.length, Math.max(2, Math.ceil(seconds / SLICE_TARGET_SECONDS)));
+}
+
+/**
+ * SCRUM-1151: CI's run and merge phases run every test file once: unit-mode
+ * batches over the census files the Sonar census does not hold, plus the Sonar
+ * units, whose authority unit is the only one.
+ */
+export function onceUnitsFor({ files, sonarFiles, batchSizes, ...plan }) {
+  const inSonar = new Set(sonarFiles);
+  const own = files.filter((file) => !inSonar.has(file));
+  const units = [
+    ...unitsFor({ ...plan, mode: "unit", files: own, batchSize: batchSizes.unit }).filter((unit) => !unit.authority),
+    ...unitsFor({ ...plan, mode: "sonar", files: sonarFiles, batchSize: batchSizes.sonar }),
+  ];
+  const planned = units.flatMap((unit) => unit.files).sort(compareKeys);
+  if (JSON.stringify(planned) !== JSON.stringify([...files, plan.authorityTest].sort(compareKeys))) {
+    throw new Error("Coverage units do not run every test file exactly once.");
+  }
+  return units;
+}

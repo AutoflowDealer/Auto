@@ -10,8 +10,8 @@ import { InboxLoading, useInboxTime } from "./InboxShared";
 
 interface DirectoryProps {
   conversations?: FunctionReturnType<
-    typeof api.directMessages.listConversations
-  >;
+    typeof api.directMessages.listMyConversations
+  >["conversations"];
   currentUserId: Id<"users">;
   activeIds: Id<"dmConversations">[];
   search: string;

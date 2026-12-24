@@ -1,5 +1,6 @@
 import * as z from "zod";
 import { Id } from "@/convex/_generated/dataModel";
+import type { KeptForm } from "@/hooks/useKeptForm";
 
 export const taskSchema = z.object({
   id: z.string(),
@@ -29,4 +30,8 @@ export interface WorkOrderDialogProps {
   /** SCRUM-389: a SOURCED vehicle's completed work order needs an explicit cost bearer. */
   vehicleSourceType?: "STOCK" | "SOURCED";
   workOrder?: any | null;
+  /** Where a new order's typing, key and "being sent" live when they must outlive this window. */
+  kept?: KeptForm<WorkOrderFormValues>;
+  /** Empty when the dealership's currency is not known. */
+  currency?: string;
 }

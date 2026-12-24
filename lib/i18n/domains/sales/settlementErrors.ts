@@ -42,6 +42,11 @@ export const settlementErrorMessages = defineBilingualMessages({
     "Verify the first-payment balance before handing over the vehicle.",
     "تحقّق من رصيد الدفعة الأولى قبل تسليم المركبة.",
   ],
+  // SCRUM-1202. The English text equals the server message in convex/domains/deal/handoverRefusals.ts.
+  ServerError_HANDOVER_APPROVAL_FIGURES_UNPOSTABLE: [
+    "The approved figures on this deal need the accountant's review before the car can be handed over. Nothing has been changed.",
+    "الأرقام المعتمدة في هذه الصفقة تحتاج إلى مراجعة المحاسب قبل تسليم السيارة. لم يتم تغيير أي شيء.",
+  ],
   // SCRUM-766 PR-C follow-up. The English text must equal SUPPLIER_CONCESSION_REFUSALS.NOT_CURRENT_PLAN
   // in convex/utils/supplierConcession.ts.
   ServerError_SUPPLIER_CONCESSION_PLAN_REFUSED: [
@@ -112,6 +117,10 @@ export const settlementErrorMessages = defineBilingualMessages({
     "This cheque has already been returned, so it cannot be returned again. Nothing has been changed.",
     "سبق تسجيل هذا الشيك كمرتجع، لذلك لا يمكن إرجاعه مرة أخرى. لم يتم تغيير أي شيء.",
   ],
+  ServerError_CHEQUE_DUPLICATE_BANK_NUMBER: [
+    "A cheque with this bank and number already exists.",
+    "يوجد شيك مسجَّل بهذا البنك وهذا الرقم.",
+  ],
   ServerError_CHEQUE_NOT_RETURNABLE: [
     "This cheque can no longer be returned. Nothing has been changed.",
     "لا يمكن إرجاع هذا الشيك بعد الآن. لم يتم تغيير أي شيء.",
@@ -172,6 +181,18 @@ export const settlementErrorMessages = defineBilingualMessages({
     "This sale's invoice can no longer cover the cheque, so it cannot be deposited. Return it to the customer. Nothing has been changed.",
     "لم تعد فاتورة هذه الصفقة تغطي الشيك، لذلك لا يمكن إيداعه. أعده إلى العميل. لم يتم تغيير أي شيء.",
   ],
+  ServerError_CHEQUE_FACE_NOT_SHOWN: [
+      "You do not have access to this cheque's amount, so it cannot be checked. Nothing has been changed. Reload the page and try again.",
+      "ليست لديك صلاحية الاطلاع على مبلغ هذا الشيك، لذلك لا يمكن التحقق منه. لم يتغيّر شيء. أعد تحميل الصفحة وحاول مرة أخرى.",
+  ],
+  ServerError_CHEQUE_REVIEW_REQUIRED: [
+    "This page is out of date. Nothing has been changed. Reload the page and review the cheque again.",
+    "هذه الصفحة قديمة. لم يتغيّر شيء. أعد تحميل الصفحة وراجع الشيك من جديد.",
+  ],
+  ServerError_CHEQUE_CHANGED_SINCE_REVIEW: [
+    "This cheque changed since you reviewed it. Nothing has been changed. Review it again before trying.",
+    "تغيّر هذا الشيك بعد أن راجعته. لم يتغيّر شيء. راجعه من جديد قبل المحاولة.",
+  ],
   ServerError_CHEQUE_NOT_FOUND: [
     "Cheque not found. Nothing has been changed.",
     "لم يتم العثور على الشيك. لم يتم تغيير أي شيء.",
@@ -205,8 +226,8 @@ export const settlementErrorMessages = defineBilingualMessages({
     "لم يتم العثور على سجل الشيك المتوقع لهذا الطلب. لم يتم تغيير أي شيء.",
   ],
   ServerError_FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES: [
-    "This deal has more than one live finance-company cheque. Resolve the duplicate before confirming disbursement. Nothing has been changed.",
-    "لهذه الصفقة أكثر من شيك واحد فعّال لشركة التمويل. عالج التكرار قبل تأكيد الصرف. لم يتم تغيير أي شيء.",
+    "This deal has more than one live finance-company cheque. Resolve the duplicate before confirming the disbursement or correcting the payment. Nothing has been changed.",
+    "لهذه الصفقة أكثر من شيك واحد فعّال لشركة التمويل. عالج التكرار قبل تأكيد الصرف أو تصحيح الدفعة. لم يتم تغيير أي شيء.",
   ],
   ServerError_FINANCE_CONFIRM_CHEQUE_FACE_UNRECORDED: [
     "This cheque's face amount was never recorded in minor units. Have a finance manager attest the face from the deal before confirming disbursement. Nothing has been changed.",

@@ -1,12 +1,14 @@
 /**
- * SCRUM-1149 phase 2(c): reads the repository and runs the pure `affected`
- * selection (affectedGraph.mjs, affectedSelection.mjs). Used by
- * selectUnitTests.mjs in shadow mode only: its result is reported, never acted
- * on, until phases 2(d) and 2(e) land.
+ * SCRUM-1149: reads the repository and runs the pure `affected` selection
+ * (affectedGraph.mjs, affectedSelection.mjs). Used by selectUnitTests.mjs: with
+ * the switch at `shadow` its result is only reported; at `on` the parent may act
+ * on it, and it then also carries the slice count.
  */
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { affectedSliceCount } from "../coverageSlicePlan.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
 import { buildGraph } from "./affectedGraph.mjs";
 import { alwaysRunScenarioFiles, checkEligibility, selectAffected } from "./affectedSelection.mjs";
@@ -15,6 +17,14 @@ const CODE_FILE = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 export const AMBIENT_INPUTS_FILE = "scripts/ci/ambientInputs.json";
 /** Wall-clock bound for the shadow computation (measured 5 to 7 s); beyond it the report says full and the plan is untouched. */
 export const SHADOW_BUDGET_MS = 90_000;
+
+/** The runner reads the same workload file, so the count matches the units it will plan. */
+function sliceCountFor(selected) {
+  // A path, not `new URL(…, import.meta.url)`: Vite rewrites that form into an asset URL under test.
+  const here = import.meta.dirname ?? path.dirname(fileURLToPath(import.meta.url));
+  const workload = JSON.parse(readFileSync(path.join(here, "..", "coverageWorkload.json"), "utf8"));
+  return affectedSliceCount({ selected, workload });
+}
 
 /**
  * Every tracked file with its source (code files only). A tracked code file that
@@ -62,7 +72,8 @@ export function computeAffectedReport({ root, event, payload, switchValue, chang
     const graph = buildGraph(files, { deadline });
     const selection = selectAffected({ graph, changed, config, scenarioFiles: scenarios.files });
     if (!selection.ok) return { ...base, status: "full", reason: selection.reason };
-    return { ...base, status: "selected", reason: "static closure, always-run set and ambient tests", selected: selection.tests, total: selection.total, parts: selection.parts, unlistedAmbient: selection.unlistedAmbient };
+    const sliceCount = switchValue === "on" ? sliceCountFor(selection.tests) : null;
+    return { ...base, status: "selected", reason: "static closure, always-run set and ambient tests", selected: selection.tests, total: selection.total, parts: selection.parts, unlistedAmbient: selection.unlistedAmbient, ...(sliceCount === null ? {} : { sliceCount }) };
   } catch (error) {
     return { ...base, status: "full", reason: `affected selection failed: ${error instanceof Error ? error.message : String(error)}` };
   }

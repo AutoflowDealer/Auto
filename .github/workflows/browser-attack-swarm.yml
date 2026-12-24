@@ -16,7 +16,8 @@ concurrency:
   # per-PR group, where a newer swarm replaces an older one before it starts a
   # backend (SCRUM-892: formerly: recreates the shared named cloud preview);
   # every other run is alone in a group of its own.
-  # A swarm for a superseded head is refused by the live-head checks below.
+  # A swarm for an already superseded head stops after the start job (SCRUM-1151);
+  # a head that moves later is refused by the live-head checks below.
   group: >-
     browser-attack-swarm-${{
       github.event.workflow_run.event == 'pull_request' &&
@@ -85,6 +86,8 @@ jobs:
       actions: read
       pull-requests: read
       checks: write
+    outputs:
+      superseded: ${{ steps.superseded.outputs.superseded }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
@@ -93,7 +96,13 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22.21.1"
+      - name: Skip a head that no pull request into main still has
+        id: superseded
+        run: node scripts/intelligence/swarmHeadSuperseded.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
       - name: Reopen the single PR-head gate for this attempt
+        if: steps.superseded.outputs.superseded != 'true'
         run: node scripts/intelligence/trustedPrE2eGateCli.mjs begin
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -104,6 +113,7 @@ jobs:
     # earlier run on this head is already revoked when the armed check below runs.
     needs: e2e-gate-begin
     if: >-
+      needs.e2e-gate-begin.outputs.superseded != 'true' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -127,6 +137,7 @@ jobs:
       head_sha: ${{ steps.plan.outputs.head_sha }}
       tested_sha: ${{ steps.provenance.outputs.tested_sha }}
       base_sha: ${{ steps.provenance.outputs.base_sha }}
+      base_dependencies: ${{ steps.provenance.outputs.base_dependencies }}
       pr_number: ${{ steps.plan.outputs.pr_number }}
       explorer_required: ${{ steps.explorer-scope.outputs.required }}
       sourced_required: ${{ steps.explorer-scope.outputs.sourced_required }}
@@ -218,6 +229,8 @@ jobs:
 
           echo "TESTED_SHA=$FETCHED_MERGE" >> "$GITHUB_ENV"
           echo "base_sha=$FIRST_PARENT" >> "$GITHUB_OUTPUT"
+          # Read from git here, where the history is: the staging step gets blob ids, not a checkout.
+          BASE_SHA="$FIRST_PARENT" node scripts/intelligence/baseDependencyEntries.mjs
           echo "tested_sha=$FETCHED_MERGE" >> "$GITHUB_OUTPUT"
 
       - name: Mark trusted browser swarm pending on tested merge
@@ -724,12 +737,14 @@ jobs:
       # tripwire detects that, it does not prevent it. This step holds no secret:
       # it copies convex/ and lib/ as data, refuses links, .wasm and nested
       # package.json, and requires the candidate's dependency files to be
-      # byte-identical to trusted's.
+      # byte-identical to trusted's, or to the tested merge's base blob when only
+      # main has moved them.
       - name: Stage exact candidate backend as data
         run: node trusted/scripts/intelligence/stageCandidateBackend.mjs
         env:
           CANDIDATE_ROOT: ${{ runner.temp }}/candidate-source-data
           TRUSTED_ROOT: ${{ github.workspace }}/trusted
+          BASE_DEPENDENCIES: ${{ needs.prepare.outputs.base_dependencies }}
           STAGE_ROOT: ${{ runner.temp }}/candidate-backend
           STAGE_MANIFEST_PATH: ${{ runner.temp }}/candidate-backend-manifest.json
           TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
@@ -1306,13 +1321,16 @@ jobs:
         with:
           node-version: "22.21.1"
 
+      # A step at its limit fails; a job at its limit is cancelled. The two installs have hung before.
       - &runtime-dependencies
         name: Install trusted controller dependencies
+        timeout-minutes: 15
         working-directory: trusted
         run: pnpm install --frozen-lockfile --ignore-scripts
 
       - &runtime-chromium
         name: Install trusted Chromium
+        timeout-minutes: 30
         working-directory: trusted
         run: pnpm exec playwright install --with-deps chromium
 
@@ -1372,13 +1390,15 @@ jobs:
       # tripwire detects that, it does not prevent it. This step holds no secret:
       # it copies convex/ and lib/ as data, refuses links, .wasm and nested
       # package.json, and requires the candidate's dependency files to be
-      # byte-identical to trusted's.
+      # byte-identical to trusted's, or to the tested merge's base blob when only
+      # main has moved them.
       - &runtime-stage
         name: Stage exact candidate backend as data
         run: node trusted/scripts/intelligence/stageCandidateBackend.mjs
         env:
           CANDIDATE_ROOT: ${{ runner.temp }}/candidate-source-data
           TRUSTED_ROOT: ${{ github.workspace }}/trusted
+          BASE_DEPENDENCIES: ${{ needs.prepare.outputs.base_dependencies }}
           STAGE_ROOT: ${{ runner.temp }}/candidate-backend
           STAGE_MANIFEST_PATH: ${{ runner.temp }}/candidate-backend-manifest.json
           TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
@@ -1824,6 +1844,7 @@ jobs:
           name: trusted-browser-swarm-worker-${{ matrix.worker_index }}
           path: |
             trusted/swarm/
+            !trusted/swarm/**/*.zip
             trusted/playwright-report/
             trusted/test-results/
             trusted/playwright-report-swarm-period/
@@ -1931,6 +1952,161 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # SCRUM-1151 step 3: advisory screen verification. It gates nothing: no job needs it and it posts no status.
+  # continue-on-error keeps a failure of these jobs out of the run's conclusion, which its consumers require to
+  # be success. It does not absorb a cancellation, and a job at its time limit is cancelled, so the job limits
+  # sit well above the step limits. Everything is main's code except the staged candidate backend and the
+  # candidate frontend. The plan runs in a job with no secret, so a change that selects no screen starts no
+  # backend, seed or sign-in.
+  verify-plan:
+    name: verify-plan
+    needs: [prepare]
+    if: >-
+      needs.prepare.result == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    continue-on-error: true
+    permissions:
+      contents: read
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+
+    steps:
+      - *runtime-controller
+      - *runtime-packageManager
+      - *runtime-node
+      - *runtime-dependencies
+
+      # The candidate is read as git objects and never checked out. The repository is public, so no
+      # credential is used or kept.
+      - &verify-fetch
+        name: Fetch the two commits the plan compares, as git objects
+        timeout-minutes: 5
+        working-directory: trusted
+        env:
+          BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
+          TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
+        run: |
+          set -euo pipefail
+          for sha in "$BASE_SHA" "$TESTED_SHA"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Not a full commit id." >&2; exit 1; }
+          done
+          git fetch --no-tags --no-recurse-submodules --depth=1 origin "$BASE_SHA" "$TESTED_SHA"
+
+      - &verify-plan
+        name: Plan the screens this change selects
+        id: plan
+        working-directory: trusted
+        env:
+          BASE_SHA: ${{ needs.prepare.outputs.base_sha }}
+          TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
+        run: |
+          set -euo pipefail
+          node scripts/verify/cli.mjs plan --base "$BASE_SHA" --head "$TESTED_SHA" > "$RUNNER_TEMP/verify-plan.json"
+          scope="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).scope' "$RUNNER_TEMP/verify-plan.json")"
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Screen verification scope: $scope" >> "$GITHUB_STEP_SUMMARY"
+
+  verify-screens:
+    name: verify-screens-${{ matrix.worker_index }}
+    needs: [prepare, candidate-build, candidate-source, verify-plan]
+    if: >-
+      needs.prepare.result == 'success' &&
+      needs.candidate-build.result == 'success' &&
+      (needs.verify-plan.outputs.scope == 'SELECTED' || needs.verify-plan.outputs.scope == 'ALL') &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    continue-on-error: true
+    permissions:
+      contents: read
+    # One entry: the shared steps name their containers with it.
+    strategy:
+      matrix:
+        worker_index: [verify]
+
+    steps:
+      - *runtime-controller
+      - *runtime-packageManager
+      - *runtime-node
+      - *runtime-dependencies
+      - *verify-fetch
+      - *verify-plan
+      - *runtime-chromium
+      - *runtime-source
+      - *runtime-extract
+      - *runtime-fresh
+      - *runtime-backend
+      - *runtime-allowlist
+      - *runtime-stage
+      - *runtime-audit
+      - *runtime-deploy
+      - *runtime-mark
+      - *runtime-seed
+      - *runtime-clerk
+      - *runtime-build
+      - *runtime-verifyBuild
+      - *runtime-assertSeed
+      - *runtime-auth
+      - *runtime-frontend
+      - *runtime-egress
+      - *runtime-proveEgress
+      - *runtime-finalFresh
+
+      # A verdict other than a pass is a non-zero exit. The step continues so that the backend check and the
+      # publication run after every verdict. The last step turns the job red. The verdict it prints is preliminary,
+      # so it goes to a file that is not uploaded: only the publisher, after the backend check, prints one.
+      - name: Drive the planned screens against the exact candidate
+        id: drive
+        continue-on-error: true
+        timeout-minutes: 15
+        working-directory: trusted
+        run: node scripts/verify/cli.mjs run --plan "$RUNNER_TEMP/verify-plan.json" --out "$RUNNER_TEMP/verify-run" > "$RUNNER_TEMP/verify-drive.json"
+        env:
+          CI: true
+          AUTOFLOW_LOCAL_CONVEX_CI: "1"
+          BROWSER_EGRESS_REQUIRED: "1"
+          PLAYWRIGHT_SKIP_WEBSERVER: "1"
+          PLAYWRIGHT_BASE_URL: http://localhost:3000
+          NEXT_PUBLIC_CONVEX_URL: ${{ needs.prepare.outputs.convex_cloud_url }}
+          VERIFY_TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          E2E_LOGIN_USER: ${{ secrets.E2E_LOGIN_USER }}
+          E2E_APPROVER_USER: ${{ secrets.E2E_APPROVER_USER }}
+
+      - *runtime-closeFrontend
+      - *runtime-tripwire
+      - *runtime-closeBackend
+
+      - name: Seal the screen evidence and keep only what may be published
+        if: always()
+        working-directory: trusted
+        run: node scripts/verify/publish.mjs "$RUNNER_TEMP/verify-run" "$RUNNER_TEMP/verify-public"
+        env:
+          VERIFY_JOB_STATUS: ${{ job.status }}
+          VERIFY_DRIVE_OUTCOME: ${{ steps.drive.outcome }}
+          VERIFY_PR_NUMBER: ${{ needs.prepare.outputs.pr_number }}
+          VERIFY_PR_HEAD: ${{ needs.prepare.outputs.head_sha }}
+          VERIFY_TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
+
+      - name: Upload screen verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: trusted-verify-screens-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/verify-public/verdict.json
+            ${{ runner.temp }}/verify-public/evidence.tar.gpg
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Fail the job unless the screens passed
+        if: steps.drive.outcome == 'failure'
+        run: exit 1
+
   opening-proof:
     name: terminal-opening-proof
     # SCRUM-892: no opening-prepare / opening-build any more. The fresh state this
@@ -2032,12 +2208,14 @@ jobs:
       # tripwire detects that, it does not prevent it. This step holds no secret:
       # it copies convex/ and lib/ as data, refuses links, .wasm and nested
       # package.json, and requires the candidate's dependency files to be
-      # byte-identical to trusted's.
+      # byte-identical to trusted's, or to the tested merge's base blob when only
+      # main has moved them.
       - name: Stage exact candidate backend as data
         run: node trusted/scripts/intelligence/stageCandidateBackend.mjs
         env:
           CANDIDATE_ROOT: ${{ runner.temp }}/candidate-source-data
           TRUSTED_ROOT: ${{ github.workspace }}/trusted
+          BASE_DEPENDENCIES: ${{ needs.prepare.outputs.base_dependencies }}
           STAGE_ROOT: ${{ runner.temp }}/candidate-backend
           STAGE_MANIFEST_PATH: ${{ runner.temp }}/candidate-backend-manifest.json
           TESTED_SHA: ${{ needs.prepare.outputs.tested_sha }}
@@ -2545,8 +2723,10 @@ jobs:
   e2e-gate-finish:
     name: authenticated-pr-e2e-publish
     needs: [e2e-gate-begin, prepare, candidate-build, trusted-e2e]
+    # always(): an unset output (start failed or cancelled) still publishes.
     if: >-
       always() &&
+      needs.e2e-gate-begin.outputs.superseded != 'true' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest

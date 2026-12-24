@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "file": "components/dashboard/DashboardLiquidity.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/dashboard/DashboardLiquidity.tsx",
+      "callSiteId": "components/dashboard/DashboardLiquidity.tsx:165:27",
+      "functionId": "dashboardLiquidity:liquidity",
+      "contractPath": "asOf",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "a41fb8801b976bc9",
+      "multiplicity": 1,
+      "rationale": "New entry for the dashboard cash card (DashboardLiquidity.tsx:165): asOf is a whole UTC day derived from the Date.now() clock, always a finite number.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends asOf = asOfDay(now): UTC midnight two to three days ahead, a finite number; source components/dashboard/showroom/useShowroomClock.ts:21; v.optional(v.number()); now is Date.now() state and asOfDay is integer arithmetic on it. SCRUM-1208 re-check 2026-12-22 (Claude Code implementer session, not an owner attestation): since that review only the card's className changed (corner radius and text colour); the call, its line and asOf are the same, and so is the expiry.; evidence-blobs [[\"components/dashboard/DashboardLiquidity.tsx\",\"cde8bc2a4e123c4b0e4b0a2d76b82c8354070722\"],[\"convex/dashboardLiquidity.ts\",\"8e86fa2db006aef335f2015050e8241097a7b7b7\"]]"
+    }
+  ]
+}

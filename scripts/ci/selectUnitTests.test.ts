@@ -54,7 +54,7 @@ const gh = (runId = 5) => ([url]: string[]): GhResponse =>
     : { workflow_runs: [{ id: runId, head_sha: "", head_branch: "main", conclusion: "success" }] };
 
 describe("decide", () => {
-  test("a push is always the full suite", async () => {
+  test("a push that is not a first attempt on main is the full suite", async () => {
     const { root } = mergeRepo({ "lib/commission.ts": "export const a = 2;\n" });
     expect((await decide({ root, event: "push", repo: "o/r" })).mode).toBe("full");
   });
@@ -178,7 +178,7 @@ describe("main", () => {
     const decision = await main(["--event", "push", "--out", "sel.json"], { GITHUB_OUTPUT: githubOutput }, cwd);
     expect(decision.mode).toBe("full");
     expect(readOut(path.join(cwd, "sel.json")).mode).toBe("full");
-    expect(fs.readFileSync(githubOutput, "utf8")).toMatch(/^mode=full\nreason=event 'push'.*\nbase_run_id=\nbase_sha=\naffected_switch=off\n$/);
+    expect(fs.readFileSync(githubOutput, "utf8")).toMatch(/^mode=full\nreason=event 'push'.*\nbase_run_id=\nbase_sha=\nbase_artifact_id=\nbase_attempt=\naffected_switch=off\nslices=\[[0-9,]+\]\nslice_count=24\nselected_tests=\ntotal_tests=\n$/);
   });
 
   test("an undecidable pull request (not a git checkout) is full, never a skip", async () => {

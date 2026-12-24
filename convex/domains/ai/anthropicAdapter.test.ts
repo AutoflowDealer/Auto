@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { advanceUntilSettled } from "../../../test-utils/fakeClock";
-import { anthropicDraftProvider, testAnthropicConnection } from "./anthropicAdapter";
+import { anthropicDraftProvider, anthropicExpenseProvider, testAnthropicConnection } from "./anthropicAdapter";
 import { DRAFT_OUTPUT_SCHEMA, DRAFT_SYSTEM_PROMPT } from "./draftPrompt";
 
 const DUMMY_KEY = "sk-ant-test-FAKE-DUMMYKEY0000000000";
@@ -49,12 +49,16 @@ function json(body: unknown, status = 200): Response {
 }
 
 function message(text: string, stopReason = "end_turn"): Response {
+  return messageWithBlocks([text], stopReason);
+}
+
+function messageWithBlocks(texts: string[], stopReason = "end_turn"): Response {
   return json({
     id: "msg_test",
     type: "message",
     role: "assistant",
-    model: "claude-opus-5-5",
-    content: [{ type: "text", text }],
+    model: "claude-opus-5-6",
+    content: texts.map((text) => ({ type: "text", text })),
     stop_reason: stopReason,
     stop_sequence: null,
     usage: { input_tokens: 111, output_tokens: 22 },
@@ -104,7 +108,7 @@ describe("anthropicDraftProvider request", () => {
     expect(calls[0]?.method).toBe("POST");
     const body: Record<string, unknown> = JSON.parse(calls[0]?.body ?? "{}");
     expect(body).toEqual({
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       max_tokens: 8192,
       system: DRAFT_SYSTEM_PROMPT,
       messages: [{ role: "user", content: USER_MESSAGE }],
@@ -151,7 +155,7 @@ describe("anthropicDraftProvider result mapping", () => {
     await expect(anthropicDraftProvider(REQUEST)).resolves.toEqual({
       ok: true,
       output: { outcome: "draft", answers: ["price", "handover"] },
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       inputTokens: 111,
       outputTokens: 22,
     });
@@ -175,6 +179,25 @@ describe("anthropicDraftProvider result mapping", () => {
     await expect(anthropicDraftProvider(REQUEST)).resolves.toEqual({ ok: false, reason: "truncated" });
   });
 
+  // Opus 5.6 can answer HTTP 200 with this stop reason and missing or unfinished JSON. The text here
+  // is valid on purpose, so only the stop reason can reject it.
+  test.each([
+    ["draft", anthropicDraftProvider],
+    ["expense", anthropicExpenseProvider],
+  ])("stop_reason schema_enforcement_failed is invalid_output for the %s provider, even with valid JSON", async (_name, provider) => {
+    stubFetch(() => message(JSON.stringify({ outcome: "draft", answers: ["price"] }), "schema_enforcement_failed"));
+    await expect(provider(REQUEST)).resolves.toEqual({ ok: false, reason: "invalid_output" });
+  });
+
+  test("with two text blocks the last one is the answer", async () => {
+    const unfinished = '{"outcome":"draft","answers":["pri';
+    stubFetch(() => messageWithBlocks([unfinished, JSON.stringify({ outcome: "draft", answers: ["price"] })]));
+    await expect(anthropicDraftProvider(REQUEST)).resolves.toMatchObject({
+      ok: true,
+      output: { outcome: "draft", answers: ["price"] },
+    });
+  });
+
   test.each([
     ["invalid JSON", "not json at all"],
     ["an unknown outcome", JSON.stringify({ outcome: "send_it", answers: ["price"] })],
@@ -196,7 +219,7 @@ describe("anthropicDraftProvider result mapping", () => {
         id: "msg_test",
         type: "message",
         role: "assistant",
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
         content: [],
         stop_reason: "end_turn",
         stop_sequence: null,
@@ -268,9 +291,9 @@ describe("anthropicDraftProvider error mapping", () => {
 
 describe("testAnthropicConnection", () => {
   test("a retrievable model is ok, via the fixed models URL", async () => {
-    stubFetch(() => json({ id: "claude-opus-5-5", type: "model", display_name: "Opus", created_at: "2026-01-01T00:00:00Z" }));
+    stubFetch(() => json({ id: "claude-opus-5-6", type: "model", display_name: "Opus", created_at: "2026-01-01T00:00:00Z" }));
     await expect(testAnthropicConnection({ apiKey: DUMMY_KEY })).resolves.toEqual({ ok: true });
-    expect(calls[0]?.url).toBe("https://api.anthropic.com/v1/models/claude-opus-5-5");
+    expect(calls[0]?.url).toBe("https://api.anthropic.com/v1/models/claude-opus-5-6");
     expect(calls[0]?.headers["authorization"]).toBe(`Bearer ${DUMMY_KEY}`);
   });
 

@@ -7,14 +7,18 @@
  * gets discovered ten minutes later.
  *
  *   pnpm preflight                 all applicable checks
+ *   pnpm preflight --quick         everything except typecheck and sonar-lint, which are reported as NOT RUN
  *   pnpm preflight --tests         also vitest on changed *.test.ts files (--maxWorkers=1)
  *   pnpm preflight --base <ref>    compare against <ref> instead of origin/main
  *
  * It does not fetch. `git fetch origin` first if you want the comparison against the current main.
  *
+ * Each run leaves a record (HEAD, passed, quick or full, time) in the worktree's git directory, which the push gate reads
+ * (./pushRecord.mjs).
+ *
  * Checks (id: what it reuses):
  *   api-dts            ./apiDtsCheck.mjs (offline emulation of the Convex generator; CI runs the real one)
- *   guardrails         node quality/guardrails/check.mjs --base <base>             (CI: "Guardrails")
+ *   guardrails         node quality/guardrails/check.mjs --base <merge base>       (CI: "Guardrails")
  *   baseline-evidence  node scripts/contractSkew/renewBaselineReviewed.mjs ...     (CI: "renewal evidence coverage")
  *   eslint             eslint on changed lintable files only                        (CI: `pnpm lint`, whole repo)
  *   sonar-lint         eslint --config eslint.preflight.config.mjs: the SonarCloud rule classes that failed our gate (SCRUM-1011).
@@ -22,10 +26,16 @@
  *                      ESLint is not Sonar: a pass here does not prove the Sonar gate passes (README, "Preflight").
  *   execution-pins     vitest run scripts/intelligence/supplierNavigationDoors.test.ts when a pinned execution input changed (CI: unit slices)
  *   picomatch-backport node scripts/security/verifyPicomatchBackport.mjs when a manifest, lockfile or backport changed (CI: dependency-audit)
- *   inventories        vitest run the registration-inventory tests (tenant write guard, pilot doors, economic command census)
- *                      when convex/ or one of those tests changed (CI: unit slices)
- *   typecheck          pnpm typecheck:convex, pnpm typecheck and pnpm typecheck:contract-skew, always (CI runs them unconditionally);
+ *   inventories        vitest run the registry tests (tenant write guard, pilot doors, economic command census, org reset and
+ *                      purge references, permission matrix, protected source pins) when convex/, one of those tests, a pinned
+ *                      file or the pin list changed (CI: unit slices)
+ *   typecheck          the `typecheck:convex`, `typecheck` and `typecheck:contract-skew` scripts of package.json, always (CI runs
+ *                      them unconditionally), as `node node_modules/typescript/bin/tsc` with each script's own arguments
  *   tests              vitest run ./<changed test files> --maxWorkers=1 (only with --tests)
+ *   prove-red          ./proveRed.mjs: names each changed hunk the changed tests do not prove (only with --tests; report only)
+ *
+ * Nothing here starts pnpm, so `node scripts/preflight/preflight.mjs` works where `pnpm` must not run (an agent worktree whose
+ * node_modules is a junction).
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -36,14 +46,14 @@ import { checkApiDts } from "./apiDtsCheck.mjs";
 import { assertSafeRevision, resolveGit } from "../contractSkew/gitExecutable.mjs";
 import { picomatchBackportStep } from "./securitySteps.mjs";
 import { inventoriesStep, sonarLintStep } from "./sonarSteps.mjs";
-import { PNPM_FIX, commandCheck, notApplicable } from "./stepKit.mjs";
+import { NODE_HEAP_FLAG, commandCheck, execute, notApplicable, pinnedFilesIn } from "./stepKit.mjs";
+import { LINT_EXTENSIONS, dropRecord, isDocsPath, openRecord } from "./pushRecord.mjs";
+
+export { isDocsPath };
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** The reviewed revision CI passes to the baseline evidence check (.github/workflows/test.yml). */
 const BASELINE_REVIEWED = "c82890bd";
-const LINT_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"]);
-/** Under docs/, a file with one of these extensions is code or data a typecheck can read, so it is not "docs". */
-const DOCS_CODE_EXTENSIONS = new Set([...LINT_EXTENSIONS, ".json"]);
 /** eslint.config.mjs globalIgnores, plus node_modules. */
 const LINT_IGNORED = [/^convex\/_generated\//, /^scratch\//, /^marketing\/render-cover\.js$/, /^apps\//, /^packages\//, /(^|\/)node_modules\//];
 /** The supplier-navigation closure census pins a sha256 of package.json, lockfiles, tsconfigs and patches. */
@@ -55,7 +65,7 @@ const MAX_PRINTED_WARNINGS = 30;
 
 /**
  * @typedef {{ status: string, path: string }} Change
- * @typedef {{ id: string, title: string, status: "PASS" | "FAIL" | "NOT APPLICABLE", detail: string, fix: string[], ms: number }} CheckResult
+ * @typedef {{ id: string, title: string, status: "PASS" | "FAIL" | "NOT APPLICABLE" | "NOT RUN", detail: string, fix: string[], ms: number }} CheckResult
  * @typedef {Omit<CheckResult, "ms" | "title"> & { title?: string, warnings?: string[] }} Partial
  * @typedef {{ id: string, command: string, args: string[], cwd?: string }} RunSpec
  * @typedef {{ status: number | null, stdout?: string, stderr?: string, error?: Error }} RunOutcome
@@ -67,19 +77,11 @@ const MAX_PRINTED_WARNINGS = 30;
  *   readDir: (p: string) => string[],
  *   checkApiDts: (o: { root: string }) => { ok: boolean, problems: Array<{ message: string, fix: string }>, expectedCount?: number },
  *   now: () => number,
+ *   writeText: (p: string, text: string) => void,
  * }} Deps
  * @typedef {{ paths: string[], convexSide: boolean, docsOnly: boolean, lintable: string[], testFiles: string[] }} Classification
  * @typedef {{ deps: Deps, root: string, base: string, mergeBase: string, cls: Classification, options: { tests?: boolean }, node: string }} Ctx
  */
-
-/**
- * A path is documentation only when it is a Markdown file, or lives under docs/ and is not code or JSON.
- * @param {string} p
- */
-export function isDocsPath(p) {
-  if (/\.md$/i.test(p)) return true;
-  return p.startsWith("docs/") && !DOCS_CODE_EXTENSIONS.has(path.posix.extname(p).toLowerCase());
-}
 
 /**
  * @param {Change[]} changes
@@ -135,11 +137,15 @@ function apiDtsStep({ deps, root, cls }) {
   };
 }
 
-/** @param {Ctx} ctx @returns {Partial} */
-function guardrailsStep({ deps, root, base, node }) {
-  const spec = { id: "guardrails", command: node, args: ["quality/guardrails/check.mjs", "--base", base], cwd: root };
+/**
+ * Compared with the merge base, not the base's tip: CI judges the merge commit, so what main removed or shrank since the branch
+ * point must not read as growth here. https://git-scm.com/docs/git-merge-base
+ * @param {Ctx} ctx @returns {Partial}
+ */
+function guardrailsStep({ deps, root, mergeBase, node }) {
+  const spec = { id: "guardrails", command: node, args: ["quality/guardrails/check.mjs", "--base", mergeBase], cwd: root };
   return commandCheck(deps, root, "guardrails", "", ["quality/guardrails/check.mjs"], [spec],
-    () => [`node quality/guardrails/check.mjs --base ${base}`, "fix what it lists (size, import-boundary or ratchet), then re-run"]);
+    () => [`node quality/guardrails/check.mjs --base ${mergeBase}`, "fix what it lists (size, import-boundary or ratchet), then re-run"]);
 }
 
 /** @param {Ctx} ctx @returns {Partial} */
@@ -173,31 +179,10 @@ function eslintStep({ deps, root, cls, node }) {
   return r.status === "PASS" ? { ...r, detail: `${cls.lintable.length} file(s) clean` } : r;
 }
 
-/**
- * The files the census pins, read from the census itself so a pin added there is covered without editing this script.
- * Anything it cannot parse throws (the caller reports a FAIL).
- * @param {string} source
- * @returns {string[]}
- */
-function parsePinnedFiles(source) {
-  const opening = /EXECUTION_INPUTS[^=]*=\s*\[/.exec(source);
-  if (!opening) throw new Error(`no EXECUTION_INPUTS table in ${PINS_SOURCE}`);
-  const rest = source.slice(opening.index + opening[0].length);
-  const end = rest.search(/\r?\n\];/);
-  if (end === -1) throw new Error(`the end of the EXECUTION_INPUTS table in ${PINS_SOURCE} was not found`);
-  const table = rest.slice(0, end);
-  // Quoted or unquoted `file` key; every `{` is one entry, and an entry without a parsable file fails closed.
-  const pinned = [...table.matchAll(/["']?\bfile["']?\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
-  const entries = (table.match(/\{/g) ?? []).length;
-  if (pinned.length === 0) throw new Error(`EXECUTION_INPUTS in ${PINS_SOURCE} lists no files`);
-  if (pinned.length !== entries) throw new Error(`EXECUTION_INPUTS in ${PINS_SOURCE} has ${entries} entries but ${pinned.length} parsable files`);
-  return pinned;
-}
-
 /** @param {Ctx} ctx @returns {Partial} */
 function pinsStep({ deps, root, cls, node }) {
   const id = "execution-pins";
-  const pinned = parsePinnedFiles(deps.readText(path.join(root, ...PINS_SOURCE.split("/"))));
+  const pinned = pinnedFilesIn(deps.readText(path.join(root, ...PINS_SOURCE.split("/"))), "EXECUTION_INPUTS", PINS_SOURCE);
   const hit = cls.paths.filter((p) => pinned.includes(p) || p.startsWith(PINS_CENSUS_DIR) || p === PINS_SUITE);
   if (hit.length === 0) return notApplicable(id, `no pinned execution input (${pinned.join(", ")}) or census file changed`);
   const args = ["node_modules/vitest/vitest.mjs", "run", "--maxWorkers=1", PINS_SUITE];
@@ -211,24 +196,52 @@ function pinsStep({ deps, root, cls, node }) {
 }
 
 const TYPECHECKS = [
-  { id: "typecheck-convex", script: "typecheck:convex", label: "pnpm typecheck:convex" },
-  { id: "typecheck-root", script: "typecheck", label: "pnpm typecheck (root)" },
-  { id: "typecheck-contract-skew", script: "typecheck:contract-skew", label: "pnpm typecheck:contract-skew" },
+  { id: "typecheck-convex", script: "typecheck:convex", label: "typecheck:convex" },
+  { id: "typecheck-root", script: "typecheck", label: "typecheck (root)" },
+  { id: "typecheck-contract-skew", script: "typecheck:contract-skew", label: "typecheck:contract-skew" },
 ];
+const TSC = "node_modules/typescript/bin/tsc";
+/** An argument no shell would read differently from a plain split on spaces (no quotes, operators, variables or globs). */
+const PLAIN_ARG = /^[\w./=-]+$/;
+
+/**
+ * The arguments of a package.json script that is exactly one `tsc` command, so this check cannot drift from the script.
+ * Anything else throws: it could not be run here the way `pnpm run` runs it.
+ * @param {Record<string, string | undefined>} scripts @param {string} name
+ * @returns {string[]}
+ */
+function tscArgsOf(scripts, name) {
+  const [program, ...args] = (scripts[name] ?? "").split(/ +/); // spaces only: a shell does not split on every character \s matches
+  if (program !== "tsc" || !args.every((a) => PLAIN_ARG.test(a))) {
+    throw new Error(`package.json script "${name}" is ${JSON.stringify(scripts[name])}, not one plain \`tsc\` command; update scripts/preflight/preflight.mjs to run it`);
+  }
+  const hook = [`pre${name}`, `post${name}`].find((h) => scripts[h] !== undefined);
+  if (hook) throw new Error(`package.json has a "${hook}" script, which this check would not run; update scripts/preflight/preflight.mjs to run it`);
+  return args;
+}
 
 /**
  * Not selected by path: root tsconfig has resolveJsonModule/allowJs and imports reach convex/, test-utils/ and packages/, so any
  * file can change a typecheck result. CI runs all three unconditionally; so does this, except for a docs-only diff.
  * @param {Ctx} ctx @returns {Partial}
  */
-function typecheckStep({ deps, root, cls }) {
+function typecheckStep({ deps, root, cls, node }) {
   const id = "typecheck";
   if (cls.paths.length === 0) return notApplicable(id, "nothing changed against the base");
-  if (cls.docsOnly) return notApplicable(id, "docs-only diff (every changed path is *.md, or under docs/ and not code or JSON)");
+  if (cls.docsOnly) return notApplicable(id, "docs-only diff (every changed path is *.md, or a document or image under docs/)");
+  const { scripts = {} } = JSON.parse(deps.readText(path.join(root, "package.json")));
   const failures = [];
   for (const t of TYPECHECKS) {
-    const spec = { id: t.id, command: "pnpm", args: ["run", t.script], cwd: root };
-    const r = commandCheck(deps, root, id, "", ["package.json"], [spec], () => [`pnpm ${t.script}`, "fix the type errors it lists"]);
+    let args;
+    try {
+      args = [NODE_HEAP_FLAG, TSC, ...tscArgsOf(scripts, t.script)];
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      failures.push({ script: t.script, r: { detail: `cannot run: ${why}`, fix: [why] } });
+      continue;
+    }
+    const spec = { id: t.id, command: node, args, cwd: root };
+    const r = commandCheck(deps, root, id, "", [TSC], [spec], () => [`node ${args.join(" ")}`, "fix the type errors it lists"]);
     if (r.status === "FAIL") failures.push({ script: t.script, r });
   }
   if (failures.length === 0) return { id, status: "PASS", detail: `ran ${TYPECHECKS.map((t) => t.label).join(", ")}`, fix: [] };
@@ -252,17 +265,35 @@ function testsStep({ deps, root, cls, options, node }) {
   return r.status === "PASS" ? { ...r, detail: `${cls.testFiles.length} test file(s) passed` } : r;
 }
 
+/** A report, not a gate: its findings are warnings; only "could not check" fails. @param {Ctx} ctx @returns {Partial} */
+function proveRedStep({ deps, root, cls, options, mergeBase, node }) {
+  const id = "prove-red";
+  if (!options.tests) return notApplicable(id, "pass --tests to check that changed tests fail without the change");
+  if (cls.testFiles.length === 0) return notApplicable(id, "no changed *.test.ts / *.test.tsx file");
+  const args = ["scripts/preflight/proveRed.mjs", "--base", mergeBase];
+  const r = execute(deps, { id, command: node, args, cwd: root });
+  // stdout first, pass or fail: git writes warnings to stderr, and the combined tail would push the findings or the reason out.
+  if (!r.ok) return { id, status: "FAIL", detail: r.stdout?.trim() || r.text, fix: [`node ${args.join(" ")}`] };
+  const lines = (r.stdout ?? "").trim().split(/\r?\n/);
+  const summary = lines.at(-1);
+  if (!summary) return { id, status: "FAIL", detail: "no report was printed", fix: [`node ${args.join(" ")}`] };
+  const warnings = lines.filter((l) => /^(?:UNPROVEN|not loaded):/.test(l));
+  if (/^(?:nothing to check:|checked 0 hunk\(s\))/.test(summary)) return { ...notApplicable(id, summary), warnings };
+  return { id, status: "PASS", detail: summary, fix: [], warnings };
+}
+
 const STEPS = [
   { id: "api-dts", title: "convex/_generated/api.d.ts matches the generator", run: apiDtsStep },
   { id: "guardrails", title: "quality guardrails (trusted target baseline)", run: guardrailsStep },
   { id: "baseline-evidence", title: "contract-skew baseline renewal evidence", run: baselineStep },
   { id: "eslint", title: "eslint on changed files", run: eslintStep },
-  { id: "sonar-lint", title: "Sonar rule classes (eslint-plugin-sonarjs) on changed files", run: sonarLintStep },
+  { id: "sonar-lint", title: "Sonar rule classes (eslint-plugin-sonarjs) on changed files", run: sonarLintStep, slow: true },
   { id: "execution-pins", title: "supplier-navigation execution-input pins", run: pinsStep },
   { id: "picomatch-backport", title: "picomatch backport audit (CI dependency-audit)", run: picomatchBackportStep },
-  { id: "inventories", title: "registration inventories (tenant guard, pilot doors, economic census)", run: inventoriesStep },
-  { id: "typecheck", title: "typecheck", run: typecheckStep },
+  { id: "inventories", title: "registry tests (inventories, reference coverage, permission matrix, source pins)", run: inventoriesStep },
+  { id: "typecheck", title: "typecheck", run: typecheckStep, slow: true },
   { id: "tests", title: "vitest on changed test files", run: testsStep },
+  { id: "prove-red", title: "changed tests fail without the change (report)", run: proveRedStep },
 ];
 
 /** @param {Deps} deps @param {string} base @param {(line: string) => void} log */
@@ -283,14 +314,47 @@ function commitsBehind(deps, base) {
   }
 }
 
+/** Porcelain status lines other than the known hook state. @param {Deps} deps */
+function dirtyLines(deps) {
+  return deps.git(["status", "--porcelain"]).split(/\r?\n/).filter((l) => l.trim() && !isKnownHookState(deps, l));
+}
+
+/**
+ * The record the push gate reads. A run that cannot write it still reports its checks; the push is then refused.
+ * @param {Deps} deps @param {boolean} quick @param {(line: string) => void} log
+ * @returns {(passed: boolean) => void}
+ */
+function startRecord(deps, quick, log) {
+  const warn = (error) => log(`  warning: could not record this run, so the push gate will not count it: ${error instanceof Error ? error.message : String(error)}`);
+  try {
+    const trackedClean = () => dirtyLines(deps).every((l) => l.startsWith("??"));
+    const finish = openRecord({ git: deps.git, writeText: deps.writeText, now: deps.now, mode: quick ? "quick" : "full", trackedClean });
+    return (passed) => {
+      try {
+        finish(passed);
+      } catch (error) {
+        warn(error);
+      }
+    };
+  } catch (error) {
+    warn(error);
+    return () => {};
+  }
+}
+
 /** @param {Deps} deps @param {(line: string) => void} log */
 function warnIfDirty(deps, log) {
   try {
-    const dirty = deps.git(["status", "--porcelain"]).split(/\r?\n/).filter((l) => l.trim() && !isKnownHookState(deps, l));
+    const dirty = dirtyLines(deps);
     if (dirty.length) log(`  warning: ${dirty.length} uncommitted change(s) in the working tree. This run reads the working tree; CI reads the pushed commit (and the baseline check reads HEAD). Commit first, then run preflight.`);
   } catch {
     // status is advisory; the checks do not depend on it
   }
+}
+
+/** A check `--quick` leaves out: its own status, so it never reads as a pass. @param {{ id: string, title: string }} step @returns {CheckResult} */
+function notRun({ id, title }) {
+  return { id, title, status: "NOT RUN", detail: "left out by --quick; CI runs it", fix: [], ms: 0 };
 }
 
 /** @param {{ id: string, title: string, run: (ctx: Ctx) => Partial }} step @param {Ctx} ctx @returns {CheckResult} */
@@ -307,12 +371,13 @@ function runStep(step, ctx) {
 }
 
 /**
- * @param {{ root: string, options?: { tests?: boolean, base?: string }, deps: Deps, log?: (line: string) => void }} input
+ * @param {{ root: string, options?: { tests?: boolean, quick?: boolean, base?: string }, deps: Deps, log?: (line: string) => void }} input
  * @returns {Promise<{ results: CheckResult[], mergeBase: string, base: string, behind: number, changed: number, totalMs: number }>}
  */
 export async function runPreflight({ root, options = {}, deps, log = () => {} }) {
   const base = options.base ?? "origin/main";
   const startedAt = deps.now();
+  const finishRecord = startRecord(deps, Boolean(options.quick), log);
   const { mergeBase, changes } = readChanges(deps, base);
   const cls = classifyChanges(changes);
   const behind = commitsBehind(deps, base);
@@ -326,7 +391,7 @@ export async function runPreflight({ root, options = {}, deps, log = () => {} })
   /** @type {CheckResult[]} */
   const results = [];
   for (const step of STEPS) {
-    const result = runStep(step, ctx);
+    const result = options.quick && step.slow ? notRun(step) : runStep(step, ctx);
     results.push(result);
     log(formatLine(result));
     logWarnings(result, log);
@@ -339,8 +404,12 @@ export async function runPreflight({ root, options = {}, deps, log = () => {} })
     if (r.fix.length) log(["fix:", ...r.fix.map((f) => "  " + f)].join("\n"));
   }
   const count = (status) => results.filter((r) => r.status === status).length;
-  log(`\ntotal ${(totalMs / 1000).toFixed(1)}s: ${count("PASS")} passed, ${failed.length} failed, ${count("NOT APPLICABLE")} not applicable`);
-  log(failed.length ? `preflight FAILED (${failed.map((r) => r.id).join(", ")})` : "preflight passed");
+  const skipped = results.filter((r) => r.status === "NOT RUN").map((r) => r.id);
+  const skippedCount = skipped.length ? `, ${skipped.length} not run` : "";
+  log(`\ntotal ${(totalMs / 1000).toFixed(1)}s: ${count("PASS")} passed, ${failed.length} failed, ${count("NOT APPLICABLE")} not applicable${skippedCount}`);
+  finishRecord(failed.length === 0);
+  const quickNote = skipped.length ? ` (quick run: ${skipped.join(" and ")} did not run)` : "";
+  log(`${failed.length ? `preflight FAILED (${failed.map((r) => r.id).join(", ")})` : "preflight passed"}${quickNote}`);
   return { results, mergeBase, base, behind, changed: changes.length, totalMs };
 }
 
@@ -375,26 +444,14 @@ function formatLine(r) {
 }
 
 /**
- * pnpm is run only as `node <pnpm's own JS entry>`: under `pnpm preflight`, npm_execpath is that entry. No shell, no PATH lookup.
- * @param {Record<string, string | undefined>} env
- */
-function pnpmEntry(env) {
-  const entry = env.npm_execpath;
-  return entry && /^pnpm[^/\\]*\.[cm]?js$/i.test(path.basename(entry)) ? entry : undefined;
-}
-
-/**
- * @param {{ root: string, env?: Record<string, string | undefined>, execPath?: string, spawn?: (cmd: string, args: string[], opts: any) => RunOutcome }} input
+ * Every child is started directly: the command is an absolute path (this node), with no shell and no PATH lookup.
+ * @param {{ root: string, env?: Record<string, string | undefined>, spawn?: (cmd: string, args: string[], opts: any) => RunOutcome }} input
  * @returns {(spec: RunSpec) => RunOutcome}
  */
-export function makeRun({ root, env = process.env, execPath = process.execPath, spawn = spawnSync }) {
-  return (spec) => {
-    const options = { cwd: spec.cwd ?? root, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, windowsHide: true, env: { ...env, FORCE_COLOR: "0", NO_COLOR: "1" } };
-    if (spec.command !== "pnpm") return spawn(spec.command, spec.args, options);
-    const entry = pnpmEntry(env);
-    if (!entry) return { status: null, error: new Error(`pnpm has no runnable JS entry here (npm_execpath is unset or not pnpm); ${PNPM_FIX}`) };
-    return spawn(execPath, [entry, ...spec.args], options);
-  };
+export function makeRun({ root, env = process.env, spawn = spawnSync }) {
+  return (spec) => spawn(spec.command, spec.args, {
+    cwd: spec.cwd ?? root, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, windowsHide: true, env: { ...env, FORCE_COLOR: "0", NO_COLOR: "1" },
+  });
 }
 
 /**
@@ -427,12 +484,13 @@ function realDeps(root) {
     exists: (p) => fs.existsSync(p),
     readText: (p) => fs.readFileSync(p, "utf8"),
     readDir: (p) => fs.readdirSync(p),
+    writeText: (p, text) => fs.writeFileSync(p, text),
     checkApiDts,
     now: () => Date.now(),
   };
 }
 
-const USAGE = "usage: pnpm preflight [--tests] [--base <ref>]";
+const USAGE = "usage: pnpm preflight [--quick] [--tests] [--base <ref>]   (or: node scripts/preflight/preflight.mjs, with the same options)";
 
 /**
  * @param {string[]} argv @param {string} [root] @param {Deps} [deps] injected in tests; the real tools otherwise
@@ -442,7 +500,7 @@ export async function main(argv, root = REPO_ROOT, deps = undefined) {
   let values;
   let base;
   try {
-    ({ values } = parseArgs({ args: argv, options: { tests: { type: "boolean" }, base: { type: "string" }, help: { type: "boolean" } }, strict: true }));
+    ({ values } = parseArgs({ args: argv, options: { tests: { type: "boolean" }, quick: { type: "boolean" }, base: { type: "string" }, help: { type: "boolean" } }, strict: true }));
     // --base reaches git and a child process as an argument: only a plain revision name is accepted (never a leading "-").
     if (values.base !== undefined) base = assertSafeRevision(values.base, "--base");
   } catch (error) {
@@ -453,8 +511,15 @@ export async function main(argv, root = REPO_ROOT, deps = undefined) {
     console.log(USAGE);
     return 0;
   }
+  // Before anything that can throw or exit: an older pass must not outlive this run.
   try {
-    const { results } = await runPreflight({ root, options: { tests: Boolean(values.tests), base }, deps: deps ?? realDeps(root), log: (l) => console.log(l) });
+    dropRecord(root);
+  } catch (error) {
+    console.error(`preflight FAILED: cannot clear the older preflight record: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+  try {
+    const { results } = await runPreflight({ root, options: { tests: Boolean(values.tests), quick: Boolean(values.quick), base }, deps: deps ?? realDeps(root), log: (l) => console.log(l) });
     return exitCodeOf(results);
   } catch (error) {
     // Could not even work out what changed (no git, no origin/main): that is a failed preflight, not a pass.

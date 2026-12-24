@@ -1,8 +1,9 @@
 import React from "react";
 import { ChevronDown } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import type { FinancialSummaryData } from "./DealFinancialOverview";
 import { Money, MoneyFact } from "./DealMoneyDisplay";
+import { Row, rowList, rowWarning, sectionNote } from "./SectionRows";
 
 export type HeadlineProfit = FinancialSummaryData["profit"];
 
@@ -98,6 +99,11 @@ const PROFIT_BLOCKED_REASON: Record<
   SaleNotCompleted: "ProfitSaleNotCompleted",
   FinancedDirectUnverified: "ProfitFinancedDirectUnverified",
 };
+
+/** The words for why a profit is not shown, shared so the two deal pages cannot drift. */
+export function profitBlockedReasonKey(reason: keyof typeof PROFIT_BLOCKED_REASON): string {
+  return PROFIT_BLOCKED_REASON[reason];
+}
 
 /** A recorded figure as the server projects it, with the denomination it served. */
 type ServedEvidence = {
@@ -231,48 +237,45 @@ export function ProfitHeadline({
   } else {
     label = t("NetDealershipProfit");
   }
-  let amountTone = "";
-  if (isLoss) {
-    amountTone = "text-profit-negative font-bold";
-  } else if (profit.available && profit.amountMinor > 0) {
-    amountTone = "text-profit-positive";
+  if (!profit.available) {
+    return (
+      <dl className={rowList}>
+        <Row strong label={label} note={t(PROFIT_BLOCKED_REASON[profit.reason])}>
+          {t("ProfitNotCalculable")}
+        </Row>
+      </dl>
+    );
   }
 
   return (
-    <div className="space-y-1">
-      <p className="text-sm text-muted-foreground">{label}</p>
-      {profit.available ? (
-        <>
-          <div className="flex flex-wrap items-baseline gap-3">
-            <p className={`text-3xl font-semibold ${amountTone}`}>
-              <Money>{money(profit.amountMinor)}</Money>
-            </p>
+    <dl className={rowList}>
+      <Row
+        strong
+        label={label}
+        note={
+          <>
             {/* The qualifier is not decoration. It renders from the same
                 object as the amount, so there is no code path that shows one
                 without the other.
-                A cash deal gets NO badge here — not a green one saying
-                "postable". The absence of a caveat is the normal case, and
-                labelling it would train the eye to skip the badge that
-                actually matters. */}
+                A cash deal gets NONE here — not one saying "postable". The
+                absence of a caveat is the normal case, and labelling it would
+                train the eye to skip the one that actually matters. */}
             {profit.basis === "MANAGEMENT_ESTIMATE" && (
-              <Badge variant="outline" className="border-amber-500/60 text-amber-700 dark:text-amber-400">
+              <span className={cn("block", rowWarning)}>
                 {profit.classification === "ACTUAL_UNPOSTABLE"
                   ? t("ProfitActualUnpostable")
                   : t("ProfitEstimatedAwaitingSettlement")}
-              </Badge>
+              </span>
             )}
-          </div>
-          {profit.basis !== "ACCOUNTING_RESULT" && (
-            <p className="text-xs text-muted-foreground">{t("ManagementFigureNote")}</p>
-          )}
-        </>
-      ) : (
-        <>
-          <p className="text-2xl font-semibold text-muted-foreground">{t("ProfitNotCalculable")}</p>
-          <p className="text-xs text-muted-foreground">{t(PROFIT_BLOCKED_REASON[profit.reason])}</p>
-        </>
-      )}
-    </div>
+            {profit.basis !== "ACCOUNTING_RESULT" && <span className="block">{t("ManagementFigureNote")}</span>}
+          </>
+        }
+      >
+        <span className={isLoss ? "text-profit-negative" : undefined} data-testid="deal-net-profit">
+          <Money>{money(profit.amountMinor)}</Money>
+        </span>
+      </Row>
+    </dl>
   );
 }
 
@@ -311,11 +314,11 @@ export function DealSummaryFacts({
   const facts = selectSummaryFacts({ profit, money, ...summary });
   if (facts.length === 0) {
     // A headline served without its working. Said once, here, rather than as
-    // tiles claiming figures were never recorded.
-    return <p className="text-sm text-muted-foreground">{t("ProfitBreakdownUnavailable")}</p>;
+    // rows claiming figures were never recorded.
+    return <p className={sectionNote}>{t("ProfitBreakdownUnavailable")}</p>;
   }
   return (
-    <div className="grid grid-cols-2 gap-2">
+    <dl className={rowList}>
       {facts.map((fact) => (
         <MoneyFact
           key={fact.labelKey}
@@ -325,7 +328,7 @@ export function DealSummaryFacts({
           t={t}
         />
       ))}
-    </div>
+    </dl>
   );
 }
 
@@ -348,8 +351,8 @@ export function ProfitBreakdown({
   if (!profit.available || profit.lines.length === 0) return null;
   return (
     <details className="group">
-      <summary className="flex min-h-9 cursor-pointer list-none items-center gap-2 text-sm text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
-        <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-open:rotate-180" aria-hidden />
+      <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 font-bold [&::-webkit-details-marker]:hidden">
+        <ChevronDown className="size-[18px] shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" aria-hidden />
         <span>{t("ProfitBreakdownToggle")}</span>
       </summary>
       {/* A working of one figure, kept as a single column — these lines are a
@@ -358,23 +361,17 @@ export function ProfitBreakdown({
           server chose to state, and dropping it would make the working look
           like it hides a term — which an earlier allowlist did, silently, for
           any key it had not heard of. */}
-      <dl className="max-w-xl space-y-1.5 pt-2 text-sm">
+      <dl className={rowList}>
         {profit.lines.map((line) => (
           <React.Fragment key={line.key}>
             {line.key === "COMMISSIONS" && beforeCommissions && (
-              <div className="flex items-center justify-between gap-4 border-t pt-1.5 font-medium">
-                <dt>{t("ProfitBeforeCommissionsSubtotal")}</dt>
-                <dd>
-                  <Money>{money(beforeCommissions.amountMinor)}</Money>
-                </dd>
-              </div>
+              <Row strong label={t("ProfitBeforeCommissionsSubtotal")}>
+                <Money>{money(beforeCommissions.amountMinor)}</Money>
+              </Row>
             )}
-            <div className="flex items-center justify-between gap-4">
-              <dt className="text-muted-foreground">{t(profitLineLabel(line.key, profit))}</dt>
-              <dd>
-                <Money>{signedMoney(line, money)}</Money>
-              </dd>
-            </div>
+            <Row label={t(profitLineLabel(line.key, profit))}>
+              <Money>{signedMoney(line, money)}</Money>
+            </Row>
           </React.Fragment>
         ))}
       </dl>

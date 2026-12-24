@@ -201,16 +201,11 @@ const safeJson = (value) =>
     .replaceAll("`", "\\u0060")
     .replaceAll("<", "\\u003c");
 
-const REFUSALS = {
-  quarantined: "The PR gate has unproven or duplicate records; it stays failed.",
-  unconfirmed:
-    "The gate record created by this run could not be confirmed; rerun the admission job.",
-};
 // A job that publishes nothing must not look green.
-const refusal = (outcome) => ({
+const refusal = () => ({
   conclusion: "failure",
   refusal: true,
-  reason: REFUSALS[outcome] ?? "The PR gate could not be updated.",
+  reason: "The gate record created by this run could not be confirmed; rerun the admission job.",
 });
 
 async function isCurrentEvidenceArtifact(api, env) {
@@ -437,7 +432,7 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
       mode,
       summary: "Trusted scope evaluation pending.",
     });
-    return outcome === "written" ? undefined : refusal(outcome);
+    return outcome === "written" ? undefined : refusal();
   }
   // Only initialize creates a record that this same invocation later updates.
   // GitHub's commit listing lags a fresh POST, so the id is carried explicitly
@@ -449,8 +444,7 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
       mode,
       summary: "Trusted scope evaluation pending.",
     });
-    if (outcome !== "written")
-      return refusal(outcome);
+    if (outcome !== "written") return refusal();
     ownRecordId = record?.id;
   }
   let verdict = {
@@ -459,6 +453,7 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
   };
   let plan;
   let evidence;
+  let awaitingSuite = false;
   let testedSha = env.TESTED_SHA;
   try {
     const pr = await api("GET", `/pulls/${prNumber}`);
@@ -522,6 +517,8 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
       testedSha,
       controllerSha,
     });
+    // Read before the preflight override: admission has no workflow_run yet.
+    awaitingSuite = mode === "initialize" && verdict.reasonCode === "suite-result-pending";
     if (verdict.conclusion === "success" &&
         !(await currentExecution(api, event, env, headSha)))
       verdict = {
@@ -529,11 +526,11 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
         reason: "The trusted workflow or triggering execution has been superseded or cannot be verified.",
       };
     // A green consumer requires its full-suite job AND successful preflight.
+    // Admission has no preflight run to judge, so a pending suite says it is waiting.
     if (plan.inScope && event.workflow_run?.conclusion !== "success")
-      verdict = {
-        conclusion: "failure",
-        reason: "The secret-free PR preflight did not succeed.",
-      };
+      verdict = { conclusion: "failure", reason: awaitingSuite && !event.workflow_run
+        ? "The authenticated suite has no result yet. It runs only after the PR preflight succeeds, and this check stays failed until it passes."
+        : "The secret-free PR preflight did not succeed." };
   } catch {
     // Error objects may contain token-bearing requests or candidate text.
     console.error(
@@ -565,9 +562,19 @@ export async function runGate(mode, env = process.env, fetchImpl = fetch) {
     summary: summary + replaySummary,
     ownRecordId,
   });
-  if (outcome !== "written") return refusal(outcome);
+  if (outcome !== "written") return refusal();
   if (replaySummary) appendFileSync(env.GITHUB_STEP_SUMMARY, replaySummary);
-  return verdict;
+  return awaitingSuite ? { ...verdict, awaitingSuite } : verdict;
+}
+/** @param {{ conclusion?: string, reason?: string, refusal?: boolean, awaitingSuite?: boolean } | undefined} verdict */
+export function reportVerdict(verdict) {
+  // A refusal publishes nothing, so log its fixed reason (never a token or candidate text).
+  if (verdict?.refusal) console.error(verdict.reason);
+  if (verdict?.awaitingSuite) {
+    console.log("Awaiting the trusted authenticated suite; the head stays uncertified until finish.");
+    return 0;
+  }
+  return verdict?.conclusion === "failure" ? 1 : 0;
 }
 if (
   process.argv[1] &&
@@ -576,10 +583,7 @@ if (
   mkdirSync("g5", { recursive: true });
   runGate(process.argv[2])
     .then((verdict) => {
-      if (verdict?.conclusion === "failure") process.exitCode = 1;
-      // A refusal publishes nothing, so without this the log shows only exit 1.
-      // The reason is a fixed string: never a token or candidate text.
-      if (verdict?.refusal) console.error(verdict.reason);
+      if (reportVerdict(verdict)) process.exitCode = 1; // never clears an earlier failure
     })
     .catch(() => {
       console.error(

@@ -3,9 +3,10 @@ import type { MutationCtx } from "../_generated/server";
 import { pendingSaleInvoiceReceiptMinor } from "../accounting/invoiceReceiptReservation";
 import { getOrgCurrency } from "../accounting/workflowHooks";
 import { getReceivableOutstandingMinor } from "../utils/subledgerAllocations";
+import { assertValidAccountingDate } from "../utils/accountingDate";
 import { assertNoOpenSaleInvoiceForUnlinkedReceipt } from "../utils/cashSalePilotGate";
 import { AppErrorCode, throwAppError } from "../utils/errors";
-import { FC_RETURN_MESSAGES, isFcLineage } from "../utils/fcCheque";
+import { assertChequeAsReviewed, FC_RETURN_MESSAGES, isFcLineage, type ReviewedState } from "../utils/fcCheque";
 import { toMinorUnits } from "../utils/money";
 import { getActorName, notifyManagers } from "../utils/notifications";
 import { PERMISSIONS } from "../utils/permissions";
@@ -16,6 +17,73 @@ import { assertPositiveAmount, roundMoney } from "./amounts";
 import { assertCustomerChequeNotSaleLinked, validateOptionalLinks, validateOrgCustomer } from "./collectionLinks";
 import { queueCustomerReminder } from "./reminderQueue";
 import { ConvexError } from "convex/values";
+
+export const DUPLICATE_CHEQUE_MESSAGE = "A cheque with this bank and number already exists.";
+
+type ChequeRow = Doc<"postDatedCheques"> | null;
+
+/**
+ * Whether `start` is `replaced` or a predecessor of it: a chain of REPLACED rows of the same organisation and customer
+ * that ends there. A live row is never excused. `read` and `decided` are shared by the calls of one check, so each row
+ * is read and walked once; a loop or a broken link is not a predecessor.
+ */
+async function leadsToReplaced(
+  ctx: MutationCtx,
+  start: Doc<"postDatedCheques">,
+  replaced: Doc<"postDatedCheques">,
+  read: Map<Id<"postDatedCheques">, ChequeRow>,
+  decided: Map<Id<"postDatedCheques">, boolean>,
+): Promise<boolean> {
+  const path: Array<Id<"postDatedCheques">> = [];
+  let link: ChequeRow = start;
+  let leads = false;
+  while (link) {
+    const known = link._id === replaced._id ? true : decided.get(link._id);
+    if (known !== undefined) {
+      leads = known;
+      break;
+    }
+    const next: Id<"postDatedCheques"> | undefined = link.replacementChequeId;
+    if (!next || link.status !== "REPLACED" || link.orgId !== replaced.orgId || link.customerId !== replaced.customerId) break;
+    decided.set(link._id, false); // meeting it again means a loop
+    path.push(link._id);
+    let row = read.get(next);
+    if (row === undefined) {
+      row = await ctx.db.get(next);
+      read.set(next, row);
+    }
+    link = row;
+  }
+  for (const id of path) decided.set(id, leads);
+  return leads;
+}
+
+/**
+ * SCRUM-1195: whether a row that is neither deleted nor cancelled already holds this bank and number. A replacement
+ * passes the row it replaces: that row and its predecessors (all REPLACED after this write) do not count.
+ */
+export async function hasActiveDuplicateCheque(
+  ctx: MutationCtx,
+  args: { orgId: Id<"organizations">; bank: string; chequeNumber: string; replacing?: Id<"postDatedCheques"> },
+): Promise<boolean> {
+  const rows = await ctx.db
+    .query("postDatedCheques")
+    .withIndex("by_org_bank_and_chequeNumber", (q) =>
+      q.eq("orgId", args.orgId).eq("bank", args.bank.trim()).eq("chequeNumber", args.chequeNumber.trim())
+    )
+    .collect();
+  const holders = rows.filter((row) => !row.isDeleted && row.status !== "CANCELLED");
+  if (!args.replacing || holders.length === 0) return holders.length > 0;
+  const read = new Map<Id<"postDatedCheques">, ChequeRow>(rows.map((row) => [row._id, row]));
+  const replaced = read.get(args.replacing) ?? (await ctx.db.get(args.replacing));
+  if (!replaced) return true;
+  read.set(replaced._id, replaced);
+  const decided = new Map<Id<"postDatedCheques">, boolean>();
+  for (const row of holders) {
+    if (!(await leadsToReplaced(ctx, row, replaced, read, decided))) return true;
+  }
+  return false;
+}
 
 /**
  * Shared cheque-registration core, reused by the registerCheque mutation
@@ -50,6 +118,7 @@ export async function registerChequeInTransaction(
   }
 ) {
   assertPositiveAmount(args.amount);
+  assertValidAccountingDate(args.chequeDate, "Cheque date");
   if (!args.bank.trim() || !args.chequeNumber.trim()) {
     throw new ConvexError("Bank and cheque number are required.");
   }
@@ -124,15 +193,8 @@ export async function registerChequeInTransaction(
     }
   }
 
-  const existingCheques = await ctx.db
-    .query("postDatedCheques")
-    .withIndex("by_org_bank_and_chequeNumber", (q) =>
-      q.eq("orgId", args.orgId).eq("bank", args.bank.trim()).eq("chequeNumber", args.chequeNumber.trim())
-    )
-    .collect();
-  const hasActiveDuplicate = existingCheques.some((c) => !c.isDeleted && c.status !== "CANCELLED");
-  if (hasActiveDuplicate) {
-    throw new ConvexError("A cheque with this bank and number already exists.");
+  if (await hasActiveDuplicateCheque(ctx, args)) {
+    throw new ConvexError(DUPLICATE_CHEQUE_MESSAGE);
   }
 
   const currency = await getOrgCurrency(ctx, args.orgId);
@@ -253,11 +315,12 @@ export async function depositChequeHandler(
     orgId: Id<"organizations">;
     chequeId: Id<"postDatedCheques">;
     depositedDate?: number;
-  },
+  } & ReviewedState,
 ) {
-  await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+  const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
   const cheque = await ctx.db.get(args.chequeId);
   if (!cheque || cheque.orgId !== args.orgId || cheque.isDeleted) throw new ConvexError("Cheque not found.");
+  assertChequeAsReviewed(cheque, args, role);
   if (cheque.status !== "HELD") throw new ConvexError("Only held cheques can be deposited.");
   await assertChequeInvoiceIntentLive(ctx, cheque);
   // SCRUM-571 R4 (D-20): a sale-linked customer cheque cannot advance toward a
@@ -319,13 +382,14 @@ export async function returnChequeHandler(
     chequeId: Id<"postDatedCheques">;
     returnedAt?: number;
     returnReason?: string;
-  },
+  } & ReviewedState,
 ) {
-  await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+  const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
   const cheque = await ctx.db.get(args.chequeId);
-  if (!cheque || cheque.orgId !== args.orgId) {
+  if (!cheque || cheque.orgId !== args.orgId || cheque.isDeleted) {
     throwAppError(AppErrorCode.CHEQUE_NOT_FOUND, FC_RETURN_MESSAGES.CHEQUE_NOT_FOUND);
   }
+  assertChequeAsReviewed(cheque, args, role);
   // SCRUM-239: RETURNED is terminal for returning, whichever door recorded it
   // (this one, or the deal's "Cheque returned by bank"). A second return would
   // overwrite returnedAt/returnReason, re-notify managers and - for a customer

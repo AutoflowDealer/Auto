@@ -37,6 +37,8 @@ export async function requireReadyScreen(page: Page, timeout = 15_000, expectedP
   await expect(main.locator('table, form, button, input, select, textarea, a[href], [role="tablist"], [data-testid]'))
     .not.toHaveCount(0, { timeout });
   expect(await main.innerText()).not.toMatch(/\bNaN\b|\bundefined\b|\[object Object\]|Something went wrong|Application error|حدث خطأ ما/);
+  // The deals page says in its own place that its list failed, with a retry button beside it.
+  expect(await main.innerText()).not.toMatch(/The (?:deals|sales) could not be loaded|ما قدرنا نجيب (?:الصفقات|البيوع)/);
   if (expectedPath !== undefined) {
     await expect(page).toHaveURL((url) => url.pathname === expectedPath, { timeout });
   }

@@ -1,8 +1,9 @@
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { newContainedContext } from "../containedContext";
-import { PILOT_ACCOUNTING_SECTION_PANEL_XPATH, PILOT_ACCOUNTING_VIEWS, PILOT_G8_ROLE_TAG, PILOT_HUNT_LOCALES, PILOT_HUNT_VIEWPORTS, withLocalePage } from "../fixtures/pilotHunt";
+import { PILOT_ACCOUNTING_PAGE, PILOT_ACCOUNTING_VIEWS, PILOT_G8_ROLE_TAG, PILOT_HUNT_LOCALES, PILOT_HUNT_VIEWPORTS, withLocalePage } from "../fixtures/pilotHunt";
 import { ensureFinanceCompany, ZERO_FEE_COMPANY, CUSTOMER_STATUS } from "../fixtures/financedDeal";
+import { ADD_LEAD } from "../fixtures/leadsScreen";
 import { ensureSupplier } from "../fixtures/dealScenarios";
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { api } from "../../convex/_generated/api";
@@ -42,7 +43,7 @@ async function visit(page: Page, baseURL: string | undefined, route: typeof SCRE
 test("protected role routes render actual authority across audited pages", async ({ page, baseURL }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
-  for (const route of ["expenses", "payroll", "reports", "commissions", "sales", "sales/sales", "tasks", "marketplace/requests", "leads", "social-inbox", "sourcing", "suppliers"] as const) {
+  for (const route of ["expenses", "payroll", "reports", "commissions", "sales", "deals", "tasks", "marketplace/requests", "leads", "social-inbox", "sourcing", "suppliers"] as const) {
     await visit(page, baseURL, route);
   }
   expect(errors).toEqual([]);
@@ -52,7 +53,7 @@ test("lead screen and create dialog respect actual audited role authority", asyn
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   const { allowed, permissions } = await visit(page, baseURL, "leads");
-  const add = page.getByRole("button", { name: /^(Add Lead|إضافة عميل محتمل)$/ });
+  const add = page.getByRole("button", { name: ADD_LEAD });
   if (allowed && permissions.includes("create:leads")) {
     await add.click();
     await expect(page.getByRole("dialog")).toBeVisible();
@@ -67,11 +68,18 @@ test("approval screen renders authorized queue or explicit role refusal", async 
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   const { allowed, permissions, client, orgId } = await visit(page, baseURL, "approvals");
-  if (allowed && permissions.includes("confirm:finance_disbursement")) {
-    const pending = await client.query(api.depositRequests.listPending, { orgId });
-    await expect(page.getByTestId("pending-deposit-loading")).toHaveCount(0);
-    if (pending.length === 0) await expect(page.getByTestId("pending-deposit-empty")).toBeVisible();
-    else await expect(page.getByTestId("pending-deposit-requests")).toHaveCount(pending.length);
+  if (allowed) {
+    const { items, cappedKinds, unreadKinds } = await client.query(api.approvalFeed.waiting, { orgId });
+    if (!permissions.includes("approve:requests")) expect(items.every(({ kind }) => kind !== "PROFIT" && kind !== "REFUND")).toBe(true);
+    await expect(page.locator("main h1")).toHaveText(/^(Approvals|الموافقات)$/);
+    await expect(page.getByTestId("approvals-loading")).toHaveCount(0);
+    const mine = items.filter(({ waitsForOther }) => !waitsForOther);
+    const calm = page.getByText(/^(No requests are waiting for you\.|ما في طلبات ناطرة قرارك\.)$/);
+    // The first request is the panel on top; each of the others is a row under "Next".
+    await expect(page.locator("#approval-first")).toHaveCount(mine.length > 0 ? 1 : 0);
+    await expect(page.locator('section[aria-labelledby="approval-next"] [data-testid^="approval-row-"]')).toHaveCount(Math.max(0, mine.length - 1));
+    // "Nothing is waiting" is said only when every kind was read, and read whole.
+    await expect(calm).toHaveCount(mine.length + cappedKinds.length + unreadKinds.length === 0 ? 1 : 0);
   }
   expect(errors).toEqual([]);
 });
@@ -79,9 +87,11 @@ test("approval screen renders authorized queue or explicit role refusal", async 
 test("sales quote picker respects audited role and tenant choice authority", async ({ page, baseURL }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
-  const { allowed, client, orgId } = await visit(page, baseURL, "sales/sales");
+  const { allowed, client, orgId } = await visit(page, baseURL, "deals");
   const create = page.getByRole("button", { name: /^(Create Quote|إنشاء عرض سعر)$/ });
   if (allowed) {
+    // Quotes are made beside the sold cars, the second view of the Deals page.
+    await page.locator("main").getByRole("link", { name: /^(Sold|اللي انباعت)$/ }).click();
     const choices = await client.query(api.orgCustomerStatuses.listForQuotes, { orgId });
     await create.click();
     await expect(page.getByRole("dialog")).toBeVisible();
@@ -125,23 +135,17 @@ test("pilot Accounting traversal paints every section and nested reader", { tag:
     await withLocalePage(context, locale, viewport, async page => {
       const { allowed, orgId, permissions } = await visit(page, baseURL, "accounting");
       for (const [index, view] of PILOT_ACCOUNTING_VIEWS.entries()) {
-        const path = `/${orgId}/accounting`;
-        await openHuntPage(page, baseURL, `${path}?section=${view.section}`);
+        const path = `/${orgId}/accounting${view.part ? `/${view.part}` : ""}`;
+        await openHuntPage(page, baseURL, path);
         await pilotPaint(page, path, allowed, locale);
         if (allowed) {
-          // Radix Tabs renders EVERY TabsContent element and only hides the inactive
-          // ones (no children), so the requested section's panel is the one ACTIVE
-          // tabpanel in <main> with no tabpanel ancestor (see the XPath's note;
-          // pinned in AccountingClient.deepLink.test.tsx). The section id is part of
-          // its generated id (`<base>-content-<section>`); AccountingClient silently
-          // falls back to Overview for an unknown section, which this assertion
-          // refuses, with or without tabs.
-          let scope: Locator = page.locator(`xpath=${PILOT_ACCOUNTING_SECTION_PANEL_XPATH}`);
-          await expect(scope).toHaveAttribute("id", new RegExp(`-content-${view.section}$`));
+          // Each page marks what it paints, so another page in its place is refused
+          // (the marks are pinned in components/accounting/accountingRoutes.test.tsx).
+          let scope: Locator = page.locator("main").locator(PILOT_ACCOUNTING_PAGE(view.part));
           await expect(scope).toBeVisible();
-          // Each inner tab is looked up only inside the panel opened by the previous
-          // step. The section nav also has a `receivables` trigger (visible from sm
-          // up) that an unscoped `-trigger-receivables` match would hit as well.
+          // A part's mark is around its screen alone, so an empty one is a page without its screen.
+          if (view.part) await expect(scope).not.toBeEmpty();
+          // Each inner tab is looked up only inside what the previous step opened.
           // Radix tab IDs encode the stable tab value in both locales.
           for (const tab of view.tabs) {
             const trigger = scope.locator(`[role="tab"][id$="-trigger-${tab}"]:visible`);
@@ -157,7 +161,7 @@ test("pilot Accounting traversal paints every section and nested reader", { tag:
             await expect(scope).toBeVisible();
           }
           await pilotPaint(page, path, true, locale);
-          if (view.section === "journal" && view.tabs.some(tab => tab === "manual")) {
+          if (view.part === "manual") {
             // SCRUM-1057 c26401: manual journals are available; no "turned off" notice, New is enabled.
             await expect(page.getByTestId("manual-journals-pilot-off-notice")).toHaveCount(0);
             await expect(page.getByTestId("new-manual-journal-btn")).toBeEnabled();
@@ -244,9 +248,7 @@ test("pilot Deals opens owned and SOURCED cash and configured financed detail sc
           if (allowed) {
             // Follow the actual row link: a direct URL alone misses list/cockpit integration.
             await openHuntPage(page, baseURL, `/${orgId}/deals`);
-            // The list paints every deal twice, a card (`@3xl:hidden`) before a
-            // table row (`hidden @3xl:block`), so the first anchor in document order is
-            // display:none at the 1440px cell. Keep only the displayed one, and require
+            // One line per deal, with one link. Keep only a displayed one, and require
             // exactly one: a deal missing from the list, or painted twice, still fails.
             // (locator.filter({ visible: true }): Playwright >= 1.51, repo is on 1.61.)
             const link = page.locator(`main a[href="${path}"]`).filter({ visible: true });

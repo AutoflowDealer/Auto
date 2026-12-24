@@ -6,7 +6,10 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useCurrency } from "@/hooks/useCurrency";
 import { buildFinancedDealMoney } from "./financedDealMoneyPresentation";
-import { Skeleton } from "@/components/ui/skeleton";
+import { isLiveStageState } from "./DealStagePresentation";
+import { DealPageLoading } from "./page/DealPageStates";
+import { useDealPageClock } from "./page/useDealPageClock";
+import { useDealPageDecision } from "./page/useDealPageDecision";
 import { toast } from "@/components/ui/sonner";
 import { buildFinancedDealWorkflow } from "./financedDealWorkflow";
 import type { DealCockpitViewProps } from "./DealCockpitViewProps";
@@ -18,11 +21,6 @@ export type {
   ActiveAppraisalProvider,
   FinanceDecisionWiring,
 } from "./DealCockpitViewProps";
-export {
-  StageFocusRow,
-  SettlementDenominationLine,
-  type SettlementDenominationDetail,
-} from "./DealStageFocusRow";
 import { useRecordedFeedback, type RecordedModel } from "./recordedFeedback";
 import { STAGE_PARAM, type StageDeepLink } from "./dealStepView";
 import { useFinancedDealLetterDecision } from "./useFinancedDealLetterDecision";
@@ -75,29 +73,7 @@ export function DealCockpitView(props: DealCockpitViewProps) {
   );
 }
 
-export function useSaleDealPermissions() {
-  const { hasPermission, isLoading: permissionsLoading } = usePermissions();
-  return {
-    permissionsLoading,
-    // Cash and financed deals settle suppliers through the same finance mutation.
-    canSettleSupplier:
-      !permissionsLoading && hasPermission(PERMISSIONS.MANAGE_FINANCE),
-    canWriteSale:
-      !permissionsLoading &&
-      hasPermission(PERMISSIONS.CREATE_SALES) &&
-      hasPermission(PERMISSIONS.EDIT_SALES),
-    canReadSaleForm:
-      !permissionsLoading &&
-      hasPermission(PERMISSIONS.VIEW_CUSTOMERS) &&
-      hasPermission(PERMISSIONS.VIEW_VEHICLES) &&
-      hasPermission(PERMISSIONS.VIEW_USERS),
-    // SCRUM-969: what `sales.update` demands to cancel a sale (the server still decides).
-    canCancelCashDeal: !permissionsLoading && hasPermission(PERMISSIONS.EDIT_SALES) && hasPermission(PERMISSIONS.APPROVE_REQUESTS),
-    canViewSales: hasPermission(PERMISSIONS.VIEW_SALES),
-    canViewFinance: hasPermission(PERMISSIONS.VIEW_FINANCE),
-  };
-}
-
+export { useSaleDealPermissions } from "@/hooks/useSaleDealPermissions";
 export { dealStatusBadgeKey } from "./DealCockpitHeader";
 
 export type { DealCockpitData } from "./DealStagePresentation";
@@ -108,7 +84,10 @@ export function DealCockpit({
   applicationId,
   canonicalizeUrl = true,
   stageDeepLink,
+  invoiceReceipts,
 }: Readonly<{
+  /** The finalized sale's invoice receipts, supplied by the sale's own route. */
+  invoiceReceipts?: DealCockpitViewProps["invoiceReceipts"];
   orgId: Id<"organizations">;
   applicationId: Id<"financeApplications">;
   /** The `?stage=` deep link, owned by the route (SCRUM-417 UX4, O3). View selection only. */
@@ -130,14 +109,21 @@ export function DealCockpit({
     !permissionsLoading && hasPermission(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
   const canViewDealCosts =
     canViewApplications && hasPermission(PERMISSIONS.VIEW_COST_PRICE);
-  const { deal, app, documents, documentHistory, dealCosts, overview } =
+  const { deal, app, documents, documentHistory, dealCosts, overview, failed } =
     useFinancedCockpitReads({
       orgId,
       applicationId,
       canViewApplications,
       canViewDealCosts,
     });
-  const { economics, economicsApp, supplierBasis, financeDecision } =
+  // Asked only while the deal waits for the delivery papers or the car: the steps the page reads the answer for.
+  const { day } = useDealPageClock();
+  const decisionAsked =
+    deal?.stages.some(
+      (stage) => (stage.key === "DELIVERY_ACTIONS" || stage.key === "HANDOVER") && isLiveStageState(stage.state),
+    ) ?? false;
+  const decisionRead = useDealPageDecision({ orgId, applicationId, asOfDay: day, enabled: decisionAsked });
+  const { economics, economicsApp, supplierBasis, financeDecision, failed: financeFailed } =
     useFinancedDealLetterDecision({
       orgId,
       applicationId,
@@ -218,6 +204,7 @@ export function DealCockpit({
     applicationId,
     deal,
     canViewApplications,
+    permissionsLoading,
   });
   const {
     closingReadiness,
@@ -274,6 +261,7 @@ export function DealCockpit({
   const disbursementActions = useDealDisbursementActions({
     orgId,
     applicationId,
+    deal,
     version: app != null ? (app.disbursementVersion ?? 1) : undefined,
     canConfirmFinanceDisbursement,
     trackRecorded,
@@ -302,7 +290,7 @@ export function DealCockpit({
     expectedDisbursementMinor,
     canChooseSettlementRoute,
   } = money;
-  const { handoverCosts, custody, custodyMoney } = useDealCostPresentation({
+  const { handoverCosts, custody, custodyMoney, namesFailed } = useDealCostPresentation({
     orgId,
     applicationId,
     app,
@@ -327,11 +315,12 @@ export function DealCockpit({
     commandId,
     deal,
     preFinalizeForward,
+    preFinalizeForwardSkipped: closingRead.preFinalizeForwardSkipped,
     costCurrency: dealCosts?.currency,
     economicsCurrencyCode,
     canConfirmFinanceDisbursement,
     canViewFinance: hasPermission(PERMISSIONS.VIEW_FINANCE),
-    unwindBars,
+    unwindBars: exitActions.unwindUnread ? undefined : unwindBars,
     formatEconomics,
     t,
   });
@@ -352,7 +341,6 @@ export function DealCockpit({
   const expectedPaymentActions = useExpectedPaymentActions({
     orgId,
     applicationId,
-    deal,
     chequeAllowed: quoteMode !== "CASH",
     trackRecorded,
     t,
@@ -413,7 +401,7 @@ export function DealCockpit({
     !!deal && quoteMode === "CASH" && hasPermission(PERMISSIONS.VIEW_SALES);
 
   // Keep the redirect fallback below all hooks.
-  if (finalizedSaleId) return <Skeleton className="h-64 w-full" />;
+  if (finalizedSaleId) return <DealPageLoading />;
 
   const disbursementPresentation = buildDealDisbursementPresentation({
     deal,
@@ -473,11 +461,6 @@ export function DealCockpit({
         stageDeepLink={stageDeepLink}
         backHref={`/${orgId}/deals`}
         financeDecision={financeDecision}
-        workbenchPending={
-          permissionsLoading ||
-          app === undefined ||
-          (canViewApplications && economics === undefined)
-        }
         financingPlan={
           financingPlan
             ? { facts: financingPlan, formatMajor: formatPlanMajor }
@@ -486,12 +469,18 @@ export function DealCockpit({
         handoverCosts={handoverCosts}
         financialOverview={
           deal
-            ? { data: overview ?? undefined, loading: overview === undefined }
+            ? { data: overview ?? undefined, loading: overview === undefined && !failed.overview }
             : undefined
         }
+        // Unasked is not loading: with no read the page keeps its own model of the step.
+        handoverDecision={decisionAsked ? decisionRead : undefined}
+        failedReads={{ ...failed, costNames: namesFailed, finance: financeFailed,
+          actions: failed.actions || exitActions.unwindFailed || ownDeal.failed || deposits?.failed }}
+        invoiceReceipts={invoiceReceipts}
         custody={custody}
         custodyMoney={custodyMoney}
-        workflowAction={workflowAction}
+        // Without the application nobody knows who sold the car or how it settles: no main button is offered on a guess.
+        workflowAction={failed.actions ? undefined : workflowAction}
         stageCorrection={
           legalInvoice?.onRecord && legalInvoice.recorded
             ? {

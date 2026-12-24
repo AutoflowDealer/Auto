@@ -4,8 +4,9 @@
  *
  * Real components, real dictionaries, no re-implementation:
  *   - the deal page client (`SaleDealCockpitClient`) with the cockpit itself
- *     replaced by a placeholder and the REAL `DealInvoiceReceiptsPanel` mounted,
- *     in the pilot (doors/payout dark), doors-open, view-only, coded-refusal,
+ *     replaced by a placeholder that renders its `invoiceReceipts` slot, so the
+ *     REAL `DealInvoiceReceiptsPanel` the client passes there is mounted, in the
+ *     pilot (doors/payout dark), doors-open, view-only, coded-refusal,
  *     refund-form and query-failure states;
  *   - `CollectionsTab` on the Approvals tab, as an accountant (manage only), a
  *     manager (approve only) and both, with payout dark and open.
@@ -15,6 +16,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ConvexError } from "convex/values";
@@ -43,11 +45,14 @@ vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOr
 vi.mock("next/navigation", () => ({ useParams: () => ({ saleId: "sale1" }) }));
 vi.mock("@/components/applications/cockpit/useStageDeepLink", () => ({ useStageDeepLink: () => undefined }));
 vi.mock("@/components/applications/cockpit/SaleDealCockpit", () => ({
-  SaleDealCockpit: () => (
-    <div data-testid="cockpit-placeholder"
-      className="rounded-md border border-dashed border-border p-6 text-sm text-muted-foreground">
-      [deal cockpit]
-    </div>
+  SaleDealCockpit: ({ invoiceReceipts }: { invoiceReceipts?: ReactNode }) => (
+    <>
+      <div data-testid="cockpit-placeholder"
+        className="rounded-md border border-dashed border-border p-6 text-sm text-muted-foreground">
+        [deal cockpit]
+      </div>
+      {invoiceReceipts}
+    </>
   ),
 }));
 vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));

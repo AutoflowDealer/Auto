@@ -1,59 +1,15 @@
-import { inboxMessages } from "./approvalInbox";
+import { approvalMessages } from "./approvals";
 import { defineBilingualMessages } from "../../defineBilingualMessages";
 
 const salesOperationsMessages = defineBilingualMessages({
-  // Tasks
-  QueueUndo: ["Undo", "تراجع"],
-  QueueDone: ["Task completed", "تم إكمال المهمة"],
-  QueueReopened: ["Task reopened", "تمت إعادة فتح المهمة"],
+  // The tasks page has its own texts: lib/i18n/domains/tasks.ts
   PickerHour: ["Hour", "الساعة"],
   PickerMinute: ["Minute", "الدقيقة"],
   PickerDone: ["Done", "تم"],
   PickerPrev: ["Previous month", "الشهر السابق"],
   PickerNext: ["Next month", "الشهر التالي"],
   QueueFilters: ["Filters", "تصفية"],
-  QueueDue: ["Due", "الاستحقاق"],
-  QueueCustomer: ["Customer", "العميل"],
-  QueueRemoveFilter: ["Remove filter", "إزالة التصفية"],
-  QueueEmail: ["Email", "إرسال بريد"],
-  QueueContact: ["Contact", "تواصل"],
-  QueueOpen: ["Open tasks", "المهام المفتوحة"],
-  QueueToday: ["Due today", "مستحقة اليوم"],
-  QueueLate: ["Overdue", "متأخرة"],
-  QueueLater: ["Upcoming", "قادمة"],
-  QueueAll: ["All tasks", "كل المهام"],
-  QueueClosed: ["Completed", "مكتملة"],
-  QueueCancelled: ["Cancelled", "ملغاة"],
-  QueuePrint: ["Print list", "طباعة القائمة"],
-  QueueLoaded: ["Showing loaded tasks only", "تظهر المهام المحمّلة فقط"],
-  QueueError: ["Couldn’t load tasks. Try again.", "تعذر تحميل المهام. حاول مجدداً."],
   QueueRetry: ["Try again", "إعادة المحاولة"],
-  QueueComplete: ["Complete", "إكمال"],
-  QueueReopen: ["Reopen", "إعادة فتح"],
-  QueueMove: ["Reschedule", "إعادة الجدولة"],
-  QueueMore: ["More actions", "إجراءات أخرى"],
-  QueueEveryone: ["All assignees", "جميع الموظفين"],
-  QueueSort: ["Sort tasks", "ترتيب المهام"],
-  QueueSoon: ["Earliest first", "الأقرب أولاً"],
-  QueueLast: ["Latest first", "الأبعد أولاً"],
-  QueueHigh: ["High priority first", "الأولوية الأعلى أولاً"],
-  QueueLow: ["Low priority first", "الأولوية الأقل أولاً"],
-  QueueReset: ["Clear filters", "مسح عوامل التصفية"],
-  QueueEmpty: ["No tasks scheduled", "لا توجد مهام مجدولة"],
-  QueueEmptyHint: ["Choose Schedule Task above to assign a follow-up and set its due time.", "اختر «جدولة مهمة» أعلاه لتحديد موعد المتابعة والمسؤول عنها."],
-  QueueNone: ["No tasks in this view", "لا توجد مهام بهذا الاختيار"],
-  QueueNote: ["Note", "ملاحظة"],
-  QueueHeading: ["Work queue", "قائمة العمل"],
-  QueueSearch: ["Search tasks, people or customers", "ابحث عن مهمة أو موظف أو عميل"],
-  QueueGeneral: ["General task", "مهمة عامة"],
-  QueueUnspecified: ["Not set", "غير محدد"],
-  QueueLinks: ["Customer & vehicle", "العميل والمركبة"],
-  QueueRequired: ["Complete this field", "أكمل هذا الحقل"],
-  QueueNoMatch: ["No matches", "لا توجد نتائج"],
-  QueueLookup: ["Search", "بحث"],
-  QueueLoading: ["Loading more tasks…", "جارٍ تحميل المزيد من المهام…"],
-  QueueView: ["Task view", "عرض المهام"],
-  QueuePrintFail: ["Couldn’t print the list. Try again.", "تعذرت طباعة القائمة. حاول مجدداً."],
   TasksAndCRM: ["Tasks & CRM", "المهام وإدارة العملاء"],
   TasksDesc: ["Manage your daily tasks, follow-ups, and schedules.", "إدارة مهامك اليومية، المتابعات، والمواعيد."],
   ScheduleTask: ["Schedule Task", "جدولة مهمة"],
@@ -155,8 +111,8 @@ const salesOperationsMessages = defineBilingualMessages({
   ExpensePaid: ["Paid", "مدفوع"],
   // Test Drives
   TestDrives: ["Test Drives", "تجارب القيادة"],
-  LogTestDrive: ["Log Test Drive", "تسجيل تجربة قيادة"],
-  CompleteDrive: ["Complete Drive", "إنهاء التجربة"],
+  LogTestDrive: ["Log Test Drive", "سجّل تجربة قيادة"],
+  CompleteDrive: ["Complete Drive", "السيارة رجعت"],
   DemoPlate: ["Demo Plate", "لوحة التجربة"],
   StartTime: ["Start Time", "وقت البدء"],
   EndTime: ["End Time", "وقت الانتهاء"],
@@ -189,13 +145,13 @@ const workOrderMessages = defineBilingualMessages({
 });
 
 export const salesOperationsEn = {
-  ...inboxMessages.en,
+  ...approvalMessages.en,
   ...salesOperationsMessages.en,
   ...workOrderMessages.en,
 };
 
 export const salesOperationsAr = {
-  ...inboxMessages.ar,
+  ...approvalMessages.ar,
   ...salesOperationsMessages.ar,
   NewWorkOrder: "أمر شغل جديد",
   ...workOrderMessages.ar,

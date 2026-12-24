@@ -1,23 +1,22 @@
 /** Real mounted screens for the anonymous PR paint checks. SDK data is synthetic;
  * this does not attest membership, backend authority or authenticated routing. */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import ExpensesPage from "@/app/(dashboard)/[orgId]/expenses/page";
 import ApprovalsPage from "@/app/(dashboard)/[orgId]/approvals/page";
-import SalesPage from "@/app/(dashboard)/[orgId]/sales/sales/page";
+import DealsPage from "@/app/(dashboard)/[orgId]/deals/page";
 import LeadsPage from "@/app/(dashboard)/[orgId]/leads/page";
 import LeadWorkspacePage from "@/app/(dashboard)/[orgId]/leads/[leadId]/page";
 import { MarketplaceRequestsClient } from "@/app/(dashboard)/[orgId]/marketplace/requests/client";
-import { LeadDialog } from "@/components/leads/LeadDialog";
 import { QuoteDialog } from "@/components/sales/QuoteDialog";
 import Step1QuoteSetup from "@/components/sales/wizard/steps/Step1QuoteSetup";
 
-const state = vi.hoisted(() => ({ role: "SALES", locale: "en", overridePermissions: undefined as string[] | undefined,
+const state = vi.hoisted(() => ({ role: "SALES", locale: "en", search: "", overridePermissions: undefined as string[] | undefined,
   values: new Map<string, unknown>() }));
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
@@ -33,7 +32,12 @@ vi.mock("convex/react", async () => {
       if (state.values.has(name)) return state.values.get(name);
       throw new Error("Unexpected screen fixture subscription: " + name);
     },
-    useQueries: () => ({}),
+    useQueries: (asked: Record<string, { query: never }>) =>
+      Object.fromEntries(Object.entries(asked).map(([key, { query }]) => {
+        const name = getFunctionName(query);
+        if (!state.values.has(name)) throw new Error("Unexpected screen fixture subscription: " + name);
+        return [key, state.values.get(name)];
+      })),
     usePaginatedQuery: (ref: never, args: unknown) => {
       if (args !== "skip" && !state.values.has(getFunctionName(ref))) throw new Error("Unexpected paginated fixture subscription: " + getFunctionName(ref));
       return { results: [], status: "Exhausted", loadMore: vi.fn() };
@@ -42,17 +46,27 @@ vi.mock("convex/react", async () => {
   };
 });
 vi.mock("next/navigation", () => ({ useParams: () => ({ orgId: "org-a", leadId: "lead-a" }),
-  usePathname: () => "/org-a/expenses", useSearchParams: () => new URLSearchParams(),
+  usePathname: () => "/org-a/expenses", useSearchParams: () => new URLSearchParams(state.search),
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
 
 beforeEach(() => {
   state.values.clear();
+  state.search = "";
   state.overridePermissions = undefined;
   vi.stubGlobal("localStorage", { getItem: () => state.locale, setItem: () => {} });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const mount = (node: React.ReactNode) => render(<OrgProvider><LanguageProvider>{node}</LanguageProvider></OrgProvider>);
+// PageFrame cancels the shell's padding on <main>, so the lead pages need that padding here to be as wide as in the app.
+// The shell's scrolling is left out: it would hide a page that is too wide from the browser check.
+const SHELL_PADDING = "p-3 sm:p-4 md:p-6 lg:p-8";
+const mountInShell = (page: React.ReactNode) => mount(<main className={SHELL_PADDING}>{page}</main>);
+
+test("the shell still has the padding used for the lead pages", () => {
+  expect(readFileSync(resolve("app/(dashboard)/[orgId]/layout.tsx"), "utf8")).toContain(`overflow-y-auto ${SHELL_PADDING} `);
+});
+
 function capture(name: string) {
   const dir = process.env.ROLE_ACCESS_VISUAL_FIXTURE_DIR;
   if (dir) { mkdirSync(dir, { recursive: true }); writeFileSync(resolve(dir, `${name}-${state.locale}.html`), document.body.innerHTML); }
@@ -71,9 +85,12 @@ test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
   state.values.set("orgSettings:get", null);
   state.values.set("orgSettings:getLogoUrl", null);
   state.values.set("leads:list", []);
+  state.values.set("orgPipelineStages:list", []);
+  state.values.set("leadReplies:waiting", { complete: true, leads: [] });
+  state.values.set("dashboardShowroom:quietLeads", { activeCount: 0, quietCount: 0, unassignedQuietCount: 0, longestQuietDays: null, complete: true });
   state.values.set("memberships:list", []);
-  mount(<LeadsPage />);
-  expect(screen.queryByRole("button", { name: locale === "en" ? "Add Lead" : "إضافة عميل محتمل" })).toBeNull();
+  mountInShell(<LeadsPage />);
+  expect(screen.queryByRole("button", { name: locale === "en" ? "Add a lead" : "ضيف مهتم" })).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
   capture("lead-reader");
   state.values.set("leads:get", {
@@ -82,54 +99,55 @@ test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
     vehicle: null, assignedUser: null,
   });
   state.values.set("leadActivities:listForLead", []);
-  state.values.set("leads:customerMessages", { messages: [], total: 0, unansweredCount: 0 });
-  mount(<LeadWorkspacePage />);
+  state.values.set("leads:customerMessages", { messages: [], total: 0, waitingCount: 0, unansweredCount: 0 });
+  mountInShell(<LeadWorkspacePage />);
   expect(screen.getByRole("heading", { name: "Synthetic Buyer" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: locale === "en" ? "Edit Lead" : "تعديل العميل المحتمل" })).toBeNull();
+  expect(screen.queryByRole("button", { name: locale === "en" ? "Edit" : "عدّل" })).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
   capture("lead-reader-detail");
   state.overridePermissions = undefined;
 
   state.role = "ACCOUNTANT";
   state.values.set("orgSettings:get", null);
-  state.values.set("depositRequests:listPending", undefined);
-  mount(<ApprovalsPage />);
-  expect(screen.getByTestId("pending-deposit-loading").getAttribute("aria-busy")).toBe("true");
-  expect(screen.queryByTestId("pending-deposit-empty")).toBeNull();
+  state.values.set("approvalFeed:waiting", undefined);
+  const nothingWaits = locale === "en" ? "No requests are waiting for you." : "ما في طلبات ناطرة قرارك.";
+  mountInShell(<ApprovalsPage />);
+  expect(screen.getByTestId("approvals-loading")).toBeTruthy();
+  expect(screen.queryByText(nothingWaits)).toBeNull();
   capture("deposit-loading");
-  state.values.set("depositRequests:listPending", []);
-  mount(<ApprovalsPage />);
-  expect(screen.getByTestId("pending-deposit-empty")).toBeTruthy();
-  expect(screen.queryByTestId("pending-deposit-loading")).toBeNull();
+  state.values.set("approvalFeed:waiting", { items: [], cappedKinds: [], unreadKinds: [] });
+  mountInShell(<ApprovalsPage />);
+  expect(screen.getByText(nothingWaits)).toBeTruthy();
+  expect(screen.queryByTestId("approvals-loading")).toBeNull();
   capture("deposit-empty");
 
   state.role = "RECEPTION";
   state.values.set("orgLeadSources:listForLeads", [{ _id: "source-a", label: "Synthetic configured channel" }]);
-  for (const name of ["customers:selectorOptions", "vehicles:listAll", "orgPipelineStages:list", "memberships:list", "orgCustomFields:list"]) state.values.set(name, []);
-  mount(<LeadDialog open onOpenChange={vi.fn()} />);
-  const dialog = screen.getByRole("dialog");
-  expect(dialog).toBeTruthy();
-  // Use the real translated label, then open the actual Radix select portal.
-  const source = screen.getByRole("combobox", { name: locale === "en" ? "Lead Source" : "مصدر العميل المحتمل" });
-  fireEvent.keyDown(source, { key: "ArrowDown" });
-  fireEvent.click(screen.getByRole("option", { name: "Synthetic configured channel" }));
-  expect(source.textContent).toContain("Synthetic configured channel");
-  expect(screen.queryByRole("listbox")).toBeNull();
+  for (const name of ["customers:selectorOptions", "vehicles:selectorOptions", "vehicles:listAll", "memberships:list", "orgCustomFields:list"]) state.values.set(name, []);
+  const addLead = () => {
+    mountInShell(<LeadsPage />);
+    fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Add a lead" : "ضيف مهتم" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    return screen.getByRole<HTMLSelectElement>("combobox", { name: locale === "en" ? "How they reached us" : "كيف وصلنا" });
+  };
+  const source = addLead();
+  fireEvent.change(source, { target: { value: "Synthetic configured channel" } });
+  expect(source.value).toBe("Synthetic configured channel");
   capture("lead-source");
 
   state.values.set("orgLeadSources:listForLeads", undefined);
-  mount(<LeadDialog open onOpenChange={vi.fn()} />);
-  fireEvent.keyDown(screen.getByRole("combobox", { name: locale === "en" ? "Lead Source" : "مصدر العميل المحتمل" }), { key: "ArrowDown" });
-  expect(screen.queryAllByRole("option")).toHaveLength(0);
+  expect(within(addLead()).queryAllByRole("option")).toHaveLength(0);
   capture("lead-source-loading");
 
   state.role = "ACCOUNTANT";
   for (const name of ["finance:listCompanies", "documents:listRules", "sales:list"]) state.values.set(name, []);
   state.values.set("orgCustomerStatuses:listForQuotes", [{ _id: "status-a", label: "Synthetic eligibility" }]);
-  mount(<SalesPage />);
+  state.search = "view=sold";
+  mountInShell(<DealsPage />);
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.getAllByText(locale === "en" ? /No sales found/i : /لم يتم العثور/).length).toBeGreaterThan(0);
+  expect(screen.getByText(locale === "en" ? "No sales found." : "ما في بيوع مسجلة.")).toBeTruthy();
   capture("sales-empty");
+  state.search = "";
 
   state.values.set("approvals:profitApprovalStatus", { status: "NOT_REQUIRED", margin: 1, minimumProfit: 0 });
   mount(<Step1QuoteSetup paymentType="INSTALLMENT" initialData={{ vehicleId: "", vehiclePrice: 0, desiredProfit: 0, downPayment: 0, termMonths: 60 }} onNext={vi.fn()} />);

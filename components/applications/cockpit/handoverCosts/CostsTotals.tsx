@@ -3,6 +3,7 @@ import type {
   HandoverCostsData,
   HandoverCostsDenomination,
 } from "./types";
+import { Amount, Row, rowList, rowWarning } from "../SectionRows";
 import { ExpectedTotal } from "./CostListParts";
 
 export function CostsTotals({
@@ -18,9 +19,16 @@ export function CostsTotals({
   money: (minor: number, currency: string) => string;
   t: (key: string) => string;
 }>) {
+  // SCRUM-1199: the expected total and the difference cover the company's fee list only, which may
+  // or may not contain the execution fee. Its recorded actual is in the actual total either way.
+  const fee = costs.executionFee ?? null;
+  const noCompanyList =
+    fee !== null && fee.expectedMinor !== null &&
+    expected?.expectedTotalMinor === null && expected.expectedTotalReason === null;
+  const listOnly = fee !== null && typeof expected?.expectedTotalMinor === "number";
   return costs.summary === null ? (
     <p
-      className="text-xs text-amber-700 dark:text-amber-400"
+      className={rowWarning}
       data-testid="deal-handover-costs-mixed"
     >
       {t(
@@ -42,15 +50,11 @@ export function CostsTotals({
         )}
     </p>
   ) : (
-    <dl
-      className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-3"
-      data-testid="deal-handover-costs-totals"
-    >
-      <div>
-        <dt className="text-xs text-muted-foreground">
-          {t("CostsExpectedTotal")}
-        </dt>
-        <dd className="font-medium">
+    <dl className={rowList} data-testid="deal-handover-costs-totals">
+      <Row label={t("CostsExpectedTotal")} note={listOnly && t("CostsExpectedCompanyListOnly")}>
+        {noCompanyList ? (
+          t("CostsExpectedNoCompanyList")
+        ) : (
           <ExpectedTotal
             expected={expected}
             estimatedTotalMinor={costs.summary.estimatedTotalMinor}
@@ -58,44 +62,26 @@ export function CostsTotals({
             money={money}
             t={t}
           />
-        </dd>
-      </div>
-      <div>
-        <dt className="text-xs text-muted-foreground">
-          {t("CostsActualTotal")}
-        </dt>
-        <dd className="font-medium">
-          <bdi className="tabular-nums" dir="ltr">
-            {money(costs.summary.actualTotalMinor, denomination.code)}
-          </bdi>
-        </dd>
-      </div>
+        )}
+      </Row>
       {expected?.differenceMinor !== null &&
         expected?.differenceMinor !== undefined && (
-          <div data-testid="deal-handover-costs-difference">
-            <dt className="text-xs text-muted-foreground">
-              {t("CostsDifference")}
-            </dt>
-            <dd className="font-medium">
-              <bdi className="tabular-nums" dir="ltr">
-                {money(expected.differenceMinor, expected.currency)}
-              </bdi>
-              <span className="ms-1.5 text-xs font-normal text-muted-foreground">
-                {t("CostsDifferenceNote")}
-              </span>
-            </dd>
-          </div>
+          <Row
+            testId="deal-handover-costs-difference"
+            label={t("CostsDifference")}
+            note={t(fee?.boundFeeId ? "CostsDifferenceExecutionFeeNote" : "CostsDifferenceNote")}
+          >
+            <Amount>{money(expected.differenceMinor, expected.currency)}</Amount>
+          </Row>
         )}
       {costs.summary.linesAwaitingActual > 0 && (
-        <div>
-          <dt className="text-xs text-muted-foreground">
-            {t("CostsAwaitingActual")}
-          </dt>
-          <dd className="font-medium text-amber-700 dark:text-amber-400">
-            <bdi>{costs.summary.linesAwaitingActual}</bdi>
-          </dd>
-        </div>
+        <Row label={t("CostsAwaitingActual")}>
+          <bdi>{costs.summary.linesAwaitingActual}</bdi>
+        </Row>
       )}
+      <Row strong label={t("CostsActualTotal")}>
+        <Amount>{money(costs.summary.actualTotalMinor, denomination.code)}</Amount>
+      </Row>
     </dl>
   );
 }

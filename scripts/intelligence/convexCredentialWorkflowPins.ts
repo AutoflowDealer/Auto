@@ -88,23 +88,14 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // SCRUM-877: carry the native job ID only in the protected publish step.
     // SCRUM-1131 (owner-approved): the four trusted Clerk JWT resolver steps gain CLERK_SECRET_KEY and
     // E2E_LOGIN_USER in their own env (never job env or GITHUB_ENV) so a key rotation can be resolved.
-    "14371fc2fc232ab9870593ed21d082310fc445c60fc4fd8c915955dc2593ea57",
-  "contract-skew.yml":
-    // SCRUM-866: reviewed native-render step executes checked-out main before
-    // the secret-bearing comparison, without a credential env. Triggers,
-    // environment policy, checkout and credential-through-env remain unchanged.
-    // Both comparison branches pass --current only when the complete render
-    // exists; failed/timed-out output is deleted. Artifact also retains it.
-    // Advisory Standards review inspected this boundary; no seat is claimed.
-    // SCRUM-866 Sonar remediation removes only --experimental-vm-modules
-    // from the credential-free render step's NODE_OPTIONS. Each runtime world
-    // now imports emitted ESM in a child process with an empty environment and
-    // a fixed 256 MiB heap. The parent retains its 6144 MiB cap. No trigger,
-    // grant, checkout, credential step, timeout or output path changed.
-    // SCRUM-873 baseline shards: only two message strings change (the exit-10
-    // annotation and the failure-issue body now name the baseline shards).
-    // No trigger, grant, checkout, credential step, timeout or output path changed.
-    "a85c50d0de39a660a9e5ffb69b2a6669b13afcd410b13e3a59cde71f0461243b",
+    // SCRUM-1197: the swarm evidence upload excludes zip archives under its own folder. Nothing else changed.
+    // SCRUM-1151: the plan job reads the dependency blob ids of an already contained merge base with a
+    // trusted script and the staging steps receive them as a value. No trigger, grant or credential step changed.
+    // SCRUM-1151 step 3: two advisory jobs, verify-plan (no secret) and verify-screens, which reuses the
+    // role audit's backend, seed, sign-in, candidate and egress steps. No new secret, trigger or permission.
+    // SCRUM-1151: the start job outputs `superseded` when the pull request head has moved, and the plan and
+    // publish jobs do not start then. No trigger, grant or credential step changed.
+    "d7afb65db7321ea3819ede85e772a21d8dd746c4b6a357ceda78800f3bd3c4f5",
   "deal-scenarios-e2e.yml":
     // SCRUM-616/617: the reviewed change opts into the cross-screen oracle.
     // SCRUM-760 G8: job timeout 120 -> 180 minutes for the larger deals/sales
@@ -121,7 +112,10 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // permissions are unchanged.
     // Previous pin d3fdaa32ecd1da4412a636bf8d0a2b36636fafb13ff96ed0aaa41a947e4bad8d.
     // Previous pin d8fdcec7304c4c8e92da8251f220bd57914b78064148445dcd42dd9c1834cae6 (verify's if was conditional).
-    "c6e255670342aabb42ff1c6d47e195da637ac2fde3e81fcec8e9ee2337de7cf1",
+    // SCRUM-1178: the role jobs seed the explorer's cash and financed deals on their own local
+    // backend (same step and env) and the audit opens them. No new secret, trigger, grant or checkout.
+    // Previous pin c6e255670342aabb42ff1c6d47e195da637ac2fde3e81fcec8e9ee2337de7cf1.
+    "dc5adc275d7ce07641f776c394325b62bbb5771cece2cf6ea67aa3d5a0f1a11e",
   "hunt-preview.yml":
     "cd526cad1f393adedc440a324e436b67e18804a7846df626f37c27b91f02f0ee",
   "prune-convex-previews.yml":
@@ -144,8 +138,15 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // SCRUM-1057: one credential-free step (the synthetic readiness control, no server, no
   // secret) and its report label on the judge. No credential step, grant or tripwire change.
   // Previous pin 14c5a2390fbfe4c57c6a67b106185ec20fac8ed4daa562e92bfd0c686685b661.
+  // SCRUM-1223: the browser step runs the scenarios config before the full suite, so the
+  // explorers attest single-org QA seats. Same commands; no credential, grant or tripwire change.
+  // Previous pin 03e13525706e6a12c3b5a6a6d14baefeccff745ab4c6c875720863d71d9c3387.
+  // SCRUM-1223: the role audit runs on a second runner-local backend in this job, with the same
+  // start, env, deploy, mark, seed, verify and stop commands as the first. No new secret or grant.
+  // The new steps use the local admin key and the Clerk and hunt-seat secrets this job already has.
+  // Previous pin 4abf5fa67a9c401753ab12eb84da6d56aec714116119787af746e1f3a22d6c0f.
   "regression-library.yml":
-    "03e13525706e6a12c3b5a6a6d14baefeccff745ab4c6c875720863d71d9c3387",
+    "a78b9c48669c38c26e9292566e0fb164b84ebe2934bf080bcce12faa25ab8661",
   "convex-preview-key-diagnostic.yml":
     "cb33b1b8f2e26457d00f78f31b6460e14df19b2b6f8254e720ca097a8c66dd8c",
   // SCRUM-1026 PR B: self-hosted release target (target selector step, a
@@ -159,7 +160,17 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // refuse mixed configuration.
   // Round-0 pin e55bc28523678c67a3be2d240b19cd59209df258cacfdb6ae1a1aaf3d700da8b.
   "deploy-production.yml":
-    "af2a043a4ec175b71910507a3914e773bae0f5e63302110b77e97d00e9790c1f",
+    // SCRUM-1070: three steps after the rollout. `capture` reads the function spec
+    // back from the live self-hosted backend with the same admin key the steps above
+    // hold; `publish` uploads that one file (no key, no data); `flag` annotates a
+    // failure. The two that can fail are continue-on-error. No gate, deploy or
+    // rollout step changed. contract-skew.yml left this list because it no longer
+    // holds any Convex credential.
+    // Seat review of PR #1058: `capture` and `publish` are time-boxed (3 minutes
+    // each, job 90 -> 100, leaving a margin for cancellation grace) and the artifact
+    // is named for the run attempt.
+    // Previous pin af2a043a4ec175b71910507a3914e773bae0f5e63302110b77e97d00e9790c1f.
+    "99df0f471c3fffea90d73437cbedfa3c4428a0eeb00d8019010d635339717efc",
   // SCRUM-883: PR-only trusted Git path gate before provisioning, neutral
   // NOT_APPLICABLE check and gate evidence. Credential commands, provenance,
   // staged deployment and exact-SHA release verdict remain unchanged.
@@ -172,8 +183,12 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // provenance, release verdict) stay byte-identical, pinned in
   // trustedAccountingRehearsalReleasePath.test.ts. PR #760 round 3: verify runs
   // under always() plus the run condition, so a missing baseline refuses.
+  // SCRUM-1151: the provenance step also names the dependency blobs of the
+  // merge base, and the staging step reads them, as in the trusted swarm. No
+  // secret, permission or gate step changed.
+  // Previous pin 3c288c65ca0c64d48a5ac8c8f6fdf650d23533ba4cf4e09b3177c8d3ad114bad.
   "trusted-accounting-rehearsal.yml":
-    "3c288c65ca0c64d48a5ac8c8f6fdf650d23533ba4cf4e09b3177c8d3ad114bad",
+    "70253f5c86403d4d6f4079fe5b8e60ae96d9210ed5e2a35a3973521cd841752d",
   // SCRUM-976: manual main-only timing for ordinary Explorer journeys. Each
   // shard owns a disposable loopback backend and emits only timing and census.
   "explorer-shard-benchmark.yml":
@@ -199,4 +214,22 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // and holds no secret; only the app step reads the two Clerk values.
   "bombadil-explorer.yml":
     "b90bd209372a11c6cb2b87d6901341abb3679cae7fe7a9ce3aace2128ff9c2f8",
+  // SCRUM-1177: advisory signed-in Bombadil explorer, one job per product role (main,
+  // nightly, manual; no pull_request trigger). Only the sign-in step holds the E2E
+  // seat credentials; the explorer step blanks the local admin key and holds no
+  // secret; the session state file is deleted by an always() step and never uploaded.
+  // The repository is public: only verdict.json is uploaded, and output that can name
+  // or carry a seat session stays on the runner.
+  // SCRUM-1178: one more step on the runner-local backend, after the bootstrap, that seeds
+  // one cash and one financed deal (scripts/e2eDealSeed.mjs) with the bootstrap step's own
+  // env. It adds no secret, trigger, grant or checkout. Its output and ids file stay on the
+  // runner; only its own fixed-prefix last error line is printed. That line names the failed
+  // stage or check and prints no value the backend returned. The explorer step gains
+  // --deals and an 8m limit.
+  // Previous pin ff60eba9f457c361b830c723addfceb8b4592553ec01ebe6b83455455f00bf9c.
+  // SCRUM-1178: also runs on push to main, and a started run is no longer cancelled by the
+  // next one; two roles run at a time. It still runs only main. No step, secret, grant or checkout
+  // changed. Previous pin 2031319934f9fb4537be956d2371bb97beb7d66132767a064cda6786112ed623.
+  "bombadil-explorer-signed-in.yml":
+    "4c065abe2914394d3271c6695ccde9f7f2f06318e21a4ce712fb6043286b21a3",
 };

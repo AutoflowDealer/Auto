@@ -8,7 +8,8 @@ import { notifyManagers, notifyUser } from "./utils/notifications";
 import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { requireFeature } from "./subscriptions";
-import { dmSendArgs, linkReplyDraft, requireSendAccess } from "./domains/ai";
+import { dmSendArgs, linkReplyDraft, requireSendAccess, scheduleLeadShadow } from "./domains/ai";
+import { vehicleIdForPost } from "./utils/socialPostVehicle";
 import { postCommentReply, postDirectMessage, INSTAGRAM_GRAPH_VERSION } from "./utils/instagramApi";
 import { matchIntent, detectLocale } from "./utils/smartReplyIntent";
 import { buildSmartReplyText } from "./utils/smartReplyBuilder";
@@ -181,15 +182,7 @@ export const handleIncomingInstagramEvent = internalMutation({
     const needsProfileEnrichment =
       !senderUsername && isUnresolvedInstagramName(customer, senderInstagramId);
 
-    let vehicleId: Id<"vehicles"> | undefined;
-    if (mediaId) {
-      const socialPost = await ctx.db
-        .query("socialPosts")
-        .withIndex("by_external_post_id", (q) => q.eq("externalPostId", mediaId))
-        .filter((q) => q.eq(q.field("orgId"), orgId))
-        .first();
-      vehicleId = socialPost?.vehicleId;
-    }
+    const vehicleId = await vehicleIdForPost(ctx, orgId, mediaId);
 
     // Lead creation is independently toggleable per event kind (comments vs
     // DMs) — undefined defaults to true so orgs connected before this
@@ -370,6 +363,8 @@ export const handleIncomingInstagramEvent = internalMutation({
       pendingAutoReply: shouldAutoReply ? true : undefined,
       pendingAutoReplyChannel: shouldAutoReply ? autoReplyChannel : undefined,
     });
+
+    await scheduleLeadShadow(ctx, args, { platform: "instagram", eventId });
 
     return {
       shouldAutoReply,

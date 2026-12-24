@@ -1,122 +1,71 @@
-import type { MutationCtx } from "./_generated/server";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
-import { requireTenantAuth, requireAuth } from "./utils/tenancy";
-import { Doc, Id } from "./_generated/dataModel";
+import { isCurrentMember, isCurrentMembership, requireTenantAuth } from "./utils/tenancy";
+import { openConversation } from "./utils/conversationAccess";
 import { notifyUser } from "./utils/notifications";
+import { assertAttachableRecord, withReceipts, withVisibleRecords } from "./utils/messageView";
+import {
+  MEMBER_CONVERSATION_LIMIT,
+  countUnread,
+  describeConversations,
+  isUnread,
+  listedConversationValidator,
+  markTime,
+  participantState,
+  readMemberConversations,
+} from "./utils/messageMembership";
+import { boundedCount } from "./utils/paginationBounds";
+import { messageRecordValidator } from "./schema/internalMessaging.schema";
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function ensureMember(
-  userId: Id<"users">,
-  conversation: Doc<"dmConversations">,
-) {
-  if (!conversation.memberIds.includes(userId)) {
-    throw new Error("Not a member of this conversation.");
-  }
-}
-
-async function latestMessageCreationTime(
-  ctx: MutationCtx,
-  conversationId: Id<"dmConversations">,
-) {
-  const latestMessage = await ctx.db
-    .query("dmMessages")
-    .withIndex("by_conversation", (q) => q.eq("conversationId", conversationId))
-    .order("desc")
-    .first();
-
-  return latestMessage?._creationTime ?? 0;
-}
+/** `listConversations` returns at most this many, as it always has. */
+const LIST_LIMIT = 100;
+const LIST_PAGE = 50;
 
 // ─── Queries ─────────────────────────────────────────────────────────────────
 
-/** List all conversations the current user is a member of, sorted by latest activity. */
+/** The current user's newest conversations, sorted by latest activity. */
 export const listConversations = query({
   args: { orgId: v.id("organizations") },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId);
-
-    const all = await ctx.db
-      .query("dmConversations")
-      .withIndex("by_org_lastMessageAt", (q) => q.eq("orgId", args.orgId))
-      .order("desc")
-      .take(100);
-
-    const mine = all.filter((c) => c.memberIds.includes(user._id));
-
-    // Attach participant state (unread indicator) for each conversation
-    const results = await Promise.all(
-      mine.map(async (conv) => {
-        const state = await ctx.db
-          .query("dmParticipantState")
-          .withIndex("by_conversation_user", (q) =>
-            q.eq("conversationId", conv._id).eq("userId", user._id),
-          )
-          .unique();
-
-        const hasUnread =
-          conv.lastMessageSenderId !== undefined &&
-          conv.lastMessageAt > (state?.lastReadAt ?? 0) &&
-          conv.lastMessageSenderId !== user._id;
-
-        // Fetch member info for display
-        const members = await Promise.all(
-          conv.memberIds.map(async (uid) => {
-            const u = await ctx.db.get(uid);
-            return u
-              ? { _id: u._id, name: u.name ?? u.email, imageUrl: u.imageUrl }
-              : null;
-          }),
-        );
-
-        return {
-          ...conv,
-          members: members.filter(Boolean),
-          hasUnread,
-          isMuted: state?.isMuted ?? false,
-          lastDeliveredAt: state?.lastDeliveredAt ?? 0,
-        };
-      }),
-    );
-
-    return results;
+    const { items } = await readMemberConversations(ctx, args.orgId, user._id);
+    return describeConversations(ctx, items.slice(0, LIST_LIMIT), user._id);
   },
 });
 
-/** Count conversations with unread messages (for the sidebar badge). */
+/** The same list, `limit` at a time, with whether more exist and whether the unread count covers every conversation. */
+export const listMyConversations = query({
+  args: { orgId: v.id("organizations"), limit: v.optional(v.number()) },
+  returns: v.object({
+    conversations: v.array(listedConversationValidator),
+    hasMore: v.boolean(),
+    unreadCount: v.number(),
+    unreadIsExact: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const { user } = await requireTenantAuth(ctx, args.orgId);
+    const { items, complete } = await readMemberConversations(ctx, args.orgId, user._id);
+    // NaN and 0 fall back to the default.
+    const limit = boundedCount(args.limit || LIST_PAGE, MEMBER_CONVERSATION_LIMIT);
+
+    return {
+      conversations: await describeConversations(ctx, items.slice(0, limit), user._id),
+      hasMore: items.length > limit || !complete,
+      unreadCount: countUnread(items, user._id),
+      unreadIsExact: complete,
+    };
+  },
+});
+
+/** Count conversations with unread messages (for the sidebar badge). A lower bound past the member read limit. */
 export const getUnreadCount = query({
   args: { orgId: v.id("organizations") },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId);
-
-    const all = await ctx.db
-      .query("dmConversations")
-      .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
-      .take(100);
-
-    const mine = all.filter((c) => c.memberIds.includes(user._id));
-
-    let count = 0;
-    for (const conv of mine) {
-      const state = await ctx.db
-        .query("dmParticipantState")
-        .withIndex("by_conversation_user", (q) =>
-          q.eq("conversationId", conv._id).eq("userId", user._id),
-        )
-        .unique();
-
-      if (
-        conv.lastMessageSenderId !== undefined &&
-        conv.lastMessageAt > (state?.lastReadAt ?? 0) &&
-        conv.lastMessageSenderId !== user._id
-      ) {
-        count++;
-      }
-    }
-    return count;
+    const { items } = await readMemberConversations(ctx, args.orgId, user._id);
+    return countUnread(items, user._id);
   },
 });
 
@@ -127,11 +76,9 @@ export const listMessages = query({
     paginationOpts: paginationOptsValidator,
   },
   handler: async (ctx, args) => {
-    const user = await requireAuth(ctx);
-
-    const conv = await ctx.db.get(args.conversationId);
-    if (!conv) throw new Error("Conversation not found.");
-    ensureMember(user._id, conv);
+    const opened = await openConversation(ctx, args.conversationId);
+    if (typeof opened === "string") throw new Error(opened);
+    const { conversation: conv, user, role } = opened;
 
     const page = await ctx.db
       .query("dmMessages")
@@ -176,45 +123,9 @@ export const listMessages = query({
       }),
     );
 
-    const otherStates = memberInfoAndStates.filter(
-      (s) => s.userId !== user._id,
-    );
+    const visible = await withVisibleRecords(ctx, conv.orgId, role, messagesWithSenders);
 
-    // Compute per-message status + seenBy list (for group read-receipt avatars)
-    const messagesWithStatus = messagesWithSenders.map((msg) => {
-      if (msg.senderId !== user._id)
-        return {
-          ...msg,
-          status: "received" as const,
-          seenBy: [] as {
-            userId: Id<"users">;
-            name: string;
-            imageUrl?: string;
-          }[],
-        };
-
-      const msgTime = msg._creationTime;
-      const seenBy = otherStates
-        .filter((s) => s.lastReadAt >= msgTime)
-        .map((s) => ({ userId: s.userId, name: s.name, imageUrl: s.imageUrl }));
-      const deliveredBy = otherStates.filter(
-        (s) => s.lastDeliveredAt >= msgTime,
-      );
-
-      const allSeen =
-        otherStates.length > 0 && seenBy.length === otherStates.length;
-      const someDelivered = deliveredBy.length > 0;
-
-      const status = allSeen
-        ? ("seen" as const)
-        : someDelivered
-          ? ("delivered" as const)
-          : ("sent" as const);
-
-      return { ...msg, status, seenBy };
-    });
-
-    return { ...page, page: messagesWithStatus };
+    return { ...page, page: withReceipts(visible, user._id, memberInfoAndStates) };
   },
 });
 
@@ -222,11 +133,9 @@ export const listMessages = query({
 export const getConversation = query({
   args: { conversationId: v.id("dmConversations") },
   handler: async (ctx, args) => {
-    const user = await requireAuth(ctx);
-
-    const conv = await ctx.db.get(args.conversationId);
-    if (!conv) return null;
-    if (!conv.memberIds.includes(user._id)) return null;
+    const opened = await openConversation(ctx, args.conversationId);
+    if (typeof opened === "string") return null;
+    const { conversation: conv, user } = opened;
 
     const members = await Promise.all(
       conv.memberIds.map(async (uid) => {
@@ -237,16 +146,8 @@ export const getConversation = query({
       }),
     );
 
-    const myState = await ctx.db
-      .query("dmParticipantState")
-      .withIndex("by_conversation_user", (q) =>
-        q.eq("conversationId", args.conversationId).eq("userId", user._id),
-      )
-      .unique();
-    const hasUnread =
-      conv.lastMessageSenderId !== undefined &&
-      conv.lastMessageAt > (myState?.lastReadAt ?? 0) &&
-      conv.lastMessageSenderId !== user._id;
+    const myState = await participantState(ctx, args.conversationId, user._id);
+    const hasUnread = isUnread({ conversation: conv, state: myState }, user._id);
 
     // Typing indicators from other members
     const now = Date.now();
@@ -295,6 +196,7 @@ export const getOrgMembers = query({
       memberships
         .filter((m) => m.userId !== user._id)
         .map(async (m) => {
+          if (!(await isCurrentMembership(ctx, m))) return null;
           const u = await ctx.db.get(m.userId);
           if (!u) return null;
           const role = await ctx.db.get(m.roleId);
@@ -324,14 +226,9 @@ export const getOrCreateDm = mutation({
       throw new Error("Cannot create a DM with yourself.");
     }
 
-    // Verify other user is also a member
-    const otherMembership = await ctx.db
-      .query("memberships")
-      .withIndex("by_org_user", (q) =>
-        q.eq("orgId", args.orgId).eq("userId", args.otherUserId),
-      )
-      .unique();
-    if (!otherMembership) throw new Error("User is not a member of this org.");
+    if (!(await isCurrentMember(ctx, args.orgId, args.otherUserId))) {
+      throw new Error("User is not a member of this org.");
+    }
 
     // Find existing DM between these two users in this org
     const existing = await ctx.db
@@ -388,15 +285,10 @@ export const createGroup = mutation({
       throw new Error("A group needs at least 2 other members.");
     }
 
-    // Verify all members belong to the org
     for (const uid of args.memberIds) {
-      const m = await ctx.db
-        .query("memberships")
-        .withIndex("by_org_user", (q) =>
-          q.eq("orgId", args.orgId).eq("userId", uid),
-        )
-        .unique();
-      if (!m) throw new Error("One or more users are not members of this org.");
+      if (!(await isCurrentMember(ctx, args.orgId, uid))) {
+        throw new Error("One or more users are not members of this org.");
+      }
     }
 
     const allMembers = [
@@ -432,21 +324,22 @@ export const sendMessage = mutation({
   args: {
     conversationId: v.id("dmConversations"),
     body: v.string(),
+    record: v.optional(messageRecordValidator),
   },
   handler: async (ctx, args) => {
-    const user = await requireAuth(ctx);
-
-    const conv = await ctx.db.get(args.conversationId);
-    if (!conv) throw new Error("Conversation not found.");
-    ensureMember(user._id, conv);
+    const opened = await openConversation(ctx, args.conversationId);
+    if (typeof opened === "string") throw new Error(opened);
+    const { conversation: conv, user } = opened;
 
     const trimmed = args.body.trim();
     if (!trimmed) throw new Error("Message body cannot be empty.");
+    if (args.record) await assertAttachableRecord(ctx, conv.orgId, args.record);
 
     const msgId = await ctx.db.insert("dmMessages", {
       conversationId: args.conversationId,
       senderId: user._id,
       body: trimmed,
+      record: args.record,
     });
 
     const now = Date.now();
@@ -475,9 +368,9 @@ export const sendMessage = mutation({
       });
     }
 
-    // Notify every other member (in-app always; email/WhatsApp/push per their
-    // own preferences, via dispatch()) unless they've muted this conversation
-    // — the same signal that already suppresses the in-browser sound.
+    // Notify every other current member (in-app always; email/WhatsApp/push per
+    // their own preferences, via dispatch()) unless they've muted this
+    // conversation — the same signal that already suppresses the in-browser sound.
     const senderName = user.name ?? user.email ?? "Someone";
     const preview = trimmed.length > 80 ? trimmed.slice(0, 80) + "…" : trimmed;
     const recipients = conv.memberIds.filter((id) => id !== user._id);
@@ -488,7 +381,7 @@ export const sendMessage = mutation({
           q.eq("conversationId", args.conversationId).eq("userId", recipientId),
         )
         .unique();
-      if (recipientState?.isMuted) continue;
+      if (recipientState?.isMuted || !(await isCurrentMember(ctx, conv.orgId, recipientId))) continue;
 
       await notifyUser(
         ctx,
@@ -506,28 +399,17 @@ export const sendMessage = mutation({
 
 /** Mark the latest incoming conversation activity as delivered to this user's active client. */
 export const markDelivered = mutation({
-  args: { conversationId: v.id("dmConversations") },
+  args: { conversationId: v.id("dmConversations"), seenMessageId: v.optional(v.id("dmMessages")) },
   handler: async (ctx, args) => {
-    const user = await requireAuth(ctx);
-
-    const conv = await ctx.db.get(args.conversationId);
-    if (!conv) return;
-    if (!conv.memberIds.includes(user._id)) return;
+    const opened = await openConversation(ctx, args.conversationId);
+    if (typeof opened === "string") return;
+    const { conversation: conv, user } = opened;
     if (conv.lastMessageSenderId === undefined) return;
     if (conv.lastMessageSenderId === user._id) return;
 
-    const state = await ctx.db
-      .query("dmParticipantState")
-      .withIndex("by_conversation_user", (q) =>
-        q.eq("conversationId", args.conversationId).eq("userId", user._id),
-      )
-      .unique();
+    const state = await participantState(ctx, args.conversationId, user._id);
 
-    const deliveredAt = Math.max(
-      Date.now(),
-      conv.lastMessageAt,
-      await latestMessageCreationTime(ctx, args.conversationId),
-    );
+    const deliveredAt = await markTime(ctx, conv, args.seenMessageId);
     if (state) {
       if ((state.lastDeliveredAt ?? 0) >= deliveredAt) return;
       await ctx.db.patch(state._id, { lastDeliveredAt: deliveredAt });
@@ -544,38 +426,26 @@ export const markDelivered = mutation({
 
 /** Mark the current user as having read the conversation (triggers "seen" receipts). */
 export const markRead = mutation({
-  args: { conversationId: v.id("dmConversations") },
+  args: { conversationId: v.id("dmConversations"), seenMessageId: v.optional(v.id("dmMessages")) },
   handler: async (ctx, args) => {
-    const user = await requireAuth(ctx);
+    const opened = await openConversation(ctx, args.conversationId);
+    if (typeof opened === "string") return;
+    const { conversation: conv, user } = opened;
 
-    const conv = await ctx.db.get(args.conversationId);
-    if (!conv) return;
-    if (!conv.memberIds.includes(user._id)) return;
+    const state = await participantState(ctx, args.conversationId, user._id);
 
-    const state = await ctx.db
-      .query("dmParticipantState")
-      .withIndex("by_conversation_user", (q) =>
-        q.eq("conversationId", args.conversationId).eq("userId", user._id),
-      )
-      .unique();
-
-    const now = Math.max(
-      Date.now(),
-      conv.lastMessageAt,
-      await latestMessageCreationTime(ctx, args.conversationId),
-    );
-    const deliveredAt = now;
+    const upTo = await markTime(ctx, conv, args.seenMessageId);
+    const lastReadAt = Math.max(state?.lastReadAt ?? 0, upTo);
+    const lastDeliveredAt = Math.max(state?.lastDeliveredAt ?? 0, upTo);
     if (state) {
-      await ctx.db.patch(state._id, {
-        lastDeliveredAt: deliveredAt,
-        lastReadAt: now,
-      });
+      if (state.lastReadAt === lastReadAt && state.lastDeliveredAt === lastDeliveredAt) return;
+      await ctx.db.patch(state._id, { lastDeliveredAt, lastReadAt });
     } else {
       await ctx.db.insert("dmParticipantState", {
         conversationId: args.conversationId,
         userId: user._id,
-        lastDeliveredAt: deliveredAt,
-        lastReadAt: now,
+        lastDeliveredAt,
+        lastReadAt,
       });
     }
   },
@@ -588,10 +458,9 @@ export const setTyping = mutation({
     isTyping: v.boolean(),
   },
   handler: async (ctx, args) => {
-    const user = await requireAuth(ctx);
-
-    const conv = await ctx.db.get(args.conversationId);
-    if (!conv || !conv.memberIds.includes(user._id)) return;
+    const opened = await openConversation(ctx, args.conversationId);
+    if (typeof opened === "string") return;
+    const { user } = opened;
 
     const state = await ctx.db
       .query("dmParticipantState")
@@ -620,10 +489,9 @@ export const setMuted = mutation({
     isMuted: v.boolean(),
   },
   handler: async (ctx, args) => {
-    const user = await requireAuth(ctx);
-
-    const conv = await ctx.db.get(args.conversationId);
-    if (!conv || !conv.memberIds.includes(user._id)) return;
+    const opened = await openConversation(ctx, args.conversationId);
+    if (typeof opened === "string") return;
+    const { user } = opened;
 
     const state = await ctx.db
       .query("dmParticipantState")

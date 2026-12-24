@@ -4,18 +4,24 @@ import { assertRt11DoorAllowed } from "../../utils/rt11DoorContainment";
 import { isCashBalanceApprovalDisabled } from "../../utils/saleDebtContainment";
 import { type MutationCtx, type QueryCtx } from "../../_generated/server";
 import { type Doc, type Id } from "../../_generated/dataModel";
-import { requireOwnedRow } from "../../utils/tenancy";
+import { requireOwnedRow, type TenantAuthContext } from "../../utils/tenancy";
 import { assertNoActiveDealUnwind } from "../../utils/dealUnwindGuard";
 import { getOrgCurrency } from "../../accounting/workflowHooks";
 import { fromMinorUnits } from "../../utils/money";
 import { auditLog } from "../../utils/financialAuditWriter";
 import {
   chequesForApplication,
+  hasSecondHeldCheque,
   liveChequesForApplication,
   parseFaceAmountMinor,
   dealChequeCurrency,
   ATTESTATION_NOTE_MAX_LENGTH,
+  assertChequeAsReviewed,
+  assertLiveChequeAsReviewed,
+  type ReviewedCheque,
+  type ReviewedState,
 } from "../../utils/fcCheque";
+import { refuseFinanceReturn } from "./financeReturn";
 import {
   settlesDirectToSupplier,
   closedDealSettlesDirectToSupplier,
@@ -95,7 +101,7 @@ export async function executeRegisterExpectedPayment(
   if (app.expectedPaymentRegisteredAt || app.expectedPaymentMethod) {
     throw new ConvexError("Expected payment has already been registered.");
   }
-  if ((await liveChequesForApplication(ctx, args.applicationId)).length > 0) {
+  if ((await liveChequesForApplication(ctx, args.orgId, args.applicationId)).length > 0) {
     throw new ConvexError(
       "This deal already has a live finance-company cheque. Correct the expected payment first.",
     );
@@ -180,7 +186,7 @@ type CorrectExpectedPaymentInput = {
   orgId: Id<"organizations">;
   applicationId: Id<"financeApplications">;
   reason: string;
-};
+} & ReviewedCheque;
 
 /**
  * SCRUM-447 D3: undoes a registered expected payment on a deal that has not
@@ -199,7 +205,7 @@ export async function executeCorrectExpectedPayment(
   ctx: MutationCtx,
   args: CorrectExpectedPaymentInput,
   app: Doc<"financeApplications">,
-  user: Doc<"users">,
+  { user, role }: TenantAuthContext,
   reason: string,
   assertNoActiveAllocations: (
     ctx: QueryCtx | MutationCtx,
@@ -245,7 +251,8 @@ export async function executeCorrectExpectedPayment(
     await assertNoActiveAllocations(ctx, financeReceivable._id);
   }
 
-  const rows = await chequesForApplication(ctx, args.applicationId);
+  const rows = await chequesForApplication(ctx, args.orgId, args.applicationId);
+  assertLiveChequeAsReviewed(rows, args, role);
   if (rows.some((row) => row.status === "CLEARED")) {
     throw new ConvexError(
       "The finance-company cheque for this deal was already cleared, so the expected payment cannot be corrected.",
@@ -257,6 +264,8 @@ export async function executeCorrectExpectedPayment(
     );
   }
   const heldRows = rows.filter((row) => row.status === "HELD");
+  // SCRUM-974: the operator reviewed one cheque; a second live one would be cancelled unseen.
+  if (hasSecondHeldCheque(rows)) refuseFinanceReturn("FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES");
   const now = Date.now();
   for (const row of heldRows) {
     await ctx.db.patch(row._id, {
@@ -298,7 +307,7 @@ type AttestChequeFaceInput = {
   chequeId: Id<"postDatedCheques">;
   faceAmount: string;
   note: string;
-};
+} & ReviewedState;
 
 /**
  * SCRUM-447 D1: records the printed face of a finance-company cheque that has
@@ -311,7 +320,7 @@ type AttestChequeFaceInput = {
 export async function executeAttestChequeFace(
   ctx: MutationCtx,
   args: AttestChequeFaceInput,
-  user: Doc<"users">,
+  { user, role }: TenantAuthContext,
 ) {
   const note = args.note.trim();
   if (!note)
@@ -329,6 +338,7 @@ export async function executeAttestChequeFace(
     "Cheque not found.",
   );
   if (cheque.isDeleted === true) throw new ConvexError("Cheque not found.");
+  assertChequeAsReviewed(cheque, args, role);
   if (!cheque.applicationId) {
     throw new ConvexError(
       "Only a finance-deal cheque can have its face attested here.",

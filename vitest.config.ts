@@ -1,5 +1,6 @@
 import { defineConfig } from "vitest/config";
 import path from "node:path";
+import { COVERAGE_INCLUDE } from "./scripts/ci/coverageInclude.mjs";
 
 export default defineConfig({
   resolve: {
@@ -30,6 +31,14 @@ export default defineConfig({
       CLERK_JWT_ISSUER_DOMAIN: "https://test.clerk.accounts.dev",
       NEXT_PUBLIC_APP_URL: "http://localhost:3000",
     },
+    // Vitest 4.1.11 forwards each console line from the worker over rpc, and one
+    // still unanswered when the worker closes fails the whole run with every test
+    // passing (vitest-dev/vitest#11153; fixed in Vitest 5.1, not backported to 4.x).
+    // Unintercepted, a log goes straight to the worker's stdout/stderr, so there
+    // is no rpc to leave pending. Costs: no "stdout | file > test" header, and
+    // --silent and onConsoleLog no longer apply. Remove once on a Vitest that has
+    // the fix.
+    disableConsoleIntercept: true,
     include: ["**/*.test.ts", "**/*.test.tsx"],
     exclude: [
       "node_modules",
@@ -45,28 +54,7 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       reporter: ["text", "lcov", "html", "json-summary"],
-      // Track files that have dedicated unit/integration test suites.
-      // Convex mutations with minimal tests and all UI components/pages
-      // are covered by the Playwright E2E suite instead.
-      include: [
-        "lib/colorUtils.ts",
-        "lib/commission.ts",
-        "lib/vinHelpers.ts",
-        "lib/financing.ts",
-        "lib/messageStamp.ts",
-        "convex/orgSettings.ts",
-        "convex/orgLeadSources.ts",
-        "convex/orgPipelineStages.ts",
-        "convex/orgCustomFields.ts",
-        "convex/orgValuationCompanies.ts",
-        "convex/wizardDrafts.ts",
-        "convex/utils/tenancy.ts",
-        "convex/notifications.ts",
-        "convex/notificationPreferences.ts",
-        "convex/utils/notifications.ts",
-        "lib/notifications/types.ts",
-        "lib/notifications/render.ts",
-      ],
+      include: COVERAGE_INCLUDE,
       exclude: ["convex/_generated/**"],
       thresholds: {
         lines: 90,

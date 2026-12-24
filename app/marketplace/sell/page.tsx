@@ -27,7 +27,8 @@ import {
   useMarketplaceLang,
   type Translations,
 } from "../marketplaceShell";
-import { getErrorMessage } from "@/lib/errors";
+import { GENERIC_ERROR_MESSAGE, getErrorMessage } from "@/lib/errors";
+import { uploadedStorageId } from "@/lib/uploadedStorageId";
 
 // Mirrors convex/utils/storageValidation.ts's MARKETPLACE_LISTING_IMAGE_CONTENT_TYPES
 // / max size — checked client-side too so a rejected file is caught before an
@@ -197,7 +198,7 @@ export default function MarketplaceSellPage() {
           headers: { "Content-Type": file.type },
           body: file,
         });
-        const { storageId } = (await response.json()) as { storageId: Id<"_storage"> };
+        const storageId = await uploadedStorageId(response, GENERIC_ERROR_MESSAGE);
         const { url } = await confirmUpload({ storageId });
 
         setImages((prev) => [...prev, { storageId, previewUrl: url }]);

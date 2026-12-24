@@ -1,16 +1,26 @@
 import { describe, expect, test } from "vitest";
 import { DEFAULT_ROLE_TEMPLATES } from "../convex/utils/permissions";
 import {
+  ROLE_ROUTE_ANY_GUARDS,
+  ROLE_ROUTE_GUARDS,
+  SCREEN_AUDIT_ROUTES,
+  isOwnerOnlyAuditRoute,
+  type ScreenAuditRoute,
+} from "../playwright/fixtures/screenAuditRoutes";
+import {
   NAV_GROUPS,
   isNavItemVisible,
   isNavPathActive,
   mainNavigation,
+  mayOpen,
   navItemPermitted,
   navPlacementOf,
+  settingsEntry,
   settingsNavigation,
   tabTitleNavItem,
   visibleFooterNavItems,
   visibleNavGroups,
+  visibleSettingsDoors,
 } from "./navigation";
 
 const approvals = mainNavigation.find((item) => item.name === "Approvals")!;
@@ -44,6 +54,27 @@ describe("the Approvals entry", () => {
   });
 });
 
+describe("a stored link opens only by the rule of its page", () => {
+  test.each([
+    ["/o1/accounting?section=receivables", ["approve:requests"], false],
+    ["/o1/accounting/dues", ["approve:requests"], false],
+    ["/o1/accounting/dues", ["view:finance"], true],
+    ["/o1/vehicles?approvals=true", ["edit:vehicles"], false],
+    ["/o1/sales/s1/deal", ["view:sales"], true],
+    ["/o1/sales/s1/deal", [], false],
+    ["/o1/approvals", ["confirm:finance_disbursement"], true],
+    // Not in the navigation: the page's own guard answers.
+    ["/o1/messages", [], true],
+  ])("%s with %j: %s", (link, permissions, opens) => {
+    expect(mayOpen(link, "o1", permissions, false)).toBe(opens);
+  });
+
+  test("an owner's page stays the owner's", () => {
+    expect(mayOpen("/o1/settings/billing", "o1", ["view:settings"], false)).toBe(false);
+    expect(mayOpen("/o1/settings/billing", "o1", [], true)).toBe(true);
+  });
+});
+
 /**
  * SCRUM-631: which nav section owns the browser tab title. A sale's deal page
  * lives under /sales but exports its own "Deal | AutoFlow" title; the section
@@ -57,6 +88,7 @@ describe("the tab title section", () => {
     ["/org1/deals", "DealsTitle"],
     ["/org1/sales", "Sales"],
     ["/org1/settings/branches", "Branches"],
+    ["/org1/settings", "Settings"],
   ])("%s is titled by %s", (pathname, name) => {
     expect(tabTitleNavItem(pathname, org)?.name).toBe(name);
   });
@@ -77,7 +109,9 @@ describe("the tab title section", () => {
  * SCRUM-890: the sidebar was regrouped and Notifications / Billing left the
  * list. No gate may change: for every kind of member the hrefs offered are
  * exactly the ones the flat sidebar offered, minus those two, which stay
- * reachable (the header bell and the owner's plan card).
+ * reachable (the header bell and the owner's plan card). SCRUM-1209 moved the
+ * /settings/* rows behind one Settings entry; the doors there are compared with
+ * the same frozen rows.
  */
 interface LegacyRow {
   href: string;
@@ -152,9 +186,14 @@ const MEMBERS: ReadonlyArray<readonly [string, string[], boolean]> = [
 const sidebarHrefs = (permissions: string[], isOwner: boolean) =>
   visibleNavGroups(permissions, isOwner).flatMap((section) => section.items.map((item) => item.href));
 
-describe("the grouped sidebar offers the same hrefs as before", () => {
+describe("the grouped sidebar and the Settings page offer the same hrefs as before", () => {
   test.each(MEMBERS)("%s", (_label, permissions, isOwner) => {
-    const expected = legacyVisibleHrefs(permissions, isOwner).filter((href) => !MOVED_OUT_OF_THE_LIST.includes(href));
+    const legacy = legacyVisibleHrefs(permissions, isOwner);
+    const doors = visibleSettingsDoors(permissions, isOwner).map((item) => item.href);
+    const legacyDoors = legacy.filter((href) => href.startsWith("/settings/"));
+    expect([...doors].sort()).toEqual([...legacyDoors].sort());
+    const expected = legacy.filter((href) => !MOVED_OUT_OF_THE_LIST.includes(href) && !href.startsWith("/settings/"));
+    if (doors.length > 0) expected.push("/settings");
     expect([...sidebarHrefs(permissions, isOwner)].sort()).toEqual([...expected].sort());
     // Notifications is the bell's and Billing the plan card's: never a list row, whoever asks.
     expect(sidebarHrefs(permissions, isOwner)).not.toContain("/notifications");
@@ -176,23 +215,7 @@ describe("the grouped sidebar offers the same hrefs as before", () => {
       ["customersSales", ["Leads", "SocialInbox", "Customers", "DealsTitle", "Sales"]],
       ["inventorySourcing", ["Vehicles", "Sourcing", "Suppliers", "MarketplaceRequests"]],
       ["financeReports", ["Accounting", "Expenses", "Commissions", "Payroll", "Reports"]],
-      [
-        "settings",
-        [
-          "Team",
-          "GeneralSettings",
-          "Branches",
-          "FinanceSettings",
-          "Pipeline",
-          "LeadSources",
-          "CustomFields",
-          "CommissionRules",
-          "Integrations",
-          "Website",
-          "MarketplaceSettingsTitle",
-          "FeedbackInbox",
-        ],
-      ],
+      ["settings", ["Team", "Settings"]],
     ]);
   });
 
@@ -232,8 +255,41 @@ describe("isNavItemVisible", () => {
 
   test("any other item follows its permission", () => {
     const team = settingsNavigation.find((item) => item.name === "Team")!;
-    expect(isNavItemVisible(team, ["manage:users"], false)).toBe(true);
+    expect(isNavItemVisible(team, ["manage:users", "view:users"], false)).toBe(true);
     expect(isNavItemVisible(team, ["view:users"], true)).toBe(false);
+  });
+});
+
+describe("no menu shows a page the member may not open", () => {
+  const items = [...mainNavigation, ...settingsNavigation, settingsEntry];
+  const everyPermission = [...new Set(DEFAULT_ROLE_TEMPLATES.flatMap((template) => [...template.permissions]))];
+  // Every built-in role, every permission alone, and everything but one permission.
+  const permissionSets = [
+    ...DEFAULT_ROLE_TEMPLATES.map((template) => [...template.permissions]),
+    ...everyPermission.map((permission) => [permission]),
+    ...everyPermission.map((permission) => everyPermission.filter((other) => other !== permission)),
+  ];
+  const mayOpen = (route: ScreenAuditRoute, permissions: readonly string[], isOwner: boolean) =>
+    isOwnerOnlyAuditRoute(route)
+      ? isOwner
+      : (ROLE_ROUTE_GUARDS[route] ?? []).every((p) => permissions.includes(p)) &&
+        (ROLE_ROUTE_ANY_GUARDS[route]?.some((p) => permissions.includes(p)) ?? true);
+
+  test.each([true, false])("owner %s: every link shown leads to a page that lets the member in", (isOwner) => {
+    const refused = permissionSets.flatMap((permissions) =>
+      [
+        ...visibleNavGroups(permissions, isOwner).flatMap((section) => section.items),
+        ...visibleFooterNavItems(permissions, isOwner),
+        ...visibleSettingsDoors(permissions, isOwner),
+      ]
+        .map((item) => item.href.slice(1) as ScreenAuditRoute)
+        .filter((route) => !mayOpen(route, permissions, isOwner))
+    );
+    expect([...new Set(refused)]).toEqual([]);
+  });
+
+  test("the route guard table knows every menu page", () => {
+    for (const item of items) expect(SCREEN_AUDIT_ROUTES as readonly string[]).toContain(item.href.slice(1));
   });
 });
 
@@ -247,13 +303,23 @@ describe("the catalog", () => {
     expect(new Set(catalog.map((item) => item.name)).size).toBe(catalog.length);
   });
 
-  test("each workspace has a label and overview is direct", () => {
-    expect(NAV_GROUPS.filter(group => !group.captionKey).map(group => group.id)).toEqual(["overview"]);
+  test("each workspace has a label; the first and last blocks are direct rows", () => {
+    expect(NAV_GROUPS.filter(group => !group.captionKey).map(group => group.id)).toEqual(["overview", "settings"]);
   });
 
   test("only Notifications is in the header and only Billing in the footer", () => {
     expect(catalog.filter((item) => navPlacementOf(item) === "header").map((item) => item.name)).toEqual(["Notifications"]);
     expect(catalog.filter((item) => navPlacementOf(item) === "footer").map((item) => item.name)).toEqual(["Billing"]);
+  });
+
+  test("every /settings page is an owner-only door, like the route guard, and nothing else is a door", () => {
+    const doors = catalog.filter((item) => item.door);
+    expect(doors.map((item) => item.href)).toEqual(catalog.filter((item) => item.href.startsWith("/settings/")).map((item) => item.href));
+    expect(doors.every((item) => item.ownerOnly)).toBe(true);
+    expect(catalog.filter((item) => navPlacementOf(item) === "settings").every((item) => item.door)).toBe(true);
+    // The entry has no gate of its own that could disagree with the doors.
+    expect(settingsEntry).not.toHaveProperty("permission");
+    expect(settingsEntry).not.toHaveProperty("ownerOnly");
   });
 
   test("the Settings Commission entry is labelled apart from the earned Commissions", () => {

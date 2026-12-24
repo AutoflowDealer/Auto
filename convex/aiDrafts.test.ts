@@ -294,7 +294,7 @@ describe("job lifecycle", () => {
         requestedBy: d.userId,
         requestedAt: Date.now() - 200_000,
         status: "pending",
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
       })
     );
     const newId = await requestOne(t, d);
@@ -455,7 +455,7 @@ describe("test connection and deletion", () => {
 
     const model = (status: number) =>
       status === 200
-        ? new Response(JSON.stringify({ id: "claude-opus-5-5", type: "model", display_name: "x", created_at: "2025-01-01T00:00:00Z" }), {
+        ? new Response(JSON.stringify({ id: "claude-opus-5-6", type: "model", display_name: "x", created_at: "2025-01-01T00:00:00Z" }), {
             status: 200,
             headers: { "content-type": "application/json", "x-should-retry": "false" },
           })
@@ -493,7 +493,7 @@ describe("test connection and deletion", () => {
         requestedAt: Date.now(),
         status: "ready",
         draftText: "kept until deletion",
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
       });
     });
     const { requestId } = await t

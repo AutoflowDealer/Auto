@@ -1,6 +1,7 @@
 import type { FunctionReturnType } from "convex/server";
+import { isChangedSinceReview, reviewedLiveCheque, type LiveChequeView } from "@/lib/reviewedCheque";
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { toast } from "@/components/ui/sonner";
@@ -10,6 +11,7 @@ import {
   isConvexError,
 } from "@/lib/errors";
 import type { DealCockpitViewProps } from "./DealCockpitViewProps";
+import { useDisbursementBankOptions } from "./useDisbursementBankOptions";
 import { receiptDueAfterSetOff } from "./forwardSetOffFigures";
 import {
   disbursementReturnReflected,
@@ -18,12 +20,23 @@ import {
   type useRecordedFeedback,
 } from "./recordedFeedback";
 
+type DealCockpitModel =
+  | FunctionReturnType<typeof api.dealWorkspace.financedDealCockpit>
+  | undefined;
 type Disbursement = NonNullable<DealCockpitViewProps["disbursement"]>;
 type SupplierAdvice = Parameters<Disbursement["supplier"]["onConfirm"]>[0];
+
+/** The cleared cheque the screen offers to return right now, if any. */
+function returnableChequeId(deal: DealCockpitModel) {
+  if (deal?.disbursementReturn?.mayReturn !== true) return null;
+  if (deal.forward?.transferConfirmed !== true) return null;
+  return deal.disbursementReturn.chequeId ?? null;
+}
 
 export function useDealDisbursementActions({
   orgId,
   applicationId,
+  deal,
   version,
   canConfirmFinanceDisbursement,
   trackRecorded,
@@ -31,6 +44,7 @@ export function useDealDisbursementActions({
 }: Readonly<{
   orgId: Id<"organizations">;
   applicationId: Id<"financeApplications">;
+  deal: DealCockpitModel;
   version: number | undefined;
   canConfirmFinanceDisbursement: boolean;
   trackRecorded: ReturnType<typeof useRecordedFeedback>["track"];
@@ -45,10 +59,15 @@ export function useDealDisbursementActions({
   );
 
   const [confirmingDisbursement, setConfirmingDisbursement] = useState(false);
-  // SCRUM-239: the "cheque returned by bank" dialog. The idempotency key is made
-  // once per dialog open (and again only if the reason changes, because the
+  // SCRUM-239: the "cheque returned by bank" dialog. SCRUM-974: it acts on the
+  // cheque and disbursement version captured when it OPENED, never on what the
+  // screen shows at submit. The idempotency key is made once per dialog open (and again only if the reason changes, because the
   // server fingerprints the reason: a replay must be the same command).
-  const [chequeReturnOpen, setChequeReturnOpen] = useState(false);
+  const [returnTarget, setReturnTarget] = useState<{
+    applicationId: Id<"financeApplications">;
+    chequeId: Id<"postDatedCheques">;
+    version: number | undefined;
+  } | null>(null);
   const [chequeReturnSubmitting, setChequeReturnSubmitting] = useState(false);
   const chequeReturnKeyRef = useRef<{ key: string; reason: string } | null>(
     null,
@@ -68,6 +87,7 @@ export function useDealDisbursementActions({
   // replacement cheque) just because a colleague returned the v1 cheque while it
   // stood open.
   const [confirmObservedVersion, setConfirmObservedVersion] = useState(1);
+  const [confirmCheque, setConfirmCheque] = useState<LiveChequeView>();
   // A ref mirror of the state above: an async confirm closes over the render it
   // was clicked in, so a late answer must compare against THIS, not its closure.
   const confirmObservedVersionRef = useRef(1);
@@ -82,23 +102,21 @@ export function useDealDisbursementActions({
   // An unobserved version must not reconcile a kept version-one command.
   const appObserved = version !== undefined;
   const observedDisbursementVersion = version ?? 1;
-  // SCRUM-54: the physical bank a BANK_TRANSFER / CHEQUE receipt reached, named
-  // by the operator on every open - never preselected, never carried over. The
-  // kept confirm key is bound to the bank it was minted for (like the version):
-  // a different bank is a different command, and the server's already-confirmed
-  // refusal keeps a changed bank from double-posting after a lost response.
+  // SCRUM-54: the bank a BANK_TRANSFER / CHEQUE receipt reached, named on every open - never preselected or
+  // carried over. The kept confirm key is bound to its bank and reviewed cheque (like the version): a different
+  // bank is a different command, and the server's already-confirmed refusal stops a double post after a lost response.
   const [disbursementBankId, setDisbursementBankId] = useState("");
-  const confirmDisbursementKeyBankRef = useRef("");
-  const disbursementBankOptions = useQuery(
-    api.applications.listDisbursementBankOptions,
-    confirmingDisbursement && canConfirmFinanceDisbursement
-      ? { orgId, applicationId }
-      : "skip",
+  const confirmDisbursementKeyIntentRef = useRef("");
+  const { disbursementBankOptions, disbursementBanksFailed } = useDisbursementBankOptions(
+    confirmingDisbursement && canConfirmFinanceDisbursement,
+    orgId,
+    applicationId,
   );
   const setConfirmingDisbursementObserved = (open: boolean) => {
     if (open) {
       setConfirmObservedVersion(observedDisbursementVersion);
       setDisbursementBankId("");
+      setConfirmCheque(deal?.fcCheque?.live);
     }
     setConfirmingDisbursement(open);
   };
@@ -134,9 +152,19 @@ export function useDealDisbursementActions({
     confirmSupplierDisbursementKeyRef.current = null;
     setConfirmingSupplierDisbursement(false);
     chequeReturnKeyRef.current = null;
-    setChequeReturnOpen(false);
+    setReturnTarget(null);
     setChequeReturnSubmitting(false);
   }, [applicationId]);
+  // SCRUM-974: the cheque under an open return dialog moved. Close and say so; the operator reopens and reviews.
+  // Judged on loaded data only, never while our own request is in flight (its success is such a move).
+  useEffect(() => {
+    if (returnTarget?.applicationId !== applicationId || chequeReturnSubmitting) return;
+    if (deal === undefined || version === undefined) return;
+    if (returnableChequeId(deal) === returnTarget.chequeId && version === returnTarget.version) return;
+    chequeReturnKeyRef.current = null;
+    setReturnTarget(null);
+    toast.error(t("DealDialogTargetChanged"));
+  }, [applicationId, chequeReturnSubmitting, deal, returnTarget, t, version]);
   // SCRUM-239 round 7: the ONE place a version move is reconciled, whether the
   // dialog is open or closed. `confirmUnknownOutcomeVersionRef` is the record that
   // an outcome-unknown notice is still OWED for the kept key; it is cleared only by
@@ -189,12 +217,9 @@ export function useDealDisbursementActions({
     t,
   ]);
 
-  async function returnCheque(
-    chequeId: Id<"postDatedCheques"> | null | undefined,
-    reason: string,
-  ) {
-    if (!chequeId) return;
-    const returnedVersion = version;
+  async function returnCheque(reason: string) {
+    if (!returnTarget) return;
+    const { chequeId, version: returnedVersion } = returnTarget;
     setChequeReturnSubmitting(true);
     const chequeGeneration = confirmGenerationRef.current;
     const chequeSuperseded = () =>
@@ -242,7 +267,7 @@ export function useDealDisbursementActions({
       ) {
         confirmUnknownOutcomeVersionRef.current = null;
       }
-      setChequeReturnOpen(false);
+      setReturnTarget(null);
     } catch (error) {
       if (chequeSuperseded()) return;
       // The server answered: the next attempt is a new command. A lost response keeps the key.
@@ -256,7 +281,8 @@ export function useDealDisbursementActions({
   async function confirmFinanceReceipt(
     expectedDisbursementMinor: number | undefined,
   ) {
-    if (!expectedDisbursementMinor) return;
+    // SCRUM-974: a window opened on two cheques names neither, so it sends nothing.
+    if (!expectedDisbursementMinor || confirmCheque?.kind === "MANY") return;
     // The bank this request is for, fixed at click time. Absent
     // for CASH; a bank receipt cannot be sent without one.
     const bankAccountId =
@@ -295,18 +321,20 @@ export function useDealDisbursementActions({
       confirmDisbursementKeyRef.current !== null &&
       confirmDisbursementKeyVersionRef.current === observedVersion &&
       confirmUnknownOutcomeVersionRef.current === observedVersion;
+    const reviewed = reviewedLiveCheque(confirmCheque);
+    const intent = JSON.stringify([bankAccountId, reviewed]);
     setDisbursementSubmitting(true);
     const generation = confirmGenerationRef.current;
     const superseded = () => confirmGenerationRef.current !== generation;
     try {
       if (
         confirmDisbursementKeyVersionRef.current !== observedVersion ||
-        confirmDisbursementKeyBankRef.current !== bankAccountId
+        confirmDisbursementKeyIntentRef.current !== intent
       ) {
         confirmDisbursementKeyRef.current = null;
       }
       confirmDisbursementKeyVersionRef.current = observedVersion;
-      confirmDisbursementKeyBankRef.current = bankAccountId;
+      confirmDisbursementKeyIntentRef.current = intent;
       confirmDisbursementKeyRef.current ??= `confirm-disbursement:${crypto.randomUUID()}`;
       const disbursementKey = confirmDisbursementKeyRef.current;
       // Sent: until the server answers, the outcome is unknown here.
@@ -319,17 +347,15 @@ export function useDealDisbursementActions({
             disbursedAmountMinor: expectedDisbursementMinor,
             idempotencyKey: disbursementKey,
             // The version the dialog observed: the server refuses a
-            // confirm whose version it has since moved past. Sent ONLY
-            // above 1: the frontend deploys on merge but the Convex
-            // backend deploys by hand, and Convex rejects an undeclared
-            // argument, so a v1 confirm must look exactly like the old
-            // call. The server already refuses an omitted value at v2+.
+            // confirm whose version it has since moved past. Sent only
+            // above 1: the server already refuses an omitted value at v2+.
             ...(observedVersion > 1
               ? { expectedDisbursementVersion: observedVersion }
               : {}),
             ...(bankAccountId !== ""
               ? { bankAccountId: bankAccountId as Id<"bankAccounts"> }
               : {}),
+            ...reviewed,
           }),
         "DisbursementConfirmedSuccess",
         { reflectedWhen: financeDisbursementReflected },
@@ -368,7 +394,8 @@ export function useDealDisbursementActions({
         : undefined;
       const isStale = refusedCode === "FINANCE_CONFIRM_STALE_REQUEST";
       const current = confirmObservedVersionRef.current === observedVersion;
-      if (isStale && current) {
+      // SCRUM-974: a cheque that moved since review closes the dialog too, so that it is reviewed again.
+      if ((isStale || isChangedSinceReview(error)) && current) {
         confirmDisbursementKeyRef.current = null;
         // The dialog was prepared against a version that is gone:
         // reopening it observes the current one.
@@ -444,6 +471,7 @@ export function useDealDisbursementActions({
           options: disbursementBankOptions?.banks,
           value: disbursementBankId,
           onChange: setDisbursementBankId,
+          failed: disbursementBanksFailed,
           truncated: disbursementBankOptions?.truncated === true,
           receivableMissing:
             disbursementBankOptions?.receivableMissing === true,
@@ -454,6 +482,7 @@ export function useDealDisbursementActions({
       confirming: confirmingDisbursement,
       submitting: disbursementSubmitting,
       bank,
+      cheque: confirmCheque,
       onOpenChange: setConfirmingDisbursementObserved,
     },
     supplier: {
@@ -462,15 +491,19 @@ export function useDealDisbursementActions({
       onOpenChange: setConfirmingSupplierDisbursement,
     },
     chequeReturn: {
-      open: chequeReturnOpen,
+      open: returnTarget?.applicationId === applicationId,
       submitting: chequeReturnSubmitting,
-      onOpen: () => {
+      // A dialog opened before the version is read could not tell loading from a move.
+      ready: version !== undefined,
+      onOpen: (chequeId: Id<"postDatedCheques">) => {
         chequeReturnKeyRef.current = null;
-        setChequeReturnOpen(true);
+        setReturnTarget({ applicationId, chequeId, version });
       },
       onClose: () => {
+        // A request in flight keeps its dialog: reopened under it, its own success would read as a change.
+        if (chequeReturnSubmitting) return;
         chequeReturnKeyRef.current = null;
-        setChequeReturnOpen(false);
+        setReturnTarget(null);
       },
     },
     confirmFinanceReceipt,
@@ -504,17 +537,17 @@ export function buildDealDisbursementPresentation({
   supplierName?: string;
   t: (key: string) => string;
 }>) {
+  const liveChequeId = returnableChequeId(deal);
+  const { ready, onOpen, ...returnDialog } = disbursementActions.chequeReturn;
+  // An open dialog stays mounted while the deal reloads, so the typed reason survives.
   const chequeReturn: DealCockpitViewProps["chequeReturn"] =
-    deal?.disbursementReturn?.mayReturn === true &&
-    deal.disbursementReturn.chequeId &&
-    deal.forward?.transferConfirmed === true
+    (liveChequeId && ready) || returnDialog.open
       ? {
-          ...disbursementActions.chequeReturn,
-          onConfirm: (reason) =>
-            disbursementActions.returnCheque(
-              deal.disbursementReturn?.chequeId,
-              reason,
-            ),
+          ...returnDialog,
+          onOpen: () => {
+            if (liveChequeId) onOpen(liveChequeId);
+          },
+          onConfirm: disbursementActions.returnCheque,
         }
       : undefined;
   // SCRUM-1068 D6: the same server figure `buildFinancedDealMoney` sends, split into what it is made of.

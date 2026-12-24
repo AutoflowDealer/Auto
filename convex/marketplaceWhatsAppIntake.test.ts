@@ -150,7 +150,7 @@ async function seedOptedInDealer(t: ReturnType<typeof convexTestWithComponents>,
     ctx.db.insert("users", { clerkId: `owner_${orgId}`, email: `owner_${orgId}@test.com`, name: "Owner" })
   );
   const roleId = await t.run((ctx) =>
-    ctx.db.insert("roles", { orgId, name: "OWNER", permissions: [], isSystemOwnerRole: true })
+    ctx.db.insert("roles", { orgId, name: "OWNER", permissions: ["manage:users"], isSystemOwnerRole: true })
   );
   await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId, roleId }));
   await t.run((ctx) =>
@@ -274,6 +274,8 @@ describe("handleIntakeMessage", () => {
     expect(edits[0]).toMatchObject({ type: "CREATE", status: "PENDING" });
     expect(edits[0].payload).toMatchObject({ make: "Toyota", model: "Corolla", year: 2020, mileage: 50000, sellingPrice: 9000, status: "AVAILABLE" });
     expect(edits[0].payload.imageIds).toHaveLength(1);
+    const notices = await t.run((ctx) => ctx.db.query("notifications").collect());
+    expect(notices.map((n) => n.relatedRequestId)).toEqual([edits[0]._id]);
 
     // No auto-publish: still no vehicles row until staff approves.
     const vehicles = await t.run((ctx) => ctx.db.query("vehicles").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect());

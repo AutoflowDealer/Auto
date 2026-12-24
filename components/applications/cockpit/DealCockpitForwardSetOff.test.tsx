@@ -6,7 +6,8 @@
  * the void-only correction and its copy, the set-off section, the overview note and the offer's gates.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { openOptions, renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { Id } from "../../../convex/_generated/dataModel";
 
 vi.mock("@/components/payments/PaymentMethodSelect", () => import("@/test-utils/paymentMethodSelect"));
@@ -244,10 +245,7 @@ afterEach(() => {
 
 function renderCockpit(payload: Record<string, unknown>) {
   queryResults.set(COCKPIT_QUERY, payload);
-  const view = render(<DealCockpit orgId={ORG} applicationId={APP} />);
-  const toggle = screen.queryByTestId("deal-details-toggle");
-  if (toggle?.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
-  return view;
+  return render(<DealCockpit orgId={ORG} applicationId={APP} />);
 }
 
 /** Serves a new cockpit payload to the mounted screen, as a live query update does. */
@@ -275,6 +273,7 @@ describe("SCRUM-1068: a live set-off on the books, before the receipt", () => {
     expect(within(strip).getByTestId("set-off-on-books-due").textContent).toContain("10,700");
 
     // D1/D11: void only, with the set-off's own label and copy; never "report returned".
+    openOptions();
     expect(screen.getByTestId("deal-forward-void").textContent).toBe("ForwardSetOffVoidAction");
     expect(screen.queryByTestId("deal-forward-returned")).toBeNull();
     fireEvent.click(screen.getByTestId("deal-forward-void"));
@@ -322,6 +321,7 @@ describe("SCRUM-1068: a live set-off on the books, before the receipt", () => {
       message: "The set-off reversal could not be proven.",
     });
     renderCockpit(cockpit());
+    openOptions();
     fireEvent.click(screen.getByTestId("deal-forward-void"));
     const dialog = screen.getByRole("dialog");
     fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Recorded on the wrong deal" } });
@@ -350,7 +350,6 @@ describe("SCRUM-1068: the set-off after the receipt is confirmed", () => {
     expect(receivedFact.textContent).toContain("OverviewFinancierSetOffNote");
     const isolated = within(receivedFact).getByTestId("overview-financier-set-off");
     expect(isolated.tagName).toBe("BDI");
-    expect(isolated.getAttribute("dir")).toBe("ltr");
     expect(isolated.textContent).toContain("1,200");
   });
 });
@@ -433,5 +432,31 @@ describe("SCRUM-1068: the set-off is offered only on a closed deal whose payment
     reserveCockpit(view, cockpit({ stages: dueStages, forward: due, pendingForwardSetOff: pendingRequest() }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByTestId("deal-set-off-pending")).toBeTruthy();
+  });
+});
+
+describe("SCRUM-974: the screen tells the forward correction when the pre-finalize status is no longer asked", () => {
+  test("a deal cancelled under an open void closes the dialog with the notice", async () => {
+    permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
+    permissions.add(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
+    const show = (status: string) => {
+      queryResults.set(COCKPIT_QUERY, cockpit({ status, forward: forward({ planV2: false, applies: false, onBooksForwardId: null }) }));
+      queryResults.set(GET_QUERY, application({ status }));
+    };
+    show("APPROVED");
+    queryResults.set("financeCompanyForward:preFinalizeForwardStatus", {
+      state: "SETTLED", mayRecord: true, onBooksForwardId: "fwd_1", blocksCancel: true, money: null,
+    });
+    vi.mocked(toast.error).mockClear();
+    const view = render(<DealCockpit orgId={ORG} applicationId={APP} />);
+    openOptions();
+    fireEvent.click(screen.getByTestId("deal-forward-void"));
+    expect(screen.getByLabelText("ForwardReasonLabel")).toBeTruthy();
+
+    show("CANCELLED");
+    view.rerender(<DealCockpit orgId={ORG} applicationId={APP} />);
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("DealDialogTargetChanged"));
+    expect(screen.queryByLabelText("ForwardReasonLabel")).toBeNull();
   });
 });

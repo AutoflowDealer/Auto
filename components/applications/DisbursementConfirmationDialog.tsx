@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { dateInputToUtcMs, todayDateInput } from "@/lib/dateInput";
+import { type LiveChequeView } from "@/lib/reviewedCheque";
+import { ReviewedChequeSummary } from "@/components/applications/ReviewedChequeSummary";
 import {
   Dialog,
   DialogContent,
@@ -75,9 +77,13 @@ type DisbursementConfirmationDialogProps = {
     onChange: (bankAccountId: string) => void;
     /** The server read more active banks than it will list: fail closed, never claim "none". */
     truncated?: boolean;
+    /** The list could not be read; `options` stays undefined, so nothing can be confirmed. */
+    failed?: boolean;
     /** The deal's finance-company receivable is missing, so the eligible currency is unknown. */
     receivableMissing?: boolean;
   };
+  /** SCRUM-520/974, DEALERSHIP mode: the cheque being confirmed, as it was when the dialog opened. */
+  cheque?: LiveChequeView;
   t: (key: string) => string;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
@@ -95,6 +101,7 @@ export function DisbursementConfirmationDialog({
   defaultAmountMajor,
   withTrigger = true,
   bank,
+  cheque,
   t,
   onOpenChange,
   onConfirm,
@@ -223,6 +230,14 @@ export function DisbursementConfirmationDialog({
                 </dl>
               )}
             </div>
+            {cheque?.kind === "ONE" && (
+              <ReviewedChequeSummary cheque={cheque} lead={t("DisbursementCheque")} t={t} testId="disbursement-cheque" />
+            )}
+            {cheque?.kind === "MANY" && (
+              <p className="text-sm text-amber-700 dark:text-amber-300" data-testid="disbursement-cheque">
+                {t("DisbursementManyCheques")}
+              </p>
+            )}
             {needsBank && (
               <div className="space-y-1.5">
                 <Select
@@ -232,7 +247,7 @@ export function DisbursementConfirmationDialog({
                 >
                   <SelectTrigger aria-label={t("DisbursementBank")}>
                     <SelectValue
-                      placeholder={t(bank.options === undefined ? "DisbursementLoadingBanks" : "DisbursementSelectBank")}
+                      placeholder={t(bank.options === undefined && !bank.failed ? "DisbursementLoadingBanks" : "DisbursementSelectBank")}
                     />
                   </SelectTrigger>
                   <SelectContent className="max-h-72">
@@ -245,6 +260,7 @@ export function DisbursementConfirmationDialog({
                     ))}
                   </SelectContent>
                 </Select>
+                {bank.failed && <p role="alert" className="text-sm text-destructive">{t("DealPageBanksFailed")}</p>}
                 {noEligibleBank && (
                   <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">
                     {t("DisbursementNoBank")}
@@ -357,6 +373,7 @@ export function DisbursementConfirmationDialog({
             disabled={
               submitting ||
               (!isReceipt && !(Number(amount) > 0)) ||
+              (isReceipt && cheque?.kind === "MANY") ||
               (needsBank && (noEligibleBank || bankListUnavailable || bank.value === ""))
             }
             variant={isReceipt ? "default" : "outline"}

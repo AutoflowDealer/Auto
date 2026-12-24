@@ -75,11 +75,11 @@ export function ReconcileForm({
         }
       }}
     >
-      <p className="font-medium text-emerald-600">{t("ReconcileDealFee")}</p>
+      <p className="font-medium">{t("ReconcileDealFee")}</p>
       {figures}
-      <p className="text-xs text-muted-foreground">{t("ReconcileFeeNote")}</p>
+      <p className="text-muted-foreground">{t("ReconcileFeeNote")}</p>
       {differs && (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-muted-foreground">
           {t("ReconcileVarianceNotesHint")}
         </p>
       )}
@@ -95,7 +95,7 @@ export function ReconcileForm({
         />
       </div>
       {changed && (
-        <p role="alert" className="text-xs font-medium text-destructive">
+        <p role="alert" className="font-medium text-destructive">
           {amountChanged ? (
             <>
               {t("ReconcileAmountChanged")}{" "}
@@ -107,7 +107,7 @@ export function ReconcileForm({
         </p>
       )}
       {error && (
-        <p role="alert" className="text-xs font-medium text-destructive">
+        <p role="alert" className="font-medium text-destructive">
           {error}
         </p>
       )}
@@ -115,7 +115,7 @@ export function ReconcileForm({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="lg"
           disabled={submitting}
           onClick={onCancel}
         >
@@ -123,7 +123,7 @@ export function ReconcileForm({
         </Button>
         <Button
           type="submit"
-          size="sm"
+          size="lg"
           disabled={submitting || changed || !notes.trim()}
         >
           {submitting && <Loader2 className="h-4 w-4 me-1.5 animate-spin" />}

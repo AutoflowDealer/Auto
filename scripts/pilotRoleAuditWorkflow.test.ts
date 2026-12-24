@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
@@ -16,6 +18,7 @@ test.each([
 ] as const)("dashboard audit models the actual %s landing destination", (role, destination) => {
   expect(auditDestination("dashboard", role)).toBe(destination);
   expect(auditDestination("applications", role)).toBe("deals");
+  expect(auditDestination("sales/sales", role)).toBe("deals");
   expect(auditDestination("customers", role)).toBe("customers");
 });
 
@@ -92,6 +95,33 @@ describe("SCRUM-616 role audit trust and coverage contract", () => {
     expect(roleConfig.workers).toBe(1);
     expect(roleConfig.retries).toBe(0);
   });
+  // SCRUM-1178: `--list` loads the specs and prints them in execution order without running anything.
+  function listedTests(config: string): string[] {
+    const cli = createRequire(import.meta.url).resolve("@playwright/test/cli");
+    const run = spawnSync(process.execPath, [cli, "test", "-c", config, "--list", "--project=chromium", "--no-deps"], {
+      env: { ...process.env, PLAYWRIGHT_SKIP_WEBSERVER: "1" }, encoding: "utf8", timeout: 90_000, windowsHide: true,
+    });
+    expect(run.status, run.stderr).toBe(0);
+    return run.stdout.split(/\r?\n/).filter((line) => line.includes("[chromium]"));
+  }
+
+  test("the eight seeded deal cells run before the tenant isolation test moves the approver", () => {
+    const lines = listedTests("playwright.role-audit.config.ts");
+    const dealCells = lines.flatMap((line, index) => line.includes("deal-pages.spec.ts") ? [index] : []);
+    const isolation = lines.findIndex((line) => line.includes("isolated tenants deny"));
+    expect(dealCells).toHaveLength(8);
+    expect(isolation).toBeGreaterThan(Math.max(...dealCells));
+    for (const kind of ["cash", "financed"]) for (const locale of ["en", "ar"]) for (const viewport of ["desktop", "phone"]) {
+      expect(lines.filter((line) => line.endsWith(`${locale} ${viewport} seeded ${kind} deal`))).toHaveLength(1);
+    }
+  }, 120_000);
+
+  test("the candidate role audit, which seeds no deals, does not include them", () => {
+    const lines = listedTests("playwright.role-audit-candidate.config.ts");
+    expect(lines.some((line) => line.includes("roles.spec.ts"))).toBe(true);
+    expect(lines.filter((line) => line.includes("deal-pages.spec.ts"))).toEqual([]);
+  }, 120_000);
+
   test.each([
     ["PR static browser gate", visualConfig, ["audit-navigation-dismissal.spec.ts", "bill-of-sale-capture.spec.ts"]],
     ["role audit", roleConfig, "audit-navigation-dismissal.spec.ts"],
@@ -154,6 +184,7 @@ describe("SCRUM-616 role audit trust and coverage contract", () => {
       "Deploy main to the local Convex backend",
       "Mint the disposable-preview marker and record the tripwire baseline",
       "Seed the QA dealership on the local backend",
+      "Seed one cash and one financed deal on the local backend",
       "Set exact product role templates on the local backend",
       "Run the attested role, locale and viewport matrix",
       "Verify the local backend was not changed during the run",
@@ -163,7 +194,7 @@ describe("SCRUM-616 role audit trust and coverage contract", () => {
     const indices = localNames.map((name) => steps.indexOf(stepNamed(steps, name)));
     expect([...indices].sort((a, b) => a - b)).toEqual(indices);
     expect(new Set(indices).size).toBe(localNames.length);
-    for (const step of localNames.slice(0, 8).map((name) => stepNamed(steps, name))) {
+    for (const step of localNames.slice(0, 9).map((name) => stepNamed(steps, name))) {
       expect(JSON.stringify(step.env ?? {})).not.toMatch(/CONVEX_(PREVIEW_)?DEPLOY_KEY|CONVEX_PREVIEW/);
       expect(step.run ?? "").not.toMatch(/--preview-|previewDeploymentLifecycle/);
     }
@@ -309,6 +340,18 @@ describe("SCRUM-616 role audit trust and coverage contract", () => {
       }
     },
     {
+      "name": "Seed one cash and one financed deal on the local backend",
+      "run": "node scripts/e2eDealSeed.mjs --out \"$RUNNER_TEMP/deal-seed.json\" > \"$RUNNER_TEMP/deal-seed.log\" 2>&1 || {\n  echo \"seeding the deals failed with exit code $?\"\n  grep '^E2E deal seed failed: ' \"$RUNNER_TEMP/deal-seed.log\" | tail -n 1\n  exit 1\n}\n",
+      "env": {
+        "CONVEX_SELF_HOSTED_URL": "${{ env.CONVEX_SELF_HOSTED_URL }}",
+        "CONVEX_SELF_HOSTED_ADMIN_KEY": "${{ env.CONVEX_SELF_HOSTED_ADMIN_KEY }}",
+        "NEXT_PUBLIC_CONVEX_URL": "${{ env.NEXT_PUBLIC_CONVEX_URL }}",
+        "CLERK_SECRET_KEY": "${{ secrets.CLERK_SECRET_KEY }}",
+        "E2E_LOGIN_USER": "${{ secrets.E2E_LOGIN_USER }}",
+        "E2E_APPROVER_USER": "${{ secrets.E2E_APPROVER_USER }}"
+      }
+    },
+    {
       "name": "Set exact product role templates on the local backend",
       "run": "set -euo pipefail\nnode scripts/e2ePreviewBootstrap.mjs --set-role approver MANAGER\nnode scripts/e2ePreviewBootstrap.mjs --set-role approver \"$AUDIT_ROLE\"\n",
       "env": {
@@ -327,6 +370,7 @@ describe("SCRUM-616 role audit trust and coverage contract", () => {
       "env": {
         "NEXT_PUBLIC_CONVEX_URL": "${{ env.NEXT_PUBLIC_CONVEX_URL }}",
         "HUNT_AUDIT_ROLE": "${{ matrix.role }}",
+        "DEAL_SEED_FILE": "${{ runner.temp }}/deal-seed.json",
         "AUTOFLOW_LOCAL_CONVEX_CI": "1",
         "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}",
         "NEXT_PUBLIC_TURNSTILE_SITE_KEY": "1x00000000000000000000AA",

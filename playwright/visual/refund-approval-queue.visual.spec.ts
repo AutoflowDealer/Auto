@@ -4,26 +4,25 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { test, expect } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 /**
- * SCRUM-831: the manager's customer-credit refund approvals on the Approvals inbox
- * (queue rows and the Review dialog that holds the decision), painted. EN and AR x 390px and 1280px, under the permission sets of the
- * shipped default MANAGER and ACCOUNTANT role templates.
+ * SCRUM-831: the manager's customer-credit refunds on the Approvals page (the request on top, the
+ * rows under it, and the dialog that asks once more), painted. EN and AR x 390px and 1280px, under
+ * the permission sets of the shipped default MANAGER and ACCOUNTANT role templates.
  *
- * jsdom proves the wiring; it cannot prove the rows fit a phone, that the paused
- * Approve action LOOKS disabled beside its reason, or that the row mirrors under
- * RTL. The markup comes from
- * `components/accounting/RefundApprovalQueueVisualFixture.test.tsx` (the real
- * Approvals page and queue, real dictionaries) and is painted under the app's own
- * compiled `globals.css`.
+ * jsdom proves the wiring; it cannot prove that a request fits a phone, that the reason it cannot be
+ * approved is seen, or that the page mirrors under RTL. The markup comes from
+ * `components/accounting/RefundApprovalQueueVisualFixture.test.tsx` (the real Approvals page, real
+ * dictionaries) and is painted under the app's own compiled `globals.css`.
  *
- * Asserted (oracle-independent): the hand-written EN/AR literals below paint; each
- * action is disabled, enabled or absent as the state demands and sits inside the
- * viewport; the page never scrolls sideways; the computed direction is the one
- * asked for. A screenshot per combination goes to `test-results/refund-approval-visual/`.
+ * Asserted (oracle-independent): the hand-written EN/AR literals below paint; each action is there
+ * or absent as the state demands and sits inside the viewport; the page never scrolls sideways; the
+ * computed direction is the one asked for. A screenshot per combination goes to
+ * `test-results/refund-approval-visual/`.
  *
- * Limits (a STATIC bridge, not a signed-in session): Next fonts are not loaded,
- * the app shell is not reproduced, and Convex/Clerk are stubbed in the fixture.
+ * Limits (a STATIC bridge, not a signed-in session): Next fonts are not loaded, the side bar and top
+ * bar are not reproduced, and Convex/Clerk are stubbed in the fixture.
  */
 
 const ROOT = resolve(__dirname, "../..");
@@ -37,34 +36,31 @@ const VIEWPORTS = [
   { name: "1280", width: 1280, height: 900 },
 ] as const;
 
-/** Hand-written literals (lib/i18n/domains/sales/*, common.ts): independent of the render. */
+/** Hand-written literals (lib/i18n/domains/sales/approvals.ts): independent of the render. */
 const LITERAL = {
-  kind: { en: "Credit refund", ar: "ردّ رصيد" },
-  cashKind: { en: "No-cost confirmation", ar: "تأكيد عدم وجود مصاريف" },
-  cashDeclaration: {
-    en: "Confirm that the dealership has no costs on this cash deal. Check the deal reference first.",
-    ar: "تأكيد عدم تحمّل المعرض أي مصاريف في هذه الصفقة النقدية. تحقّق من رقم الصفقة أولاً.",
-  },
-  cashReference: { en: "D-001042", ar: "D-001042" },
-  cashLoadFailed: {
-    en: "Confirmations could not be loaded. After the deal records are corrected, reload this page.",
-    ar: "تعذّر تحميل التأكيدات. أعد تحميل هذه الصفحة بعد تصحيح سجلات الصفقة.",
-  },
-  loading: { en: "Loading...", ar: "جاري التحميل..." },
-  empty: { en: "No pending approvals", ar: "لا توجد موافقات معلقة" },
-  own: {
-    en: "You requested this refund, so a different approver must decide it.",
-    ar: "أنت من قدّم طلب الردّ هذا، لذلك يجب أن يبتّ فيه موافق آخر.",
-  },
+  question: { en: "Return 1,250 JOD to Layla Haddad?", ar: "نرجّع 1,250 د.أ لـ Layla Haddad؟" },
   paused: {
-    en: "Approving is paused: paying customer credit out is not available during the pilot. The credit stays on the customer's account. You can still reject a request.",
-    ar: "الموافقة متوقفة: دفع أرصدة العملاء غير متاح خلال المرحلة التجريبية. يبقى الرصيد في حساب العميل. ما زال بإمكانك رفض الطلب.",
+    en: "Returning money here is off during the pilot, so it cannot be approved now. You can refuse it, or leave it waiting.",
+    ar: "رد الفلوس من هون مسكّر بالفترة التجريبية، فما بتقدر توافق هلأ. بتقدر ترفض، أو تتركه ناطر.",
+  },
+  others: { en: "Waiting for someone else", ar: "ناطرة حدا غيرك" },
+  own: { en: "They are yours or about you, so somebody else decides them.", ar: "هدول إلك أو بخصّوك، فغيرك بيقرر فيهم." },
+  ownReason: { en: "Duplicate receipt.", ar: "Duplicate receipt." },
+  loading: { en: "Loading the requests…", ar: "عم نجيب الطلبات…" },
+  empty: { en: "No requests are waiting for you.", ar: "ما في طلبات ناطرة قرارك." },
+  unread: {
+    en: "We could not read these: Money back to a customer. There may be more requests than the ones here.",
+    ar: "ما قدرنا نقرأ هدول: رد فلوس لعميل. ممكن يكون في طلبات أكثر من اللي ظاهرة.",
   },
   loadFailed: {
-    en: "Customer credit refunds could not be loaded. Reload the page to try again.",
-    ar: "تعذّر تحميل طلبات ردّ رصيد العملاء. أعد تحميل الصفحة للمحاولة مجدداً.",
+    en: "The requests could not be loaded, so we do not know what is waiting.",
+    ar: "ما قدرنا نجيب الطلبات، فما بنعرف شو ناطر.",
   },
-  customer: { en: "Layla Haddad", ar: "Layla Haddad" },
+  costs: { en: "Is it right that nothing was spent on deal D-001042?", ar: "صح إنه ما اندفع شي على الصفقة D-001042؟" },
+  note: {
+    en: "Team requests waiting for your decision. Payroll is approved on its own page.",
+    ar: "طلبات الفريق اللي ناطرة قرارك. الرواتب بتتوافق من صفحتها.",
+  },
   reason: {
     en: "Customer withdrew from the purchase and asked for the cheque amount back.",
     ar: "Customer withdrew from the purchase and asked for the cheque amount back.",
@@ -72,106 +68,29 @@ const LITERAL = {
 } as const;
 type Literal = keyof typeof LITERAL;
 
+/** The approve button also carries the amount, so it matches by how it starts. */
 const BUTTON = {
-  confirmCash: { en: "Confirm no dealership costs", ar: "تأكيد عدم تحمّل المعرض مصاريف" },
-  approve: { en: "Approve", ar: "موافقة" },
-  reject: { en: "Reject", ar: "رفض" },
-  /** The Review button's accessible name carries the requester it opens. */
-  reviewLayla: { en: "Review · Layla Haddad", ar: "مراجعة · Layla Haddad" },
-  reviewOmar: { en: "Review · Omar Nasser", ar: "مراجعة · Omar Nasser" },
-  reviewCash: { en: "Review · D-001042", ar: "مراجعة · D-001042" },
-  loadMore: { en: "Load More · Credit refund", ar: "تحميل المزيد · ردّ رصيد" },
-  loadingMore: { en: "Loading... · Credit refund", ar: "جاري التحميل... · ردّ رصيد" },
+  approve: { en: /^Approve returning/, ar: /^وافق نرجّع/ },
+  refuse: { en: /^Refuse$/, ar: /^ارفض$/ },
+  confirmCosts: { en: /^Confirm nothing was spent$/, ar: /^أكّد، ما اندفع شي$/ },
+  tryAgain: { en: /^Try again$/, ar: /^جرّب كمان مرة$/ },
 } as const;
 type Button = keyof typeof BUTTON;
 
-/** "disabled" | "enabled" per button; "absent" = must not render at all. */
-type ButtonState = "disabled" | "enabled" | "absent";
-
-/**
- * The redesigned inbox is a queue of rows; every decision (Approve, Reject, Confirm) is made inside the
- * row's Review dialog. List states therefore assert the Review buttons and that NO decision button sits in
- * the list; review states assert the decision buttons of the opened dialog.
- */
-const STATES: ReadonlyArray<{
-  name: string;
-  shows: readonly Literal[];
-  absent?: readonly Literal[];
-  buttons?: Partial<Record<Button, ButtonState>>;
-}> = [
-  {
-    name: "cash-no-cost-approval-only",
-    shows: ["cashKind", "cashDeclaration", "cashReference"],
-    buttons: { confirmCash: "enabled", approve: "absent", reject: "absent" },
-  },
-  {
-    name: "cash-no-cost-failed",
-    shows: ["cashLoadFailed"],
-    absent: ["cashReference", "empty"],
-    buttons: { confirmCash: "absent", reviewCash: "absent", approve: "absent", reject: "absent" },
-  },
-  {
-    name: "manager-pilot",
-    shows: ["kind", "paused", "own", "customer", "reason"],
-    buttons: { reviewLayla: "enabled", reviewOmar: "enabled", approve: "absent", reject: "absent" },
-  },
-  {
-    name: "manager-pilot-review",
-    shows: ["kind", "paused", "customer", "reason"],
-    buttons: { approve: "disabled", reject: "enabled" },
-  },
-  {
-    name: "manager-own-review",
-    shows: ["kind", "own"],
-    buttons: { approve: "absent", reject: "absent" },
-  },
-  {
-    name: "manager-open",
-    shows: ["kind", "own", "customer", "reason"],
-    absent: ["paused"],
-    buttons: { reviewLayla: "enabled", approve: "absent", reject: "absent", loadMore: "absent" },
-  },
-  {
-    name: "manager-open-review",
-    shows: ["kind", "customer", "reason"],
-    buttons: { approve: "enabled", reject: "enabled" },
-  },
-  {
-    name: "manager-more",
-    shows: ["kind", "customer", "reason"],
-    absent: ["empty"],
-    buttons: { reviewLayla: "enabled", loadMore: "enabled", loadingMore: "absent" },
-  },
-  {
-    name: "manager-loading-more",
-    shows: ["kind", "customer"],
-    absent: ["empty"],
-    buttons: { reviewLayla: "enabled", loadMore: "absent", loadingMore: "disabled" },
-  },
-  {
-    name: "manager-empty",
-    shows: ["empty"],
-    absent: ["paused", "own", "customer"],
-    buttons: { reviewLayla: "absent", approve: "absent", reject: "absent", loadMore: "absent" },
-  },
-  {
-    name: "manager-loading",
-    shows: ["loading"],
-    absent: ["empty", "customer"],
-    buttons: { reviewLayla: "absent", approve: "absent" },
-  },
-  {
-    name: "manager-failed",
-    shows: ["loadFailed"],
-    absent: ["empty", "customer"],
-    buttons: { reviewLayla: "absent", approve: "absent" },
-  },
-  {
-    name: "accountant",
-    shows: [],
-    absent: ["kind", "empty", "loading", "loadFailed", "customer", "paused", "own"],
-    buttons: { reviewLayla: "absent", approve: "absent", reject: "absent" },
-  },
+/** `buttons` are shown and can be pressed; every other button of the table must not render at all. */
+const STATES: ReadonlyArray<{ name: string; shows: readonly Literal[]; absent?: readonly Literal[]; buttons: readonly Button[] }> = [
+  { name: "cash-no-cost-approval-only", shows: ["costs"], absent: ["empty"], buttons: ["confirmCosts"] },
+  { name: "manager-pilot", shows: ["question", "paused", "reason", "others"], buttons: ["refuse"] },
+  { name: "manager-pilot-refuse", shows: ["question", "reason"], buttons: ["refuse"] },
+  { name: "manager-own", shows: ["own", "ownReason", "empty"], absent: ["paused"], buttons: [] },
+  { name: "manager-open", shows: ["question", "reason", "others"], absent: ["paused"], buttons: ["approve", "refuse"] },
+  { name: "manager-open-approve", shows: ["question", "reason"], absent: ["paused"], buttons: ["approve"] },
+  { name: "manager-empty", shows: ["empty"], absent: ["paused", "others", "question"], buttons: [] },
+  // The words are for screen readers; what is seen is the grey shape of a request.
+  { name: "manager-loading", shows: ["loading"], absent: ["empty", "question"], buttons: [] },
+  { name: "manager-refunds-unread", shows: ["unread"], absent: ["empty"], buttons: [] },
+  { name: "manager-failed", shows: ["loadFailed"], absent: ["empty", "question"], buttons: ["tryAgain"] },
+  { name: "accountant", shows: ["note", "empty"], absent: ["question", "paused", "others"], buttons: [] },
 ];
 let css = "";
 
@@ -201,6 +120,7 @@ test.beforeAll(async () => {
   expect(css).toContain("--background");
 });
 
+/** The page cancels the shell's padding, so the shell's own padding steps stand around it here too. */
 function documentFor(name: string, locale: Locale): string {
   const file = resolve(FIXTURES, `${name}-${locale}.html`);
   expect(existsSync(file), `bridge did not write ${file}`).toBe(true);
@@ -208,13 +128,13 @@ function documentFor(name: string, locale: Locale): string {
   const dir = locale === "ar" ? "rtl" : "ltr";
   return `<!doctype html>
 <html dir="${dir}" lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head>
-<body class="${locale === "ar" ? "font-cairo" : "font-inter"} antialiased"><main class="p-3 sm:p-4 md:p-6" data-testid="surface">${body}</main></body></html>`;
+<body class="${locale === "ar" ? "font-cairo" : "font-inter"} antialiased"><main class="p-3 sm:p-4 md:p-6 lg:p-8" data-testid="surface">${body}</main></body></html>`;
 }
 
 for (const locale of LOCALES) {
   for (const viewport of VIEWPORTS) {
     for (const state of STATES) {
-      test(`${state.name} · ${locale} · ${viewport.name}px`, async ({ browser }) => {
+      test(`${state.name} · ${locale} · ${viewport.name}px`, async ({ browser }, testInfo) => {
         const context = await newContainedContext(browser, { viewport: { width: viewport.width, height: viewport.height } });
         const page = await context.newPage();
         try {
@@ -226,10 +146,7 @@ for (const locale of LOCALES) {
           expect(await page.evaluate(() => getComputedStyle(document.body).direction)).toBe(dir);
 
           for (const key of state.shows) {
-            // The reason and the cash declaration share a paragraph with a bold lead-in, so they match as substrings.
-            await expect(
-              page.getByText(LITERAL[key][locale], { exact: key !== "reason" && key !== "cashDeclaration" }).first(), `${key} paints`,
-            ).toBeVisible();
+            await expect(page.getByText(LITERAL[key][locale], { exact: true }).filter({ visible: true }).first(), `${key} paints`).toBeVisible();
           }
           for (const key of state.absent ?? []) {
             await expect(page.getByText(LITERAL[key][locale], { exact: true }), `${key} is absent`).toHaveCount(0);
@@ -237,17 +154,16 @@ for (const locale of LOCALES) {
           // No raw server English ever reaches the operator.
           await expect(page.getByText("(server English)")).toHaveCount(0);
 
-          for (const [key, want] of Object.entries(state.buttons ?? {}) as Array<[Button, ButtonState]>) {
-            const buttons = page.getByRole("button", { name: BUTTON[key][locale], exact: true });
-            if (want === "absent") {
+          for (const key of Object.keys(BUTTON) as Button[]) {
+            const buttons = page.getByRole("button", { name: BUTTON[key][locale] });
+            if (!state.buttons.includes(key)) {
               await expect(buttons, `${key} is not offered`).toHaveCount(0);
               continue;
             }
             const first = buttons.first();
             await expect(first, `${key} is shown`).toBeVisible();
-            if (want === "disabled") await expect(first, `${key} is disabled`).toBeDisabled();
-            else await expect(first, `${key} is enabled`).toBeEnabled();
-            // A decision control must be fully reachable on a phone, not clipped by the row.
+            await expect(first, `${key} can be pressed`).toBeEnabled();
+            // A decision control must be fully reachable on a phone, not clipped by its request.
             const box = await first.boundingBox();
             expect(box, `${key} has a box`).not.toBeNull();
             expect(box!.x, `${key} starts inside the viewport`).toBeGreaterThanOrEqual(0);
@@ -259,10 +175,10 @@ for (const locale of LOCALES) {
           );
           expect(overflow, "sideways scroll").toBeLessThanOrEqual(0);
 
-          await page.screenshot({
+          await captureWithDiagnostics(page, {
             path: resolve(OUT_DIR, `shot-${state.name}-${locale}-${viewport.name}.png`),
             fullPage: true,
-          });
+          }, () => testInfo.outputPath("capture-failure.json"));
         } finally {
           await context.close();
         }

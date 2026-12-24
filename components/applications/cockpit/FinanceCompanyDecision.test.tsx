@@ -16,7 +16,8 @@
  * and will refuse if the screen guesses them wrong.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { openOptions, renderOpened as render } from "./page/__fixtures__/openDealPage";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DealCockpitData, FinanceDecisionWiring } from "./DealCockpit";
 import {
@@ -61,7 +62,7 @@ vi.mock("@/components/ui/sonner", () => ({
 }));
 vi.mock("convex/react", async (importOriginal) => ({
   ...await importOriginal<typeof import("convex/react")>(),
-  useQuery: () => undefined,
+  useQuery: () => undefined, useQueries: () => ({}),
 }));
 
 import { DealCockpitView } from "./DealCockpit";
@@ -339,9 +340,8 @@ describe("the card is not behind the money gate", () => {
   test("renders for a caller with no money block at all", () => {
     renderCockpit(wiring());
 
-    // The money panel is withheld...
-    expect(screen.getByText("MoneyPanelHidden")).toBeTruthy();
-    // ...and the recorder is still there, because MANAGER holds
+    expect(screen.queryByTestId("deal-section-money")).toBeNull();
+    // The money section is withheld and the recorder is still there, because MANAGER holds
     // `approve:finance_application` and not `view:finance`.
     expect(screen.getByText("FinanceDecisionHeading")).toBeTruthy();
     expect(cardButton("RecordQuotationAction")).toBeTruthy();
@@ -1774,7 +1774,7 @@ describe("the stage the rail names carries its own action", () => {
     const onStart = vi.fn();
     renderAwaitingHandover({ onStart });
 
-    const action = cardButton("RegisterHandoverAction");
+    const action = cardButton("DealPageDo_RegisterHandoverAction_do");
     expect(action).toBeTruthy();
     fireEvent.click(action!);
     expect(onStart).toHaveBeenCalled();
@@ -1785,7 +1785,7 @@ describe("the stage the rail names carries its own action", () => {
 
     // The defect this issue exists to remove: a named step with no button and
     // no reason. The button is correctly withheld; the reason must be there.
-    expect(cardButton("RegisterHandoverAction")).toBeUndefined();
+    expect(cardButton("DealPageDo_RegisterHandoverAction_do")).toBeUndefined();
     expect(screen.getByText("HandoverNeedsPermission")).toBeTruthy();
   });
 
@@ -1803,7 +1803,7 @@ describe("the stage the rail names carries its own action", () => {
         onRecordSupplierReceipt={async () => {}}
       />
     );
-    expect(cardButton("RegisterHandoverAction")).toBeUndefined();
+    expect(cardButton("DealPageDo_RegisterHandoverAction_do")).toBeUndefined();
   });
 });
 

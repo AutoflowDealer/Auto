@@ -5,7 +5,10 @@ import {
   type DealStageState,
 } from "@/components/applications/cockpit/DealStagePresentation";
 import { orderStagesForDisplay } from "@/components/applications/cockpit/dealStageDisplayOrder";
-import type { DealReason, DealRow, DealWaitingOn } from "./DealsListView";
+import { applicationReason, type ApplicationQueueFacts } from "@/lib/deals/applicationReason";
+import type { DealReason, DealRow, DealWaitingOn } from "./dealTypes";
+
+export { applicationReason, type ApplicationQueueFacts };
 
 /**
  * Turns the two list queries' rows into ONE deal row each — the mapping is
@@ -54,12 +57,6 @@ export type SaleListRow = {
   dealNumber?: number;
 };
 
-/** What `applicationReason` reads — all of it, and only it. */
-export type ApplicationQueueFacts = Pick<
-  ApplicationListRow,
-  "status" | "companyId" | "disbursedAt" | "supplierSettlementRoute" | "hasPendingDepositResolution"
->;
-
 const APPLICATION_STATUS_LABEL: Record<string, string> = {
   DRAFT: "Draft",
   PENDING_DOCS: "PendingDocs",
@@ -69,31 +66,6 @@ const APPLICATION_STATUS_LABEL: Record<string, string> = {
   CLOSED: "Closed",
   CANCELLED: "Cancelled",
 };
-
-export function applicationReason(app: ApplicationQueueFacts): { reason: DealReason | null; waitingOn: DealWaitingOn } {
-  // A held deposit on a stopped deal is real cash with no owner — first,
-  // whatever the status says.
-  if (app.hasPendingDepositResolution) return { reason: "DEPOSIT_PENDING", waitingOn: "DEALERSHIP" };
-  switch (app.status) {
-    case "DRAFT":
-    case "PENDING_DOCS":
-      return { reason: "DOCS_PENDING", waitingOn: "DEALERSHIP" };
-    case "UNDER_REVIEW":
-      return { reason: "AWAITING_DECISION", waitingOn: "OTHERS" };
-    case "APPROVED":
-      return { reason: "READY_FOR_HANDOVER", waitingOn: "DEALERSHIP" };
-    case "CLOSED":
-      // The dealership receipt is expected only from a NAMED financier settling
-      // through the dealership; on the direct route the company pays the
-      // supplier and there is nothing here to wait for.
-      if (app.companyId && !app.disbursedAt && app.supplierSettlementRoute !== "DIRECT_TO_SUPPLIER") {
-        return { reason: "AWAITING_RECEIPT", waitingOn: "OTHERS" };
-      }
-      return { reason: null, waitingOn: "NONE" };
-    default:
-      return { reason: null, waitingOn: "NONE" };
-  }
-}
 
 export function applicationRow(
   app: ApplicationListRow,
@@ -121,6 +93,7 @@ export function applicationRow(
     reason,
     waitingOn,
     since: app.updatedAt ?? app.createdAt,
+    sinceKind: app.updatedAt === undefined ? "CREATED" : "UPDATED",
     salespersonName: app.salespersonName ?? "",
     // The selling price of a financed deal is the cockpit's customer sale price, served per row by
     // `dealListRow.figures` to a caller who may see it; the financed amount is not a selling price.
@@ -169,7 +142,9 @@ export function saleRow(
     statusTone: sale.status === "COMPLETED" ? "done" : sale.status === "CANCELLED" ? "stopped" : "active",
     reason: queue.reason,
     waitingOn: queue.waitingOn,
+    applicationUnread: sale.applicationId !== undefined && sale.linkedApplication === undefined,
     since: sale.saleDate,
+    sinceKind: "SALE_DATE",
     salespersonName: sale.salespersonName,
     amountLabel: formatAmount(sale.salePrice),
     source: { kind: "SALE", id: sale._id },

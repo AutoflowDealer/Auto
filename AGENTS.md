@@ -20,6 +20,19 @@ When evidence shows the same agent mistake has occurred twice in this repo, invo
 
 Invocation is enforced, not optional. A session hook (`.claude/settings.json`) blocks commit, push and PR creation until the skills required for the touched paths have been invoked, and the required `skill-evidence` PR check fails a money, permission or gate PR whose body lacks a filled `## Skill evidence` section (red run, `/simplify` output, Seat 1 session and model, Seat 2 model and effort). See the Enforcement section of `.claude/skills/README.md`. These checks never write `review-evidence/*.json`.
 
+### Checks no tool makes for you
+
+Repeated agent mistakes that no lint rule can decide (SCRUM-1237). Check each one that applies, both when writing and when reviewing.
+
+- A new or changed checker has a test for empty, missing and partial input. Missing or partial evidence must fail. Empty input must fail too, unless empty is a real, valid case (an empty diff, a file with nothing to report); then the test says why it passes. A new checker reads structured input (YAML, JSON, source code) with its real parser, not a pattern.
+- A link stored on a row is not trusted: before the linked row is shown, returned, restored or copied, compare its `orgId` (or use `requireOwnedRow`); a shared row with no `orgId`, such as a user, needs its own membership check instead. The test plants a second organisation's row in the link.
+- A query that says whether an action is allowed calls the same exported predicate the mutation calls, and a test shows both refusing the same case.
+- A redesign or split lists each control and behaviour of the old screen in the PR, and each has a test or a recorded ruling that drops it.
+- Every "refuses", "always" or "never" in a PR body or ADR points to the test or line that does it. Otherwise add the test or remove the claim.
+- `maximumRowsRead` and `maximumBytesRead` do not bound a page when the client sends an end cursor. Prove a read limit on a real local backend; `convex-test` applies it and the real backend does not.
+- A screen says "none", "off" or "not connected" only after every read behind that sentence has answered. Its test renders once with each read still pending.
+- A script or workflow step that holds a credential, or whose logs are public, reports the stage and exit code, never the other system's text. Its test plants a canary value and finds it in no output or artifact. The recorded exception is `convex deploy`'s own output.
+
 ### Issue tracker
 
 User-invoked `to-spec`, `to-tickets`, `wayfinder` and `implement-spec` use this project's existing Jira workflow. See `docs/agents/issue-tracker.md`, and the `implement-spec` conditions in `.claude/skills/README.md`. This setup does not adopt other upstream workflows or change the rules and gates above or below this section.
@@ -530,8 +543,15 @@ to loosen the required list. `unit-and-integration` is an aggregator over 24
 slice's failure. Slice coverage maps (per-file shapes and per-blob hit vectors, SCRUM-1149) are kept for one day, so after 24 hours
 use "Re-run all jobs". A pull request that changes only allow-listed documentation
 (a `docs-only` run, SCRUM-1025) runs no unit test: the slices skip their steps and
-report success, and the aggregator re-uses the base commit's coverage report. Any
-other change runs the full suite.
+report success, and the aggregator re-uses the base commit's coverage report. The
+first attempt of a push to `main` whose exact commit passed its merge-queue run is
+a `queue-reuse` run (`docs/adr/2026-12-23-scrum1151-main-push-reuses-queue-tests.md`):
+the slices are skipped, no unit test runs, and that run's coverage report is
+re-used; "Re-run all jobs" on it runs the full suite. A pull request is an
+`affected` run (SCRUM-1149) only while the repository variable
+`AUTOFLOW_AFFECTED_UNIT_TESTS` is `on`, which needs the owner's approval: it runs
+the tests that the change can affect, in 2 to 24 slices. The merge queue never uses
+that mode. Any other change runs the full suite.
 
 **SonarCloud is enforced with no waiver (SCRUM-128, 2026-09-26).** The release
 needs `sonarqubecloud / SonarCloud Code Analysis` = success at the exact tip. That

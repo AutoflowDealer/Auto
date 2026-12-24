@@ -29,6 +29,10 @@ export const NO_GUARD_ALLOWLIST: AllowEntry[] = [
     "convex/transactions.ts:update",
     "convex/transactions.ts:remove",
   ]),
+  ...entries("member of the org, then each kind needs its own approve permission in approvalFeed openDesk (read)", [
+    "convex/approvalFeed.ts:waiting",
+    "convex/approvalFeed.ts:waitingCount",
+  ]),
   ...entries(PUBLIC, [
     "convex/marketplaceAffordability.ts:getAffordabilityRange",
     "convex/marketplaceBrowse.ts:search",
@@ -91,6 +95,18 @@ export const NO_GUARD_ALLOWLIST: AllowEntry[] = [
     ["convex/supplierStatement.ts:attention", "convex/supplierStatement.ts:unlinkedAttention"],
   ),
   ...entries("SCRUM-1170: both endpoints delegate to readCase, which requires a real owner of the server-configured tenant and checks ownership of the pinned case rows before returning data or allowing the recovery. The recovery rehearsal checks staff refusal.", ["convex/cancelledCashDepositRecovery.ts:plan", "convex/cancelledCashDepositRecovery.ts:recover"]),
+  ...entries(
+    "SCRUM-1238: delegate to openConversation in convex/utils/conversationAccess.ts, which calls requireTenantAuth on the conversation's own organization and then requires the caller to be listed in it; no permission key is involved. Pinned by convex/directMessagesMembership.test.ts (read)",
+    [
+      "convex/directMessages.ts:listMessages",
+      "convex/directMessages.ts:getConversation",
+      "convex/directMessages.ts:sendMessage",
+      "convex/directMessages.ts:markDelivered",
+      "convex/directMessages.ts:markRead",
+      "convex/directMessages.ts:setTyping",
+      "convex/directMessages.ts:setMuted",
+    ],
+  ),
   { id: "convex/marketplaceListings.ts:getMyListings", reason: "inline ctx.auth identity check, seller-scoped (read)" },
   { id: "convex/marketplaceListings.ts:getListingById", reason: "LIVE listings are public; non-LIVE only to the owner or a super-admin (read)" },
   { id: "convex/marketplaceTradeIns.ts:acceptOffer", reason: "gated by offer id plus buyer phone, no login (read by the reviewer)" },
@@ -113,6 +129,7 @@ export const NO_GUARD_ALLOWLIST: AllowEntry[] = [
 export const MEMBER_ONLY_ALLOWLIST: AllowEntry[] = [
   ...entries(SELF, [
     "convex/directMessages.ts:listConversations",
+    "convex/directMessages.ts:listMyConversations",
     "convex/directMessages.ts:getUnreadCount",
     "convex/directMessages.ts:getOrCreateDm",
     "convex/feedback.ts:submit",
@@ -134,6 +151,7 @@ export const MEMBER_ONLY_ALLOWLIST: AllowEntry[] = [
     "convex/notifications.ts:markAsRead",
     "convex/notifications.ts:markAllAsRead",
     "convex/notifications.ts:archive",
+    "convex/notifications.ts:archiveRead", // archives only the caller's own read rows, through the org + user index
     "convex/pushSubscriptions.ts:subscribe",
     "convex/pushSubscriptions.ts:unsubscribe",
     "convex/pushSubscriptions.ts:listMyDevices",
@@ -182,15 +200,6 @@ export const AUTHED_ONLY_ALLOWLIST: AllowEntry[] = [
   ...entries("inferred public/product-wide content from the name; body NOT individually read", [
     "convex/changelog.ts:list",
     "convex/changelog.ts:getLatestPublishedAt",
-  ]),
-  ...entries("conversation-participant scoped per the reviewer; whether offboarding removes a user from their conversations is UNRESOLVED", [
-    "convex/directMessages.ts:listMessages",
-    "convex/directMessages.ts:getConversation",
-    "convex/directMessages.ts:sendMessage",
-    "convex/directMessages.ts:markDelivered",
-    "convex/directMessages.ts:markRead",
-    "convex/directMessages.ts:setTyping",
-    "convex/directMessages.ts:setMuted",
   ]),
   ...entries("marketplace seller surface (not tenant data); seller-scoping inferred, body NOT individually read", [
     "convex/marketplaceListings.ts:generateListingImageUploadUrl",

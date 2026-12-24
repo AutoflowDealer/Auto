@@ -1,0 +1,67 @@
+{
+  "id": "excess-on-a-consigned-deal-is-refused-at-handover",
+  "fingerprint": "1971aa3e4ad560c709a778d6de240183d93add4355cd92e61889cbfe7c602fa7",
+  "domain": "money",
+  "level": "backend",
+  "status": "retired",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1202-handover-excess",
+    "firstSeen": "2026-12-22"
+  },
+  "steps": [
+    {
+      "actor": {
+        "role": "owner",
+        "org": "A"
+      },
+      "action": "financingEconomics.approveDealerPurchaseAmount",
+      "input": {
+        "approvedMinor": 12500000,
+        "approvedFinancingMinor": 11000000,
+        "firstPaymentMinor": 1740000,
+        "heldDepositMinor": 1740000,
+        "sourceType": "SOURCED"
+      }
+    },
+    {
+      "actor": {
+        "role": "owner",
+        "org": "A"
+      },
+      "action": "applications.registerVehicleHandover",
+      "input": {}
+    }
+  ],
+  "expected": [
+    {
+      "observable": "refusal.code",
+      "value": "HANDOVER_APPROVAL_FIGURES_UNPOSTABLE"
+    },
+    {
+      "observable": "deal.vehicleHandoverAt",
+      "value": null
+    },
+    {
+      "observable": "rowsWritten",
+      "value": 0
+    }
+  ],
+  "rulings": [
+    {
+      "id": "SCRUM-613#c25968",
+      "digest": "3c47ebccabe527505ab17006d384290e4b0d5e600d098cbd7faef05a7a6c2694"
+    },
+    {
+      "id": "SCRUM-613#c25987",
+      "digest": "ea49d7b3c2ce35e0b35f17d7298e4d2c48369365b10419fde919e2bfbbeabc0a"
+    }
+  ],
+  "impl": {
+    "file": "convex/scrum613ApprovalExcessLeg.test.ts",
+    "testName": "a consigned (SOURCED) deal with an excess is refused at handover and the car is not handed over"
+  },
+  "matrixRow": "SCRUM613-approval-excess-leg",
+  "retiredByRuling": "SCRUM-1229#c27606",
+  "retiredReason": "Owner ruling SCRUM-1229 c27606: a consigned deal with an approval excess now posts, with the excess as its own income line. convex/scrum1229ConsignedExcess.test.ts asserts the posted entry on both settlement routes and the refusals that remain."
+}

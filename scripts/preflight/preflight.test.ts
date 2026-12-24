@@ -9,7 +9,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkApiDts, expectedApiModules } from "./apiDtsCheck.mjs";
 import { classifyChanges, main, makeGit, makeRun } from "./preflight.mjs";
-import { PIN_SOURCE, byId, defaultReadDir, okApi, run } from "./preflightHarness";
+import { PACKAGE_JSON, PIN_SOURCE, byId, defaultReadDir, okApi, run } from "./preflightHarness";
 
 interface ApiCheck { ok: boolean; problems: Array<{ kind: string; block: string; module: string; message: string; fix: string }> }
 
@@ -138,7 +138,7 @@ describe("runPreflight", () => {
   it("runs every applicable check, cheapest first, and passes with exit code 0", async () => {
     const h = await run({ changed: [["M", "convex/deals.ts"]] });
     expect(h.code).toBe(0);
-    expect(h.results.map((r) => r.id)).toEqual(["api-dts", "guardrails", "baseline-evidence", "eslint", "sonar-lint", "execution-pins", "picomatch-backport", "inventories", "typecheck", "tests"]);
+    expect(h.results.map((r) => r.id)).toEqual(["api-dts", "guardrails", "baseline-evidence", "eslint", "sonar-lint", "execution-pins", "picomatch-backport", "inventories", "typecheck", "tests", "prove-red"]);
     expect(byId(h, "api-dts").status).toBe("PASS");
     expect(byId(h, "typecheck").detail).toMatch(/typecheck:convex/);
     expect(byId(h, "tests").status).toBe("NOT APPLICABLE");
@@ -169,7 +169,7 @@ describe("runPreflight", () => {
       changed: [["M", "convex/deals.ts"]],
       outcomes: { guardrails: { status: 1, stdout: "FAIL file too large" }, eslint: { status: 1, stdout: "1 error" } },
     });
-    expect(h.results.map((r) => r.id)).toEqual(["api-dts", "guardrails", "baseline-evidence", "eslint", "sonar-lint", "execution-pins", "picomatch-backport", "inventories", "typecheck", "tests"]);
+    expect(h.results.map((r) => r.id)).toEqual(["api-dts", "guardrails", "baseline-evidence", "eslint", "sonar-lint", "execution-pins", "picomatch-backport", "inventories", "typecheck", "tests", "prove-red"]);
     expect(h.results.filter((r) => r.status === "FAIL").map((r) => r.id)).toEqual(["guardrails", "eslint"]);
     expect(h.calls.map((c) => c.id)).toEqual(expect.arrayContaining(["baseline-evidence", "typecheck-convex"]));
     expect(h.code).toBe(1);
@@ -226,6 +226,26 @@ describe("runPreflight", () => {
     expect(byId(h, "tests").status).toBe("PASS");
   });
 
+  it("--tests reports unproven hunks from stdout however much stderr follows, and FAILs when it could not check", async () => {
+    const stdout = "UNPROVEN: convex/deals.ts:3 (tests stay green without this change)\nchecked 1 hunk(s), 1 without proof\n";
+    const stderr = "warning: LF will be replaced by CRLF\n".repeat(40);
+    const changed: Array<[string, string]> = [["M", "convex/deals.test.ts"]];
+    const reported = byId(await run({ changed, tests: true, outcomes: { "prove-red": { status: 0, stdout, stderr } } }), "prove-red");
+    expect(reported).toMatchObject({ status: "PASS", detail: "checked 1 hunk(s), 1 without proof", warnings: [stdout.split("\n")[0]] });
+    const failed = byId(await run({ changed, tests: true, outcomes: { "prove-red": { status: 1, stdout: "not checked: x", stderr } } }), "prove-red");
+    expect(failed).toMatchObject({ status: "FAIL", detail: "not checked: x" });
+  });
+
+  it("never calls a prove-red run that checked nothing a PASS", async () => {
+    const changed: Array<[string, string]> = [["M", "convex/deals.ts"], ["A", "convex/deals.test.ts"]];
+    const step = async (stdout: string) => byId(await run({ changed, tests: true, outcomes: { "prove-red": { status: 0, stdout } } }), "prove-red");
+    expect((await step("")).status).toBe("FAIL");
+    const nothing = "nothing to check: 1 changed test file(s), 0 changed hunk(s)";
+    expect(await step(nothing)).toMatchObject({ status: "NOT APPLICABLE", detail: nothing });
+    const [skipped, noneRan] = ["not loaded: convex/deals.ts:2 (does not compile)", "checked 0 hunk(s), 0 without proof; 1 not run (listed above)"];
+    expect(await step(`${skipped}\n${noneRan}`)).toMatchObject({ status: "NOT APPLICABLE", detail: noneRan, warnings: [skipped] });
+  });
+
   it("--tests with no changed test file is NOT APPLICABLE with the reason", async () => {
     const h = await run({ changed: [["M", "convex/deals.ts"]], tests: true });
     expect(byId(h, "tests").status).toBe("NOT APPLICABLE");
@@ -238,7 +258,7 @@ describe("runPreflight", () => {
     expect(h.out).toMatch(/FAIL\s+guardrails/);
     expect(h.out).toMatch(/NOT APPLICABLE\s+tests/);
     expect(h.out).toMatch(/total/i);
-    expect(h.out).toMatch(/node quality\/guardrails\/check\.mjs --base origin\/main/);
+    expect(h.out).toMatch(/node quality\/guardrails\/check\.mjs --base 0123456789abcdef/);
   });
 });
 
@@ -371,6 +391,63 @@ describe("round 2: typecheck is not selected by path; it always runs all three, 
   });
 });
 
+describe("typecheck runs the installed TypeScript with node, with package.json's own arguments (no pnpm)", () => {
+  const HEAP = "--max-old-space-size=8192";
+  const TSC = "node_modules/typescript/bin/tsc";
+  const typechecks = (h: Awaited<ReturnType<typeof run>>) => h.calls.filter((c) => c.id.startsWith("typecheck"));
+  const withScripts = (scripts: Record<string, string>) => (p: string) =>
+    p.replaceAll("\\", "/").endsWith("/package.json") ? JSON.stringify({ scripts: { ...JSON.parse(PACKAGE_JSON).scripts, ...scripts } }) : PIN_SOURCE;
+
+  it("spawns node on tsc for all three, never pnpm", async () => {
+    const h = await run({ changed: [["M", "lib/a.ts"]] });
+    expect(typechecks(h).map((c) => c.command)).toEqual([process.execPath, process.execPath, process.execPath]);
+    expect(typechecks(h).map((c) => c.args)).toEqual([
+      [HEAP, TSC, "-p", "convex/tsconfig.json", "--noEmit"],
+      [HEAP, TSC, "--noEmit"],
+      [HEAP, TSC, "-p", "scripts/contractSkew/tsconfig.json", "--noEmit"],
+    ]);
+  });
+
+  it("follows package.json when a script's arguments change", async () => {
+    const h = await run({ changed: [["M", "lib/a.ts"]], readText: withScripts({ typecheck: "tsc -p tsconfig.app.json --noEmit" }) });
+    expect(h.calls.find((c) => c.id === "typecheck-root")?.args).toEqual([HEAP, TSC, "-p", "tsconfig.app.json", "--noEmit"]);
+  });
+
+  it.each(["tsc --noEmit && node x.js", "next build", "vue-tsc --noEmit", 'tsc -p "a b.json"', "tsc --noEmit | cat", "tsc --noEmit\u00a0--version", ""])(
+    "FAILS, never skips, a script that is not one plain tsc command (%j), and still runs the other two", async (command) => {
+      const h = await run({ changed: [["M", "lib/a.ts"]], readText: withScripts({ typecheck: command }) });
+      const r = byId(h, "typecheck");
+      expect(r.status).toBe("FAIL");
+      expect(r.detail).toMatch(/"typecheck".*not one plain `tsc` command/);
+      expect(typechecks(h).map((c) => c.id)).toEqual(["typecheck-convex", "typecheck-contract-skew"]);
+    });
+
+  it("FAILS a script with a pre or post hook, which pnpm would run and this would not", async () => {
+    const h = await run({ changed: [["M", "lib/a.ts"]], readText: withScripts({ pretypecheck: "node gen.js" }) });
+    expect(byId(h, "typecheck").status).toBe("FAIL");
+    expect(byId(h, "typecheck").detail).toMatch(/pretypecheck/);
+  });
+
+  it("FAILS when package.json cannot be read", async () => {
+    const h = await run({ changed: [["M", "lib/a.ts"]], readText: (p) => { if (p.endsWith("package.json")) throw new Error("ENOENT package.json"); return PIN_SOURCE; } });
+    expect(byId(h, "typecheck").status).toBe("FAIL");
+    expect(byId(h, "typecheck").detail).toMatch(/cannot run.*ENOENT/is);
+  });
+
+  it("FAILS when TypeScript is not installed", async () => {
+    const h = await run({ changed: [["M", "lib/a.ts"]], existing: (p) => !/typescript/.test(p) });
+    expect(byId(h, "typecheck").status).toBe("FAIL");
+    expect(byId(h, "typecheck").detail).toMatch(/cannot run/i);
+  });
+});
+
+describe("guardrails compares with the merge base, not the base branch's tip", () => {
+  it("passes the merge-base commit as --base, so what main changed since the branch point is not held against it", async () => {
+    const h = await run({ changed: [["M", "lib/a.ts"]] });
+    expect(h.calls.find((c) => c.id === "guardrails")?.args).toEqual(["quality/guardrails/check.mjs", "--base", "0123456789abcdef0123456789abcdef01234567"]);
+  });
+});
+
 describe("round 2: pin-table parsing and dirty-tree warning", () => {
   it("reads an unquoted `file:` key", async () => {
     const src = 'const EXECUTION_INPUTS = [\n  { file: "package.json", hash: "aa" },\n];\n';
@@ -426,29 +503,12 @@ describe("round 3: Sonar new-code fixes (argument injection, PATH lookups, docs-
     expect(typeof code).toBe("number");
   });
 
-  it("makeRun runs pnpm only as node + npm_execpath, never through a shell or PATH", () => {
+  it("makeRun spawns exactly the command it is given, never through a shell", () => {
     const calls: Array<{ cmd: string; args: string[]; opts: Record<string, unknown> }> = [];
     const spawn = (cmd: string, args: string[], opts: Record<string, unknown>) => { calls.push({ cmd, args, opts }); return { status: 0, stdout: "", stderr: "" }; };
-    const run = makeRun({ root: "/repo", env: { npm_execpath: "/x/pnpm.cjs" }, execPath: "/node", spawn });
-    run({ id: "t", command: "pnpm", args: ["run", "typecheck"] });
-    expect(calls[0].cmd).toBe("/node");
-    expect(calls[0].args).toEqual(["/x/pnpm.cjs", "run", "typecheck"]);
+    makeRun({ root: "/repo", env: {}, spawn })({ id: "t", command: "/node", args: ["x.js"] });
+    expect(calls[0]).toMatchObject({ cmd: "/node", args: ["x.js"] });
     expect(calls[0].opts.shell).toBeFalsy();
-  });
-
-  it.each([{}, { npm_execpath: "/x/pnpm.exe" }, { npm_execpath: "/x/npm-cli.js" }])("makeRun refuses pnpm without a JS pnpm entry (%j): cannot run, nothing spawned", (env) => {
-    const calls: unknown[] = [];
-    const run = makeRun({ root: "/repo", env, execPath: "/node", spawn: (...a: unknown[]) => { calls.push(a); return { status: 0 }; } });
-    const r = run({ id: "t", command: "pnpm", args: ["run", "typecheck"] }) as { status: number | null; error?: Error };
-    expect(calls).toEqual([]);
-    expect(r.status).toBeNull();
-    expect(r.error?.message).toMatch(/pnpm preflight/);
-  });
-
-  it("a pnpm-backed check that cannot run FAILS with the `pnpm preflight` fix", async () => {
-    const h = await run({ changed: [["M", "lib/a.ts"]], outcomes: { "typecheck-root": { status: null, error: new Error("run it as `pnpm preflight`") } } });
-    expect(byId(h, "typecheck").status).toBe("FAIL");
-    expect(byId(h, "typecheck").fix.join("\n")).toMatch(/run it as `pnpm preflight`/);
   });
 
   it("makeGit fails closed when the repo's git resolver finds nothing, instead of falling back to a bare `git`", () => {
@@ -503,6 +563,14 @@ describe("against the real repository", () => {
   it("the emulation reproduces the committed convex/_generated/api.d.ts exactly (guards the emulation against drift)", () => {
     const r = checkApiDts({ root: repoRoot }) as ApiCheck;
     expect(r.problems).toEqual([]);
+  });
+
+  it("reads the real package.json scripts and the real protected-pin list without complaint", async () => {
+    const readText = (p: string) => fs.readFileSync(path.join(repoRoot, path.relative("/repo", p)), "utf8");
+    const h = await run({ changed: [["M", "lib/a.ts"]], readText });
+    expect(byId(h, "typecheck").status).toBe("PASS");
+    expect(h.calls.filter((c) => c.id.startsWith("typecheck"))).toHaveLength(3);
+    expect(byId(h, "inventories").status).toBe("NOT APPLICABLE");
   });
 
   it("catches two adjacent real entries swapped in a copy of the committed file", () => {

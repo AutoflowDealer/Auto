@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { expect as playwrightExpect, test } from "@playwright/test";
 import { dictionaries } from "../../lib/i18n/dictionaries";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 // SCRUM-760 c23862 / SCRUM-761 permanent screen replay. Real component markup,
 // synthetic SDK rows, compiled app CSS; no app server or backend connection.
@@ -52,7 +53,6 @@ for (const locale of ["en", "ar"] as const) {
           await page.evaluate(() => document.fonts.ready);
           await expect(page.locator("html")).toHaveAttribute("lang", locale);
           await expect(page.locator("html")).toHaveCSS("direction", locale === "ar" ? "rtl" : "ltr");
-          await expect(page.locator("[role=dialog]")).toHaveCSS("direction", locale === "ar" ? "rtl" : "ltr");
           const overflow = await page.evaluate(() => ({
             page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
             body: document.body.scrollWidth - document.documentElement.clientWidth,
@@ -61,11 +61,14 @@ for (const locale of ["en", "ar"] as const) {
           expect.soft(overflow.page, `${state} page overflow`).toBeLessThanOrEqual(0);
           expect.soft(overflow.body, `${state} body overflow`).toBeLessThanOrEqual(0);
 
-        const section = page.locator("section").filter({ has: page.getByRole("heading", { name: t.LandedCost, exact: true }) });
-        // The dialog scrolls internally. Capture the changed form, rather than
-        // the unrelated expenses/valuations panels above it.
+        // The rows of the page are a section too, so the innermost one is the landed costs.
+        const section = page.locator("section").filter({ has: page.getByRole("heading", { name: t.LandedCost, exact: true }) }).last();
+        await expect(section).toHaveCSS("direction", locale === "ar" ? "rtl" : "ltr");
         await section.scrollIntoViewIfNeeded();
-        await expect(section.getByRole("button", { name: t.AddCostItem, exact: true })).toBeEnabled();
+        const add = section.getByRole("button", { name: t.AddCostItem, exact: true });
+        // Nothing can be added to a list that is not in yet.
+        if (state === "loading") await expect(add).toHaveCount(0);
+        else await expect(add).toBeEnabled();
         if (state === "paid" || state === "negative" || state === "positive") {
           const explanation = section.getByText(t.ServerError_PAID_LANDED_COST_CHANGE_PILOT_DISABLED, { exact: true });
           await expect.soft(explanation).toBeVisible();
@@ -75,23 +78,24 @@ for (const locale of ["en", "ar"] as const) {
           await expect.soft(paidLabel).toBeDisabled();
           await expect.soft(section.getByRole("spinbutton").first()).toBeDisabled();
           await expect.soft(section.getByRole("combobox").first()).toBeDisabled();
-          await expect.soft(section.getByTitle(t.Remove, { exact: true })).toHaveCount(state === "paid" ? 0 : 1);
+          await expect.soft(section.getByRole("button", { name: t.Remove, exact: true })).toHaveCount(state === "paid" ? 0 : 1);
           if (state !== "paid") {
             const added = section.getByRole("spinbutton").last();
             await expect(added).toBeEnabled();
-            await expect.soft(added).toHaveValue(state === "negative" ? "0" : "25");
+            // The form shows a zero as an empty field, so a refused negative leaves it empty.
+            await expect.soft(added).toHaveValue(state === "negative" ? "" : "25");
             await expect(section.getByRole("button", { name: t.SaveLandedCost, exact: true })).toBeEnabled();
           }
         } else if (state === "empty") {
           await expect(section.getByText(t.NoLandedCosts, { exact: true })).toBeVisible();
           await expect(section.getByRole("spinbutton")).toHaveCount(0);
         } else {
-          await expect(section.locator('[data-slot="skeleton"], .animate-pulse')).toHaveCount(1);
+          await expect(section.getByText(t.CarChecking, { exact: true })).toBeVisible();
           await expect(section.getByRole("spinbutton")).toHaveCount(0);
         }
           const output = process.env.RT11_SHOT_DIR || info.outputPath("shots");
           mkdirSync(output, { recursive: true });
-          await page.screenshot({ path: resolve(output, `rt11-landed-${locale}-${width}-${state}.png`), fullPage: true, animations: "disabled" });
+          await captureWithDiagnostics(page, { path: resolve(output, `rt11-landed-${locale}-${width}-${state}.png`), fullPage: true, animations: "disabled" }, () => info.outputPath(`capture-failure-${locale}-${width}-${state}.json`));
         }
       } finally { await context.close(); }
     });

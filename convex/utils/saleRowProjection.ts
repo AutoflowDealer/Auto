@@ -20,16 +20,18 @@
  *  - COST: a figure that reveals the vehicle's cost (SCRUM-886). Served only to a caller who may
  *    read vehicle cost (`view:cost_price` or a system owner), the same rule the vehicle readers
  *    apply to `sourceCost` and `purchasePrice`. A field belongs here also when a value DERIVED from
- *    served fields would disclose the cost: `financedNetRevenue` is `K - E - contra` on a consigned
- *    financed sale and K is public. `view:finance` alone does not grant it: no client
+ *    served fields would disclose the cost. `view:finance` alone does not grant it: no client
  *    screen reads these fields from a sale row, and the server-side finance readers read the stored
  *    row directly, so withholding them breaks no legitimate reader.
+ *  - COST_AND_FINANCE: a figure that reveals both (SCRUM-1229). Served only to a caller who passes
+ *    BOTH rules above: `financedNetRevenue` discloses the vehicle's cost on a consigned sale and holds
+ *    the approval excess, a finance figure.
  */
 import type { Doc } from "../_generated/dataModel";
 import { mayReadFinanceEconomics } from "./financeApplicationProjection";
 import { canReadVehicleCost } from "./vehicleCostVisibility";
 
-export type SaleFieldVisibility = "PUBLIC_LEGACY" | "FINANCE" | "COST";
+export type SaleFieldVisibility = "PUBLIC_LEGACY" | "FINANCE" | "COST" | "COST_AND_FINANCE";
 
 export const SALE_FIELD_VISIBILITY: Record<keyof Doc<"sales">, SaleFieldVisibility> = {
   _id: "PUBLIC_LEGACY",
@@ -73,13 +75,12 @@ export const SALE_FIELD_VISIBILITY: Record<keyof Doc<"sales">, SaleFieldVisibili
   // showroom's contribution: the same two figures the application projection already classifies FINANCE
   // (`contributionMinor`, financeApplicationProjection.ts). No client reads it.
   commissionBase: "FINANCE",
-  // On a consigned financed sale completion freezes `minor = K - E - contra` beside `considerationMinor = K`
-  // (saleCompletion.ts, frozenNetRevenueMinor), so `considerationMinor - minor` is the supplier cost E plus
-  // the contra revenue, which is E exactly when there is no showroom contribution. K is public (`salePrice`
-  // and `considerationMinor`), so serving this to a caller without cost permission discloses E by
-  // subtraction. COST tier: the whole object is withheld, because `minor` and `considerationMinor` both
-  // take part in the subtraction. No client reads it; server finance readers read the stored row.
-  financedNetRevenue: "COST",
+  // On a consigned financed sale completion freezes `minor = K - S - contra + excess` (S the supplier's
+  // entitlement) beside `considerationMinor = K` (saleCompletion.ts, frozenNetRevenueMinor). K is public
+  // (`salePrice` and `considerationMinor`), so serving this to a caller without cost permission discloses
+  // the cost by subtraction, and `approvalExcessMinor` (SCRUM-1229) is a finance figure. The whole object is
+  // withheld from a caller who lacks either permission. No client reads it; server readers read the stored row.
+  financedNetRevenue: "COST_AND_FINANCE",
   consignedSupplierEntitlementMinor: "COST",
   // New in SCRUM-766 PR-C. Never served to a caller without finance view.
   consignedSupplierConcessionMinor: "FINANCE",
@@ -114,6 +115,7 @@ function fieldsInTier(wanted: SaleFieldVisibility): ReadonlySet<string> {
 
 const FINANCE_SALE_FIELDS = fieldsInTier("FINANCE");
 const COST_SALE_FIELDS = fieldsInTier("COST");
+const COST_AND_FINANCE_SALE_FIELDS = fieldsInTier("COST_AND_FINANCE");
 
 /**
  * The sale row as this caller may read it. A caller who may read finance economics gets the
@@ -125,6 +127,7 @@ export function projectSaleRow<T extends object>(sale: T, role: Doc<"roles">): T
   const withheld: ReadonlySet<string>[] = [];
   if (!mayReadFinanceEconomics(role)) withheld.push(FINANCE_SALE_FIELDS);
   if (!canReadVehicleCost(role)) withheld.push(COST_SALE_FIELDS);
+  if (withheld.length > 0) withheld.push(COST_AND_FINANCE_SALE_FIELDS);
   if (withheld.length === 0) return sale;
   return Object.fromEntries(
     Object.entries(sale).filter(([field]) => !withheld.some((tier) => tier.has(field)))

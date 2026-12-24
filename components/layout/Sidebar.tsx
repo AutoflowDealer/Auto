@@ -1,7 +1,10 @@
 "use client";
 
+import { SIDE_BAR_SHOWS, useMediaQuery } from "@/hooks/useMediaQuery";
+import { cn } from "@/lib/utils";
 import { visibleNavGroups } from "@/lib/navigation";
 import Link from "next/link";
+import { useWaitingCount } from "@/components/approvals/useApprovalReads";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -12,7 +15,15 @@ import {
 } from "@/components/layout/NavSections";
 
 export function Sidebar() {
+  // Gone, not only hidden, so no open area or listener outlives the bar.
+  return useMediaQuery(SIDE_BAR_SHOWS) === false ? null : <Bar />;
+}
+
+function Bar() {
   const { activeOrgId } = useOrg();
+  // Too low for the longest area to open inside the bar. In rem, like the rows, so larger text counts too.
+  const short = useMediaQuery("(height < 40rem)") === true;
+  const density = short ? "short" : "desktop";
 
   const myMembership = useQuery(
     api.memberships.getMyMembership,
@@ -28,21 +39,18 @@ export function Sidebar() {
     activeOrgId ? { orgId: activeOrgId } : "skip",
   );
 
-  const canSeeApprovals = permissions.includes("approve:requests");
-  const pendingCount = useQuery(
-    api.approvals.countPending,
-    activeOrgId && canSeeApprovals ? { orgId: activeOrgId } : "skip",
-  );
+  const waitingCount = useWaitingCount(activeOrgId, permissions);
 
   return (
-    <aside className="hidden md:flex flex-col self-stretch w-64 shrink-0 border-e border-white/10 bg-linear-to-b from-[#182343] to-[#0c1429] text-white dark:from-[#111c38] dark:to-[#0a1020]">
-      <div className="sticky top-0 flex h-dvh min-h-0 flex-col">
+    <aside className="hidden shell-bar:flex flex-col self-stretch w-64 shrink-0 warm-shell border-e bg-(--shell-panel)">
+      {/* Above the top bar (z-30), for the links an open area shows beside the bar. */}
+      <div className="sticky top-0 z-40 flex h-dvh min-h-0 flex-col">
         {/* 64px, the same height as the top bar, so the two borders line up. */}
-        <div className="flex h-16 items-center px-5 border-b border-white/10 shrink-0">
+        <div className="flex h-16 items-center px-5 border-b shrink-0">
           {home && activeOrgId ? (
             <Link
               href={`/${activeOrgId}${home.href}`}
-              className="flex items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-200"
+              className="flex items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <NavigationBrand logoUrl={logoUrl} />
             </Link>
@@ -51,20 +59,21 @@ export function Sidebar() {
           )}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 [scrollbar-width:thin] [color-scheme:dark]">
+        {/* No scroller: the rows give way to the height (DENSITY in NavSections). */}
+        <div className={cn("min-h-0 flex-1 px-3", short ? "py-1.5" : "py-3")}>
           <NavSections
             permissions={permissions}
             isOwner={isOwner}
-            density="desktop"
-            badges={{ Approvals: pendingCount }}
+            density={density}
+            badges={{ Approvals: waitingCount }}
           />
         </div>
 
-        <div className="shrink-0 border-t border-white/10 px-3 py-2 empty:hidden">
+        <div className={cn("shrink-0 border-t px-3 empty:hidden", short ? "py-0.5" : "py-1.5")}>
           <PlanCard
             permissions={permissions}
             isOwner={isOwner}
-            density="desktop"
+            density={density}
           />
         </div>
       </div>

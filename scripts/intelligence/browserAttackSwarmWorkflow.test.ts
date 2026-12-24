@@ -110,7 +110,7 @@ function evaluateGroup(template: string, context: Record<string, GroupValue>): s
   return expand.replace(/\$\{\{([\s\S]*?)\}\}/g, (_match, source: string) => {
     const tokens: string[] = [];
     const lexer =
-      /\s*('(?:[^']|'')*'|\|\||&&|==|!=|[(),]|[A-Za-z_][\w.]*(?:\[\d+\](?:\.\w+)*)*|\d+)/y;
+      /\s*('(?:[^']|'')*'|\|\||&&|==|!=|[(),]|[A-Za-z_][\w.-]*(?:\[\d+\](?:\.\w+)*)*|\d+)/y;
     for (let position = 0; position < source.length; position = lexer.lastIndex) {
       lexer.lastIndex = position;
       const match = lexer.exec(source);
@@ -649,11 +649,11 @@ describe("SCRUM-350 trusted browser swarm workflow authority", () => {
     expect(names).toEqual({
       "e2e-gate-begin": "authenticated-pr-e2e-start",
       prepare: "trusted-plan",
-      "candidate-source": "exact-candidate-source-data",
-      "candidate-build": "exact-candidate-build",
+      "candidate-source": "exact-candidate-source-data", "candidate-build": "exact-candidate-build",
       "trusted-e2e": "trusted-e2e",
       "attack-worker": "attack-worker-${{ matrix.worker_index }}",
       "role-proof": "candidate-role-audit-${{ matrix.worker_index }}",
+      "verify-plan": "verify-plan", "verify-screens": "verify-screens-${{ matrix.worker_index }}", // SCRUM-1151: advisory
       "opening-proof": "terminal-opening-proof",
       verdict: "trusted-browser-swarm-verdict",
       "e2e-gate-finish": "authenticated-pr-e2e-publish",
@@ -1731,10 +1731,10 @@ describe("SCRUM-350 trusted browser swarm workflow authority", () => {
       for (const upload of uploads) {
         const uploadPath = String(upload.with?.path ?? "");
         expect(uploadPath).not.toMatch(/runner\.temp|RUNNER_TEMP|egress-proxy|\.log\b/i);
-        // Every uploaded path is inside the trusted checkout, never an escape
-        // such as `${{ github.workspace }}/../_temp/` that names no temp dir.
+        // Every uploaded path is inside the trusted checkout, never an escape such as `${{ github.workspace }}/../_temp/`
+        // that names no temp dir. A leading `!` only takes files out of an upload; its path follows the same rule.
         for (const line of uploadPath.split("\n").map((l) => l.trim()).filter(Boolean)) {
-          expect(line, `${upload.name} uploads ${line}`).toMatch(/^trusted\/(?!.*\.\.)/);
+          expect(line.replace(/^!/, ""), `${upload.name} uploads ${line}`).toMatch(/^trusted\/(?!.*\.\.)/);
         }
       }
     });
@@ -2054,7 +2054,7 @@ describe("SCRUM-892 local-backend CSP switch on the trusted frontend", () => {
         .map((candidate) => ({ jobName, candidate })),
     );
     expect(authSteps.map(({ jobName }) => jobName).sort()).toEqual(
-      ["attack-worker", "opening-proof", "role-proof", "trusted-e2e"].sort(),
+      ["attack-worker", "opening-proof", "role-proof", "trusted-e2e", "verify-screens"].sort(),
     );
     for (const { candidate } of authSteps) {
       expect(candidate.env).toHaveProperty("AUTOFLOW_LOCAL_CONVEX_CI", "1");

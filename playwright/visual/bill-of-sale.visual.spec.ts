@@ -7,14 +7,14 @@ import { newContainedContext } from "../containedContext";
 import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 /**
- * SCRUM-258 Gate B: the Bill of Sale print page in every economics state,
+ * SCRUM-258 Gate B: the sale contract page in every economics state,
  * painted. EN and AR x 390px and 1280px (light), CASH-full and FINANCED in
  * dark at 1280px, and both again under print media at A4 width (794px).
  * Same method as `commission-notice.visual.spec.ts`: a vitest bridge renders
  * the REAL page with the REAL dictionaries (only data hooks mocked) and the
- * markup is styled with the app's compiled `globals.css`. The print page is a
- * standalone document (body gets `print-mode`), so it is NOT wrapped in the
- * dashboard shell. Limitations: Cairo/Inter not loaded, nothing interactive.
+ * markup is styled with the app's compiled `globals.css`. It is NOT
+ * wrapped in the dashboard shell, so this does not show that the app's bars stay
+ * off the paper. Limitations: Cairo/Inter not loaded, nothing interactive.
  *
  *   npx playwright test -c playwright.visual.config.ts bill-of-sale
  */
@@ -106,21 +106,21 @@ test.beforeAll(async () => {
   expect(css).toContain("--background");
 });
 
-/** A standalone print document: `print-mode` on the body, no dashboard shell. */
+/** The page alone, without the dashboard shell. */
 function documentFor(v: Variant): string {
   const body = readFileSync(resolve(FIXTURES, `${v.state.name}-${v.locale}.html`), "utf8");
   const dir = v.locale === "ar" ? "rtl" : "ltr";
   return `<!doctype html>
 <html dir="${dir}" lang="${v.locale}" class="${v.theme === "dark" ? "dark" : ""}">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head>
-<body class="print-mode ${v.locale === "ar" ? "font-cairo" : "font-inter"} antialiased">${body}</body></html>`;
+<body class="${v.locale === "ar" ? "font-cairo" : "font-inter"} antialiased">${body}</body></html>`;
 }
 
 async function paint(page: Page, v: Variant) {
   const file = resolve(RUN_DIR, `page-${v.state.name}-${v.locale}-${v.tag}.html`);
   writeFileSync(file, documentFor(v));
   await page.goto(`file:///${file.replace(/\\/g, "/")}`);
-  await page.locator("#printable-area, .animate-spin").first().waitFor();
+  await page.locator("#printable-area, [role=alert], [role=status]").first().waitFor();
   await page.evaluate(() => document.fonts.ready);
 }
 
@@ -140,7 +140,8 @@ for (const v of VARIANTS) {
         v.locale === "ar" ? "rtl" : "ltr",
       );
       const area = page.locator("#printable-area");
-      if ((await area.count()) > 0) {
+      await expect(area).toHaveCount(v.state.printable ? 1 : 0);
+      if (v.state.printable) {
         expect(await area.getAttribute("dir")).toBe(v.locale === "ar" ? "rtl" : "ltr");
       }
 
@@ -153,7 +154,7 @@ for (const v of VARIANTS) {
       }
 
       const bodyText = await page.evaluate(() => document.body.innerText);
-      expect(bodyText, "APR must never appear on a Bill of Sale").not.toMatch(/\bAPR\b/i);
+      expect(bodyText, "APR must never appear on a sale contract").not.toMatch(/\bAPR\b/i);
 
       const metrics = await page.evaluate(() => {
         const vw = document.documentElement.clientWidth;

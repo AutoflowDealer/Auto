@@ -4,40 +4,13 @@ const salesQuotationMessages = defineBilingualMessages({
   // New Quote Fields
   QuoteTo: ["Quote To (e.g., Mr. / Company)", "موجه إلى (السادة / الشركة)"],
   VehicleCondition: ["Vehicle Condition", "حالة المركبة"],
-  NewVehicle: ["New", "جديد"],
-  UsedVehicle: ["Used", "مستعمل"],
   BatteryCapacity: ["Battery Capacity", "سعة البطارية"],
   Additions: ["Additions (Features)", "الإضافات"],
-  VehicleSpecs: ["Vehicle Specifications", "مواصفات المركبة"],
   MakeYearModel: ["Year / Model", "سنة الصنع / موديل"],
-  VehicleType: ["Vehicle Type", "نوع المركبة"],
   PrintQuote: ["Print / Save Quote", "طباعة / حفظ العرض"],
-  // Quote Print Template
-  VehicleQuote: ["Vehicle Quote", "عرض سعر مركبة"],
-  Respected: ["Respected", "المحترمين"],
-  Greeting: ["Greetings,", "تحية طيبة وبعد،،،"],
-  ManufactureYear: ["Manufacture Year", "سنة الصنع:"],
-  BatteryFuelType: ["Battery Capacity / Fuel Type", "سعة البطارية / نوع الوقود:"],
-  ConditionNewUsed: ["Condition (New / Used)", "الحالة (جديد / مستعمل):"],
-  ChassisNumberVIN: ["Chassis Number (VIN)", "رقم الهيكل (VIN):"],
-  PendingQuoteVIN: ["Pending", "قيد الانتظار"],
-  AdditionsSpecs: ["Additions / Specifications", "الإضافات / المواصفات:"],
-  FinancialDetails: ["Financial Details", "التفاصيل المالية"],
-  TotalVehiclePrice: ["Total Vehicle Price:", "سعر المركبة الإجمالي:"],
-  Respects: ["With Best Regards,", "وتفضلوا بقبول فائق الإحترام"],
-  SealAndSignature: ["Seal & Signature", "الختم والتوقيع"],
-  PreparedFor: ["Prepared for", "معد من أجل"],
-  EstimatedPricing: ["Estimated Pricing", "السعر التقديري"],
-  QuoteValidityNote: [
-    "This quote is valid for 7 days. Taxes and fees are estimates and subject to final negotiation.",
-    "هذا العرض ساري لمدة 7 أيام. الضرائب والرسوم تقديرية وقابلة للتفاوض النهائي.",
-  ],
   // Receipt Voucher (سند قبض)
   // سند القبض
   ReceiptVoucherTitle: ["Receipt Voucher", "سند قبض"],
-  ReceivedFrom: ["Received from", "استلمنا من السيد/ة"],
-  VoucherDescriptionLabel: ["For", "وذلك عن"],
-  ReceivedBySignature: ["Recipient Signature", "توقيع المستلم"],
   DownloadReceiptVoucher: ["Download Receipt Voucher", "تنزيل سند القبض"],
   ReceiptVoucherGenerated: ["Receipt voucher generated", "تم إنشاء سند القبض"],
   // Sourcing page
@@ -133,11 +106,6 @@ const salesQuotationMessages = defineBilingualMessages({
   MarginLabel: ["Margin", "هامش الربح"],
   CreateAndSelectVehicle: ["Create & select this vehicle", "إنشاء المركبة واختيارها"],
   CreatingSourcingVehicle: ["Creating sourced vehicle…", "جاري إنشاء المركبة المورَّدة…"],
-  SourcingVehicleForSaleHint: [
-    "sourcing a replacement unit — choose a payment type to continue.",
-    "توريد وحدة بديلة — اختر نوع الدفع للمتابعة.",
-  ],
-  LoadingVehicleDetails: ["Loading vehicle details…", "جاري تحميل تفاصيل المركبة…"],
   AddAnotherVehicle: ["Add another vehicle", "إضافة مركبة أخرى"],
   TotalVehiclesCount: ["Total", "الإجمالي"],
   SelectAllVehiclesInQuote: [
@@ -145,6 +113,10 @@ const salesQuotationMessages = defineBilingualMessages({
     "الرجاء اختيار مركبة لكل صف، أو إزالة الصف الفارغ.",
   ],
   VehiclePriceLockedMultiVehicle: ["Locked to the sum of the vehicles above.", "مثبّت على مجموع أسعار المركبات أعلاه."],
+  WizardCustomerUnavailable: [
+    "The customer on this sale could not be opened. Choose a customer to continue.",
+    "تعذّر فتح العميل المحدد لهذا البيع. اختر عميلًا للمتابعة.",
+  ],
 });
 
 export const salesQuotationsEn = salesQuotationMessages.en;

@@ -81,6 +81,8 @@ export const collectionsTables = {
     .index("by_org_status_isDeleted_dueDate", ["orgId", "status", "isDeleted", "dueDate"])
     .index("by_org_dueDate", ["orgId", "dueDate"])
     .index("by_org_customer", ["orgId", "customerId"])
+    // One customer's open debts without reading their settled ones (customerFacts).
+    .index("by_org_customer_status", ["orgId", "customerId", "status"])
     .index("by_org_vehicle", ["orgId", "vehicleId"])
     .index("by_sale", ["saleId"])
     .index("by_quote", ["quoteId"])

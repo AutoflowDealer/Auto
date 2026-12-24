@@ -1,7 +1,7 @@
 import { isRt11DoorDisabled } from "../../utils/rt11DoorContainment";
 import type { QueryCtx } from "../../_generated/server";
 import type { Doc } from "../../_generated/dataModel";
-import { PERMISSIONS, isSystemOwnerRole } from "../../utils/permissions";
+import { PERMISSIONS, isSystemOwnerRole, canViewFinance } from "../../utils/permissions";
 import { isForwardPlanVersion } from "../../utils/financedSalePostingPlan";
 import { onBooksSetOffVersion, receiptDueFromProof } from "../../utils/financeSetOffRead";
 import { denominationOf } from "../../utils/money";
@@ -9,6 +9,8 @@ import { isConsignedAgentSale } from "../../utils/vehicleOwnership";
 import {
   hasClearedLinkedCheque,
   latestReturnedAfterClearing,
+  cockpitCheque,
+  hasSecondHeldCheque,
 } from "../../utils/fcCheque";
 import { projectDealVehicleProfile } from "../../utils/dealVehicleProfile";
 import { manualPayerLabel } from "../../utils/manualFinancePayer";
@@ -41,9 +43,7 @@ export async function projectApplicationCockpit(
   // salesperson tracks their own deal's progress without seeing what the
   // dealership makes on it. Withheld on the SERVER rather than hidden in the
   // component, because a permission enforced by rendering is not enforced.
-  const canSeeMoney =
-    isSystemOwnerRole(role) ||
-    role.permissions.includes(PERMISSIONS.VIEW_FINANCE);
+  const canSeeMoney = canViewFinance(role);
 
   const [customer, vehicle, company, salesperson, quote, finalizedSale] =
     await Promise.all([
@@ -290,7 +290,8 @@ export async function projectApplicationCockpit(
       app.disbursedAt === undefined &&
       (!isRt11DoorDisabled("EXPECTED_PAYMENT_PAID_PILOT_DISABLED") ||
         app.supplierDisbursementConfirmedAt === undefined) &&
-      Boolean(app.expectedPaymentMethod),
+      Boolean(app.expectedPaymentMethod) &&
+      !hasSecondHeldCheque(linkedCheques),
     /**
      * That `finalizeDeal` will refuse until the settlement route is recorded.
      *
@@ -481,11 +482,22 @@ export async function projectApplicationCockpit(
       })),
   };
 
+  // SCRUM-974: the cheque a command would act on, as the screen must send it back. What is offered is what the panel
+  // offers: neither action while a cleared, unconfirmed cheque waits for accounting review.
+  const reviewable = !base.chequeNeedsAccountingReview;
+  const deal = {
+    ...base,
+    fcCheque: cockpitCheque(linkedCheques, role, {
+      attestChequeId: reviewable && base.chequeFaceUnrecorded ? base.unattestedChequeId : null,
+      correct: reviewable && base.expectedPaymentCorrectable && base.chequePaymentRegistered,
+    }),
+  };
+
   if (!canSeeMoney)
-    return { ...base, money: null, firstPaymentCorrection: null };
+    return { ...deal, money: null, firstPaymentCorrection: null };
 
   return {
-    ...base,
+    ...deal,
     ...(await projectCockpitMoney(
       ctx,
       app,

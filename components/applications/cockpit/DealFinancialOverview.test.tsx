@@ -242,7 +242,7 @@ describe("DealFinancialOverview", () => {
     expect(within(screen.getByTestId("overview-known-committed")).getByText("1,800 JOD")).toBeTruthy();
   });
 
-  test("renders in Arabic with LTR-isolated figures", () => {
+  test("renders in Arabic with isolated figures", () => {
     render(
       <div dir="rtl">
         <DealFinancialOverview summary={summary} money={money} t={tAr} />
@@ -252,7 +252,6 @@ describe("DealFinancialOverview", () => {
     expect(screen.getByText(salesAr.OverviewDealerPaidTotal)).toBeTruthy();
     const figure = within(screen.getByTestId("overview-dealer-paid")).getByText("2,050 JOD");
     expect(figure.tagName).toBe("BDI");
-    expect(figure.getAttribute("dir")).toBe("ltr");
   });
 
   test("a null is its reason, never a zero", () => {

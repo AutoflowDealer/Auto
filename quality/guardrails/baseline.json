@@ -9,7 +9,6 @@
     "app/(dashboard)/[orgId]/settings/website/page.tsx": 1099,
     "app/(dashboard)/[orgId]/sourcing/client.tsx": 632,
     "app/(dashboard)/[orgId]/team/page.tsx": 661,
-    "app/(dashboard)/[orgId]/vehicles/page.tsx": 1861,
     "app/dealer-site/[[...slug]]/page.tsx": 1227,
     "app/dealer-site/[[...slug]]/themes/avant-theme.tsx": 1313,
     "app/dealer-site/[[...slug]]/themes/kinetic-inventory.tsx": 840,
@@ -52,8 +51,6 @@
     "components/applications/cockpit/DealInvoiceReceiptsPanel.tsx": 1021,
     "components/applications/cockpit/ResolveGapDialog.tsx": 725,
     "components/applications/cockpit/UnwindDealDialog.tsx": 945,
-    "components/customers/CustomerDetailsDialog.tsx": 794,
-    "components/deals/DealsListView.tsx": 1171,
     "components/deposits/QuoteDepositManager.tsx": 611,
     "components/expenses/ExpenseDialog.tsx": 957,
     "components/import/ImportWizard.tsx": 652,
@@ -136,7 +133,6 @@
     "convex/vehicleEdits.ts": 930,
     "convex/vehicles.ts": 5569,
     "convex/websites.ts": 1704,
-    "lib/i18n/domains/notifications.ts": 614,
     "packages/shared/src/financingEconomics.ts": 1516
   },
   "importGrandfather": [
@@ -337,16 +333,6 @@
     },
     {
       "rule": "components-no-convex-utils",
-      "from": "components/customers/CustomerDetailsDialog.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/deals/DealsListView.tsx",
-      "to": "convex/utils/dealNumberFormat"
-    },
-    {
-      "rule": "components-no-convex-utils",
       "from": "components/deposits/DepositRequests.tsx",
       "to": "convex/utils/permissions"
     },
@@ -359,11 +345,6 @@
       "rule": "components-no-convex-utils",
       "from": "components/expenses/CostBearerSelect.tsx",
       "to": "convex/utils/costBearer"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/leads/LeadWorkspace.tsx",
-      "to": "convex/utils/permissions"
     },
     {
       "rule": "components-no-convex-utils",
@@ -399,11 +380,6 @@
       "rule": "components-no-convex-utils",
       "from": "components/sales/wizard/steps/Step4QuoteSuccess.tsx",
       "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/search/GlobalSearchModal.tsx",
-      "to": "convex/utils/dealNumberFormat"
     },
     {
       "rule": "components-no-convex-utils",
@@ -514,11 +490,6 @@
       "rule": "no-door-import",
       "from": "app/(dashboard)/[orgId]/reports/page.tsx",
       "to": "convex/reports"
-    },
-    {
-      "rule": "no-door-import",
-      "from": "components/deals/DealsListView.tsx",
-      "to": "convex/dealListRow"
     },
     {
       "rule": "no-door-import",

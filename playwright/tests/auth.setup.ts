@@ -1,4 +1,5 @@
 import { test as setup, expect, type Page } from "@playwright/test";
+import { markStage, privately } from "../fixtures/privateSignIn";
 import { APPROVER_AUTH_FILE } from "../utils";
 
 /**
@@ -25,7 +26,6 @@ const e2eLocalStorage = {
   "autoflow-locale": "en",
   dealer_website_onboarding_seen_v1: "1",
   feature_spotlight_seen_v3: "1",
-  global_search_onboarding_seen_v1: "1",
   messenger_onboarding_seen_v1: "1",
 } as const;
 const e2eLocalStorageEntries = Object.entries(e2eLocalStorage);
@@ -123,6 +123,7 @@ async function completeVerificationIfNeeded(
     );
   }
 
+  markStage("code-step");
   await typeVerificationCode(page, verificationCode);
 
   if (await waitUntilNotSignIn(page, 3_000)) return;
@@ -222,10 +223,13 @@ async function signIn(
 
   await page.addInitScript(seedE2ELocalStorage, e2eLocalStorageEntries);
 
+  markStage("page-did-not-load");
   await page.goto("/sign-in");
+  markStage("identifier-field-missing");
 
   const identifierField = page.locator("#identifier-field");
   await identifierField.waitFor({ state: "visible", timeout: 15_000 });
+  markStage("password-step");
   await identifierField.fill(options.user);
 
   // Clerk shows the password field on the same screen for some identifiers
@@ -246,6 +250,7 @@ async function signIn(
 
   await completeVerificationIfNeeded(page, verificationCode);
   await page.waitForURL((url) => !isSignInRoute(url), { timeout: 30_000 });
+  markStage("app-did-not-open");
 
   /**
    * Seeded fixtures land on a role-dependent /{orgId}/... route. An identity
@@ -267,6 +272,7 @@ async function signIn(
     if (strandedOnChoice && options.mayCreateDealership) {
       await completeOnboardingFromChoiceScreen(page);
     } else if (strandedOnChoice) {
+      markStage("no-dealership");
       throw new Error(
         `${options.seatLabel} signed in successfully and was then offered the "How will you be using AutoFlow?" choice, ` +
           `which means it belongs to no dealership on this deployment.\n\n` +
@@ -303,7 +309,7 @@ function mayCreateDealership(): boolean {
 }
 
 /** The dealership's salesperson — the identity every existing spec runs as. */
-setup("authenticate", async ({ page }) => {
+setup("authenticate", privately(() => {
   const user = process.env.E2E_LOGIN_USER;
   const password = process.env.E2E_LOGIN_PASSWORD;
   if (!user || !password) {
@@ -312,21 +318,25 @@ setup("authenticate", async ({ page }) => {
     );
   }
 
-  await signIn(page, {
-    user,
-    password,
+  return {
     storagePath: authFile,
-    seatLabel: "E2E_LOGIN_USER (the salesperson seat)",
-    mayCreateDealership: mayCreateDealership(),
-  });
-});
+    signIn: (page) =>
+      signIn(page, {
+        user,
+        password,
+        storagePath: authFile,
+        seatLabel: "E2E_LOGIN_USER (the salesperson seat)",
+        mayCreateDealership: mayCreateDealership(),
+      }),
+  };
+}));
 
 /**
  * The approving colleague. Skipped, loudly, where the identity is not
  * provisioned: the specs that need it skip in turn and say so, which is a
  * different and honest outcome from a suite that quietly proves less.
  */
-setup("authenticate the approver", async ({ page }) => {
+setup("authenticate the approver", privately(() => {
   const user = process.env.E2E_APPROVER_USER;
   const password = process.env.E2E_APPROVER_PASSWORD;
   setup.skip(
@@ -334,14 +344,18 @@ setup("authenticate the approver", async ({ page }) => {
     "E2E_APPROVER_USER / E2E_APPROVER_PASSWORD are not set, so no approval-workflow spec can run.",
   );
 
-  await signIn(page, {
-    user: user!,
-    password: password!,
+  return {
     storagePath: approverAuthFile,
-    seatLabel: "E2E_APPROVER_USER (the approving colleague's seat)",
-    // Unconditionally false, even under E2E_ALLOW_DEALERSHIP_CREATION: this
-    // identity must JOIN the salesperson's dealership. A wizard here could only
-    // ever produce a second, empty org — which is the failure, not the fix.
-    mayCreateDealership: false,
-  });
-});
+    signIn: (page) =>
+      signIn(page, {
+        user: user!,
+        password: password!,
+        storagePath: approverAuthFile,
+        seatLabel: "E2E_APPROVER_USER (the approving colleague's seat)",
+        // Unconditionally false, even under E2E_ALLOW_DEALERSHIP_CREATION: this
+        // identity must JOIN the salesperson's dealership. A wizard here could only
+        // ever produce a second, empty org — which is the failure, not the fix.
+        mayCreateDealership: false,
+      }),
+  };
+}));

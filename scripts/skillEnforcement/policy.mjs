@@ -7,6 +7,7 @@
  */
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
+import { asLines } from "./transcriptLines.mjs";
 
 /**
  * Default deny: every file under `convex/` is treated as money, permission,
@@ -19,8 +20,39 @@ const NON_SOURCE_EXTENSIONS = [".md", ".txt", ".png", ".jpg", ".jpeg", ".gif", "
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
 const GATE_EXACT = new Set(["AGENTS.md", "regression/rulings.json"]);
-const GATE_PREFIXES = [".github/", ".claude/", "scripts/skillEnforcement/", "scripts/intelligence/", "scripts/ci/"];
-const GATE_SCRIPTS = ["assertRelease", "checkReleaseAuthority", "verifyZeroState", "rolloutProduction"];
+// scripts/preflight/: the push gate trusts the record a preflight run writes (docs/adr/2026-12-23-scrum1151-push-needs-preflight.md).
+const GATE_PREFIXES = [".github/", ".claude/", "scripts/skillEnforcement/", "scripts/intelligence/", "scripts/ci/", "scripts/preflight/"];
+/**
+ * Name prefixes under scripts/ for the code that the production release path
+ * runs, so a test file named after a script counts with it.
+ * releasePathCensus.test.ts derives that code from the release workflows and
+ * fails until a new file is covered here. contractSkew/ is listed file by file:
+ * most of that directory is the pull-request skew check and its evidence.
+ */
+const GATE_SCRIPTS = [
+  "accounting",
+  "assertRelease",
+  "assertSelfHostedDeployEnv",
+  "checkReleaseAuthority",
+  "contractSkew/compareCodeUnits",
+  "contractSkew/contractTree",
+  "contractSkew/fetchSpec",
+  "contractSkew/gitExecutable",
+  "contractSkew/liveEvidence",
+  "contractSkew/runDirectly",
+  "contractSkew/specIndex",
+  "e2ePreviewBootstrap",
+  "localConvexBackend",
+  "receiptEvidenceRollout",
+  "rehearsalReleaseWorker",
+  "release",
+  "resolveReleaseTarget",
+  "rolloutProduction",
+  "rolloutRelease",
+  "validateAccountingReleaseEvidence",
+  "verifyZeroState",
+  "zeroState",
+];
 
 const CODE_EXTENSIONS = [".ts", ".tsx", ".js", ".mjs", ".cjs"];
 
@@ -79,7 +111,7 @@ export function requiredSkills(step, classes) {
 }
 
 // Plugin and nested invocations keep their namespaces. The gate names root skills.
-const normSkill = (skill) => String(skill).replace(/^\/+/, "");
+export const normSkill = (skill) => String(skill).replace(/^\/+/, "");
 const COMMAND_MARKER = /<command-name>\/?([^<\s]+)<\/command-name>/g;
 const SOURCE_RECORD = /^Base directory for this skill: ([^\n]+)/;
 const normalizeSourcePath = (value) => {
@@ -158,8 +190,9 @@ function collectRecord(rec, found, repoClaudeDir) {
  * Assistant prose that merely contains the marker text counts for nothing.
  * Either source counts only when a source record shows the repository copy of
  * that skill loaded (SCRUM-934); no record means no proof of which copy ran.
+ * `transcript` is the text or an iterable of its lines; one line is parsed at a time.
  */
-export function invokedSkills(transcriptText, {
+export function invokedSkills(transcript, {
   home = homedir(),
   configDir = process.env.CLAUDE_CONFIG_DIR,
   repoRoot = process.env.CLAUDE_PROJECT_DIR ?? process.cwd(),
@@ -170,7 +203,7 @@ export function invokedSkills(transcriptText, {
   const repoClaudeDir = personal ? null : claudeDir;
   // calls: tool_use id -> skill; answered: tool_use ids with a successful result.
   const found = { calls: new Map(), answered: new Set(), seen: new Set(), loaded: new Set() };
-  for (const rec of transcriptText.split("\n").map(parseLine)) collectRecord(rec, found, repoClaudeDir);
+  for (const line of asLines(transcript)) collectRecord(parseLine(line), found, repoClaudeDir);
   for (const [id, skill] of found.calls) if (found.answered.has(id)) found.seen.add(skill);
   return new Set([...found.seen].filter((skill) => found.loaded.has(skill)));
 }

@@ -1,16 +1,21 @@
 import type { Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { getOrgCurrency } from "../accounting/workflowHooks";
+import { assertValidAccountingDate } from "../utils/accountingDate";
 import { assertNoOpenSaleInvoiceForUnlinkedReceipt } from "../utils/cashSalePilotGate";
 import { assertSaleInvoiceChequeAllowed } from "../utils/customerCreditPayoutContainment";
 import { assertNoActiveDealUnwind } from "../utils/dealUnwindGuard";
 import { AppErrorCode, throwAppError } from "../utils/errors";
-import { dealChequeCurrency, FC_CHEQUE_DEAL_NEXT_STEP, isFcLineage, parseFaceAmountMinor } from "../utils/fcCheque";
+import {
+  assertChequeAsReviewed, dealChequeCurrency, FC_CHEQUE_DEAL_NEXT_STEP, FC_RETURN_MESSAGES, isFcLineage, parseFaceAmountMinor,
+  type ReviewedState,
+} from "../utils/fcCheque";
 import { fromMinorUnits } from "../utils/money";
 import { PERMISSIONS } from "../utils/permissions";
 import { RETAINED_CREDIT_MESSAGES } from "../utils/retainedCreditMessages";
 import { requireOwnedRow, requireTenantAuth } from "../utils/tenancy";
 import { assertPositiveAmount, roundMoney } from "./amounts";
+import { DUPLICATE_CHEQUE_MESSAGE, hasActiveDuplicateCheque } from "./chequeLifecycle";
 import { assertCustomerChequeNotSaleLinked } from "./collectionLinks";
 import { ConvexError } from "convex/values";
 
@@ -25,11 +30,15 @@ export async function replaceChequeHandler(
     amount?: number;
     faceAmount?: string;
     notes?: string;
-  },
+  } & ReviewedState,
 ) {
-  const { user, membership } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
+  const { user, membership, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
   const oldCheque = await ctx.db.get(args.chequeId);
-  if (!oldCheque || oldCheque.orgId !== args.orgId) throw new ConvexError("Cheque not found.");
+  if (!oldCheque || oldCheque.orgId !== args.orgId || oldCheque.isDeleted) {
+    throwAppError(AppErrorCode.CHEQUE_NOT_FOUND, FC_RETURN_MESSAGES.CHEQUE_NOT_FOUND);
+  }
+  assertChequeAsReviewed(oldCheque, args, role);
+  assertValidAccountingDate(args.chequeDate, "Cheque date");
   // SCRUM-447 D9a: REPLACED is terminal for replacement, whatever the lineage.
   // A second replacement of the same row would fork the chain, and a pre-447
   // row lost its applicationId when it was replaced, so its lineage cannot be
@@ -129,6 +138,11 @@ export async function replaceChequeHandler(
       invoiceSaleId: replacementInvoiceSaleId,
       customerId: oldCheque.customerId,
     });
+  }
+
+  // SCRUM-1195: the new number must not stand for another cheque on file.
+  if (await hasActiveDuplicateCheque(ctx, { ...args, replacing: oldCheque._id })) {
+    throwAppError(AppErrorCode.CHEQUE_DUPLICATE_BANK_NUMBER, DUPLICATE_CHEQUE_MESSAGE);
   }
 
   const currency = await getOrgCurrency(ctx, args.orgId);

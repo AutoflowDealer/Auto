@@ -24,7 +24,7 @@ import {
 import { calculateUnifiedMurabaha, minimumDownPaymentForFinancingLimit } from "../lib/financing";
 import { getOrgCurrency } from "./accounting/workflowHooks";
 import { assertMajorAmountRepresentable } from "./utils/money";
-import { assertNoPendingDepositRequest } from "./utils/depositRequestGuards";
+import { assertQuoteCanClose } from "./utils/quoteLinks";
 import { assertOperatedDealMode } from "./utils/dealModes";
 import { assertQuotableVehicle } from "./utils/vehicleLiveness";
 
@@ -533,16 +533,7 @@ export const updateQuoteStatus = mutation({
     // accepted as if live. DRAFT and EXPIRED stay open: EXPIRED is its exit.
     if (status === "SHARED" || status === "ACCEPTED") assertOperatedDealMode(existing.mode);
 
-    // SCRUM-444 DA-03: EXPIRED is the terminal quote status. A deposit request
-    // still waiting on the quote would be orphaned by it, so the quote cannot
-    // expire until the request is confirmed, rejected or withdrawn.
-    if (status === "EXPIRED") {
-      await assertNoPendingDepositRequest(ctx, {
-        orgId,
-        quoteId,
-        action: "expire this quote",
-      });
-    }
+    if (status === "EXPIRED") await assertQuoteCanClose(ctx, existing);
 
     const primaryVehicle = await quoteVehicleForStatusChange(ctx, { quote: existing, status });
 

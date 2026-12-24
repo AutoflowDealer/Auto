@@ -1,10 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Plus, Receipt } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Separator } from "@/components/ui/separator";
+import { rowButton, rowWarning, sectionNote } from "./SectionRows";
 import {
   HandoverCostAttemptError,
   type ExecutionFeeForm,
@@ -20,7 +18,6 @@ import {
   mayUndoCheck,
   executionFeeFormAvailable,
 } from "./handoverCosts/executionFeeAccess";
-import { CostColumnHeadings } from "./handoverCosts/CostListParts";
 import { AddForm } from "./handoverCosts/AddForm";
 import { ExecutionFeeSection } from "./handoverCosts/ExecutionFeeSection";
 import { HandoverPaymentRow } from "./handoverCosts/HandoverPaymentRow";
@@ -394,7 +391,7 @@ export function HandoverCostsPanel({
 
   return (
     <FeeInputLimitsContext.Provider value={FEE_INPUT_LIMITS}>
-      <Card
+      <div
         data-testid="deal-handover-costs"
         id="deal-handover-costs-panel"
         // Marks work in progress for the cockpit: a stage change that moves this
@@ -415,44 +412,16 @@ export function HandoverCostsPanel({
         tabIndex={-1}
         className="scroll-mt-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2 pb-3">
-          <div className="space-y-1">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Receipt
-                className="h-4 w-4 shrink-0 text-money-out"
-                aria-hidden
-              />
-              {t("HandoverCostsHeading")}
-            </CardTitle>
-            <p className="text-xs text-muted-foreground">
-              {t("HandoverCostsNote")}
+        <div className="space-y-4">
+          <p className={sectionNote}>{t("HandoverCostsNote")}</p>
+          {/* Said at panel level, because the controls it explains are absent:
+            once the sale is recognized the server refuses every edit that
+            would move what was posted, so none is offered. */}
+          {dealClosed && (
+            <p className={rowWarning} data-testid="deal-handover-costs-frozen">
+              {t("HandoverCostAfterCloseNote")}
             </p>
-            {/* Said at panel level, because the controls it explains are absent:
-              once the sale is recognized the server refuses every edit that
-              would move what was posted, so none is offered. */}
-            {dealClosed && (
-              <p
-                className="text-xs text-amber-700 dark:text-amber-400"
-                data-testid="deal-handover-costs-frozen"
-              >
-                {t("HandoverCostAfterCloseNote")}
-              </p>
-            )}
-          </div>
-          {canAdd && costs && !adding && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={submittingAny || costSource.kind === "LOADING"}
-              onClick={openAdd}
-            >
-              <Plus className="h-4 w-4 me-1.5" />
-              {t("AddHandoverCost")}
-            </Button>
           )}
-        </CardHeader>
-        <CardContent className="space-y-3">
           {/* Unresolved attempts and the open form live OUTSIDE the rows branch:
             a loading flicker or an unreadable moment must not hide either. */}
           <UnresolvedAttempts
@@ -463,19 +432,8 @@ export function HandoverCostsPanel({
             onAcknowledge={acknowledge}
             onRetry={submitAdd}
           />
-          {openIntent && (
-            <AddForm
-              intent={openIntent}
-              attempt={openAttempt}
-              dealClosed={dealClosed}
-              costSource={costSource}
-              t={t}
-              onCancel={() => void closeAddForm()}
-              onSubmit={(values) => submitAdd(openIntent, values)}
-            />
-          )}
           {costs === undefined ? (
-            <p className="text-sm text-muted-foreground">
+            <p className={sectionNote}>
               {t(loading ? "HandoverCostsLoading" : "HandoverCostsUnavailable")}
             </p>
           ) : (
@@ -490,7 +448,6 @@ export function HandoverCostsPanel({
                 money={money}
                 t={t}
               />
-              <Separator />
 
               {costs.executionFee && (
                 <ExecutionFeeSection
@@ -553,14 +510,9 @@ export function HandoverCostsPanel({
               )}
 
               {live.length === 0 && !adding && (
-                <p className="text-sm text-muted-foreground">
-                  {t("NoHandoverCosts")}
-                </p>
+                <p className={sectionNote}>{t("NoHandoverCosts")}</p>
               )}
 
-              {live.length > 0 && (
-                <CostColumnHeadings expectedLabel={t("CostEstimated")} t={t} />
-              )}
               <HandoverCostLineList
                 live={live}
                 money={money}
@@ -588,8 +540,31 @@ export function HandoverCostsPanel({
               />
             </>
           )}
-        </CardContent>
-      </Card>
+          {/* Under the rows, and outside their branch: an open form must outlive a loading flicker. */}
+          {openIntent && (
+            <AddForm
+              intent={openIntent}
+              attempt={openAttempt}
+              dealClosed={dealClosed}
+              costSource={costSource}
+              t={t}
+              onCancel={() => void closeAddForm()}
+              onSubmit={(values) => submitAdd(openIntent, values)}
+            />
+          )}
+          {canAdd && costs && !adding && (
+            <Button
+              type="button"
+              variant="outline"
+              className={rowButton}
+              disabled={submittingAny || costSource.kind === "LOADING"}
+              onClick={openAdd}
+            >
+              {t("AddHandoverCost")}
+            </Button>
+          )}
+        </div>
+      </div>
     </FeeInputLimitsContext.Provider>
   );
 }

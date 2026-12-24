@@ -1,12 +1,18 @@
 import { v } from "convex/values";
 import type { Infer } from "convex/values";
+import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { action, internalQuery, query } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
+import { leadShadowVerdictValidator } from "./schema/ai.schema";
 import { requireSuperAdmin } from "./utils/tenancy";
 import {
   connectionTestResultValidator,
+  leadShadowFilterValidator,
+  leadShadowReplyViewValidator,
   providerKeyStatusValidator,
+  rateLeadShadowReply,
+  readLeadShadowReplies,
   readAiControlState,
   readOrgAiSettings,
   readSealedProviderKey,
@@ -16,6 +22,7 @@ import {
   testProviderConnection as testProviderConnectionWithKey,
   setMasterSwitch,
   setOrgSwitch,
+  setOrgLeadAgentShadow as writeLeadAgentShadow,
   storeSealedProviderKey,
 } from "./domains/ai";
 import type { SealedProviderKey } from "./domains/ai";
@@ -56,7 +63,7 @@ export const setAiDraftsEnabled = mutation({
 
 export const getOrgAiSettings = query({
   args: { orgId: v.id("organizations") },
-  returns: v.object({ draftsEnabled: v.boolean() }),
+  returns: v.object({ draftsEnabled: v.boolean(), leadAgentShadowEnabled: v.boolean() }),
   handler: async (ctx, args) => {
     await requireSuperAdmin(ctx);
     return await readOrgAiSettings(ctx, args.orgId);
@@ -69,6 +76,41 @@ export const setOrgAiDraftsEnabled = mutation({
   handler: async (ctx, args) => {
     const actor = await requireSuperAdmin(ctx);
     await setOrgSwitch(ctx, actor, args.orgId, args.enabled);
+    return null;
+  },
+});
+
+/** The lead agent records what it would have replied and sends nothing. Independent of AI drafts. */
+export const setOrgLeadAgentShadow = mutation({
+  args: { orgId: v.id("organizations"), enabled: v.boolean() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const actor = await requireSuperAdmin(ctx);
+    await writeLeadAgentShadow(ctx, actor, args.orgId, args.enabled);
+    return null;
+  },
+});
+
+/** One dealership's shadow replies, newest first. Never the customer's message. */
+export const listLeadAgentShadowReplies = query({
+  args: {
+    orgId: v.id("organizations"),
+    filter: v.optional(leadShadowFilterValidator),
+    paginationOpts: paginationOptsValidator,
+  },
+  returns: paginationResultValidator(leadShadowReplyViewValidator),
+  handler: async (ctx, args) => {
+    await requireSuperAdmin(ctx);
+    return await readLeadShadowReplies(ctx, args);
+  },
+});
+
+export const rateLeadAgentShadowReply = mutation({
+  args: { replyId: v.id("leadAgentShadowReplies"), verdict: leadShadowVerdictValidator },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const actor = await requireSuperAdmin(ctx);
+    await rateLeadShadowReply(ctx, actor, args);
     return null;
   },
 });

@@ -5,8 +5,9 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AuditEvidenceError, captureAuditProcess, gpgArgumentPath, importAuditRecipient, packageAuditEvidence, publicAuditSummary, roleRegressionOutcome, runRoleAudit, trustedPlaywrightFiles, withEvidenceCleanup } from "./pilotRoleAuditEvidence.mjs";
+import { AuditEvidenceError, captureAuditProcess, gpgArgumentPath, importAuditRecipient, packageAuditEvidence, roleRegressionOutcome, runRoleAudit, trustedPlaywrightFiles, withEvidenceCleanup } from "./pilotRoleAuditEvidence.mjs";
 import { SCREEN_AUDIT_ROUTES } from "../playwright/fixtures/screenAuditRoutes";
+import { controlImage, dealCellKeys, isolationAttempts, sha, writeDealCells } from "./pilotRoleAuditTestFixtures";
 
 // One disposable, synthetic recipient. Never use these test keys for real data.
 // No key or recovery copy survives the suite, and nothing enters the user keyring.
@@ -20,7 +21,6 @@ const publicKey = path.join(root, "test-recipient.asc");
 const passphrase = path.join(root, "synthetic-passphrase");
 const resultsRoot = path.join(root, "captures");
 const privateLog = path.join(root, "private-browser.log");
-const sha = "1".repeat(40);
 const canary = "Synthetic.QA@EXAMPLE.INVALID";
 let fingerprint = "";
 let image: Buffer;
@@ -78,10 +78,7 @@ beforeAll(async () => {
   expect(fingerprint).toMatch(/^[A-F0-9]{40}$/);
   runGpg(["--quick-add-key", fingerprint, "rsa3072", "encr", "1d"]);
   runGpg(["--armor", "--output", publicKey, "--export", fingerprint]);
-  // Unit CI needs no browser install. The explicit local visual control supplies
-  // the real browser canary PNG; both inputs exercise identical archive I/O.
-  image = process.env.PILOT_EVIDENCE_CONTROL_IMAGE ? readFileSync(process.env.PILOT_EVIDENCE_CONTROL_IMAGE)
-    : Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRZkAAAAASUVORK5CYII=", "base64");
+  image = controlImage();
   const cell = path.join(resultsRoot, "team-en-desktop");
   mkdirSync(cell);
   writeFileSync(path.join(cell, "role-locale-route.png"), image);
@@ -243,21 +240,6 @@ test("invalid publication context cannot enter the public fallback summary", asy
 test("an expired encryption key is unavailable", async () => {
   await expect(importAuditRecipient({ gpgBinary: gpg, keyHome: path.join(root, "expired-check"), publicKey, fingerprint,
     now: Date.now() + 3 * 24 * 60 * 60 * 1000 })).rejects.toThrow("RECIPIENT_UNAVAILABLE");
-});
-
-test("isolation image presence cannot accept non-PNG bytes as a valid image", async () => {
-  const directory = path.join(root, "invalid-isolation-image"); mkdirSync(directory);
-  const attempts = ["A to B", "B to A"].flatMap((direction) => ["foreign organization read", "foreign customer read", "foreign row under own org",
-    "foreign organization update", "foreign customer delete", "foreign row delete under own org"].map((operation) => ({ direction, operation, outcome: "REFUSED" })));
-  const json = path.join(directory, "tenant-boundary.json");
-  writeFileSync(json, JSON.stringify({ sha, auditedRoleBeforeIsolation: "OWNER", actualProbeRoles: { A: "OWNER", B: "OWNER" }, stateUnchanged: true, attempts }));
-  const files = [json];
-  for (const direction of ["A-to-B", "B-to-A"]) for (const locale of ["en", "ar"]) for (const viewport of ["desktop", "phone"]) {
-    const file = path.join(directory, `${direction}-${locale}-${viewport}.png`);
-    writeFileSync(file, image); files.push(file);
-  }
-  writeFileSync(files.at(-1)!, "not a PNG image despite its filename");
-  await expect(publicAuditSummary(files, "OWNER", sha)).rejects.toThrow("INVALID_IMAGE");
 });
 
 test("packaging failure refuses without a plaintext or completed cipher artifact", async () => {
@@ -731,8 +713,9 @@ test.each([
   { exitCode: 17, reportMode: "passed", complete: false, candidate: false },
   { exitCode: 0, reportMode: "leaky", complete: false, candidate: false },
   { exitCode: 0, reportMode: "passed", complete: true, candidate: true },
-] as const)("native audit requires measured real-role cases: process=$exitCode report=$reportMode candidate=$candidate", async ({ exitCode, reportMode, complete, candidate }) => {
-  const fixtureName = `native-orchestration-${exitCode}-${reportMode}-${candidate}`;
+  { exitCode: 0, reportMode: "passed", complete: false, candidate: false, deals: 7 },
+] as { exitCode: number; reportMode: string; complete: boolean; candidate: boolean; deals?: number }[])("native audit requires measured real-role cases: process=$exitCode report=$reportMode candidate=$candidate deals=$deals", async ({ exitCode, reportMode, complete, candidate, deals = 8 }) => {
+  const fixtureName = `native-orchestration-${exitCode}-${reportMode}-${candidate}-${deals}`;
   const repo = path.join(root, fixtureName);
   const captures = path.join(repo, "synthetic-inputs");
   const runnerTemp = path.join(root, `${fixtureName}-temp`);
@@ -751,9 +734,9 @@ test.each([
     writeFileSync(path.join(cell, "role-cell.json"), JSON.stringify({ sha, route, locale, viewport: { name: viewport },
       role: { roleName: "OWNER" }, observed: "MATCHED", expected: "ALLOWED_ROUTE", requestedPath: `/${route}`, expectedPath: `/${route}`, observedPath: `/${route}` }));
   }
+  if (!candidate) writeDealCells(captures, dealCellKeys.slice(0, deals), image);
   const isolation = path.join(captures, "isolation"); mkdirSync(isolation);
-  const attempts = ["A to B", "B to A"].flatMap((direction) => ["foreign organization read", "foreign customer read", "foreign row under own org",
-    "foreign organization update", "foreign customer delete", "foreign row delete under own org"].map((operation) => ({ direction, operation, outcome: "REFUSED" })));
+  const attempts = isolationAttempts();
   writeFileSync(path.join(isolation, "tenant-boundary.json"), JSON.stringify({ sha, auditedRoleBeforeIsolation: "OWNER",
     actualProbeRoles: { A: "OWNER", B: "OWNER" }, stateUnchanged: true, attempts }));
   for (const direction of ["A-to-B", "B-to-A"]) for (const locale of ["en", "ar"]) for (const viewport of ["desktop", "phone"]) {
@@ -781,7 +764,7 @@ test.each([
       CONVEX_PREVIEW_URL: "https://tame-mouse-328.convex.cloud", CONVEX_PREVIEW_CREATED_AT: "1234567",
     }) }) });
   expect(diagnosticCalls).toBe(exitCode === 0 ? 0 : 1);
-  expect(outcome).toMatchObject({ cellsComplete: true, observedCells: 140, isolationVerified: true,
+  expect(outcome).toMatchObject({ cellsComplete: true, observedCells: 144, isolationVerified: true,
     complete, execution: exitCode === 0 ? "SUCCEEDED" : "FAILED",
     roleRegressionsVerified: reportMode === "passed",
     roleRegressionsMeasurement: reportMode === "passed" ? "PASS" : hasReport ? "FAIL" : "UNAVAILABLE",
@@ -789,6 +772,9 @@ test.each([
       hasReport ? "passed" : "missing", reportMode === "leaky" ? { 2: "playwright/tests/audit-role-access.spec.ts:12" } : {}),
     roleRegressionsUnlistedCount: reportMode === "leaky" ? 1 : 0,
     visualReview: "UNAVAILABLE_UNTIL_LOCAL_DECRYPT_AND_INSPECTION" });
+  expect(outcome).toMatchObject(candidate
+    ? { expectedDealCells: 0, observedDealCells: 0, dealCellsMeasurement: "NOT_PART_OF_RUN" }
+    : { expectedDealCells: 8, observedDealCells: deals, dealCellsMeasurement: deals === 8 ? "PASS" : "UNAVAILABLE" });
   expect(outcome).not.toHaveProperty("roleRegressionsUnexpectedCount");
   const publication = path.join(runnerTemp, "pilot-role-audit-public");
   const publishedText = readFileSync(path.join(publication, "results.json"), "utf8");

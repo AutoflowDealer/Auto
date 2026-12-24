@@ -3,17 +3,19 @@
  *
  *   node scripts/ci/selectUnitTests.mjs --event <name> --out <selection.json>
  *
- * Writes the decision (mode full | docs-only, a reason, and for docs-only the
- * base commit and run whose coverage is re-used) to --out and to $GITHUB_OUTPUT. It exits 0 with
- * mode=full on every error: an undecidable change is the full suite, never a
- * skip.
+ * Writes the decision (mode full | docs-only | queue-reuse | affected, a
+ * reason, and for the last three the commit and run whose coverage is re-used),
+ * the slice matrix and the test counts to --out and to $GITHUB_OUTPUT; an
+ * affected run also gets its selection file next to --out. It exits 0 with mode=full on every error: an undecidable
+ * change is the full suite, never a skip.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
-import { AFFECTED_SWITCH_VARIABLE, classifyChange, parseAffectedSwitch, parseChildAnswer, parseRawDiff } from "./unitTestSelection.mjs";
+import { findQueueTestsRun } from "./queueTestsRun.mjs";
+import { AFFECTED_SWITCH_VARIABLE, classifyChange, FULL_SLICE_COUNT, parseAffectedSwitch, parseChildAnswer, parseRawDiff } from "./unitTestSelection.mjs";
 
 /** @typedef {import("./unitTestSelection.mjs").Decision} Decision */
 /** @typedef {{ id: number, head_sha: string, head_branch: string, conclusion: string }} WorkflowRun */
@@ -43,6 +45,19 @@ export async function findBaseCoverageRun({ repo, sha, gh }) {
   return null;
 }
 
+/**
+ * `findBaseCoverageRun`, with a failed lookup read as "no report": the caller then runs the full suite.
+ * @param {{ repo: string, sha: string, gh: GhFn }} input
+ * @returns {Promise<string | null>}
+ */
+async function baseRunOrNull(input) {
+  try {
+    return await findBaseCoverageRun(input);
+  } catch {
+    return null;
+  }
+}
+
 const git = (root, args) => execFileSync(resolveTrustedGitExecutable(), args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 
 /**
@@ -51,7 +66,7 @@ const git = (root, args) => execFileSync(resolveTrustedGitExecutable(), args, { 
  * token throws, and `decide` turns any throw into the full suite.
  * @type {GhFn}
  */
-export async function ghJson([requestPath]) {
+export async function ghJson([requestPath], timeoutMs = 30_000) {
   const token = process.env.GH_TOKEN;
   if (!token) throw new Error("GH_TOKEN is not set");
   const response = await fetch(`https://api.github.com/${requestPath}`, {
@@ -60,7 +75,7 @@ export async function ghJson([requestPath]) {
       Authorization: `Bearer ${token}`,
       "X-GitHub-Api-Version": "2022-11-28",
     },
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) throw new Error(`GitHub GET ${requestPath.split("?")[0]} answered ${response.status}`);
   return response.json();
@@ -125,31 +140,61 @@ function runShadowChild(input) {
   if (result.status !== 0) throw new Error(`shadow child exited ${result.status}`);
   // Strict allow-list: a fresh object from known fields only; anything else is "no report". The validator lives in
   // unitTestSelection.mjs (no imports): this process awaits nothing but the synchronous, timeout-bounded spawn.
-  return parseChildAnswer(JSON.parse(result.stdout));
+  const answer = parseChildAnswer(JSON.parse(result.stdout));
+  if (answer.report.switch !== input.switchValue) throw new Error("shadow child answered for another switch value");
+  return answer;
 }
 
 /**
- * SCRUM-1149 phase 2(c): attach what the affected run WOULD be. The decision's
- * mode is untouched; `on` behaves as `shadow` until phases 2(d) and 2(e).
+ * SCRUM-1149: the `affected` decision, when `on` has everything it needs: a pull
+ * request, a selection with a slice count, and a coverage report of the exact
+ * base commit to lay it over. Anything missing leaves the full decision and the
+ * report as a shadow one.
+ * @param {Decision} decision
+ * @param {NonNullable<Decision["affected"]>} report
+ * @param {{ repo: string, gh: GhFn, baseSha?: string }} base
+ * @param {string | undefined} event
+ * @returns {Promise<Decision>}
+ */
+async function promote(decision, report, { repo, gh, baseSha }, event) {
+  const shadow = { ...decision, affected: report };
+  if (event !== "pull_request" || !baseSha || report.switch !== "on" || report.status !== "selected" || !report.sliceCount || !report.selected?.length) return shadow;
+  const baseRunId = await baseRunOrNull({ repo, sha: baseSha, gh });
+  if (!baseRunId) return shadow;
+  const affected = { ...report, effective: "affected" };
+  SUMMARIES.set(affected, affectedRunSummary(affected));
+  return { mode: "affected", reason: `affected unit tests: ${report.selected.length} of ${report.total} test files`, baseRunId, baseSha, affected };
+}
+
+/** @param {NonNullable<Decision["affected"]>} report */
+function affectedRunSummary(report) {
+  return `## Affected unit tests\n\nSwitch: \`on\`. This pull request runs **${report.selected?.length} of ${report.total}** test files on ${report.sliceCount} slices. The merge queue runs the full suite.\n`;
+}
+
+/**
+ * SCRUM-1149: attach what the affected run would be and, at `on`, act on it.
  * With the switch off nothing is spawned or imported.
  * @param {Decision} decision
- * @param {{ affectedSwitch?: string, eventPayload: () => unknown, beforeShadow?: (decision: Decision) => void }} affectedInput
+ * @param {{ affectedSwitch?: string, eventPayload: () => unknown, beforeShadow?: (decision: Decision) => void, repo: string, gh: GhFn, baseSha?: string }} affectedInput
  * @param {{ root: string, event: string | undefined, changed: { status: string, path: string }[] }} context
  * @returns {Promise<Decision>}
  */
 async function withAffected(decision, affectedInput, context) {
   const switchValue = parseAffectedSwitch(affectedInput.affectedSwitch);
   if (switchValue === "off" || decision.mode !== "full") return decision;
-  // The required plan and outputs are written BEFORE any shadow work, so nothing the child does can stand between them.
-  try {
-    affectedInput.beforeShadow?.(decision);
-  } catch (error) {
-    throw new RequiredWriteError(error);
+  // At `shadow` the required plan and outputs are written BEFORE any shadow work, so nothing the child does can stand
+  // between them. At `on` the outputs depend on the child's answer, which its timeout bounds.
+  if (switchValue === "shadow") {
+    try {
+      affectedInput.beforeShadow?.(decision);
+    } catch (error) {
+      throw new RequiredWriteError(error);
+    }
   }
   try {
     const { report, summary } = runShadowChild({ ...context, payload: affectedInput.eventPayload(), switchValue });
     SUMMARIES.set(report, summary);
-    return { ...decision, affected: report };
+    return await promote(decision, report, affectedInput, context.event);
   } catch (error) {
     // No report, plan unchanged: the shadow code must never change what a required check does.
     console.log(`::warning title=Affected shadow::skipped: ${String(error instanceof Error ? error.message : error).replace(/[\r\n]+/g, " ").slice(0, 200)}`);
@@ -158,13 +203,33 @@ async function withAffected(decision, affectedInput, context) {
 }
 
 /**
- * @param {{ root: string, event: string | undefined, repo: string, gh?: GhFn, affectedSwitch?: string, eventPayload?: unknown, beforeShadow?: (decision: Decision) => void }} input  eventPayload may be a function, read only when the switch is on; beforeShadow runs just before the shadow child is spawned
+ * A first-attempt push to main may re-use the merge queue's result (ADR
+ * 2026-12-23). "Re-run all jobs" is attempt 2 or later and stays full.
  * @returns {Promise<Decision>}
  */
-export async function decide({ root, event, repo, gh = ghJson, affectedSwitch, eventPayload, beforeShadow }) {
-  const extra = { affectedSwitch, beforeShadow, eventPayload: typeof eventPayload === "function" ? eventPayload : () => eventPayload };
+async function decidePush({ repo, sha, gh }) {
+  const full = (why) => ({ mode: "full", reason: `event 'push' runs the full suite: ${why}` });
+  try {
+    const found = await findQueueTestsRun({ repo, sha, gh });
+    if (!found.runId) return full(found.refusal);
+    const { runId: baseRunId, artifactId: baseArtifactId, attempt: baseAttempt } = found;
+    return { mode: "queue-reuse", reason: `merge-queue run ${baseRunId} passed every unit test on this commit`, baseRunId, baseArtifactId, baseAttempt, baseSha: sha };
+  } catch (error) {
+    return full(`the merge-queue lookup failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/**
+ * @param {{ root: string, event: string | undefined, repo: string, ref?: string, runAttempt?: string, sha?: string, gh?: GhFn, affectedSwitch?: string, eventPayload?: unknown, beforeShadow?: (decision: Decision) => void }} input  eventPayload may be a function, read only when the switch is on; beforeShadow runs just before the shadow child is spawned
+ * @returns {Promise<Decision>}
+ */
+export async function decide({ root, event, repo, ref, runAttempt, sha, gh = ghJson, affectedSwitch, eventPayload, beforeShadow }) {
+  const extra = { affectedSwitch, beforeShadow, repo, gh, eventPayload: typeof eventPayload === "function" ? eventPayload : () => eventPayload };
   if (event !== "pull_request") {
-    return await withAffected({ mode: "full", reason: `event '${event}' always runs the full suite` }, extra, { root, event, changed: [] });
+    const decision = event === "push" && ref === "refs/heads/main" && runAttempt === "1"
+      ? await decidePush({ repo, sha, gh })
+      : { mode: /** @type {const} */ ("full"), reason: `event '${event}' (ref '${ref ?? ""}', attempt '${runAttempt ?? ""}') runs the full suite` };
+    return await withAffected(decision, extra, { root, event, changed: [] });
   }
   // The checkout is the PR merge commit: first parent = the base it was merged
   // into, second = the head. Anything else is not understood, so it is full.
@@ -176,15 +241,42 @@ export async function decide({ root, event, repo, gh = ghJson, affectedSwitch, e
   const changed = parseRawDiff(git(root, ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", baseSha, "HEAD"]));
 
   const first = classifyChange({ event, changed, baseCoverageAvailable: true });
-  if (first.mode !== "docs-only") return await withAffected(first, extra, { root, event, changed });
-  let baseRunId = null;
-  try {
-    baseRunId = await findBaseCoverageRun({ repo, sha: baseSha, gh });
-  } catch {
-    baseRunId = null;
-  }
+  if (first.mode !== "docs-only") return await withAffected(first, { ...extra, baseSha }, { root, event, changed });
+  const baseRunId = await baseRunOrNull({ repo, sha: baseSha, gh });
   const final = classifyChange({ event, changed, baseCoverageAvailable: baseRunId !== null });
-  return final.mode === "docs-only" ? { ...final, baseRunId, baseSha } : await withAffected(final, extra, { root, event, changed });
+  return final.mode === "docs-only" ? { ...final, baseRunId, baseSha } : await withAffected(final, { ...extra, baseSha }, { root, event, changed });
+}
+
+/** `unit-plan.json` -> `unit-plan.selection.json`, the file the runner reads through AUTOFLOW_UNIT_SELECTION. */
+export function selectionPath(out) {
+  return `${out.replace(/\.json$/, "")}.selection.json`;
+}
+
+/**
+ * SCRUM-1149: writes the selection BEFORE anything says `affected`. Without the
+ * file the run is the full suite.
+ * @param {string} file
+ * @param {Decision} decision
+ * @returns {Decision}
+ */
+export function withSelectionFile(file, decision) {
+  if (decision.mode !== "affected") return decision;
+  try {
+    writeFileSync(file, `${JSON.stringify({ mode: "affected", selected: decision.affected?.selected, sliceCount: decision.affected?.sliceCount }, null, 2)}\n`, { mode: 0o600 });
+    return decision;
+  } catch (error) {
+    return { mode: "full", reason: `the selection file could not be written: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+/**
+ * The matrix and the test counts of `$GITHUB_OUTPUT`. Only an affected run has fewer slices or any counts.
+ * @param {Decision["affected"]} affected  passed for an affected run only
+ */
+export function matrixOutputs(affected) {
+  const count = affected?.sliceCount ?? FULL_SLICE_COUNT;
+  const slices = JSON.stringify(Array.from({ length: count }, (_, index) => index + 1));
+  return `slices=${slices}\nslice_count=${count}\nselected_tests=${affected?.selected?.length ?? ""}\ntotal_tests=${affected?.total ?? ""}\n`;
 }
 
 /** The pull request event payload (`$GITHUB_EVENT_PATH`), or null when it is missing or not JSON. */
@@ -205,7 +297,7 @@ function readEventPayload(env, cwd) {
  */
 async function reportAffected(affected, affectedSwitch, env) {
   try {
-    console.log(`affected shadow (${affectedSwitch}): ${affected.status}, ${affected.selected?.length ?? "-"} of ${affected.total ?? "-"} test files`);
+    console.log(`affected ${affected.effective} (${affectedSwitch}): ${affected.status}, ${affected.selected?.length ?? "-"} of ${affected.total ?? "-"} test files`);
     if (env.GITHUB_STEP_SUMMARY) {
       const summary = SUMMARIES.get(affected);
       if (summary) appendFileSync(env.GITHUB_STEP_SUMMARY, summary);
@@ -233,7 +325,7 @@ export async function main(args, env, cwd) {
   const affectedSwitch = parseAffectedSwitch(env[AFFECTED_SWITCH_VARIABLE]);
   let outputsWritten = false;
   /** The required part of the decision: the plan file and `$GITHUB_OUTPUT`, written once and never from anything the child produced. */
-  const writeRequired = (required) => {
+  const writeRequired = (required, affected) => {
     if (outputsWritten) return;
     writeFileSync(path.resolve(cwd, out), `${JSON.stringify(required, null, 2)}\n`);
     const reason = String(required.reason).replace(/[\r\n]+/g, " ").slice(0, 300);
@@ -242,7 +334,7 @@ export async function main(args, env, cwd) {
     // One string, appended once, with the latch set first: a partial failure can never be followed by a second block.
     outputsWritten = true;
     if (env.GITHUB_OUTPUT) {
-      const block = `mode=${required.mode}\nreason=${reason}\nbase_run_id=${required.baseRunId ?? ""}\nbase_sha=${required.baseSha ?? ""}\naffected_switch=${affectedSwitch}\n`;
+      const block = `mode=${required.mode}\nreason=${reason}\nbase_run_id=${required.baseRunId ?? ""}\nbase_sha=${required.baseSha ?? ""}\nbase_artifact_id=${required.baseArtifactId ?? ""}\nbase_attempt=${required.baseAttempt ?? ""}\naffected_switch=${affectedSwitch}\n${matrixOutputs(required.mode === "affected" ? affected : undefined)}`;
       appendFileSync(env.GITHUB_OUTPUT, block);
     }
   };
@@ -253,6 +345,9 @@ export async function main(args, env, cwd) {
       root: cwd,
       event: arg("--event"),
       repo: env.GITHUB_REPOSITORY ?? "",
+      ref: env.GITHUB_REF,
+      runAttempt: env.GITHUB_RUN_ATTEMPT,
+      sha: env.GITHUB_SHA,
       affectedSwitch: env[AFFECTED_SWITCH_VARIABLE],
       eventPayload: () => readEventPayload(env, cwd),
       beforeShadow: writeRequired,
@@ -263,6 +358,7 @@ export async function main(args, env, cwd) {
     if (error instanceof RequiredWriteError) throw error.cause;
     decision = { mode: "full", reason: `selection failed: ${error instanceof Error ? error.message : String(error)}` };
   }
+  decision = withSelectionFile(selectionPath(path.resolve(cwd, out)), decision);
   if (!decision.affected) {
     writeRequired(decision);
     return decision;
@@ -270,7 +366,7 @@ export async function main(args, env, cwd) {
   // REQUIRED (propagates): the plan file and $GITHUB_OUTPUT, written once in writeRequired. Everything below is BEST
   // EFFORT: the shadow report goes to its OWN file, never over the required plan, so no failure here can change it.
   const { affected, ...required } = decision;
-  writeRequired(required);
+  writeRequired(required, affected);
   try {
     writeFileSync(affectedPlanPath(path.resolve(cwd, out)), `${JSON.stringify(decision, null, 2)}\n`);
   } catch (error) {

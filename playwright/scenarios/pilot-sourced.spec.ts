@@ -5,6 +5,7 @@ import { authenticatedConvexClient, resolveOrgId, testDataSuffix, testVin, APPRO
 import { newContainedContext } from "../containedContext";
 import { recordCashSale } from "../fixtures/cashSale";
 import { ensureFinanceCompany, openDealDetails } from "../fixtures/financedDeal";
+import { closedMark, exactlyOneOf } from "../fixtures/dealPageEither";
 import {
   type FinancedScenario, scenarioCustomer, quoteFinancedDeal, startApplication,
   approveCreditDecision, recordApproved, recordQuotationAmount, prepareFinancedDealForClosing,
@@ -68,13 +69,14 @@ async function sourcedFinance(page: Page, browser: Browser, route: "THROUGH_DEAL
     await approveCreditDecision(managerPage, dealUrl);
     await recordQuotationAmount(page, dealUrl, 12_500);
     await recordApproved(managerPage, dealUrl, 12_500, scenario);
-    await prepareFinancedDealForClosing(managerPage, dealUrl, scenario);
-    // Only the OWNER's actual product authority chooses the supplier route.
+    // Only the OWNER's actual product authority chooses the supplier route, and only before the
+    // handover: the first-payment check there is made against it (SCRUM-1017).
     await page.goto(dealUrl);
     await openDealDetails(page);
     const choice = page.getByTestId("deal-settlement-route").getByRole("radio", { name: route === "THROUGH_DEALERSHIP" ? /^Through the dealership/ : /^Direct to the supplier/ });
     await choice.click();
     await expect(choice).toHaveAttribute("aria-checked", "true");
+    await prepareFinancedDealForClosing(managerPage, dealUrl, scenario);
     const before = await snapshotLedger(await authenticatedConvexClient(page), orgId);
     await closeFinancedDeal(managerPage);
     await drainOutbox(await authenticatedConvexClient(page), orgId);
@@ -96,7 +98,7 @@ async function sourcedFinance(page: Page, browser: Browser, route: "THROUGH_DEAL
       // External payment advice is not a dealership bank receipt.
       await page.reload();
       await openDealDetails(page);
-      await page.getByRole("button", { name: "Record payment to the supplier", exact: true }).click();
+      await page.getByRole("button", { name: exactlyOneOf("Record payment to the supplier", "They were paid") }).click();
       const advice = page.getByRole("dialog");
       await advice.locator("#supplier-advice-amount").fill("12500");
       await advice.locator("#supplier-advice-reference").fill("QA TEST G8 advice");
@@ -106,7 +108,7 @@ async function sourcedFinance(page: Page, browser: Browser, route: "THROUGH_DEAL
       expectLedgerDelta(await ledgerDelta(await authenticatedConvexClient(page), orgId, adviceBefore), {});
     }
     await managerPage.reload();
-    await expect(managerPage.getByTestId("deal-header").getByText("Closed", { exact: true })).toBeVisible();
+    await expect(closedMark(managerPage)).toBeVisible();
   } finally { await manager.close(); }
 }
 

@@ -1,6 +1,14 @@
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
 
+/** SCRUM-1207: the car, customer or deal a team message points at. A deal is a sale or a finance application. */
+export const messageRecordValidator = v.union(
+  v.object({ kind: v.literal("vehicle"), id: v.id("vehicles") }),
+  v.object({ kind: v.literal("customer"), id: v.id("customers") }),
+  v.object({ kind: v.literal("sale"), id: v.id("sales") }),
+  v.object({ kind: v.literal("application"), id: v.id("financeApplications") })
+);
+
 export const internalMessagingTables = {
   // ─── Internal team messaging (DMs + group chats, org-scoped) ─────────────────
 
@@ -21,6 +29,7 @@ export const internalMessagingTables = {
     conversationId: v.id("dmConversations"),
     senderId: v.id("users"),
     body: v.string(),
+    record: v.optional(messageRecordValidator),
   }).index("by_conversation", ["conversationId"]),
 
   // Per-participant state: read receipts + typing + mute preference.

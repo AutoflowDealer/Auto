@@ -2,7 +2,7 @@ import { resolveFinancierLeg } from "../../utils/dealSettlementFigures";
 import { ConvexError } from "convex/values";
 import { type MutationCtx, type QueryCtx } from "../../_generated/server";
 import { type Doc, type Id } from "../../_generated/dataModel";
-import { requireOwnedRow } from "../../utils/tenancy";
+import { requireOwnedRow, type TenantAuthContext } from "../../utils/tenancy";
 import { assertNoActiveDealUnwind } from "../../utils/dealUnwindGuard";
 import { notifyManagers, getActorName } from "../../utils/notifications";
 import {
@@ -22,6 +22,9 @@ import {
   chequesForApplication,
   isLiveFcCheque,
   hasClearedLinkedCheque,
+  assertLiveChequeAsReviewed,
+  reviewedFingerprint,
+  type ReviewedCheque,
 } from "../../utils/fcCheque";
 import { manualPayerOf } from "../../utils/manualFinancePayer";
 import { proveFinanceReceiptAuthority } from "./financeReceivables";
@@ -71,7 +74,27 @@ type ConfirmDisbursementInput = {
   idempotencyKey: string;
   expectedDisbursementVersion?: number;
   bankAccountId?: Id<"bankAccounts">;
-};
+} & ReviewedCheque;
+
+/** What makes a confirm the same request again. Each optional part joins only when sent, so older keys still replay. */
+export function confirmDisbursementReplayKey(
+  args: ConfirmDisbursementInput,
+  version: number,
+  role: Doc<"roles">,
+) {
+  return {
+    fingerprint: JSON.stringify({
+      applicationId: args.applicationId,
+      disbursedAmountMinor: args.disbursedAmountMinor,
+      ...(version > 1 ? { disbursementVersion: version } : {}),
+      ...(args.bankAccountId ? { bankAccountId: args.bankAccountId } : {}),
+      ...reviewedFingerprint(args, role),
+    }),
+    ...(version > 1
+      ? { onFingerprintConflict: (): never => refuseFinanceReturn("FINANCE_CONFIRM_STALE_REQUEST") }
+      : {}),
+  };
+}
 
 /**
  * Records actual receipt of disbursement funds from the finance company.
@@ -90,7 +113,7 @@ type ConfirmDisbursementInput = {
 export async function executeConfirmDisbursement(
   ctx: MutationCtx,
   args: ConfirmDisbursementInput,
-  user: Doc<"users">,
+  { user, role }: TenantAuthContext,
   version: number,
   markChequeClearedCore: (
     ctx: MutationCtx,
@@ -126,6 +149,8 @@ export async function executeConfirmDisbursement(
       "Disbursement can only be confirmed on a closed application.",
     );
   if (app.disbursedAt) refuseFinanceReturn("FINANCE_CONFIRM_ALREADY_CONFIRMED");
+  // SCRUM-974 (520): before any other cheque refusal, so a swapped cheque is named as a change.
+  assertLiveChequeAsReviewed(await chequesForApplication(ctx, args.orgId, args.applicationId), args, role);
   if (!app.companyId && manualPayerOf(app) === null) {
     // Same resolver as the cockpit, so the screen and this guard cannot
     // disagree about whether a finance company pays on this deal.
@@ -174,7 +199,7 @@ export async function executeConfirmDisbursement(
   }
   if (app.expectedPaymentMethod !== "CHEQUE") {
     const stillLive = (
-      await chequesForApplication(ctx, args.applicationId)
+      await chequesForApplication(ctx, args.orgId, args.applicationId)
     ).some(isLiveFcCheque);
     if (stillLive) {
       throw new ConvexError(
@@ -250,7 +275,7 @@ export async function executeConfirmDisbursement(
     // SCRUM-447 D0/D1: the LIVE finance-company cheque, never `.unique()`
     // (lineage is permanent, so retired rows stay linked and would make
     // a unique read throw). Exactly one live row must exist.
-    const allRows = await chequesForApplication(ctx, args.applicationId);
+    const allRows = await chequesForApplication(ctx, args.orgId, args.applicationId);
     // N1-B: a CLEARED linked row is an accounting review whatever sits
     // beside it (live HELD, RETURNED), so it is named FIRST, before any
     // write and before the correct-the-payment refusal.
@@ -380,10 +405,8 @@ export async function executeConfirmDisbursement(
     ctx,
     args.orgId,
     "application.created" as const,
-    {
-      actorName,
-      amount: String(receiptMinor),
-    },
+    // SCRUM-31: no amount. These recipients need not hold view:finance.
+    { actorName },
     { link: `/${args.orgId}/accounting` },
   );
 }

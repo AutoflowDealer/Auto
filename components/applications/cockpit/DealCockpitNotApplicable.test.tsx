@@ -3,13 +3,14 @@
  * whose DISBURSEMENT stage the server marks NOT_APPLICABLE (no finance company
  * pays the dealership).
  *
- * The defect this pins is a contradiction: a rail that says the payment step is
+ * The defect this pins is a contradiction: a page that reads the payment step as
  * not needed beside an action slot that still offers to confirm a payment, or
- * refuses it with "nothing is expected from the finance company". The rail and the
- * slot read the same stage list, so they must agree.
+ * refuses it with "nothing is expected from the finance company". Both read the
+ * same stage list, so they must agree.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, screen } from "@testing-library/react";
+import { renderOpened as render } from "./page/__fixtures__/openDealPage";
 import type { Id } from "../../../convex/_generated/dataModel";
 
 vi.mock("@/components/providers/LanguageProvider", () => ({
@@ -131,8 +132,8 @@ const FINISHED_NA_STAGES = [
   { key: "SETTLEMENT", state: "COMPLETE", authority: "DEALER" },
 ];
 
-function renderCockpit(stageDeepLink?: { value: string | null; onChange: (key: string | null) => void }) {
-  return render(<DealCockpit orgId={ORG} applicationId={APP} stageDeepLink={stageDeepLink} />);
+function renderCockpit() {
+  return render(<DealCockpit orgId={ORG} applicationId={APP} />);
 }
 
 function arrange(stages: unknown[]) {
@@ -142,6 +143,16 @@ function arrange(stages: unknown[]) {
   queryResults.set(GET_QUERY, application());
 }
 
+/** Neither the confirmation nor any sentence that says the payment is owed or withheld. */
+function expectNoPaymentActionOrRefusal(container: HTMLElement) {
+  expect(screen.queryByRole("button", { name: /ConfirmDisbursement|ConfirmSupplierDisbursement/ })).toBeNull();
+  expect(container.textContent).not.toContain("DisbursementUnavailable");
+  expect(container.textContent).not.toContain("DisbursementNeedsPermission");
+  expect(container.textContent).not.toContain("SupplierDisbursementUnavailable");
+}
+
+const panelTone = () => screen.getByTestId("deal-next-step").getAttribute("data-tone");
+
 afterEach(() => {
   cleanup();
   queryResults.clear();
@@ -149,116 +160,22 @@ afterEach(() => {
 });
 
 describe("a CLOSED deal whose DISBURSEMENT stage is NOT_APPLICABLE", () => {
-  test("is a finished deal: the calm completion line, not a rail waiting on something", () => {
-    arrange(FINISHED_NA_STAGES);
-    renderCockpit();
-
-    expect(screen.getByTestId("deal-stages-toggle")).toBeTruthy();
-    // No live stage, so no next-step card and no rail until it is opened.
-    expect(screen.queryByTestId("deal-next-step")).toBeNull();
-    expect(screen.queryByTestId("deal-stage-rail")).toBeNull();
-  });
-
-  test("Sol UI-446-1: the collapsed summary is neutral: no completion claim, no success tick, complete and not-needed counted apart", () => {
-    arrange(FINISHED_NA_STAGES);
-    renderCockpit();
-    const summary = screen.getByTestId("deal-stages-toggle").parentElement as HTMLElement;
-    expect(summary.textContent).not.toContain("DealAllStagesComplete");
-    expect(summary.textContent).toContain("DealStagesFinished");
-    expect(summary.textContent).toContain("6");
-    expect(summary.textContent).toContain("DealStagesCompleteCount");
-    expect(summary.textContent).toContain("1");
-    expect(summary.textContent).toContain("DealStagesNotNeededCount");
-    expect(summary.querySelector("svg.lucide-check")).toBeNull();
-    expect(summary.querySelector(".text-emerald-800")).toBeNull();
-  });
-
-  test("control: an all-COMPLETE deal keeps the original completion line, tick and count", () => {
-    arrange(FINISHED_NA_STAGES.map((stage) => ({ ...stage, state: "COMPLETE" })));
-    renderCockpit();
-    const summary = screen.getByTestId("deal-stages-toggle").parentElement as HTMLElement;
-    expect(summary.textContent).toContain("DealAllStagesComplete");
-    expect(summary.textContent).toContain("(7)");
-    expect(summary.textContent).not.toContain("DealStagesFinished");
-    expect(summary.querySelector("svg.lucide-check")).not.toBeNull();
-  });
-
-  test("the rail and the slot agree: not needed on the node, and NO payment action or refusal anywhere", () => {
+  test("is a finished deal, not one waiting on something, and offers no payment action or refusal", () => {
     arrange(FINISHED_NA_STAGES);
     const { container } = renderCockpit();
-    fireEvent.click(screen.getByTestId("deal-stages-toggle"));
 
-    const node = screen.getByTestId("deal-stage-node-DISBURSEMENT");
-    expect(node.getAttribute("aria-label")).toContain("StageStateNotApplicable");
-    expect(node.getAttribute("aria-label")).toContain("StageNotApplicableReasonDisbursement");
-    // The slot: neither the confirmation nor the sentence that used to contradict the rail.
-    expect(screen.queryByRole("button", { name: "ConfirmDisbursement" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "ConfirmSupplierDisbursement" })).toBeNull();
-    expect(container.textContent).not.toContain("DisbursementUnavailable");
-    expect(container.textContent).not.toContain("DisbursementNeedsPermission");
-    expect(container.textContent).not.toContain("SupplierDisbursementUnavailable");
+    expect(panelTone()).toBe("DONE");
+    expect(screen.queryByTestId("deal-stopped")).toBeNull();
+    expectNoPaymentActionOrRefusal(container);
   });
 
   test("a caller without the confirmation permission gets the same answer: not needed, not 'ask a manager'", () => {
     arrange(FINISHED_NA_STAGES);
     permissions.delete(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
     const { container } = renderCockpit();
-    fireEvent.click(screen.getByTestId("deal-stages-toggle"));
-    expect(container.textContent).not.toContain("DisbursementNeedsPermission");
-    expect(screen.getByTestId("deal-stage-node-DISBURSEMENT").getAttribute("aria-label")).toContain(
-      "StageStateNotApplicable"
-    );
-  });
 
-  test("opening the step says it is not needed and why, names no owner; it has no button but the way back", () => {
-    arrange(FINISHED_NA_STAGES);
-    renderCockpit({ value: "DISBURSEMENT", onChange: () => {} });
-
-    const view = screen.getByTestId("deal-stage-view");
-    expect(view.getAttribute("data-mode")).toBe("notApplicable");
-    expect(view.getAttribute("data-stage")).toBe("DISBURSEMENT");
-    expect(within(view).getByText("StageStateNotApplicable")).toBeTruthy();
-    expect(within(view).getByTestId("deal-stage-view-note").textContent).toBe("StageNotApplicableReasonDisbursement");
-    // Sol UI-446-2: a not-needed step never shows an owner, not even "nobody".
-    expect(within(view).queryByTestId("deal-stage-view-owner")).toBeNull();
-    expect(view.textContent).not.toContain("StageViewWhoActs");
-    expect(within(view).queryByTestId("deal-stage-view-needs")).toBeNull();
-    expect(within(view).queryByTestId("deal-stage-view-record")).toBeNull();
-    // The back control is the only control.
-    expect(within(view).getAllByRole("button")).toHaveLength(1);
-  });
-
-  test("it names no finance-company owner anywhere on its node", () => {
-    arrange(FINISHED_NA_STAGES);
-    renderCockpit();
-    fireEvent.click(screen.getByTestId("deal-stages-toggle"));
-    const node = screen.getByTestId("deal-stage-node-DISBURSEMENT");
-    expect(node.getAttribute("aria-label")).not.toContain("StageOwnerFinanceCompany");
-    expect(within(node).queryByTestId("deal-stage-owner")).toBeNull();
-    // Every other node keeps its owner.
-    expect(within(screen.getByTestId("deal-stage-node-HANDOVER")).getByTestId("deal-stage-owner")).toBeTruthy();
-  });
-});
-
-describe("controls: real stages still show their owner", () => {
-  test("a past step (Handover) shows who acted", () => {
-    arrange(FINISHED_NA_STAGES);
-    renderCockpit({ value: "HANDOVER", onChange: () => {} });
-    const view = screen.getByTestId("deal-stage-view");
-    expect(view.getAttribute("data-mode")).toBe("past");
-    expect(within(view).getByTestId("deal-stage-view-owner").textContent).toContain("StageOwnerDealership");
-  });
-
-  test("a future step shows who will act", () => {
-    arrange(
-      FINISHED_NA_STAGES.map((stage) =>
-        stage.key === "HANDOVER" ? { ...stage, state: "PENDING" } : stage.key === "SETTLEMENT" ? { ...stage, state: "PENDING" } : stage
-      )
-    );
-    renderCockpit({ value: "SETTLEMENT", onChange: () => {} });
-    const view = screen.getByTestId("deal-stage-view");
-    expect(view.getAttribute("data-mode")).toBe("future");
-    expect(within(view).getByTestId("deal-stage-view-owner").textContent).toContain("StageOwnerDealership");
+    expect(panelTone()).toBe("DONE");
+    expectNoPaymentActionOrRefusal(container);
   });
 });
 
@@ -292,21 +209,35 @@ describe("an UNDER_REVIEW deal whose documents stage is NOT_APPLICABLE", () => {
   test("the approver is offered the credit decision, not a documents step", () => {
     underReview("NOT_APPLICABLE");
     const { container } = renderCockpit();
-    expect(screen.getByTestId("deal-next-step-action").textContent).toBe("RecordCreditDecisionAction");
+    expect(screen.getByTestId("deal-next-step-action").textContent).toContain("RecordCreditDecisionAction");
     expect(container.textContent).not.toContain("CompleteDocumentsFirstAction");
     expect(container.textContent).not.toContain("CreditApprovalNeedsDocuments");
   });
 
   test("control: an outstanding documents stage still sends the approver to the documents first", () => {
+    permissions.add(PERMISSIONS.VIEW_FINANCE_APPLICATIONS);
+    permissions.add(PERMISSIONS.VERIFY_FINANCE_DOCUMENTS);
     underReview("BLOCKED");
-    const { container } = renderCockpit();
-    expect(container.textContent).toContain("CreditApprovalNeedsDocuments");
-    expect(screen.queryByTestId("deal-next-step-action")?.textContent).not.toBe("RecordCreditDecisionAction");
+    renderCockpit();
+    const main = screen.getByTestId("deal-next-step-action").textContent;
+    expect(main).toContain("CompleteDocumentsFirstAction");
+    expect(main).not.toContain("RecordCreditDecisionAction");
+  });
+
+  test("an approver who cannot touch the documents is told who does, and is not offered the approval as the step", () => {
+    underReview("BLOCKED");
+    renderCockpit();
+    expect(screen.getByTestId("deal-next-step-note").textContent).toContain("DocumentsNeedUploader");
+    expect(screen.queryByTestId("deal-next-step-action")).toBeNull();
+    // Recording the decision (a rejection needs no documents) stays one quiet click away.
+    expect(screen.getByTestId("deal-next-step-secondary").textContent).toContain("RecordCreditDecisionAction");
   });
 });
 
 describe("live-stage selection skips a NOT_APPLICABLE stage", () => {
-  test("the stage after it is the live one, with its own card, and the payment stage is not", () => {
+  const currentStep = () => screen.getByTestId("deal-steps").querySelector('[aria-current="step"]');
+
+  test("the stage after it is the live one, and the payment stage is not", () => {
     arrange(
       FINISHED_NA_STAGES.map((stage) =>
         stage.key === "SETTLEMENT"
@@ -314,13 +245,11 @@ describe("live-stage selection skips a NOT_APPLICABLE stage", () => {
           : stage
       )
     );
-    renderCockpit();
+    const { container } = renderCockpit();
 
-    const nodes = screen.getByTestId("deal-stage-rail").querySelectorAll('[aria-current="step"]');
-    expect(nodes).toHaveLength(1);
-    expect((nodes[0] as HTMLElement).getAttribute("data-testid")).toBe("deal-stage-node-SETTLEMENT");
-    expect(screen.getByTestId("deal-next-step")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "ConfirmDisbursement" })).toBeNull();
+    expect(currentStep()?.getAttribute("data-step")).toBe("COLLECTION");
+    expect(panelTone()).toBe("NOW");
+    expectNoPaymentActionOrRefusal(container);
   });
 
   test("a NOT_APPLICABLE stage does not stop the deal reading as unfinished while another stage is live", () => {
@@ -330,8 +259,7 @@ describe("live-stage selection skips a NOT_APPLICABLE stage", () => {
       FINISHED_NA_STAGES.map((stage) => (stage.key === "SETTLEMENT" ? { ...stage, state: "BLOCKED" } : stage))
     );
     renderCockpit();
-    expect(screen.queryByTestId("deal-stages-toggle")).toBeNull();
-    expect(screen.getByTestId("deal-stage-rail")).toBeTruthy();
+    expect(panelTone()).toBe("NOW");
     expect(screen.queryByTestId("deal-stopped")).toBeNull();
   });
 });

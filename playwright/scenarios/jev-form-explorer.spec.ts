@@ -111,65 +111,58 @@ const FORMS: FormSpec[] = [
     success: /Customer added successfully/,
     // CustomerDialog → customers:create (convex/customers.ts create args).
     argKeys: {
-      "First Name *": "firstName",
-      "Last Name *": "lastName",
-      Email: "email",
-      Phone: "phone",
-      WhatsApp: "whatsapp",
-      "National ID / Passport": "nationalId",
-      Address: "address",
+      "First Name": "firstName",
+      "Last Name": "lastName",
+      "Phone (optional)": "phone",
+      "WhatsApp, if different (optional)": "whatsapp",
+      "Email (optional)": "email",
+      "National ID or passport (optional)": "nationalId",
+      "Address (optional)": "address",
     },
   },
   {
     id: "task",
     route: "tasks",
-    trigger: /^Schedule Task$/,
-    title: /^Create Task$/,
-    submit: /^Create Task$/,
-    success: /Task created successfully/,
+    trigger: /^New task$/,
+    title: /^New task$/,
+    submit: /^Add the task$/,
+    success: /Task added/,
     // tasks:create's only free-text arguments (convex/tasks.ts create args).
-    argKeys: { "Task Title *": "title", "Description / Notes": "description" },
-    // The form defaults the due date to now, and the 5-minute alarm cron then
-    // notifies and emails the assignee (convex/crons.ts runTriggerAlarms).
+    argKeys: { "What has to be done?": "title", "Note (optional)": "description" },
+    // The form defaults the due time to the next hour, and the 5-minute alarm cron
+    // then notifies and emails the assignee (convex/crons.ts runTriggerAlarms).
     // Two years out, a disposable preview never reaches it (Codex F614-03).
-    prepare: async (dialog, page) => {
-      const year = new Date().getFullYear() + 2;
-      await dialog.getByRole("button", { name: /\b20\d\d\b/ }).first().click();
-      const next = page.getByRole("button", { name: /next month/i });
-      if (!(await appeared(next, 5_000))) return "date picker did not open";
-      for (let i = 0; i < 24; i++) await next.click();
-      await page.getByRole("gridcell", { name: "15", exact: true }).first().click();
-      await page.keyboard.press("Escape"); // closes the date popover only
-      return (await appeared(dialog.getByRole("button", { name: new RegExp(`\\b${year}\\b`) }), 5_000)) || `due date did not move to ${year}`;
+    prepare: async (dialog) => {
+      const date = `${new Date().getFullYear() + 2}-01-15`;
+      const day = dialog.getByLabel("Which day?", { exact: true });
+      await day.fill(date);
+      return (await day.inputValue()) === date || `due date did not move to ${date}`;
     },
   },
   {
     id: "lead",
     route: "leads",
-    trigger: /^Add Lead$/,
-    title: /^Add Lead$/,
-    submit: /^Add Lead$/,
-    success: /Lead added successfully/,
+    trigger: /^Add a lead$/,
+    title: /^Add a lead$/,
+    submit: /^Add$/,
+    success: /The lead was added/,
     // leads:create's only free-text argument (convex/leads.ts create args).
-    argKeys: { Notes: "notes" },
+    argKeys: { "Note (optional)": "notes" },
     // The customer picker is required: choose the customer this run seeded,
     // never a record another lane created.
     prepare: async (dialog) => {
       if (!seedId) return "this run's seed customer was not confirmed saved";
-      // LeadDialog renders t("SelectCustomer") || "Select a customer".
-      const picker = dialog.getByRole("combobox", { name: /^Select\s?(a\s)?customer$/i });
-      if (!(await appeared(picker, 5_000))) return "customer picker not found";
-      await picker.click();
-      // Scope to this picker's own dropdown: the page has other search boxes and lists.
-      const box = picker.locator("xpath=..");
-      const search = box.locator("input").first();
+      // How they reached us is required too, and nothing is chosen for the person.
+      await dialog.getByLabel("How they reached us", { exact: true }).selectOption({ index: 1 });
+      const search = dialog.getByLabel("Customer", { exact: true });
+      if (!(await appeared(search, 5_000))) return "customer picker not found";
       await search.fill(`QA TEST ${RUN}-SEED`);
-      const options = box.locator('[data-testid^="searchable-option-"]');
+      const options = dialog.locator("[data-match]");
       // The server also returns full-text matches ranked by shared words, so
       // every "QA TEST" customer can appear. Pick the seed by the id the
       // server gave it, not by its text (Codex F614-05): a look-alike name
       // can never be chosen.
-      const seedOptions = box.locator(`[data-testid="searchable-option-${seedId}"]`);
+      const seedOptions = dialog.locator(`[data-match="${seedId}"]`);
       const found = await expect.poll(() => seedOptions.count(), { timeout: 10_000 }).toBe(1).then(() => true, () => false);
       if (!found) {
         const labels = (await options.allInnerTexts()).slice(0, 3).map((s) => s.replace(/\s+/g, " ").slice(0, 60));
@@ -187,7 +180,7 @@ const inScope = (f: FormSpec) => ONLY_FORMS.length === 0 || ONLY_FORMS.includes(
 
 /** Screens that write just by being viewed (jev-explorer.spec.ts, Codex AF-430-04). */
 const WRITES_ON_VIEW = /\/(messages|notifications|social-inbox)(\/|$|\?)/;
-const DUPLICATE_WARNING = /already exists|already has an open lead|موجود|مسجل مسبق/i;
+const DUPLICATE_WARNING = /already exists|already has an open lead|already have a customer|موجود|مسجل مسبق|عنا عميل/i;
 
 type Candidate = { form: FormSpec; field: Field; rule: Rule };
 /** Which save of an attempt: dup-variant's seed, exact control and variant, or a plain attempt. */
@@ -303,7 +296,7 @@ test.describe("Jev form explorer (findings advisory, writes to the preview)", ()
 
     await page.addInitScript(() => {
       localStorage.setItem("autoflow-locale", "en");
-      for (const k of ["messenger_onboarding_seen_v1", "dealer_website_onboarding_seen_v1", "feature_spotlight_seen_v3", "global_search_onboarding_seen_v1"]) {
+      for (const k of ["messenger_onboarding_seen_v1", "dealer_website_onboarding_seen_v1", "feature_spotlight_seen_v3"]) {
         localStorage.setItem(k, "1");
       }
     });
@@ -456,7 +449,7 @@ test.describe("Jev form explorer (findings advisory, writes to the preview)", ()
             return { outcome: classifyErrorToast(text), toast: text };
           }
         }
-        const inline = dialog.locator('[id$="-form-item-message"]');
+        const inline = dialog.locator('[id$="-form-item-message"], [id$="-error"]');
         if ((await inline.count()) > 0 && (await inline.first().innerText().catch(() => "")).trim()) {
           return { outcome: "rejected-inline", toast: (await inline.first().innerText()).trim() };
         }
@@ -486,9 +479,8 @@ test.describe("Jev form explorer (findings advisory, writes to the preview)", ()
       if (!(await appeared(search, 15_000))) return undefined;
       await search.fill(tag);
       // The tag is unique to this attempt, so once it shows the search has settled.
-      await appeared(page.locator("main table").filter({ hasText: tag }).first(), 2_000);
-      const text = await page.locator("main table").innerText().catch(() => "");
-      return text.includes(tag) ? text : undefined;
+      const row = page.locator("main tr, main li").filter({ hasText: tag }).first();
+      return (await appeared(row, 2_000)) ? await row.innerText().catch(() => undefined) : undefined;
     }
 
     // One fresh record per attempt: fill required fields with valid values,

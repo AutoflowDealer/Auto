@@ -370,7 +370,7 @@ Round 3 (Seat 2 HIGH, same matrix row, fifteen further literal records `regressi
 
 ## Approval excess posting leg, SCRUM-613
 
-Matrix row `SCRUM613-approval-excess-leg` binds seven literal tests in `convex/scrum613ApprovalExcessLeg.test.ts` (one scenario record each, `regression/scenarios/money/excess-*` and `no-excess-deal-keeps-its-plan-fingerprint-and-journal-byte-identical`). Owner rulings: SCRUM-613 comments 25968 and 25987. Symbols (JOD, minor units): A approved value, F approved financing, P customer first payment, H deposit rows held, direct = P - H paid to the finance company, E = max(0, F + P - A) the approval excess, D the dealer contribution; D and E are never both above zero. Invariant: the finance company is paid A - F - direct = H - E (not H + D), the sale credits revenue 4100 with A + R + E, and the frozen net revenue is A + R + E - D, so the journal, the frozen sale, the sales report, the income statement, the deal page and the dashboard say the same revenue and profit. Expected values: A 12,500,000, F 11,000,000, P 1,740,000 held, so E 240,000, D 0, forward 1,500,000, cost 9,000,000, revenue 12,740,000, profit 3,740,000; with 740,000 of P confirmed as paid directly (H 1,000,000) the forward is 760,000. The no-excess control keeps its plan fingerprint `v3;JOD;K12500000;G12500000;F1575000;D200000;C1375000;R0`, revenue 11,125,000 and profit 2,125,000; the excess token `;X<E>` appears in a fingerprint only when E is above zero. Unsupported shapes (a consigned vehicle, a manual or missing finance company, a direct-to-supplier route, P above the held deposit with no confirmed direct payment, E above H, a direct payment above A - F) refuse with a coded reason (`EXCESS_SHAPE_UNSUPPORTED`, `EXCESS_FIRST_PAYMENT_UNPROVEN`, `EXCESS_EXCEEDS_HELD_DEPOSIT`, `EXCESS_DIRECT_EXCEEDS_UNFUNDED`) at the shared readiness seam before any write, so finalize, the readiness read and the payment to the finance company agree. Treatment is a single literal `DEALER_PROFIT`; the commission base is unchanged by E. Serial `convex-test` harness evidence only: not the Convex runtime, not real-backend execution, not production data.
+Matrix row `SCRUM613-approval-excess-leg` binds eight literal tests in `convex/scrum613ApprovalExcessLeg.test.ts`, one of them SCRUM-1202 (vehicle handover refuses with `HANDOVER_APPROVAL_FIGURES_UNPOSTABLE` and writes nothing on an excess above the held deposit), and seven in `convex/scrum1229ConsignedExcess.test.ts` (one scenario record each, `regression/scenarios/money/excess-*` and `no-excess-deal-keeps-its-plan-fingerprint-and-journal-byte-identical`). Owner rulings: SCRUM-613 comments 25968 and 25987, SCRUM-1229 comment 27606. Symbols (JOD, minor units): A approved value, F approved financing, P customer first payment, H deposit rows held, direct = P - H paid to the finance company, E = max(0, F + P - A) the approval excess, D the dealer contribution; D and E are never both above zero. Invariant: the finance company is paid A - F - direct = H - E (not H + D), the sale credits revenue 4100 with A + R + E, and the frozen net revenue is A + R + E - D, so the journal, the frozen sale, the sales report, the income statement, the deal page and the dashboard say the same revenue and profit. Expected values: A 12,500,000, F 11,000,000, P 1,740,000 held, so E 240,000, D 0, forward 1,500,000, cost 9,000,000, revenue 12,740,000, profit 3,740,000; with 740,000 of P confirmed as paid directly (H 1,000,000) the forward is 760,000. The no-excess control keeps its plan fingerprint `v3;JOD;K12500000;G12500000;F1575000;D200000;C1375000;R0`, revenue 11,125,000 and profit 2,125,000; the excess token `;X<E>` appears in a fingerprint only when E is above zero. A consigned (SOURCED) sale posts on both settlement routes (SCRUM-1229, `docs/adr/2026-12-23-scrum1229-consigned-approval-excess-posts.md`): commission K - S and the excess E as two credit lines on revenue 4170, the supplier owed or claimed exactly as without E, and E outside the commission base; the direct route also needs every dinar of P held and receipted. Unsupported shapes (a manual or missing finance company, missing approved figures or vehicle, H plus the proven direct payment not equal to P, E above H, a direct payment above A - F) refuse with a coded reason (`EXCESS_SHAPE_UNSUPPORTED`, `EXCESS_FIRST_PAYMENT_UNPROVEN`, `EXCESS_EXCEEDS_HELD_DEPOSIT`, `EXCESS_DIRECT_EXCEEDS_UNFUNDED`) at the shared readiness seam before any write, so finalize, the readiness read and the payment to the finance company agree. Treatment is a single literal `DEALER_PROFIT`; the commission base is unchanged by E. Serial `convex-test` harness evidence only: not the Convex runtime, not real-backend execution, not production data.
 
 ## Sourcing read authority, SCRUM-760
 
@@ -853,7 +853,7 @@ This is harness/source evidence only. Actual Convex platform behavior, OCC/concu
 
 PR #710 round-5 adds fifteen literal backend bindings: impossible capital/recoverable kind retags (including matching result retags), contradictory payable and pool-purpose results, mixed declaration families/purposes, a genuine public unallocated liability, five real legacy employee-fee posting/reversal variants, and native advance issuance/cash repayment/payroll deduction. Unsupported employee GL families refuse `SOURCE_FAMILY_UNSUPPORTED` even when reversed/net-zero; writer-impossible or contradictory opening declarations refuse `OPENING_SOURCE_UNAVAILABLE`. The permitted custom unallocated liability remains outside supplier payables. Mixed families preserve an existing refusal; mixed purposes and the two assigned findings failed first. The six scoped restored mutations cause 2/2/1/5/1/1 failures and the restored control passes15/15. Accounting witnesses stay unchanged by reads. These are harness proofs, with final-head seats and real backend evidence still separate obligations.
 
-PR #710 population remediation (reviewed base `25f89c5a383f8c3aa58e4eb43195db3dd75c9be6`): actual opening journal lines establish the account inventory. Missing allocation coverage for a posted custom payable, recoverable or capital control refuses even when its materialized row is also gone. All four readers refuse past/non-finite cutoffs and current/future cutoffs preceding future effective GL activity. A bounded cumulative supplier-control provenance check refuses `SOURCE_FAMILY_UNSUPPORTED` for DIRECT commissions, including deleted subledger evidence, offsetting recovery tampering and cancelled sales whose GL nets to zero. A valid opening-recovery receipt remains supported. Twelve new scenario records bind literal test titles in `openingClosureReaders.scrum858.test.ts` and `supplierReceivables.test.ts`. These are serial harness proofs; final-head seats, real backend and rendered UI remain separate obligations.
+PR #710 population remediation (reviewed base `25f89c5a383f8c3aa58e4eb43195db3dd75c9be6`): actual opening journal lines establish the account inventory. Missing allocation coverage for a posted custom payable, recoverable or capital control refuses even when its materialized row is also gone. All four readers refuse past/non-finite cutoffs and current/future cutoffs preceding future effective GL activity. A bounded cumulative supplier-control provenance check refuses `SOURCE_FAMILY_UNSUPPORTED` for DIRECT commissions, including deleted subledger evidence, offsetting recovery tampering and cancelled sales whose GL nets to zero. A valid opening-recovery receipt remains supported. Twelve new scenario records bind literal test titles in `openingClosureReaders.scrum858.{provenance,reporting}.test.ts` (named `openingClosureReaders.scrum858.test.ts` before the SCRUM-1149 split) and `supplierReceivables.test.ts`. These are serial harness proofs; final-head seats, real backend and rendered UI remain separate obligations.
 
 The thirteenth population-remediation record binds `accountingPhase1.test.ts` / `can close and lock a period`: historical payables refuse with the exact date warning, unacknowledged close refuses, and explicit acknowledgement retains CLOSED/LOCKED transitions. It is a CI-exposed fixture integration case, not permission to bypass warnings.
 
@@ -863,7 +863,7 @@ Four current-state readers carry it: employee advances (`EMPLOYEE_ADVANCES`), su
 
 PR #710 remediation cases in the same suite cover deleted payable plus deleted header with a retained 30,000-minor journal, all three new readers before cutover and earlier today, a native 700-minor draw offsetting an equal opening tamper, unexpected async database failures at each public boundary, and truthful close warnings. Current partner discrepancy remains -700 and labelled; the historic query refuses instead of matching. Each new boundary has explicit return validation, preserves deliberate `ConvexError` refusals and logs unexpected errors server-side before returning a generic client error. No source, journal or snapshot is repaired by these readers. See [remediation evidence](scrum858-pr710-remediation.md).
 
-Literal backend rows in `convex/openingClosureReaders.scrum858.test.ts` build the opening through the public handlers, tamper one subledger row and assert the exact discrepancy in minor units, the label in both languages, and that the whole ledger (journals, lines, snapshots, events, pending events, accounts) is unchanged before and after the read. Four non-parameterized rows (one per family) bind regression records; the same assertions also run over the full 14-case tamper table. Dialog rows in `components/accounting/setup/ClosePeriodReviewDialog.test.tsx` assert that the English text equals the server text and that the Arabic and label prefix render.
+Literal backend rows in `convex/openingClosureReaders.scrum858.reporting.test.ts` build the opening through the public handlers, tamper one subledger row and assert the exact discrepancy in minor units, the label in both languages, and that the whole ledger (journals, lines, snapshots, events, pending events, accounts) is unchanged before and after the read. Four non-parameterized rows (one per family) bind regression records; the same assertions also run over the full 14-case tamper table. Dialog rows in `components/accounting/setup/ClosePeriodReviewDialog.test.tsx` assert that the English text equals the server text and that the Arabic and label prefix render.
 
 ### SCRUM-858-opening-suspense
 
@@ -1478,7 +1478,7 @@ Evidence boundary: serial `convex-test`, template and helper checks. This row do
 
 ### SCRUM-858-opening-cumulative-read-budget
 
-PR #710 round 15d binds seven active records in `regression/scenarios/money/opening-cumulative-*.scenario.json` to literal public-seam tests in `convex/openingClosureReaders.scrum858.test.ts`. Twenty supported reversal pairs with 160,000-byte line descriptions, and 4,000 unrelated balanced journals plus twenty pairs, must return `UNAVAILABLE/OVER_LIMIT` without a partial currency map after provenance. Each standalone GL read fits. A 64-byte-description control preserves the literal 70,000-minor supplier balance. Both retained-period close cases use elapsed snapshots. A 4,000-journal AR control preserves the real AR blocker without per-parent range exhaustion. The mixed-control exhaustion case preserves the existing unavailable warning and requires acknowledgment before an owner can close. These are enforced-limit convex-test checks, not Convex platform or production certification. See [the round 15d packet](scrum858-pr710-r15d-ledger-budget.md) for the distinct earlier AR/inventory byte-read failure and its checklist-only supporting change.
+PR #710 round 15d binds seven active records in `regression/scenarios/money/opening-cumulative-*.scenario.json` to literal public-seam tests in `convex/openingClosureReaders.scrum858.{provenance,reporting,cumulativeGl,readBudget}.test.ts`. Twenty supported reversal pairs with 160,000-byte line descriptions, and 4,000 unrelated balanced journals plus twenty pairs, must return `UNAVAILABLE/OVER_LIMIT` without a partial currency map after provenance. Each standalone GL read fits. A 64-byte-description control preserves the literal 70,000-minor supplier balance. Both retained-period close cases use elapsed snapshots. A 4,000-journal AR control preserves the real AR blocker without per-parent range exhaustion. The mixed-control exhaustion case preserves the existing unavailable warning and requires acknowledgment before an owner can close. These are enforced-limit convex-test checks, not Convex platform or production certification. See [the round 15d packet](scrum858-pr710-r15d-ledger-budget.md) for the distinct earlier AR/inventory byte-read failure and its checklist-only supporting change.
 
 
 ### SCRUM-858-opening-read-headroom-class
@@ -2170,7 +2170,7 @@ This is harness evidence, not real-backend, OCC, production or pilot certificati
 | Target boundary | Without view:vehicles, the server returns a plain label and null href. Foreign/deleted source has no label. The UI follows href alone with no per-row permission lookup; its statement gate remains | Backend missing-target case and EN/AR component permission cases; `source href alone controls links without a client permission lookup` |
 | Tenancy | Supplier from org B supplied to org A refuses; querying org B without membership refuses; finance permission absent refuses | Backend public-reader refusal case |
 | Safe error | Stored NaN retains the money reader's existing refusal in both views. Only unexpected navigation enrichment errors become SUPPLIER_NAVIGATION_UNAVAILABLE. UI errors remain localized, without raw technical text | Backend `invalid stored money keeps the money reader error contract` and component error cases |
-| Direct vehicle opening | Missing id or vehicle permission produces no direct record query. A supplier id outside loaded inventory opens the actual detail dialog using vehicles.get, without inventory-list queries | `components/suppliers/management/SupplierVehicleTarget.test.tsx` |
+| Direct vehicle opening | Missing id or vehicle permission produces no direct record query. A supplier id outside loaded inventory opens the car's own page using vehicleLinks.getSupplierTarget, and the way there through the old list address starts no inventory-list query. The page's link back opens the list, which reads the inventory then | `components/suppliers/management/SupplierVehicleTarget.test.tsx` |
 
 ### SCRUM869-navigation-bounds
 
@@ -2399,3 +2399,99 @@ Owner ruling 2026-12-01: custody on a cancelled deal never left the cash box ([S
 | Declared `cashNoCostCloseout` refuses | `convex/scrum1076Deal6Correction.refusals.test.ts`, `a cashNoCostCloseout declaration refuses and the plan says so (M1)` |
 
 The records cite `SCRUM-1019#c26519` (digested text: the ruling paragraph of the comment, from `[Claude Update]` to `did not leave cash.`) and `SCRUM-1076#description` (digested text: its first paragraph). Harness evidence only (convex-test): no production run, no real-backend rehearsal, no review seat.
+
+## SCRUM-728 / SCRUM-31: finance amounts and raw outbox rows (2026-12-22)
+
+All tests in `convex/financeReadLimits.scrum728.test.ts`. Design: `docs/adr/2026-12-22-scrum526-role-limited-reads.md`.
+
+| Cell | Required result | Bound test |
+| --- | --- | --- |
+| `listPending` with `view:finance` and `view:cost_price`, without `manage:finance` | refused in every status branch | `status=%s is refused without manage:finance` |
+| `listPending` as owner or accountant (positive control) | the named fields and nothing else | `%s is served the named fields and nothing else` |
+| Disbursement notice to a `manage:users` holder | delivered, no amount stored or served | `%s is still told, and no amount is stored or served` |
+| Stored legacy amount read by a role that may not see it | cut in `list` and `listPage` | `a finance cheque notice is cut for a manager and served to a finance role` |
+| Amount on write, per type and role | served only to the permitted roles, on every channel | `the amount rule on write` |
+
+Harness evidence only (convex-test): no production or browser certification.
+
+## SCRUM-1216: reads behind the vehicles page (2026-12-22)
+
+Server cells are in `convex/vehiclePageRoleReads.test.ts`, screen cells in `components/vehicles/page/VehiclePageRetries.test.tsx` (the car's own page, SCRUM-1207); the two cells of rights withdrawn with the test drive dialog open are in `components/vehicles/VehiclePageRoleReads.test.tsx`. Design: `docs/adr/2026-12-22-scrum1216-vehicle-screen-role-reads.md`.
+
+| Cell | Required result | Bound test |
+| --- | --- | --- |
+| Each default role, each read or write listed in `test-utils/vehiclePageReadRules.ts` (the gated ones and the subscription read, not every read behind the page) | the real function refuses or answers exactly as the table says | `%s is refused exactly what the table says` |
+| Custom roles holding one permission | the same | `a custom role with %s %s is refused exactly what the table says` |
+| Plan without Social Inbox, owner included | marketing reads refused | `a plan without Social Inbox refuses the marketing reads even for the owner` |
+| Each default role opens a vehicle | no crash; Marketing only with `view:settings` | `%s can open it; advertising needs view:settings, and a test drive what the server accepts` |
+| Test drive controls per default role | only what the server accepts | the same test |
+| Right to log a drive withdrawn with the dialog open | submit disabled, refusal shown, typed values kept | `a new drive cannot be submitted, says why, and keeps what was typed` |
+| Right to complete a drive withdrawn with the dialog open | submit disabled, refusal shown | `a saved drive cannot be completed without edit:sales` |
+| Plan read refused | the vehicle opens, Marketing not offered | `%s opens the car without advertising` |
+| Custom role without `view:vehicle_info`, held deposit, `approve:requests` | the deposit shows with Refund and Forfeit | `%s without view:vehicle_info still shows a held deposit, with its actions for an approver` |
+| Marketing tab before both connection reads answer (component `VehicleMarketingTab.test.tsx`) | loading, never "not connected" | `says loading while %s` |
+
+Harness evidence only (convex-test and jsdom): no production or real-backend certification.
+
+## SCRUM-974 reviewed cheque (PR B and B2) refusals
+
+Every test is in `convex/chequeReviewedState.test.ts`, except the deal-page reads (the `manage:finance` rows and the other-organization member), which are in `convex/chequeCockpitServed.test.ts`. Rows are serial `convex-test` checks, not platform or production certification. Scenario records name the row in `matrixRow`.
+
+### SCRUM974-reviewed-cheque
+
+| Scenario | Expected result | Bound serial Convex harness test |
+| --- | --- | --- |
+| Deposit, return or replace from a stale screen | `CHEQUE_CHANGED_SINCE_REVIEW`, nothing written | "a stale screen is refused by deposit, return and replace, and nothing is written" |
+| Clear from a stale screen | `CHEQUE_CHANGED_SINCE_REVIEW` | "is refused when the reviewed status moved, and applies when it matches" |
+| Face attested since the review | The deposit is refused | "a face attested since the review refuses the deposit of the finance cheque" |
+| Attest from a stale screen | `CHEQUE_CHANGED_SINCE_REVIEW` | "is refused when the reviewed status or face differs" |
+| Return a deleted cleared cheque | Refused; an earlier success still replays | "refuses a deleted cheque, and still replays an earlier success" |
+| Give back or replace a deleted customer cheque (SCRUM-518) | `CHEQUE_NOT_FOUND`, nothing written | "a deleted customer cheque refuses give back and replace, and nothing is written" |
+| Confirm a swapped or changed finance cheque | `CHEQUE_CHANGED_SINCE_REVIEW`, nothing written | "is refused when the cheque was swapped, or the reviewed state differs" |
+| Correct the expected payment after a swap | `CHEQUE_CHANGED_SINCE_REVIEW`, nothing written | "is refused when the cheque was swapped or moved since the review" |
+| Correct while two cheques are held | `FINANCE_CONFIRM_MULTIPLE_LIVE_CHEQUES`, nothing written | "refuses when a second live HELD cheque would be cancelled unseen" |
+| Status or face with no named cheque | `VALIDATION_FAILED`, nothing written | "a status or face with no named cheque is refused as invalid by confirm and correct" |
+| Another organization's row on the deal | Never served, named or changed | "another organization's cheque on the deal is not served and does not count for the command" |
+
+### SCRUM974-withheld-face
+
+| Scenario | Expected result | Bound serial Convex harness test |
+| --- | --- | --- |
+| Confirm holder without finance access reads the deal | The cheque with `face: "NOT_SHOWN"` | "a confirm holder without finance access is served the cheque with its face not shown" |
+| That caller sends a right face, a wrong face or `null` | The same `CHEQUE_FACE_NOT_SHOWN`, nothing written | "a face sent by someone who is not shown it is refused alike, whether right, wrong or none" |
+| Every other command that takes a face | `CHEQUE_FACE_NOT_SHOWN`, nothing written | "no door that takes a face accepts one from a caller who is not shown it" |
+| `"NOT_SHOWN"` sent back | Rejected by the argument validator | "the not-shown marker cannot be sent back as a face" |
+| Exact or altered retry of confirm or clear after finance access is removed | `CHEQUE_FACE_NOT_SHOWN` for the same face, another face and `null`; nothing written | "a retry after finance access is revoked is refused the same way by confirm and clear, and writes nothing" |
+| System owner whose role lacks an explicit `view:finance` | Shown the face; a sent face is compared | "a system owner without an explicit view:finance is shown the face and may send it" |
+| `manage:finance` without `view:finance` reads a deal where only correct is available | The cheque with `face: "NOT_SHOWN"`, or `NONE` | "a finance manager without finance access is served the cheque while only correct is available" |
+| The same caller while neither attest nor correct is available | `HIDDEN`, no attestation target | "a finance manager without finance access is served nothing while neither attest nor correct is available" |
+| Two live cheques, one with no recorded face | `MANY`, and the attestation target's own state; the caller attests it | "with two live cheques the target is still served, and its holder without finance access can attest it" |
+| Held and deposited cheques, only correct available, same caller | `MANY`, which the correct window will not send from | "a held and a deposited cheque leave only correct, and its manager without finance access is told there are two" |
+| Another organization's member reads the deal | Nothing: `null` in their organization, `UNAUTHORIZED` in this one | "another organization's member is served nothing about the deal" |
+
+## SCRUM1210-stored-dates
+
+A due date or cheque date that is not a whole number of milliseconds a `Date` can hold is refused before anything is
+stored (`docs/adr/2026-12-24-scrum1210-stored-dates.md`). Serial `convex-test` evidence only, in
+`convex/collectionsStoredDates.scrum1210.test.ts`.
+
+| Scenario | Expected result | Bound serial Convex harness test |
+| --- | --- | --- |
+| Create a receivable | Refused, nothing stored | "createReceivable refuses it and stores nothing" |
+| Create a payment plan, bad first or last due date | Refused, nothing stored | "createInstallmentPlan refuses a bad first or last due date and stores nothing" |
+| Register a cheque | Refused, nothing stored | "registerCheque refuses it and stores nothing" |
+| Replace a cheque | Refused, old cheque unchanged | "replaceCheque refuses it and leaves the old cheque as it was" |
+| Request a reschedule | Refused, nothing stored | "requestApproval refuses it for a reschedule and stores nothing" |
+| Approve a reschedule stored before the rule | Refused, receivable and request unchanged; rejecting works | "respondToApproval refuses to approve a stored reschedule that has it, and still rejects it" |
+
+## SCRUM776-receipt-account
+
+A supplier receipt names only an account of its own organization
+(`docs/adr/2026-12-24-scrum776-receipt-account-owner.md`), and the reservation expiry notification names no vehicle or
+customer of another organization (SCRUM-206). Serial `convex-test` evidence only, in
+`convex/tenancyStoredLinks.scrum776.test.ts`.
+
+| Scenario | Expected result | Bound serial Convex harness test |
+| --- | --- | --- |
+| Supplier receipt with another organization's account, or a missing one | Same refusal; claim, journal and audit log unchanged | "a receipt naming another organization's account is refused and nothing is stored" |
+| Reservation expiry pointing at another organization's vehicle and customer | Expired; the notification carries the neutral labels and no foreign id | "expireReservations never names another organization's vehicle or customer in the notification" |

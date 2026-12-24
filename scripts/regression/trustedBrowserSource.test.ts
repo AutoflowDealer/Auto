@@ -36,16 +36,25 @@ it.each([
   })).toEqual([]);
 });
 
-it("refuses duplicate current publications even when both advertise a successful producer", () => {
-  const check = {
-    name: "authenticated-pr-e2e", app: { slug: "github-actions" }, head_sha: candidate.headSha,
-    status: "completed", conclusion: "success", external_id: `g5:${candidate.prNumber}:123:1`,
-  };
+const publishedCheck = {
+  id: 51, name: "authenticated-pr-e2e", app: { slug: "github-actions" }, head_sha: candidate.headSha,
+  status: "completed", conclusion: "success", external_id: `g5:${candidate.prNumber}:123:1`,
+};
+
+it("follows equal copies of one publication to its producer", () => {
+  const api = vi.fn((route: string) => route.includes("/check-runs?")
+    ? { total_count: 2, check_runs: [{ ...publishedCheck, id: 52 }, publishedCheck] }
+    : {});
+  loadPublishedBrowserReceipt({ candidate, api, downloadZip: vi.fn() });
+  expect(api.mock.calls.map(([route]) => route)).toContain("/actions/runs/123");
+});
+
+it("refuses differing current publications even when both name a producer", () => {
   expect(loadPublishedBrowserReceipt({
     candidate,
     api: (route: string) => {
       if (!route.includes("/check-runs?")) throw new Error("An ambiguous publication must refuse before reading its producer.");
-      return { total_count: 2, check_runs: [check, check] };
+      return { total_count: 2, check_runs: [publishedCheck, { ...publishedCheck, id: 52, conclusion: "failure" }] };
     },
     downloadZip: () => { throw new Error("An ambiguous publication must refuse before reading its archive."); },
   })).toBeNull();

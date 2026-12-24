@@ -22,6 +22,8 @@ export const checkExecutableClosurePinsCensusStatementHalf1IncludingItsOwnChecks
 export const checkExecutableClosurePinsSuiteSetupAndItsConfiguredEntryPoints = () => {
   expect(() => assertStatementClosure(parse("vitest.setup.ts"), "vitest.setup.ts")).not.toThrow();
   expect(() => assertStatementClosure(parse("vitest.config.ts"), "vitest.config.ts")).not.toThrow();
+  const coverageList = "scripts/ci/coverageInclude.mjs"; // imported by vitest.config.ts, so pinned like it
+  expect(() => assertStatementClosure(parse(coverageList), coverageList)).not.toThrow();
 };
 
 export const checkCensusFormHelpersRefuseEmptyEvidenceInsteadOfPassingVacuously = () => {
@@ -170,15 +172,15 @@ export const checkClosureRefusesCompilerAnnotationsInsidePinnedStatements = () =
 const EXECUTION_INPUTS: readonly { file: string; hash: string }[] = [
   {
     "file": "package.json",
-    "hash": "8fb6fdef8cc95ed471d4f67b55ad4cc06659dcaa036c1048e07231872475b3c4"
+    "hash": "fb1d975ec56c327b35d664ed5b111febe4762be3f2a0e5d3feb99cc6542c0449"
   },
   {
     "file": "pnpm-lock.yaml",
-    "hash": "8e905c2650eae382efb451a2761727b020ed27edd161588a7a67544567b36ed0"
+    "hash": "fcd29d66a23ac80b9383464a62c7fdfba96b73c267690f56648a7218dff181bd"
   },
   {
     "file": "pnpm-workspace.yaml",
-    "hash": "c1da83307a8e0bfb4ab31abceca078d2fa63933582e2c2f0ce4640f76fb51a86"
+    "hash": "d0bb927b55b48dfe1770d45f93ffe53269a025ee9c9b62e2339c7186ba0f8893"
   },
   {
     "file": "tsconfig.json",

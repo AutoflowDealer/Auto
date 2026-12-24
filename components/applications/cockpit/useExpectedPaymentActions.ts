@@ -5,7 +5,6 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { toast } from "@/components/ui/sonner";
 import { getErrorMessage } from "@/lib/errors";
 import type { DealCockpitViewProps } from "./DealCockpitViewProps";
-import type { FunctionReturnType } from "convex/server";
 import {
   expectedPaymentReflected,
   type useRecordedFeedback,
@@ -14,16 +13,12 @@ import {
 export function useExpectedPaymentActions({
   orgId,
   applicationId,
-  deal,
   chequeAllowed,
   trackRecorded,
   t,
 }: Readonly<{
   orgId: Id<"organizations">;
   applicationId: Id<"financeApplications">;
-  deal:
-    | FunctionReturnType<typeof api.dealWorkspace.financedDealCockpit>
-    | undefined;
   /** False on a cash deal, where the form must not offer the finance-company cheque the server refuses. */
   chequeAllowed: boolean;
   trackRecorded: ReturnType<typeof useRecordedFeedback>["track"];
@@ -71,17 +66,12 @@ export function useExpectedPaymentActions({
     },
   };
   const cheque: NonNullable<DealCockpitViewProps["fcCheque"]> = {
-    onAttest: async (faceAmount, note) => {
-      const chequeId =
-        deal && "unattestedChequeId" in deal ? deal.unattestedChequeId : null;
-      // Nothing to write to: refuse loudly so the dialog stays open and shows
-      // the error instead of closing as if the face had been recorded.
-      if (!chequeId) throw new Error(t("UnexpectedError"));
-      await attestChequeFace({ orgId, chequeId, faceAmount, note });
+    onAttest: async (chequeId, faceAmount, note, reviewed) => {
+      await attestChequeFace({ orgId, chequeId: chequeId as Id<"postDatedCheques">, faceAmount, note, ...reviewed });
       toast.success(t("FcAttestDone"));
     },
-    onCorrect: async (reason) => {
-      await correctExpectedPayment({ orgId, applicationId, reason });
+    onCorrect: async (reason, reviewed) => {
+      await correctExpectedPayment({ orgId, applicationId, reason, ...reviewed });
       toast.success(t("FcCorrectExpectedPaymentDone"));
     },
   };

@@ -77,7 +77,7 @@
     }
   ],
   "impl": {
-    "file": "convex/openingClosureReaders.scrum858.test.ts",
+    "file": "convex/openingClosureReaders.scrum858.reporting.test.ts",
     "testName": "a partner opening balance raised without a ledger entry is reported as an unexplained opening difference and nothing is posted"
   },
   "matrixRow": "SCRUM-858-opening-closure-readers"

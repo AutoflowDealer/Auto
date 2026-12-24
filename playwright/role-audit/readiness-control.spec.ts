@@ -88,11 +88,27 @@ test("screen readiness refuses permanent English, Arabic and spinner loading sta
   }
 });
 
+test("screen readiness refuses a deals list that failed to load, though it offers a retry button", async ({ page }) => {
+  for (const failed of [
+    "The deals could not be loaded.", "The sales could not be loaded.", "ما قدرنا نجيب الصفقات.", "ما قدرنا نجيب البيوع.",
+  ]) {
+    await page.setContent(`<main><h1>Deals</h1><p>${failed}</p><button>Retry</button></main>`);
+    await expect(requireReadyScreen(page, 200), failed).rejects.toThrow("could not be loaded");
+  }
+});
+
 test("screen readiness accepts resolved rows and a recognized empty table", async ({ page }) => {
   for (const content of ["<tr><td>QA TEST customer</td></tr>", "<tr><td>No customers found</td></tr>"]) {
     await page.setContent(`<main><h2>Customers</h2><table><tbody>${content}</tbody></table></main>`);
     await requireReadyScreen(page, 200);
   }
+});
+
+test("screen readiness accepts a page that says nothing waits, and still refuses its heading alone", async ({ page }) => {
+  await page.setContent('<main><h1>Approvals</h1><p data-testid="calm-line">No requests are waiting for you.</p></main>');
+  await requireReadyScreen(page, 200);
+  await page.setContent("<main><h1>Approvals</h1><p>No requests are waiting for you.</p></main>");
+  await expect(requireReadyScreen(page, 200)).rejects.toThrow();
 });
 
 test("ready content on an unexpected route cannot certify the requested screen", async ({ page }) => {

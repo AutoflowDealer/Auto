@@ -157,6 +157,8 @@ test.each(["en", "ar"] as const)("opening allocation visual fixtures %s", (local
   });
   mount(<div className="mx-auto max-w-5xl p-4"><OpeningBalanceCard /></div>);
   expect(screen.getByText("Synthetic Customer")).toBeTruthy();
+  // SCRUM-1199: the posted entry names the party; the stored record ids are not shown to people.
+  for (const id of ["customer-a", "employee-a", "receivable-a", "advance-a"]) expect(screen.queryByText(id)).toBeNull();
   capture("readback");
 
   fixture.values.set("accountingCutover:postedOpeningAllocationReadback", {

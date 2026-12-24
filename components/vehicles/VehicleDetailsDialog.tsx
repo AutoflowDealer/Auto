@@ -43,9 +43,12 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { useEffect, useState, useRef } from "react";
 import { TestDriveDialog } from "@/components/test_drives/TestDriveDialog";
+import { CompleteDriveButton, LogTestDriveButton } from "@/components/test_drives/TestDriveButtons";
 import { WorkOrderDialog } from "@/components/work_orders/WorkOrderDialog";
 import { VehicleValuationsTab } from "@/components/vehicles/VehicleValuationsTab";
-import { VehicleMarketingTab } from "@/components/vehicles/VehicleMarketingTab";
+import { MarketingSection } from "@/components/vehicles/MarketingSection";
+import { useVehicleMarketingAccess } from "@/hooks/useVehicleMarketingAccess";
+import { useVehicleDetailsTabs, type VehicleDetailsGroup } from "@/hooks/useVehicleDetailsTabs";
 import { EmptyState } from "@/components/ui/empty-state";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/convex/utils/permissions";
@@ -55,12 +58,14 @@ import { HeldDepositActions } from "@/components/vehicles/HeldDepositActions";
 import { CorrectAcquisitionCostDialog } from "@/components/vehicles/CorrectAcquisitionCostDialog";
 import { UnconfirmedPayoutNotice } from "@/components/deposits/UnconfirmedPayoutNotice";
 import { OpeningDepositActionsDisabled, OpeningDepositBadge, isOpeningOriginDeposit } from "@/components/deposits/OpeningDepositMarkers";
+import { useReservationDrafts } from "@/components/vehicles/useReservationDrafts";
 import { usePendingDepositPayouts } from "@/hooks/usePendingDepositPayouts";
 import { getErrorMessage, getLocalizedErrorMessage } from "@/lib/errors";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { DepositReceiptBankPicker, useDepositReceiptBankOptions } from "@/components/deposits/DepositReceiptBankPicker";
 import { OpeningCostBadge, hasOpeningCost } from "@/components/vehicles/OpeningCostBadge";
+import { ExpenseAmount, ExpenseTotalRow, WorkOrderTotal } from "@/components/vehicles/VehicleRelationAmounts";
 
 interface VehicleDetailsDialogProps {
   vehicle: Doc<"vehicles"> | null;
@@ -68,8 +73,6 @@ interface VehicleDetailsDialogProps {
   onOpenChange: (open: boolean) => void;
   canViewPurchasePrice: boolean;
 }
-
-type VehicleDetailsGroup = "overview" | "sales_activity" | "operations" | "financials" | "marketing";
 
 export function VehicleDetailsDialog({
   vehicle,
@@ -85,6 +88,7 @@ export function VehicleDetailsDialog({
   const canEditVehicles = !permissionsLoading && hasPermission(PERMISSIONS.EDIT_VEHICLES);
   const canViewCustomers = !permissionsLoading && hasPermission(PERMISSIONS.VIEW_CUSTOMERS);
   const canCreateVehicles = !permissionsLoading && hasPermission(PERMISSIONS.CREATE_VEHICLES);
+  const marketingAccess = useVehicleMarketingAccess(open);
   // Correcting a posted cost returns the cost, so it needs both permissions (SCRUM-650).
   const canCorrectCost =
     !permissionsLoading &&
@@ -162,11 +166,10 @@ export function VehicleDetailsDialog({
     item.amount !== 0 && (item.paymentMethod === "BANK_TRANSFER" || item.paymentMethod === "CARD" || item.paymentMethod === "CHEQUE") &&
     !landedCostBanks?.banks?.some((bank) => bank._id === item.bankAccountId));
   const [savingLandedCosts, setSavingLandedCosts] = useState(false);
-  const [reservationCustomerId, setReservationCustomerId] = useState("");
-  const [reservationDeposit, setReservationDeposit] = useState("");
+  const typedReservation = useReservationDrafts(vehicle?._id, open, orgSettings?.reservationHoldDays);
   const [reservationMethod, setReservationMethod] = useState<PaymentMethod | undefined>(undefined);
   const [reservationBankAccountId, setReservationBankAccountId] = useState<Id<"bankAccounts"> | undefined>(undefined);
-  const reservationHasDeposit = reservationDeposit !== "";
+  const reservationHasDeposit = typedReservation.deposit !== "";
   const canRecordDeposit = !permissionsLoading && hasPermission(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT);
   const reservationCurrency = useMoneyDisplay();
   const { required: reservationBankRequired, options: reservationBankOptions } =
@@ -176,9 +179,9 @@ export function VehicleDetailsDialog({
     (reservationBankOptions?.banks.some((bank) => bank._id === reservationBankAccountId) ?? false);
   // A deposit taken at reservation is money in hand, so it needs the same
   // authority as recording one (SCRUM-444). Reserving without a deposit does not.
-  const [reservationExpiresAt, setReservationExpiresAt] = useState("");
   const [savingReservation, setSavingReservation] = useState(false);
-  const [activeGroup, setActiveGroup] = useState<VehicleDetailsGroup>("overview");
+  const [chosenGroup, setActiveGroup] = useState<VehicleDetailsGroup>("overview");
+  const { offered, activeGroup } = useVehicleDetailsTabs(chosenGroup, marketingAccess, setActiveGroup);
 
   // Closing the dialog, or looking at another vehicle, clears the chosen
   // methods: the next open starts with none chosen (SCRUM-469). It deliberately
@@ -192,16 +195,6 @@ export function VehicleDetailsDialog({
     setReservationBankAccountId(undefined);
     setRefundChoiceByDeposit({});
   }, [detailsSessionId]);
-
-  // Prefill the expiry field from the org's configured hold period (falls
-  // back to 3 days) — still editable, so a specific reservation can override it.
-  useEffect(() => {
-    if (!open || !vehicle || reservationExpiresAt) return;
-    const holdDays = orgSettings?.reservationHoldDays ?? 3;
-    const defaultExpiry = new Date(Date.now() + holdDays * 24 * 60 * 60 * 1000);
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Initialize editable form state from organization settings when the dialog opens.
-    setReservationExpiresAt(format(defaultExpiry, "yyyy-MM-dd'T'HH:mm"));
-  }, [open, vehicle, orgSettings, reservationExpiresAt]);
 
   useEffect(() => {
     if (landedCosts) {
@@ -257,7 +250,7 @@ export function VehicleDetailsDialog({
   };
 
   const handleCreateReservation = async () => {
-    if (!activeOrgId || !vehicle || !reservationCustomerId || !reservationBankReady) return;
+    if (!activeOrgId || !vehicle || !typedReservation.customerId || !reservationBankReady) return;
     setSavingReservation(true);
     try {
       const keys = reservationKeysRef.current;
@@ -270,19 +263,17 @@ export function VehicleDetailsDialog({
         idempotencyKey,
         orgId: activeOrgId,
         vehicleId: vehicle._id,
-        customerId: reservationCustomerId as any,
-        depositAmount: reservationDeposit ? Number(reservationDeposit) : undefined,
-        depositMethod: reservationDeposit ? reservationMethod : undefined,
-        depositBankAccountId: reservationDeposit && reservationBankRequired ? reservationBankAccountId : undefined,
-        expiresAt: reservationExpiresAt ? new Date(reservationExpiresAt).getTime() : undefined,
+        customerId: typedReservation.customerId as any,
+        depositAmount: reservationHasDeposit ? Number(typedReservation.deposit) : undefined,
+        depositMethod: reservationHasDeposit ? reservationMethod : undefined,
+        depositBankAccountId: reservationHasDeposit && reservationBankRequired ? reservationBankAccountId : undefined,
+        expiresAt: typedReservation.expiresAt ? new Date(typedReservation.expiresAt).getTime() : undefined,
       });
       // Only a CONFIRMED success retires this vehicle's identity.
       keys.delete(vehicle._id);
-      setReservationCustomerId("");
-      setReservationDeposit("");
+      typedReservation.clear(vehicle._id);
       setReservationMethod(undefined);
       setReservationBankAccountId(undefined);
-      setReservationExpiresAt("");
       toast.success(t("ReservationCreated" as any));
     } catch (error) {
       // The kept identity refuses a request that differs from the earlier,
@@ -434,7 +425,7 @@ export function VehicleDetailsDialog({
         <div className="flex-1 flex flex-col min-h-0">
           <div className="px-6 border-b overflow-x-auto shrink-0">
             <nav aria-label={t("VehicleDetailsSections")} className="bg-transparent h-12 p-0 -mb-px flex w-max min-w-full justify-start">
-              {(!permissionsLoading && hasPermission(PERMISSIONS.VIEW_VEHICLE_INFO)) && (
+              {offered.overview && (
                 <button
                   type="button"
                   aria-current={activeGroup === "overview" ? "page" : undefined}
@@ -444,7 +435,7 @@ export function VehicleDetailsDialog({
                   {t("Overview" as any)}
                 </button>
               )}
-              {(!permissionsLoading && (hasPermission(PERMISSIONS.VIEW_VEHICLE_LEADS) || hasPermission(PERMISSIONS.VIEW_VEHICLE_TEST_DRIVES) || hasPermission(PERMISSIONS.VIEW_VEHICLE_INFO))) && (
+              {offered.sales_activity && (
                 <button
                   type="button"
                   aria-current={activeGroup === "sales_activity" ? "page" : undefined}
@@ -457,7 +448,7 @@ export function VehicleDetailsDialog({
                   )}
                 </button>
               )}
-              {(!permissionsLoading && (hasPermission(PERMISSIONS.VIEW_VEHICLE_TASKS) || hasPermission(PERMISSIONS.VIEW_VEHICLE_WORK_ORDERS))) && (
+              {offered.operations && (
                 <button
                   type="button"
                   aria-current={activeGroup === "operations" ? "page" : undefined}
@@ -467,7 +458,7 @@ export function VehicleDetailsDialog({
                   {t("Operations")}
                 </button>
               )}
-              {(!permissionsLoading && (hasPermission(PERMISSIONS.VIEW_VEHICLE_EXPENSES) || hasPermission(PERMISSIONS.VIEW_VEHICLE_VALUATIONS) || hasPermission(PERMISSIONS.VIEW_VEHICLE_INFO))) && (
+              {offered.financials && (
                 <button
                   type="button"
                   aria-current={activeGroup === "financials" ? "page" : undefined}
@@ -480,7 +471,7 @@ export function VehicleDetailsDialog({
                   )}
                 </button>
               )}
-              {(!permissionsLoading && hasPermission(PERMISSIONS.VIEW_VEHICLE_INFO)) && (
+              {offered.marketing && (
                 <button
                   type="button"
                   aria-current={activeGroup === "marketing" ? "page" : undefined}
@@ -790,15 +781,10 @@ export function VehicleDetailsDialog({
                         )}
                         {exp.notes && <p className="text-xs mt-1 italic">{exp.notes}</p>}
                       </div>
-                      <span className="font-semibold text-destructive">{exp.amount.toLocaleString()} JOD</span>
+                      <ExpenseAmount amount={exp.amount} />
                     </div>
                   ))}
-                  <div className="pt-2 border-t flex justify-between items-center">
-                    <span className="text-sm font-semibold">{t("TotalExpenses" as any) || "Total Expenses"}</span>
-                    <span className="font-bold text-destructive">
-                      {relations.expenses.reduce((sum, e) => sum + e.amount, 0).toLocaleString()} JOD
-                    </span>
-                  </div>
+                  <ExpenseTotalRow expenses={relations.expenses} />
                 </div>
               )}
             </section>
@@ -840,7 +826,7 @@ export function VehicleDetailsDialog({
               <h2 className="text-base font-semibold mb-4">{t("TestDrives")}</h2>
               <div className="flex justify-between items-center mb-4">
                 <h3 className="font-semibold text-sm">{t("TestDrivesRecord" as any) || "Test Drives Record"}</h3>
-                <Button size="sm" onClick={() => { setSelectedTestDrive(null); setTestDriveOpen(true); }}>{t("LogTestDrive" as any) || "Log Test Drive"}</Button>
+                <LogTestDriveButton onClick={() => { setSelectedTestDrive(null); setTestDriveOpen(true); }} />
               </div>
               {!relations ? (
                 <div className="space-y-3 mt-4">
@@ -868,13 +854,7 @@ export function VehicleDetailsDialog({
                       {td.notes && (
                         <p className="text-xs mt-2 italic border-t pt-2 border-border/50">&ldquo;{td.notes}&rdquo;</p>
                       )}
-                      {!td.endTime && (
-                        <div className="mt-3 flex justify-end">
-                          <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => { setSelectedTestDrive(td); setTestDriveOpen(true); }}>
-                            {t("CompleteDrive" as any)}
-                          </Button>
-                        </div>
-                      )}
+                      {!td.endTime && <CompleteDriveButton onClick={() => { setSelectedTestDrive(td); setTestDriveOpen(true); }} />}
                     </div>
                   ))}
                 </div>
@@ -899,7 +879,9 @@ export function VehicleDetailsDialog({
                     <button
                       key={wo._id}
                       type="button"
-                      className="w-full text-start bg-muted/30 p-4 rounded-lg border text-sm hover:bg-muted/50 transition-colors cursor-pointer"
+                      className="w-full text-start bg-muted/30 p-4 rounded-lg border text-sm enabled:hover:bg-muted/50 transition-colors enabled:cursor-pointer"
+                      // The editor saves every task cost back, so it opens only on a row that carries them.
+                      disabled={wo.totalCost === undefined}
                       onClick={() => { setSelectedWorkOrder(wo); setWorkOrderOpen(true); }}
                     >
                       <div className="flex justify-between items-start mb-2">
@@ -914,7 +896,7 @@ export function VehicleDetailsDialog({
 
                       <div className="flex justify-between items-center mt-3 pt-3 border-t border-border/50">
                         <span className="text-muted-foreground text-xs">{wo.tasks.length} task{wo.tasks.length !== 1 && 's'}</span>
-                        <span className="font-semibold text-primary">{t("Total" as any)}: {wo.totalCost.toLocaleString(undefined, { minimumFractionDigits: 2 })} JOD</span>
+                        <WorkOrderTotal totalCost={wo.totalCost} />
                       </div>
                     </button>
                   ))}
@@ -1084,7 +1066,7 @@ export function VehicleDetailsDialog({
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="space-y-1">
                       <Label>{t("SelectCustomer" as any)}</Label>
-                      <Select value={reservationCustomerId} onValueChange={setReservationCustomerId}>
+                      <Select value={typedReservation.customerId} onValueChange={(customerId) => typedReservation.type({ customerId })}>
                         <SelectTrigger>
                           <SelectValue placeholder={t("SelectCustomer" as any)} />
                         </SelectTrigger>
@@ -1102,8 +1084,8 @@ export function VehicleDetailsDialog({
                       <Input
                         type="number"
                         min="0"
-                        value={reservationDeposit}
-                        onChange={(event) => setReservationDeposit(event.target.value)}
+                        value={typedReservation.deposit}
+                        onChange={(event) => typedReservation.type({ deposit: event.target.value })}
                       />
                       {reservationHasDeposit && canRecordDeposit ? (
                         <PaymentMethodSelect
@@ -1128,8 +1110,8 @@ export function VehicleDetailsDialog({
                       <Label>{t("ExpiresAt" as any)}</Label>
                       <Input
                         type="datetime-local"
-                        value={reservationExpiresAt}
-                        onChange={(event) => setReservationExpiresAt(event.target.value)}
+                        value={typedReservation.expiresAt}
+                        onChange={(event) => typedReservation.type({ expiresAt: event.target.value })}
                       />
                     </div>
                   </div>
@@ -1138,7 +1120,7 @@ export function VehicleDetailsDialog({
                       onClick={handleCreateReservation}
                       disabled={
                         savingReservation ||
-                        !reservationCustomerId ||
+                        !typedReservation.customerId ||
                         (reservationHasDeposit && (!canRecordDeposit || !isChosenMethod(reservationMethod) || !reservationBankReady))
                       }
                     >
@@ -1229,10 +1211,7 @@ export function VehicleDetailsDialog({
                 )}
               </div>
             </section>
-            <section hidden={activeGroup !== "marketing"} className="m-0 rounded-lg border p-4 focus-visible:outline-none">
-              <h2 className="text-base font-semibold mb-4">{t("Marketing")}</h2>
-              <VehicleMarketingTab vehicleId={vehicle._id} />
-            </section>
+            {offered.marketing && <MarketingSection vehicleId={vehicle._id} allowed={marketingAccess === "allowed"} hidden={activeGroup !== "marketing"} />}
           </div>
         </div>
       </DialogContent>

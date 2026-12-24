@@ -126,9 +126,17 @@ describe("event-driven scenario completion targets", () => {
     await expect(resolve(h)).resolves.toMatchObject({ targets: [] });
   });
 
+  it("targets the PR once when a re-run left two equal publications", async () => {
+    const h = harness(browserRun);
+    h.responses.set(checkRoute, { total_count: 2, check_runs: [browserCheck, { ...browserCheck, id: 999999 }] });
+    await expect(resolve(h)).resolves.toMatchObject({
+      targets: [{ prNumber: pull.number, headSha, baseSha }],
+    });
+  });
+
   it("refuses ambiguous or incomplete publication inventories", async () => {
     const h = harness(browserRun);
-    h.responses.set(checkRoute, { total_count: 2, check_runs: [browserCheck, browserCheck] });
+    h.responses.set(checkRoute, { total_count: 2, check_runs: [browserCheck, { ...browserCheck, id: 999999, conclusion: "failure" }] });
     await expect(resolve(h)).rejects.toThrow("SCENARIO_COMPLETION_CHECKS_AMBIGUOUS");
     h.responses.set(checkRoute, { total_count: 2, check_runs: [browserCheck] });
     await expect(resolve(h)).rejects.toThrow("SCENARIO_COMPLETION_INVENTORY_INVALID");
@@ -174,7 +182,7 @@ describe("event-driven scenario completion targets", () => {
 
 describe("local scenario candidate identity", () => {
   const input = () => ({ pull: structuredClone(pull), run: structuredClone(localRun),
-    mergeRef: structuredClone(mergeRef), merge: structuredClone(merge), repositoryId, workflowId: 30 });
+    mergeRef: structuredClone(mergeRef), merge: structuredClone(merge), repositoryId, workflowId: 30, baseSha });
 
   it("preserves the producing local run and attempt, independent of the completion controller", () => {
     expect(resolveLocalScenarioCandidate(input())).toEqual({

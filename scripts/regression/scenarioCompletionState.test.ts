@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
+import { github, load, publishInput, success } from "../../test-utils/trustedPrE2eGateHub";
 import { readScenarioCompletionState } from "./scenarioCompletionState.mjs";
 
 const repositoryId = 12;
@@ -36,7 +37,7 @@ function harness() {
     if (!responses.has(route)) throw new Error(`Unexpected API route: ${route}`);
     return structuredClone(responses.get(route));
   });
-  const read = (options: { includeBrowser?: boolean } = {}) => readScenarioCompletionState({ api, repositoryId, prNumber, ...options });
+  const read = (options: { includeBrowser?: boolean } = {}) => readScenarioCompletionState({ api, repositoryId, prNumber, resolveBase: () => baseSha, ...options });
   return { api, responses, read };
 }
 
@@ -150,10 +151,44 @@ describe("current scenario producer state", () => {
     expect(h.read).toThrow("SCENARIO_COMPLETION_INVENTORY_INVALID");
   });
 
-  it("refuses two same-name Actions publications instead of choosing one", () => {
+  it("accepts copies that say the same thing and reads the lowest id", () => {
     const h = harness();
-    h.responses.set(checkRoute, { total_count: 2, check_runs: [publication, { ...publication, id: 401 }] });
+    h.responses.set(checkRoute, { total_count: 2, check_runs: [{ ...publication, id: 401 }, publication] });
+    expect(h.read()).toMatchObject({ publication: { id: 400 }, producerRun: { id: 300 } });
+  });
+
+  it.each([
+    ["head", { head_sha: "d".repeat(40) }],
+    ["external id", { external_id: `g5:${prNumber}:301:1` }],
+    ["status", { status: "in_progress" }],
+    ["conclusion", { conclusion: "failure" }],
+    ["summary", { output: { summary: "Another summary." } }],
+  ])("refuses two same-name publications that differ in %s", (_label, change) => {
+    const h = harness();
+    h.responses.set(checkRoute, { total_count: 2, check_runs: [publication, { ...publication, id: 401, ...change }] });
     expect(h.read).toThrow("SCENARIO_COMPLETION_CHECKS_AMBIGUOUS");
+  });
+
+  it("refuses the records a half-finished publication leaves, until the next one heals them", async () => {
+    const hub = github();
+    const gate = await load();
+    const input = { ...publishInput(300, 2), headSha, prNumber };
+    hub.insert({ id: 400, head_sha: headSha, external_id: publication.external_id }, undefined);
+    hub.insert({ id: 401, head_sha: headSha, external_id: publication.external_id }, undefined);
+    const read = () => {
+      const h = harness();
+      h.responses.set(checkRoute, { total_count: 2, check_runs: structuredClone(hub.records) });
+      return h.read();
+    };
+
+    hub.failPatch(401);
+    await expect(gate.publishPrE2eCheck(hub.api, { ...input, mode: "finish", verdict: success }))
+      .rejects.toThrow("GitHub gate request failed.");
+    expect(read).toThrow("SCENARIO_COMPLETION_CHECKS_AMBIGUOUS");
+
+    await gate.publishPrE2eCheck(hub.api, { ...input, mode: "finish", verdict: success });
+    expect(read()).toMatchObject({ publication: { id: 400, conclusion: "success" } });
+    expect(hub.records).toHaveLength(2);
   });
 
   it("does not follow a foreign app or malformed publication pointer", () => {

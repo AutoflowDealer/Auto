@@ -29,6 +29,8 @@ interface SocialVehicleLinkerProps {
   vehicleSuggestion: VehicleSuggestion | null;
   linkingVehicle: boolean;
   linkVehicle?: boolean;
+  /** Takes the height it needs, in a dialog that scrolls as a whole. */
+  flows?: boolean;
   handleLinkVehicle: (vehicleId: string) => void | Promise<void>;
   t: ReturnType<typeof useLanguage>["t"];
   locale: ReturnType<typeof useLanguage>["locale"];
@@ -40,15 +42,16 @@ export function SocialVehicleLinker({
   vehicleSuggestion,
   linkingVehicle,
   linkVehicle,
+  flows,
   handleLinkVehicle,
   t,
   locale,
 }: SocialVehicleLinkerProps) {
   return (
-    <div className="px-4 py-2 bg-muted/40 border-b shrink-0 max-h-[28dvh] overflow-y-auto">
-      <div className="flex items-center gap-2">
+    <div className={flows ? "rounded-xl bg-muted/40 px-4 py-2" : "px-4 py-2 bg-muted/40 border-b shrink-0 max-h-[28dvh] overflow-y-auto"}>
+      <div className={flows ? "flex flex-wrap items-center gap-2" : "flex items-center gap-2"}>
         <Car className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-        <span className="text-xs text-muted-foreground flex-1">
+        <span className={flows ? "min-w-32 flex-1 text-xs text-muted-foreground" : "text-xs text-muted-foreground flex-1"}>
           {conversationVehicleId
             ? t("VehicleAutoLinked")
             : t("LinkVehiclePrompt")}

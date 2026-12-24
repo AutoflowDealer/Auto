@@ -93,7 +93,7 @@ describe("SCRUM-990 own-record continuity", () => {
     expect(hub.records).toHaveLength(1);
   });
 
-  it("still quarantines a really existing second record even when ownRecordId is passed", async () => {
+  it("writes the verdict to a second record and to its own unlisted one", async () => {
     const hub = github();
     hub.lagNextPosts(1);
     const gate = await load();
@@ -102,9 +102,9 @@ describe("SCRUM-990 own-record continuity", () => {
     const second = await gate.publishPrE2eCheck(hub.api, {
       ...publishInput(100), mode: "finish", verdict: success, ownRecordId: recordIdOf(first),
     });
-    expect(second.outcome).toBe("quarantined");
+    expect(second.outcome).toBe("written");
     expect(hub.records).toHaveLength(2);
-    expect(hub.records.map((record) => record.conclusion)).toEqual(["failure", "failure"]);
+    expect(hub.records.map((record) => record.conclusion)).toEqual(["success", "success"]);
   });
 
   it.each([
@@ -194,7 +194,7 @@ describe("SCRUM-990 own-record continuity", () => {
   });
 
   // Round 3: every distinct same-name record observed anywhere in the
-  // publication (initial listing, any re-list, a read by id) is counted once.
+  // publication (initial listing, any re-list, a read by id) is written.
   describe("duplicates observed across different reads", () => {
     async function ownAndOther() {
       const hub = github();
@@ -209,32 +209,32 @@ describe("SCRUM-990 own-record continuity", () => {
         ...publishInput(100), mode: "finish", verdict: success, ownRecordId: own, ...noSleep,
       });
 
-    it("quarantines when the initial list is empty, GET fails, a re-list shows only the other record, then GET confirms", async () => {
+    it("writes both when the initial list is empty, GET fails, a re-list shows only the other record, then GET confirms", async () => {
       const { hub, gate, own, other } = await ownAndOther();
       hub.scriptListings([], [other]);
       hub.failGetById(1);
       const result = await finishWith(gate, hub, own);
-      expect(result.outcome).toBe("quarantined");
-      expect(hub.records.map((record) => record.conclusion)).toEqual(["failure", "failure"]);
+      expect(result.outcome).toBe("written");
+      expect(hub.records.map((record) => record.conclusion)).toEqual(["success", "success"]);
       expect(hub.writes().filter((call) => call.startsWith("POST"))).toHaveLength(1);
     });
 
-    it("quarantines when the initial list shows only the other record and a later re-list shows only the own record", async () => {
+    it("writes both when the initial list shows only the other record and a later re-list shows only the own record", async () => {
       const { hub, gate, own, other } = await ownAndOther();
       hub.scriptListings([other], [own]);
       hub.failGetById(1);
       const result = await finishWith(gate, hub, own);
-      expect(result.outcome).toBe("quarantined");
-      expect(hub.records.map((record) => record.conclusion)).toEqual(["failure", "failure"]);
+      expect(result.outcome).toBe("written");
+      expect(hub.records.map((record) => record.conclusion)).toEqual(["success", "success"]);
     });
 
-    it("quarantines when a re-list shows both records together", async () => {
+    it("writes both when a re-list shows both records together", async () => {
       const { hub, gate, own, other } = await ownAndOther();
       hub.scriptListings([], [own, other]);
       hub.failGetById(1);
       const result = await finishWith(gate, hub, own);
-      expect(result.outcome).toBe("quarantined");
-      expect(hub.records.map((record) => record.conclusion)).toEqual(["failure", "failure"]);
+      expect(result.outcome).toBe("written");
+      expect(hub.records.map((record) => record.conclusion)).toEqual(["success", "success"]);
     });
 
     it("counts a record seen in several observations once", async () => {
@@ -242,10 +242,15 @@ describe("SCRUM-990 own-record continuity", () => {
       hub.scriptListings([other], [other], [other]);
       hub.failGetById(2);
       const result = await finishWith(gate, hub, own);
-      expect(result.outcome).toBe("quarantined");
-      // The own record is already failed; the other is revoked once, not once
-      // per observation (each listing hands back a fresh copy, as GitHub does).
-      expect(hub.writes()).toEqual(["POST /check-runs", `PATCH /check-runs/${other}`]);
+      expect(result.outcome).toBe("written");
+      // The own record is already failed; the other is revoked once and written
+      // once, not once per observation (each listing hands back a fresh copy).
+      expect(hub.writes()).toEqual([
+        "POST /check-runs",
+        `PATCH /check-runs/${other}`,
+        `PATCH /check-runs/${other}`,
+        `PATCH /check-runs/${own}`,
+      ]);
     });
 
     it("still writes when only the own record is ever observed, however often", async () => {

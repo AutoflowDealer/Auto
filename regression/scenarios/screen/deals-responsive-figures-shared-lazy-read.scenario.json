@@ -1,6 +1,6 @@
 {
   "id": "deals-responsive-figures-shared-lazy-read",
-  "fingerprint": "a1776b16417bfac5f186f9273529170188873ac82645e3c3ea65ad7a4f25f3bd",
+  "fingerprint": "adff4817b4932211687140105c48f1d4dc181f3fa5684206af50bf7fef9e4d1c",
   "domain": "screen",
   "level": "backend",
   "status": "active",
@@ -23,8 +23,8 @@
           "ar"
         ],
         "layouts": [
-          "card",
-          "row"
+          "line",
+          "openedDetails"
         ],
         "deals": 2
       }
@@ -36,7 +36,7 @@
       },
       "action": "deals.intersect",
       "input": {
-        "oneCopyOfFirstDeal": true,
+        "firstDealNear": true,
         "secondDealNear": false
       }
     },
@@ -45,7 +45,7 @@
         "role": "ALLOWED_SALES_ROLE",
         "org": "SYNTHETIC"
       },
-      "action": "deals.switchResponsiveLayout",
+      "action": "deals.openDetails",
       "input": {
         "sameDeal": true
       }
@@ -57,18 +57,18 @@
       "value": 1
     },
     {
-      "observable": "nearDeal.bothCopies.loadingPlaceholders",
+      "observable": "nearDeal.lineAndDetails.loadingPlaceholders",
       "value": 0
     },
     {
-      "observable": "nearDeal.bothCopies.sellingPrice",
+      "observable": "nearDeal.lineAndDetails.sellingPrice",
       "value": [
         "15",
         "000"
       ]
     },
     {
-      "observable": "nearDeal.bothCopies.netProfit",
+      "observable": "nearDeal.lineAndDetails.netProfit",
       "value": "640.500"
     },
     {
@@ -93,6 +93,7 @@
   "sourceGlobs": [
     "components/deals/DealsListView.tsx",
     "app/**/deals/**",
-    "playwright/role-audit/roles.spec.ts"
+    "playwright/role-audit/roles.spec.ts",
+    "playwright/role-audit/cell.ts"
   ]
 }

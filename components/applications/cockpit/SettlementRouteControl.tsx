@@ -1,5 +1,8 @@
 "use client";
 
+import { cn } from "@/lib/utils";
+import { groupHeading, rowNote, sectionNote } from "./SectionRows";
+
 /**
  * Who the finance company pays for a CONSIGNED car — the dealership, or the
  * supplier directly. Recorded through `applications.setSupplierSettlementRoute`,
@@ -49,13 +52,11 @@ export function SettlementRouteControl({
 
   return (
     <fieldset
-      className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/[0.04] p-3"
+      className="max-w-[640px] space-y-3"
       data-testid="deal-settlement-route"
     >
-      <legend className="px-1 text-xs font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-        {t("SupplierSettlementRoute")}
-      </legend>
-      <p className="text-xs leading-relaxed text-muted-foreground">
+      <legend className={groupHeading}>{t("SupplierSettlementRoute")}</legend>
+      <p className={sectionNote}>
         {t("ConsignedSaleSettlementDesc").replace("{supplier}", supplierLabel)}
       </p>
       {/* `role="radio"` elements must be owned by a `radiogroup`; fieldset and
@@ -83,14 +84,12 @@ export function SettlementRouteControl({
               aria-checked={selected}
               disabled={disabled || unavailable}
               onClick={() => void onChoose(value)}
-              className={`rounded-md border p-3 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-60 ${
-                selected
-                  ? "border-amber-500 bg-background shadow-sm"
-                  : "border-border bg-background/40 enabled:hover:bg-background"
+              className={`rounded-xl border p-4 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-60 ${
+                selected ? "border-foreground ring-1 ring-foreground" : "border-border enabled:hover:bg-muted"
               }`}
             >
-              <span className="block text-sm font-medium">{t(labelKey)}</span>
-              <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
+              <span className="block font-bold">{t(labelKey)}</span>
+              <span className={cn("block", rowNote)}>
                 {t(unavailable ? reasonKey : hintKey)}
               </span>
             </button>

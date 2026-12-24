@@ -51,7 +51,18 @@ export const AUTH_HELPER_CONTRACTS: readonly { file: string; name: string; hash:
   {
     "file": "convex/utils/tenancy.ts",
     "name": "enforceImpersonationGrant",
-    "hash": "f9996eb8d69ef8134916dcbcbf113974e3dc9fe4b47be6d176f82f43ca1c6d66",
+    "hash": "f02849fdd272416fc014006854ff7a9031b34947c639535423ba95c063c1ba3a",
+    "killRows": [
+      "missing-query",
+      "revoked-query",
+      "boundary-mutation",
+      "live-mutation"
+    ]
+  },
+  {
+    "file": "convex/utils/tenancy.ts",
+    "name": "isGrantOpen",
+    "hash": "5d9893af5334ad8851f1e3b8b1b705137c0b9d11aad6574b98fffe6a8d44ca87",
     "killRows": [
       "missing-query",
       "revoked-query",
@@ -178,8 +189,14 @@ export const AUTH_MODULE_INITIALIZERS: readonly { file: string; hashes: readonly
       // SCRUM-455 adds CASH_DEAL_NO_FINANCIER_STEP and CASH_DEAL_CANNOT_BE_REJECTED to AppErrorCode (refusal codes only; no authorization helper or decision changes). Superseded 17d7bfa0...: re-measured from the analyser at this commit.
       // SCRUM-1098 adds CASH_DEAL_SOURCED_VEHICLE_REFUSED, APPLICATION_SINGLE_VEHICLE_ONLY, APPLICATION_ALREADY_EXISTS_FOR_QUOTE and VEHICLE_HAS_ACTIVE_APPLICATION to AppErrorCode (refusal codes only; no authorization helper or decision changes). Superseded 74138172...: re-measured from the analyser at this commit.
       // SCRUM-1068 adds the set-off refusal codes through FINANCE_SET_OFF_CODES spread into AppErrorCode (refusal codes only; no authorization helper or decision changes). Superseded 3b60a30b...: re-measured from the analyser at this commit.
+      // SCRUM-974 adds CHEQUE_CHANGED_SINCE_REVIEW to AppErrorCode (refusal code only; no authorization helper or decision changes). Superseded f1980a2a...: re-measured from the analyser at this commit.
+      // Merge of SCRUM-1195 and SCRUM-974: both refusal codes are in AppErrorCode. Superseded a5e6197f... and a6822940...: re-measured from the analyser on the merged source.
       "d92672595e01efc96b177b3a645ef554becd8cd0bce42e99d9f179487b15d801",
-      "f1980a2a5cca395f2f82c4e4d02184e302e8d52588be6b6b458ffc844f9ebabc"
+      // SCRUM-1195 adds CHEQUE_DUPLICATE_BANK_NUMBER to AppErrorCode (refusal code only; no authorization helper or decision changes). Superseded f1980a2a...: re-measured from the analyser at this commit.
+      // SCRUM-974 B2 adds CHEQUE_FACE_NOT_SHOWN to AppErrorCode and drops one history comment line (refusal code only; no authorization helper or decision changes). Superseded 5ebfd584...: re-measured from the analyser at this commit.
+      // SCRUM-974 D1 adds CHEQUE_REVIEW_REQUIRED to AppErrorCode (refusal code only; no authorization helper or decision changes). Superseded d64e1f55...: re-measured from the analyser at this commit.
+      // SCRUM-1247 adds QUOTE_HAS_LIVE_DEAL to AppErrorCode (refusal code only; no authorization helper or decision changes). Superseded f785fe2b...: re-measured from the analyser at this commit.
+      "89ef33eca751c218d3a89aee57c27dfa0db0e4b866cbd8edb0cfc26e998d3c49"
     ]
   },
   {

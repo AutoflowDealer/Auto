@@ -253,14 +253,14 @@ export const ORGANIZATION_DELETION_STEPS: DeletionStep[] = [
   { kind: "orgRows", table: "aiOrgSettings", index: "by_org" },
   { kind: "orgRows", table: "aiDrafts", index: "by_org" },
   { kind: "orgRows", table: "aiAssistantProposals", index: "by_org" },
-  // SCRUM-968: cash balance approvals. Appended before the retention marker because the order is pinned; nothing references
-  // these rows except the optional `sales.cashBalanceApprovalId`, and sales are deleted earlier in this list.
+  // SCRUM-968: cash approvals; only `sales.cashBalanceApprovalId` (optional, sales deleted earlier) references them. Order is pinned.
   { kind: "orgRows", table: "cashSaleBalanceApprovals", index: "by_org" },
   // SCRUM-1068: set-off requests, also drained first (FINANCE_EVIDENCE_DELETION_STEPS); the order is pinned, so the manifest entry sits here.
   { kind: "orgRows", table: "financeCompanyForwardSetOffRequests", index: "by_org_application_status" },
   { kind: "orgRows", table: "adInsightsDaily", index: "by_org" }, // SCRUM-1171: ads data, deleted with the org (insights, campaigns, accounts, then the sealed token row); appended before the retention marker because the order is pinned.
   { kind: "orgRows", table: "adCampaigns", index: "by_org" },
   { kind: "orgRows", table: "metaAdAccounts", index: "by_org" },
+  { kind: "orgRows", table: "leadAgentShadowReplies", index: "by_org" },
   { kind: "orgRows", table: "metaAdConnections", index: "by_org" },
   // Keep the last step as a retention marker. Task alarm delivery history must survive org deletion.
   { kind: "retainTaskAlarmHistory" },

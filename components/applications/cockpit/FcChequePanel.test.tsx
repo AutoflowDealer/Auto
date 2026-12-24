@@ -65,7 +65,7 @@ describe("FcChequePanel", () => {
     expect(confirm.disabled).toBe(false);
     fireEvent.click(confirm);
     await waitFor(() =>
-      expect(props.onAttest).toHaveBeenCalledWith("20000.5", "Read off the printed instrument")
+      expect(props.onAttest).toHaveBeenCalledWith("c1", "20000.5", "Read off the printed instrument", {})
     );
   });
 
@@ -248,7 +248,7 @@ describe("FcChequePanel", () => {
       target: { value: "wrong bank" },
     });
     fireEvent.click(confirm);
-    await waitFor(() => expect(onCorrect).toHaveBeenCalledWith("wrong bank"));
+    await waitFor(() => expect(onCorrect).toHaveBeenCalledWith("wrong bank", {}));
     expect((await screen.findByRole("alert")).textContent).toContain("cannot be withdrawn");
   });
 

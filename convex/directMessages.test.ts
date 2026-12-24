@@ -29,7 +29,7 @@ async function setupDm() {
     otherUserId: bobId,
   });
 
-  return { orgId, conversationId, asAlice, asBob };
+  return { t, orgId, aliceId, bobId, conversationId, asAlice, asBob };
 }
 
 type DmTestContext = Awaited<ReturnType<typeof setupDm>>;
@@ -89,6 +89,28 @@ describe("directMessages receipts", () => {
   });
 });
 
+describe("directMessages unread badge", () => {
+  test("counts a new conversation in an org that already has more than a hundred", async () => {
+    const { t, orgId, aliceId, bobId, asBob } = await setupDm();
+    await t.run(async (ctx) => {
+      const row = { orgId, type: "GROUP" as const, createdBy: aliceId };
+      for (let i = 0; i < 100; i++) {
+        await ctx.db.insert("dmConversations", { ...row, memberIds: [aliceId], lastMessageAt: i });
+      }
+      const conversationId = await ctx.db.insert("dmConversations", {
+        ...row,
+        memberIds: [aliceId, bobId],
+        lastMessageAt: Date.now(),
+        lastMessageSenderId: aliceId,
+      });
+      // As production writes it: the list follows the member's own participant rows (SCRUM-1207).
+      await ctx.db.insert("dmParticipantState", { conversationId, userId: bobId });
+    });
+
+    expect(await asBob.query(api.directMessages.getUnreadCount, { orgId })).toBe(1);
+  });
+});
+
 describe("directMessages notifications", () => {
   test("sending a message notifies the other member in-app", async () => {
     const { orgId, conversationId, asAlice, asBob } = await setupDm();
@@ -114,6 +136,22 @@ describe("directMessages notifications", () => {
       paginationOpts: { numItems: 10, cursor: null },
     });
     expect(aliceNotifications.page).toHaveLength(0);
+  });
+
+  test("a member of the conversation opens it, and typing and muting reach it", async () => {
+    const { conversationId, bobId, asAlice, asBob } = await setupDm();
+
+    await asBob.mutation(api.directMessages.setTyping, { conversationId, isTyping: true });
+    await asBob.mutation(api.directMessages.setMuted, { conversationId, isMuted: true });
+
+    const seenByAlice = await asAlice.query(api.directMessages.getConversation, { conversationId });
+    expect(seenByAlice?.members.map((m) => m?.name)).toEqual(["Alice", "Bob"]);
+    expect(seenByAlice?.typingUsers).toEqual([{ userId: bobId, name: "Bob" }]);
+    expect(seenByAlice?.isMuted).toBe(false);
+    expect((await asBob.query(api.directMessages.getConversation, { conversationId }))?.isMuted).toBe(true);
+
+    await asBob.mutation(api.directMessages.setTyping, { conversationId, isTyping: false });
+    expect((await asAlice.query(api.directMessages.getConversation, { conversationId }))?.typingUsers).toEqual([]);
   });
 
   test("muting a conversation suppresses its message notifications", async () => {
