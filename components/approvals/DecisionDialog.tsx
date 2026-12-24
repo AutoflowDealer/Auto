@@ -13,7 +13,7 @@ import {
   needsOwnershipDecision,
 } from "@/components/vehicles/ApprovalOwnershipChooser";
 import { cn } from "@/lib/utils";
-import { keepsReason, withoutFigures, type Decision, type Request } from "./approvalItems";
+import { decidesKind, keepsReason, withoutFigures, type Decision, type Request } from "./approvalItems";
 import { AskedBy, RequestFacts, type Page } from "./RequestParts";
 import { plain, wordsOf } from "./requestWords";
 import { useRest } from "./useApprovalReads";
@@ -54,10 +54,12 @@ export function DecisionDialog({ page, opened, live, status, decisions, onClose 
   const yes = status === "APPROVED";
   const sent = decisions.sentFor(opened);
   const held = sent?.unknown === true;
+  // What was sent stays in view only for someone who still decides such requests.
+  const kept = decidesKind(page.can, kind) ? sent : undefined;
   // Without the live request only its names are left: its figures may no longer be true, or not for this person.
-  const seen = live.item ?? sent?.item;
+  const seen = live.item ?? kept?.item;
   const item = seen ?? withoutFigures(opened);
-  const read = useRest(orgId, opened, sent !== undefined);
+  const read = useRest(orgId, opened, kept !== undefined);
   const words = wordsOf(say, item, read);
   const draft = decisions.draftOf(opened, status);
   const change = (next: Partial<typeof draft>) => decisions.setDraft(opened, status, next);

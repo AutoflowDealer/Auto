@@ -14,7 +14,7 @@ export default function ApprovalsPage() {
   );
 }
 
-/** Which requests a person sees is the server's answer; only the links and one line of text are chosen here. */
+/** Which requests a person sees is the server's answer; chosen here are the links, one line of text, and whether a sent request stays in view. */
 function ApprovalsContent() {
   const { activeOrgId } = useOrg();
   const { hasPermission, membership } = usePermissions();
@@ -36,6 +36,9 @@ function ApprovalsContent() {
         customers: hasPermission(PERMISSIONS.VIEW_CUSTOMERS),
         money: hasPermission(PERMISSIONS.VIEW_FINANCE),
         payroll: hasPermission(PERMISSIONS.VIEW_PAYROLL),
+        requests: hasPermission(PERMISSIONS.APPROVE_REQUESTS),
+        deposits: hasPermission(PERMISSIONS.CONFIRM_FINANCE_DISBURSEMENT),
+        carChanges: hasPermission(PERMISSIONS.EDIT_VEHICLES),
       }}
       moneyOnly={!decidesMore}
     />

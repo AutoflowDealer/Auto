@@ -15,8 +15,18 @@ export type Read<T> = { state: "loading" } | { state: "failed"; retry: () => voi
 /** One request. A no-cost declaration that was made again is another request. */
 export const keyOf = ({ kind, id, declarationVersion }: Request): string => [kind, id, declarationVersion ?? ""].join(":");
 
-/** Which pages a person may open. */
-export type Can = Readonly<{ deals: boolean; cars: boolean; customers: boolean; money: boolean; payroll: boolean }>;
+/** Which pages a person may open, and in the last three which requests they decide here. */
+export type Can = Readonly<{
+  deals: boolean; cars: boolean; customers: boolean; money: boolean; payroll: boolean;
+  requests: boolean; deposits: boolean; carChanges: boolean;
+}>;
+
+/** As the server gives out each kind (`permission` in convex/utils/approvalKindsSales.ts and approvalKindsMoney.ts). */
+export function decidesKind(can: Can, kind: Kind): boolean {
+  if (kind === "DEPOSIT") return can.deposits;
+  if (kind === "VEHICLE_EDIT" || kind === "VEHICLE_STATUS") return can.carChanges;
+  return can.requests;
+}
 
 /** These are decided on a page of their own; this one only says that they wait, and leads there. */
 type Elsewhere = Readonly<{ path: string; page: "accounting" | "payroll"; opens: keyof Can }>;

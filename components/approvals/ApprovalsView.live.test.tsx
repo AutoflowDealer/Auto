@@ -100,6 +100,24 @@ test("while an answer is on its way the request stays as it was sent", async () 
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+const REVOKED: [Request, string, string, "requests" | "carChanges", unknown, RegExp][] = [
+  [price, APPROVE_PRICE, PRICES, "requests", [], /15,400|VIN1/],
+  [edit, "Approve the change", EDITS, "carChanges", [], /Red/],
+];
+test.each(REVOKED)("a sent request leaves the dialog with the right to decide it: %o", async (item, open, name, right, after, figures) => {
+  mock.mutate.mockReturnValueOnce(new Promise<null>(() => undefined));
+  const { rerender } = show([item]);
+  press(open);
+  expect(screen.getByRole("dialog").textContent).toMatch(figures);
+  await send(open);
+  push(FEED, feed([deposit]));
+  push(name, after);
+  expect(screen.getByRole("dialog").textContent).toMatch(figures);
+  rerender(<ApprovalsView orgId={orgId} can={{ ...ALL, [right]: false }} moneyOnly={false} />);
+  push(name, new Error("Forbidden"));
+  expect(page()).not.toMatch(figures);
+});
+
 const PAGED: [Request, string, (id: string) => object, string][] = [
   [refund, REFUNDS, (id) => ({ _id: id, method: "CASH", sourceChequeLabel: `Cheque ${id}` }), "Cheque r1"],
   [balance, BALANCES, (id) => ({ approvalId: id, decisionMode: "OWNER_SELF" }), "This is your own request"],

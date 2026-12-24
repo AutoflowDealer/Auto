@@ -100,8 +100,9 @@ export const push = (name: string, value: unknown) =>
   });
 
 /** Every page a request may lead to is open to this person, or none is. */
-export const ALL = { deals: true, cars: true, customers: true, money: true, payroll: true };
-export const NONE = { deals: false, cars: false, customers: false, money: false, payroll: false };
+const DECIDES = { requests: true, deposits: true, carChanges: true };
+export const ALL = { deals: true, cars: true, customers: true, money: true, payroll: true, ...DECIDES };
+export const NONE = { deals: false, cars: false, customers: false, money: false, payroll: false, ...DECIDES };
 
 type Place = ReturnType<typeof within> | typeof screen;
 export const press = (name: string | RegExp, where: Place = screen) => fireEvent.click(where.getByRole("button", { name }));
