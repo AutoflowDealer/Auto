@@ -173,6 +173,20 @@ describe("rating", () => {
     expect(button("Wrong fact", card).getAttribute("aria-disabled")).toBe("false");
   });
 
+  test("only the button being saved is busy, and only while it saves", async () => {
+    let finish: () => void = () => {};
+    stubs.save.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+    stubs.pages.set("unrated", done(reply()));
+    show();
+    const card = screen.getByRole("listitem");
+    const busy = () =>
+      ["Correct", "Wrong fact", "Wrong reply"].filter((name) => button(name, card).getAttribute("aria-busy") === "true");
+    fireEvent.click(button("Wrong fact", card));
+    expect(busy()).toEqual(["Wrong fact"]);
+    await act(async () => finish());
+    expect(busy()).toEqual([]);
+  });
+
   test("a failed save keeps the old verdict and says so in the reader's language", async () => {
     stubs.locale = "ar";
     stubs.save.mockRejectedValue(new Error("[CONVEX M(aiAdmin)] server text"));
@@ -238,6 +252,43 @@ describe("keyboard focus after a rated reply leaves the list", () => {
     stubs.pages.set("unrated", done(first, third));
     rerender(<LeadShadowReplies orgId={ORG_ID} />);
     expect(document.activeElement).toBe(cardWith("Text of r3"));
+  });
+
+  describe("with two ratings saving at once", () => {
+    const fourth = reply({ _id: "r4", replyText: "Text of r4" });
+
+    /** Rates the first two replies, then puts the focus on the one at `focused`. */
+    function rateFirstTwo(focused: number) {
+      stubs.save.mockReturnValue(new Promise(() => {}));
+      stubs.pages.set("unrated", done(first, second, third, fourth));
+      const { rerender } = show();
+      const buttons = screen.getAllByRole("listitem").slice(0, 2).map((card) => button("Correct", card));
+      buttons.forEach((correct) => fireEvent.click(correct));
+      buttons[focused].focus();
+      return (...remaining: unknown[]) => {
+        stubs.pages.set("unrated", done(...remaining));
+        rerender(<LeadShadowReplies orgId={ORG_ID} />);
+      };
+    }
+
+    test("moves on when the first one rated leaves first", () => {
+      const listBecomes = rateFirstTwo(0);
+      listBecomes(second, third, fourth);
+      expect(document.activeElement).toBe(cardWith("Text of r2"));
+    });
+
+    test("keeps the right place after a reply above has left", () => {
+      const listBecomes = rateFirstTwo(1);
+      listBecomes(second, third, fourth);
+      listBecomes(third, fourth);
+      expect(document.activeElement).toBe(cardWith("Text of r3"));
+    });
+
+    test("goes to the next reply when both leave together", () => {
+      const listBecomes = rateFirstTwo(1);
+      listBecomes(third, fourth);
+      expect(document.activeElement).toBe(cardWith("Text of r3"));
+    });
   });
 
   test("goes to the empty message when nothing is left", async () => {
@@ -376,10 +427,20 @@ describe("nothing to show", () => {
 
   test("an empty page with more behind it is not called empty", () => {
     stubs.pages.set("unrated", { results: [], status: "CanLoadMore" });
+    // Answered, so calling the list empty too early would show a message and not a pending read.
+    stubs.pages.set("all", done(reply({ verdict: "correct" })));
     show();
     expect(screen.queryByText(NONE_WAITING)).toBeNull();
     expect(screen.queryByText(NONE_YET)).toBeNull();
     expect(button("Load More")).toBeTruthy();
+  });
+
+  test("a dealership is not said to have no replies before its list has ended", () => {
+    stubs.pages.set("unrated", done());
+    stubs.pages.set("all", { results: [], status: "CanLoadMore" });
+    show();
+    expect(screen.queryByText(NONE_YET)).toBeNull();
+    expect(screen.getByText(NONE_WAITING)).toBeTruthy();
   });
 
   test("a failed read offers a retry and leaves the filters usable", () => {

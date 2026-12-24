@@ -73,27 +73,35 @@ function ReplyList({ orgId, filter }: OrgProps & Readonly<{ filter: Filter }>) {
   const saveVerdict = useMutation(api.aiAdmin.rateLeadAgentShadowReply);
   const regionRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const lastRated = useRef<{ id: ShadowReply["_id"]; index: number } | null>(null);
+  /** Each rated reply still listed, with its place in the list. */
+  const rated = useRef(new Map<ShadowReply["_id"], number>());
 
-  // When the rated reply leaves, the button that held the focus leaves with it. Move the focus to
+  // When a rated reply leaves, the button that held the focus leaves with it. Move the focus to
   // the reply now in its place, unless the person has already moved it somewhere else.
   useEffect(() => {
-    const rated = lastRated.current;
-    if (!rated || results.some((reply) => reply._id === rated.id)) return;
-    lastRated.current = null;
-    if (document.activeElement !== document.body) return;
+    const left: number[] = [];
+    for (const [id, place] of rated.current) {
+      const now = results.findIndex((reply) => reply._id === id);
+      if (now === -1) {
+        rated.current.delete(id);
+        left.push(place);
+      } else {
+        rated.current.set(id, now);
+      }
+    }
+    if (left.length === 0 || document.activeElement !== document.body) return;
     const cards = listRef.current?.children;
-    const next = cards?.[Math.min(rated.index, cards.length - 1)] ?? regionRef.current;
+    const next = cards?.[Math.min(...left, cards.length - 1)] ?? regionRef.current;
     if (next instanceof HTMLElement) next.focus();
   }, [results]);
 
   async function rate(id: ShadowReply["_id"], index: number, verdict: ShadowVerdict) {
-    lastRated.current = { id, index };
+    rated.current.set(id, index);
     try {
       await saveVerdict({ replyId: id, verdict });
       toast.success(t("AiAdminShadowRated"));
     } catch (error: unknown) {
-      if (lastRated.current?.id === id) lastRated.current = null;
+      rated.current.delete(id);
       // A coded refusal in the user's language, else this screen's own text: never server English.
       toast.error(getCodedErrorMessage(error, t) ?? t("AiAdminShadowRateFailed"));
     }
