@@ -52,7 +52,7 @@ export function CommissionRule({ orgId }: Readonly<{ orgId: Id<"organizations"> 
           </Link>
         </StatusPanel>
       )}
-      {/* In every method: a sale completed before the first step is written earns 0 for good. */}
+      {/* In every method: once the steps run without one, a completed sale whose car has a recorded cost keeps 0. */}
       {method && (
         <StepsList
           steps={steps}

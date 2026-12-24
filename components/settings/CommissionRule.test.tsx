@@ -199,6 +199,14 @@ describe("the method", () => {
     choose("SetComMethod_AUTO_TIERS");
     expect(plain(screen.getByRole("dialog"))).toMatch(/completed then earns 0/);
   });
+  // utils/saleCompletion.ts: without a recorded cost there is no amount at all, and sales.recalculateCommission refuses.
+  test.each(["SetComEmptyNote", "SetComLastStep", "SetComIdleLastStep", "SetComFxNoSteps", "SetComWaiting", "SetComLeaveHand"])(
+    "%s says that the car needs a recorded cost",
+    (key) => {
+      expect(en[key]).toContain("recorded cost");
+      expect((dictionaries.ar as Record<string, string>)[key]).toContain("تكلفة");
+    },
+  );
   test.each(["SetComMethod_AUTO_TIERS", "SetComMethod_AUTO_MEMBER"])(
     "leaving by hand for %s says what happens to completed sales, with the way to them",
     (key) => {
