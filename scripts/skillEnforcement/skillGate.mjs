@@ -572,7 +572,12 @@ export function decide(input, transcript, exe = gitExecutable()) {
   ].join("\n");
 }
 
-/** Hook entry: JSON in, JSON out. Exported so tests drive it without a process. */
+/**
+ * Hook entry: JSON in, JSON out. Exported so tests drive it without a process.
+ * @param {string} rawInput
+ * @param {(file: string) => string | Iterable<string>} [readTranscript]
+ * @param {string | null} [exe]
+ */
 export function run(rawInput, readTranscript = linesOf, exe) {
   const input = JSON.parse(rawInput);
   const reason = decide(input, lazyTranscript(readTranscript, input.transcript_path), exe);
