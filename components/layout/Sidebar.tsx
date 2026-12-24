@@ -4,6 +4,7 @@ import { SIDE_BAR_SHOWS, useMediaQuery } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { visibleNavGroups } from "@/lib/navigation";
 import Link from "next/link";
+import { useWaitingCount } from "@/components/approvals/useApprovalReads";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -38,11 +39,7 @@ function Bar() {
     activeOrgId ? { orgId: activeOrgId } : "skip",
   );
 
-  const canSeeApprovals = permissions.includes("approve:requests");
-  const pendingCount = useQuery(
-    api.approvals.countPending,
-    activeOrgId && canSeeApprovals ? { orgId: activeOrgId } : "skip",
-  );
+  const waitingCount = useWaitingCount(activeOrgId, permissions.includes("approve:requests"));
 
   return (
     <aside className="hidden shell-bar:flex flex-col self-stretch w-64 shrink-0 warm-shell border-e bg-(--shell-panel)">
@@ -68,7 +65,7 @@ function Bar() {
             permissions={permissions}
             isOwner={isOwner}
             density={density}
-            badges={{ Approvals: pendingCount }}
+            badges={{ Approvals: waitingCount }}
           />
         </div>
 

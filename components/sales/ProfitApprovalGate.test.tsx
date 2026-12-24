@@ -21,6 +21,8 @@ import type { Id } from "../../convex/_generated/dataModel";
 
 const stubs = vi.hoisted(() => ({
   queryResult: undefined as unknown,
+  /** What the approvals page is given, by query name. */
+  answers: new Map<string, unknown>(),
 }));
 
 vi.mock("convex/react", async () => {
@@ -28,6 +30,8 @@ vi.mock("convex/react", async () => {
   return {
     useQuery: (reference: never) => getFunctionName(reference) === "memberships:getMyMembership"
       ? { permissions: ["approve:requests"], isSystemOwnerRole: false } : stubs.queryResult,
+    useQueries: (asked: Record<string, { query: never }>) =>
+      Object.fromEntries(Object.entries(asked).map(([key, { query }]) => [key, stubs.answers.get(getFunctionName(query))])),
     useMutation: () => async () => null,
   };
 });
@@ -50,14 +54,9 @@ vi.mock("@/hooks/useCurrency", () => ({
   }),
 }));
 
-// The deposit-request queue (SCRUM-444) shares this page but not this test: its
-// query would receive the approvals stub above, which is not its shape.
-vi.mock("@/components/deposits/DepositRequests", () => ({
-  PendingDepositRequestsQueue: () => null,
-}));
+vi.mock("@/hooks/useOrgSettings", () => ({ useOrgSettings: () => null }));
 
-// The approvals page asks who may see which queue (SCRUM-444); this test is the
-// profit-approver's view of it.
+// This test is the profit-approver's view of the approvals page.
 vi.mock("@/hooks/use-permissions", () => ({
   usePermissions: () => ({ hasPermission: (permission: string) => permission === "approve:requests" }),
 }));
@@ -72,6 +71,7 @@ import ApprovalsPage from "../../app/(dashboard)/[orgId]/approvals/page";
 afterEach(() => {
   cleanup();
   stubs.queryResult = undefined;
+  stubs.answers.clear();
 });
 
 describe("useProfitApproval while its inputs load", () => {
@@ -120,37 +120,37 @@ describe("SCRUM-641: a deleted vehicle blocks completion and says why", () => {
 
 describe("the approval card's currency", () => {
   test("a request raised in another currency is labelled in that currency", () => {
-    stubs.queryResult = [
-      {
-        _id: "req1" as Id<"profitApprovalRequests">,
-        _creationTime: 0,
-        orgId: "org1",
-        status: "PENDING",
-        requestedProfit: 150,
-        minimumProfit: 500,
-        salePrice: 10150,
-        listPrice: 10000,
-        currency: "JOD",
-        salespersonName: "ليث العمري",
-        vehicleMakeModel: "Volkswagen e-Golf 2020",
-        vehicleVin: "WVWZZZAUZLW901234",
-      },
-    ];
+    const id = "req1" as Id<"profitApprovalRequests">;
+    stubs.answers.set("approvalFeed:waiting", {
+      items: [
+        {
+          kind: "PROFIT",
+          id,
+          askedAt: 0,
+          askedByName: "ليث العمري",
+          waitsForOther: false,
+          vehicleLabel: "Volkswagen e-Golf 2020",
+          amount: 10150,
+          requestedProfit: 150,
+          minimumProfit: 500,
+          currency: "JOD",
+        },
+      ],
+      cappedKinds: [],
+      unreadKinds: [],
+    });
+    stubs.answers.set("approvals:listPendingApprovals", [{ _id: id, listPrice: 10000, vehicleVin: "WVWZZZAUZLW901234" }]);
 
     render(<ApprovalsPage />);
 
-    expect(screen.getByText("10,150 JOD")).toBeTruthy();
-    expect(screen.getByText("10,000 JOD")).toBeTruthy();
-    expect(screen.queryByText("10150 USD")).toBeNull();
+    const figures = ["10,000 JOD", "10,150 JOD", "150 JOD", "500 JOD"];
+    const request = within(document.querySelector("section")!);
+    for (const figure of figures) expect(request.getByText(figure, { selector: "dd bdi" })).toBeTruthy();
 
-    // The inbox row shows the prices; the requested profit and the minimum
-    // moved into the Review dialog by design. They must carry the same currency.
-    fireEvent.click(screen.getByTestId("review-profit-req1"));
-    const review = within(screen.getByRole("dialog"));
-    expect(review.getByText("150 JOD")).toBeTruthy();
-    expect(review.getByText("500 JOD")).toBeTruthy();
-    expect(review.getByText("10,150 JOD")).toBeTruthy();
-    expect(screen.queryByText("150 USD")).toBeNull();
-    expect(screen.queryByText("500 USD")).toBeNull();
+    // The dialog that asks once more must carry the same currency.
+    fireEvent.click(screen.getByRole("button", { name: "ApvOk_PROFIT" }));
+    const dialog = within(screen.getByRole("dialog"));
+    for (const figure of figures) expect(dialog.getByText(figure, { selector: "dd bdi" })).toBeTruthy();
+    expect(document.body.textContent).not.toContain("USD");
   });
 });
