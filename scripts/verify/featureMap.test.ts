@@ -86,6 +86,18 @@ describe("feature map", { timeout: 60_000 }, () => {
     );
   });
 
+  test("a page that forwards says where it lands, and lands on a mapped screen for the same roles", () => {
+    expect(changed((m) => delete feature(m, "sales-list").landsOn)).toEqual([
+      "sales-list: its page redirects, so landsOn must name the route it forwards to",
+    ]);
+    expect(changed((m) => (feature(m, "sales-list").landsOn = "/[orgId]/nowhere"))).toEqual([
+      "sales-list: landsOn /[orgId]/nowhere is not the route of a mapped screen",
+    ]);
+    expect(changed((m) => (feature(m, "sales-list").landsOn = "/[orgId]/accounting"))).toEqual([
+      "sales-list: other roles may open /[orgId]/accounting, where it forwards to",
+    ]);
+  });
+
   test("a proof that names a missing test is reported", () => {
     expect(changed((m) => (feature(m, "sale-wizard").proof[0].testName = "no such test"))).toEqual([
       expect.stringContaining('no test named "no such test"'),

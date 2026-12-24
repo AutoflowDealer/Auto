@@ -104,6 +104,13 @@ test("screen readiness accepts resolved rows and a recognized empty table", asyn
   }
 });
 
+test("screen readiness accepts a page that says nothing waits, and still refuses its heading alone", async ({ page }) => {
+  await page.setContent('<main><h1>Approvals</h1><p data-testid="calm-line">No requests are waiting for you.</p></main>');
+  await requireReadyScreen(page, 200);
+  await page.setContent("<main><h1>Approvals</h1><p>No requests are waiting for you.</p></main>");
+  await expect(requireReadyScreen(page, 200)).rejects.toThrow();
+});
+
 test("ready content on an unexpected route cannot certify the requested screen", async ({ page }) => {
   await page.route("https://audit.invalid/**", (route) => route.fulfill({
     contentType: "text/html", body: "<main><table><tbody><tr><td>Loaded customer</td></tr></tbody></table></main>",

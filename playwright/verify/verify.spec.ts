@@ -74,6 +74,7 @@ for (const cell of cells) {
     await page.setViewportSize(cell.size);
     await page.addInitScript((language) => localStorage.setItem("autoflow-locale", language), cell.language);
     const route = cell.route.replace("[orgId]", seat.orgId);
+    const lands = cell.lands.replace("[orgId]", seat.orgId);
     const seen = observe(page, new URL(baseURL ?? "").origin);
     try {
       await openHuntPage(page, baseURL, route);
@@ -90,11 +91,11 @@ for (const cell of cells) {
         exact: true,
       });
       if (cell.expect === "ready") {
-        await requireReadyScreen(page, 15_000, route);
+        await requireReadyScreen(page, 15_000, lands);
         await expect(denied).toHaveCount(0);
       } else {
         await expect(denied).toBeVisible();
-        await expect(page).toHaveURL((url) => url.pathname === route);
+        await expect(page).toHaveURL((url) => url.pathname === lands);
       }
 
       await expect.poll(() => seen.sync.seen().transitions).toBeGreaterThan(0);

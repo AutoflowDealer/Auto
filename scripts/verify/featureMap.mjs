@@ -184,6 +184,18 @@ function screenProblems(feature, languagesOffered, { files, read }) {
   return problems;
 }
 
+/** A page that only forwards is judged where it lands: a mapped screen that the same roles may open. */
+function landingProblems({ id, pageFile, landsOn, access }, features, read) {
+  const forwards = /\bredirect\(/.test(read(pageFile) ?? "");
+  if (forwards && !landsOn) return [`${id}: its page redirects, so landsOn must name the route it forwards to`];
+  if (!landsOn) return [];
+  if (!forwards) return [`${id}: landsOn is set, but its page does not redirect`];
+  const target = features.find(({ route }) => route === landsOn);
+  if (!target) return [`${id}: landsOn ${landsOn} is not the route of a mapped screen`];
+  const sameRoles = String(target.access.allowed) === String(access.allowed);
+  return sameRoles ? [] : [`${id}: other roles may open ${landsOn}, where it forwards to`];
+}
+
 /**
  * @param {object} map parsed regression/feature-map.json
  * @param {{ files: string[], templates: {name: string, permissions: string[]}[], navItems: object[],
@@ -201,6 +213,7 @@ export function featureMapProblems(map, { files, templates, navItems, read }) {
   if (String(map.roles) !== String(templates.map((t) => t.name))) problems.push("roles differ from the default templates");
   for (const feature of map.features) {
     problems.push(...screenProblems(feature, map.languages, { files, read }), ...backendProblems(feature, { files, read }));
+    problems.push(...landingProblems(feature, map.features, read));
     problems.push(...accessProblems(feature, templates), ...navProblems(feature, navItems), ...proofProblems(feature, read));
   }
   return problems;

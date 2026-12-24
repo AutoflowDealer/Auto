@@ -121,7 +121,7 @@ function NothingYet({ orgId, accounts }: { orgId: string; accounts: Accounts }) 
   const { t } = useLanguage();
   const off = accounts !== null && !(accounts.instagram.connected && accounts.facebook.connected);
   return (
-    <div className={cn(panel, "px-[18px] py-[22px] @min-[640px]:p-8")}>
+    <div data-testid="social-empty" className={cn(panel, "px-[18px] py-[22px] @min-[640px]:p-8")}>
       <p className="text-lg font-bold">{t("SocEmptyTitle")}</p>
       {accounts && <p className="text-muted-foreground">{t(off ? "SocEmptyConnect" : "SocEmptyLinked")}</p>}
       {off && (
