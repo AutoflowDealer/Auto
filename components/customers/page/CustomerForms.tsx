@@ -14,14 +14,21 @@ import type { Guarantor } from "./useCustomerReads";
 
 type FormProps = Readonly<{ orgId: Id<"organizations">; said: LotSaid; customer: Customer; onClose: () => void }>;
 
-/** What was typed as an amount, on any keyboard. Empty is zero, as it always was here, and what is no amount is null. */
-function amountOf(typed: string): number | null {
-  const plain = typed.replace(/[,٬]/g, "").trim();
-  if (plain === "") return 0;
-  const read = parseMajorToMinor(plain, 3);
+/** Thousands in groups of three, on any keyboard: `12,50` is not one, so its comma is never dropped. */
+const GROUPED = /^[\d٠-٩۰-۹]{1,3}(?:[,٬][\d٠-٩۰-۹]{3})+(?:[.٫][\d٠-٩۰-۹]*)?$/;
+const typedOf = (amount: number | undefined) => (amount ? String(amount) : "");
+
+/**
+ * What was typed as an amount, on any keyboard. Empty is zero, as it always was here, and what is no amount is null.
+ * One that still reads as it was stored is given back as it was stored, so it never stands in the way of another change.
+ */
+function amountOf(typed: string, stored: number | undefined): number | null {
+  if (typed === typedOf(stored)) return stored ?? 0;
+  const trimmed = typed.trim();
+  if (trimmed === "") return 0;
+  const read = parseMajorToMinor(GROUPED.test(trimmed) ? trimmed.replace(/[,٬]/g, "") : trimmed, 3);
   return read.ok ? read.minor / 1000 : null;
 }
-const typedOf = (amount: number | undefined) => (amount ? String(amount) : "");
 
 /** Where they work, what they earn and what they already pay. */
 export function WorkForm({ orgId, said: { t }, customer, onClose }: FormProps) {
@@ -33,8 +40,8 @@ export function WorkForm({ orgId, said: { t }, customer, onClose }: FormProps) {
     debt: typedOf(customer.financials?.totalMonthlyDebt),
   });
   const [tried, setTried] = useState(false);
-  const salary = amountOf(typed.salary);
-  const totalMonthlyDebt = amountOf(typed.debt);
+  const salary = amountOf(typed.salary, customer.employment?.salary);
+  const totalMonthlyDebt = amountOf(typed.debt, customer.financials?.totalMonthlyDebt);
   const set = (name: keyof typeof typed) => (value: string) => setTyped((now) => ({ ...now, [name]: value }));
   const wrong = (amount: number | null) => (tried && amount === null ? t("OneFolkNotNumber") : undefined);
 
@@ -82,7 +89,7 @@ export function GuarantorForm({ orgId, said: { t }, customer, guarantor, stillTh
     income: typedOf(guarantor?.income),
   });
   const [tried, setTried] = useState(false);
-  const income = amountOf(typed.income);
+  const income = amountOf(typed.income, guarantor?.income);
   const { firstName, lastName, nationalId, phone, relationship } = typed;
   const set = (name: keyof typeof typed) => (value: string) => setTyped((now) => ({ ...now, [name]: value }));
   const needed = (value: string) => (tried && !value.trim() ? t("OneFolkNeeded") : undefined);

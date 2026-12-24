@@ -108,7 +108,7 @@ export function QuotesRow({ orgId, access, said, customer, parts }: CustomerPage
                         </LoadBoundary>
                       </div>
                       <div className="mt-3 flex flex-wrap gap-2.5">
-                        <button type="button" disabled={printing !== null} onClick={() => print({ quoteId: quote._id, customerId: customer._id })} className={cn(outlineButton, "px-4 disabled:opacity-70")}>
+                        <button type="button" disabled={printing !== null} onClick={() => print({ quoteId: quote._id, customerId: customer._id, car: quote.vehicle })} className={cn(outlineButton, "px-4 disabled:opacity-70")}>
                           {t("DownloadPDF")}
                         </button>
                         {access.addDeal && (

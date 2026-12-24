@@ -107,6 +107,28 @@ describe("work and income", () => {
     await pressOk("Save");
     expect(written(UPDATE)).toEqual([sent(1_000, 250.5, 25.05)]);
   });
+
+  test.each(["12,50", "1,0000", ",500", "١٢٬٥٠", "1,000,50"])("does not guess what %s was meant to be", async (typed) => {
+    server.answers[GET] = () => customer("Aida", { employment: { employer: "Synthetic Works", title: "Welder", salary: 900 } });
+    openCustomer();
+    pressIn(openRow("Work and income"), "Edit work and income");
+    type(INCOME, typed);
+    await pressOk("Save");
+    expect(within(dialog()!).getByRole("alert").textContent).toBe("Write a number that is zero or more.");
+    expect(written(UPDATE)).toEqual([]);
+  });
+
+  test("an amount nobody touched is saved as it was, even one that could not be typed today", async () => {
+    server.answers[GET] = () =>
+      customer("Aida", { employment: { employer: "Synthetic Works", title: "Welder", salary: 900.12345 }, financials: { totalMonthlyDebt: 0 } });
+    openCustomer();
+    pressIn(openRow("Work and income"), "Edit work and income");
+    type("Job (optional)", "Foreman");
+    await pressOk("Save");
+    expect(written(UPDATE)).toEqual([
+      { ...sent(900.12345, 0, 0), employment: { employer: "Synthetic Works", title: "Foreman", salary: 900.12345 } },
+    ]);
+  });
 });
 
 describe("a guarantor", () => {

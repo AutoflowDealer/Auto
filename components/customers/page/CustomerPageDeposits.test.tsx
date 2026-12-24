@@ -2,7 +2,7 @@
  * SCRUM-858 (c23884): the customer's deposits on their page, and SCRUM-1098: a deal made from a quote. The real
  * LanguageProvider is used, so every string is the shipped text in that language.
  */
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -19,8 +19,8 @@ vi.mock("@/components/deposits/QuoteDepositManager", () => ({
   QuoteDepositManager: ({ quoteId }: { quoteId: string }) => <p>{`deposit manager of ${quoteId}`}</p>,
 }));
 vi.mock("@/components/sales/QuotePrintTemplate", () => ({
-  QuotePrintTemplate: ({ selectedResult, selectedVehicles, orgBranding }: { selectedResult: unknown; selectedVehicles: unknown; orgBranding: { logoUrl: unknown } }) => (
-    <p>{`printed ${JSON.stringify(selectedResult)} ${JSON.stringify(selectedVehicles)} ${String(orgBranding.logoUrl)}`}</p>
+  QuotePrintTemplate: (paper: { selectedResult: unknown; selectedVehicle: unknown; selectedVehicles: unknown; orgBranding: { logoUrl: unknown } }) => (
+    <p>{`printed ${JSON.stringify([paper.selectedResult, paper.selectedVehicle, paper.selectedVehicles])} ${String(paper.orgBranding.logoUrl)}`}</p>
   ),
 }));
 const file = vi.hoisted(() => ({ make: vi.fn() }));
@@ -233,5 +233,34 @@ describe("a quote", () => {
     file.make.mockResolvedValue(false);
     pressIn(row, "Download PDF");
     await vi.waitFor(() => expect(said.bad).toEqual([dictionaries.en.QuoPrintFailed]));
+  });
+
+  test("is printed with the car it came with, so a car that was removed, or that this person may not open, is still on the paper", async () => {
+    const car = { _id: "car-1", make: "Removed Make" };
+    server.answers[RELATIONS] = () => relations({ quotes: [quote({ vehicle: car as never })] });
+    server.answers["orgSettings:getLogoUrl"] = () => null;
+    server.answers["quotes:get"] = () => ({ ...quote(), vehicleId: "car-1" });
+    server.answers["vehicles:get"] = () => Promise.reject(new ConvexError("Vehicle not found in this organization."));
+    file.make.mockImplementation(async () => { expect(text()).toContain("Removed Make"); return true; });
+    openCustomer();
+    pressIn(openRow("Quotes"), "Download PDF");
+    await vi.waitFor(() => expect([...said.good, ...said.bad]).toEqual([dictionaries.en.QuotePDFGenerated]));
+    expect(asked("vehicles:get")).toEqual([]);
+  });
+
+  test("makes no file when the page was left while it was read: the paper there now may be another customer's", async () => {
+    let logoCame = (_: null) => {};
+    server.answers["orgSettings:getLogoUrl"] = () => new Promise<null>((resolve) => { logoCame = resolve; });
+    server.answers["quotes:get"] = () => ({ ...quote(), vehicleId: "car-1" });
+    server.answers["vehicles:get"] = () => ({ _id: "car-1", make: "Kia" });
+    file.make.mockResolvedValue(true);
+    openCustomer();
+    pressIn(openRow("Quotes"), "Download PDF");
+    await vi.waitFor(() => expect(asked("orgSettings:getLogoUrl")).toHaveLength(1));
+    cleanup();
+    await act(async () => logoCame(null));
+    await act(async () => { await new Promise((done) => setTimeout(done, 150)); });
+    expect(file.make).not.toHaveBeenCalled();
+    expect([...said.good, ...said.bad]).toEqual([]);
   });
 });
