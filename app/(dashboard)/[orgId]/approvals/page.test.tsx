@@ -72,3 +72,10 @@ test("the line under the title promises only what this person decides", () => {
   open(["confirm:finance_disbursement", "approve:requests"]);
   expect(screen.getByText("ApvNote")).toBeTruthy();
 });
+
+test("with nothing waiting the page still has a mark that the screen check takes as content", () => {
+  open(of("MANAGER"));
+  expect(screen.getByTestId("calm-line").textContent).toBe("ApvClear");
+  expect(screen.queryAllByRole("button")).toEqual([]);
+  expect(screen.queryAllByRole("link")).toEqual([]);
+});

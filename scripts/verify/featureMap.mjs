@@ -184,6 +184,43 @@ function screenProblems(feature, languagesOffered, { files, read }) {
   return problems;
 }
 
+/** `/${orgId}/deals` gives "/[orgId]/deals"; an address that is not written out gives its own source text. */
+function writtenAddress(node) {
+  if (!node) return "";
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (!ts.isTemplateExpression(node)) return node.getText();
+  return node.head.text + node.templateSpans.map((span) => `[${span.expression.getText()}]${span.literal.text}`).join("");
+}
+
+const returns = (node) => ts.isReturnStatement(node) || Boolean(ts.forEachChild(node, returns));
+
+/**
+ * Where a page forwards to, or undefined. A page forwards when its function ends in `redirect(...)` and
+ * returns nothing before that; a page that also renders content of its own is judged at its own address.
+ */
+function forwardOf(file, source) {
+  const { statements } = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const isDefault = ({ modifiers }) => modifiers?.some(({ kind }) => kind === ts.SyntaxKind.DefaultKeyword);
+  const page = statements.find((node) => ts.isFunctionDeclaration(node) && isDefault(node));
+  const body = page?.body?.statements ?? [];
+  const last = body.at(-1);
+  if (!last || !(ts.isExpressionStatement(last) || ts.isReturnStatement(last)) || body.slice(0, -1).some(returns)) return undefined;
+  const call = last.expression;
+  const forwards = call && ts.isCallExpression(call) && calleeNames(call.expression).join(".") === "redirect";
+  return forwards ? writtenAddress(call.arguments[0]) : undefined;
+}
+
+/** A page that only forwards is judged where it lands: a mapped screen that the same roles may open. */
+function landingProblems({ id, pageFile, landsOn, access }, features, read) {
+  const forward = forwardOf(pageFile, read(pageFile) ?? "");
+  if (forward === undefined) return landsOn === undefined ? [] : [`${id}: landsOn is set, but its page does not forward`];
+  if (landsOn !== forward) return [`${id}: its page forwards, so landsOn must be ${forward}`];
+  const target = features.find(({ route }) => route === forward.split("?")[0]);
+  if (!target) return [`${id}: it forwards to ${forward}, which is not a mapped screen`];
+  const sameRoles = String(target.access.allowed) === String(access.allowed);
+  return sameRoles ? [] : [`${id}: it forwards to ${forward}, which other roles may open`];
+}
+
 /**
  * @param {object} map parsed regression/feature-map.json
  * @param {{ files: string[], templates: {name: string, permissions: string[]}[], navItems: object[],
@@ -201,6 +238,7 @@ export function featureMapProblems(map, { files, templates, navItems, read }) {
   if (String(map.roles) !== String(templates.map((t) => t.name))) problems.push("roles differ from the default templates");
   for (const feature of map.features) {
     problems.push(...screenProblems(feature, map.languages, { files, read }), ...backendProblems(feature, { files, read }));
+    problems.push(...landingProblems(feature, map.features, read));
     problems.push(...accessProblems(feature, templates), ...navProblems(feature, navItems), ...proofProblems(feature, read));
   }
   return problems;

@@ -17,7 +17,7 @@ type Seed = Partial<WizardData> & WizardLaunchSeed;
 type Vehicle = FunctionReturnType<typeof api.vehicles.get>;
 
 /** The wizard as it was opened. */
-type Opened = { type: PaymentType; initial?: Seed; resume?: WizardDraft; fromLink?: boolean };
+type Opened = { type: PaymentType; initial?: Seed; resume?: WizardDraft; fromLink?: boolean; customerId?: string };
 
 /** What the address asks the new sale to start from. */
 export type Prefill = {
@@ -67,6 +67,9 @@ export function useSaleWizard(orgId: Id<"organizations">, access: Pick<QuoteAcce
   const likeLoading = !!likeId && access.vehicles && likeCar === undefined;
   const customerLoading = !!customerId && access.customers && customer === undefined;
 
+  // Only a new sale takes the customer the address names; a resumed one never does.
+  const linkedCustomerId = access.customers ? customerId ?? undefined : undefined;
+
   function seed(): Seed | undefined {
     if (!leadId && !customerId && !vehicleId && !likeId) return undefined;
     return {
@@ -93,7 +96,7 @@ export function useSaleWizard(orgId: Id<"organizations">, access: Pick<QuoteAcce
     ready: settings !== undefined && draft !== undefined && !likeLoading && !customerLoading,
     open: (type) => {
       const unfinishedOther = !!draft && draft.currentStep > 1 && draft.paymentType !== type;
-      if (types.includes(type) && !unfinishedOther) setOpened({ type, initial: seed(), fromLink: true });
+      if (types.includes(type) && !unfinishedOther) setOpened({ type, initial: seed(), customerId: linkedCustomerId, fromLink: true });
     },
   });
 
@@ -103,7 +106,7 @@ export function useSaleWizard(orgId: Id<"organizations">, access: Pick<QuoteAcce
       onClose={() => setOpened(null)}
       initialDraft={opened.initial}
       resumeDraft={opened.resume}
-      initialCustomer={opened.initial ? customer : undefined}
+      initialCustomerId={opened.customerId}
       saveOnOpen={!opened.fromLink}
     />
   );
@@ -114,7 +117,7 @@ export function useSaleWizard(orgId: Id<"organizations">, access: Pick<QuoteAcce
     prefill: prefillOf({ leadId, customerId, vehicleId, likeId }, customer, likeCar, likeLoading || customerLoading),
     /** A new sale waits only for the car it copies, as its form reads that once. */
     blocked: likeLoading,
-    start: (type: PaymentType) => setOpened({ type, initial: seed() }),
+    start: (type: PaymentType) => setOpened({ type, initial: seed(), customerId: linkedCustomerId }),
     resume: (saved: Draft) =>
       setOpened({
         type: saved.paymentType as PaymentType,

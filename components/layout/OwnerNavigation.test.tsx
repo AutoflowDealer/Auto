@@ -22,7 +22,13 @@ vi.mock("convex/react", async () => {
       return null;
     },
     useQueries: (asked: Record<string, { query: never }>) =>
-      Object.fromEntries(Object.entries(asked).map(([key, { query }]) => [key, state.reads[getFunctionName(query)]])),
+      Object.fromEntries(Object.entries(asked).map(([key, { query }]) => {
+        const name = getFunctionName(query);
+        if (name === "memberships:list") return [key, { page: state.members, isDone: true, continueCursor: "" }];
+        if (name === "subscriptions:getMySubscription")
+          return [key, { planDetails: { name: "Enterprise", nameAr: "Enterprise", gates: { multiBranch: true } } }];
+        return [key, state.reads[name]];
+      })),
     useMutation: () => vi.fn(),
     useAction: () => vi.fn(),
     usePaginatedQuery: () => ({ results: state.members, status: "Exhausted", loadMore: vi.fn() }),
@@ -161,8 +167,7 @@ test("branch manager choices include qualified custom owners and exclude unquali
     { _id: "manager", userId: "manager", userName: "Template manager", userEmail: "manager@example.test", roleName: "MANAGER", isSystemOwnerRole: false },
   ];
   render(<OrgProvider><LanguageProvider><BranchesClient /></LanguageProvider></OrgProvider>);
-  fireEvent.click(screen.getByRole("button", { name: /add branch/i }));
-  fireEvent.click(screen.getByRole("combobox", { name: /select manager/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Add a branch" }));
   expect(screen.queryByText("Qualified principal")).not.toBeNull();
   expect(screen.queryByText("Template manager")).not.toBeNull();
   expect(screen.queryByText("Unqualified principal")).toBeNull();

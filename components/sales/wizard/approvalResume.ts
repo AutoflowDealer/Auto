@@ -1,3 +1,4 @@
+import { fromStored, toStored } from "./saleDraft";
 import type { WizardData } from "./types";
 
 /**
@@ -40,7 +41,7 @@ export function buildInitialDraftFromApproval(
   vehicleId: string,
   snapshot: ApprovalWizardSnapshot,
 ): Partial<WizardData> {
-  return {
+  const restored: Partial<WizardData> = {
     vehicleId,
     vehiclePrice: snapshot.vehiclePrice,
     desiredProfit: snapshot.desiredProfit,
@@ -53,6 +54,19 @@ export function buildInitialDraftFromApproval(
     manualExecutionFees: snapshot.manualExecutionFees,
     manualIncludesCommissionInDebt: snapshot.manualIncludesCommissionInDebt,
   };
+  if (snapshot.vehiclePrice === undefined) return restored;
+
+  // SCRUM-1255: the approved price and profit come back as the one price.
+  const folded = toStored(
+    fromStored({
+      vehicleId,
+      vehiclePrice: snapshot.vehiclePrice,
+      desiredProfit: snapshot.desiredProfit ?? 0,
+      downPayment: snapshot.downPayment ?? 0,
+      termMonths: snapshot.termMonths ?? 84,
+    }),
+  );
+  return { ...restored, vehiclePrice: folded.vehiclePrice, desiredProfit: folded.desiredProfit };
 }
 
 /**
