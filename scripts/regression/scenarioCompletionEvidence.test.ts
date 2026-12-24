@@ -170,6 +170,20 @@ it("verifies the exact published local archive without executing the bound tests
   expect(new Set(input.api.mock.calls.map(([route]) => route)).size).toBe(input.api.mock.calls.length);
 });
 
+it("certifies from equal copies of one publication and stamps the lowest id", () => {
+  const { input, responses, publicationRoute, check } = fixture(true);
+  responses.set(publicationRoute, { total_count: 2, check_runs: [{ ...check, id: 302 }, check] });
+  const result = evaluateScenarioCompletion(input);
+  expect(result).toMatchObject({ kind: "success", code: "SCENARIO_EVIDENCE_COMPLETE" });
+  expect(JSON.parse(result.fingerprint!).publication.id).toBe(301);
+});
+
+it("refuses a listing that names one record twice", () => {
+  const { input, responses, publicationRoute, check } = fixture(true);
+  responses.set(publicationRoute, { total_count: 2, check_runs: [check, { ...check }] });
+  expect(evaluateScenarioCompletion(input)).toMatchObject({ kind: "failure", code: "BROWSER_EVIDENCE_INVALID" });
+});
+
 it("reuses the existing protected receipt verifier and exact candidate aggregation", () => {
   const { input, check } = fixture(true);
   const result = evaluateScenarioCompletion(input);
@@ -253,7 +267,7 @@ it.each(localRefusals)("refuses %s", (_name, mutate, code) => {
 
 const protectedRefusals: [string, (value: ReturnType<typeof fixture>) => void][] = [
   ["a partial check inventory", ({ responses, publicationRoute, check }) => { responses.set(publicationRoute, { total_count: 2, check_runs: [check] }); }],
-  ["duplicate publications", ({ responses, publicationRoute, check }) => { responses.set(publicationRoute, { total_count: 2, check_runs: [check, check] }); }],
+  ["differing publications", ({ responses, publicationRoute, check }) => { responses.set(publicationRoute, { total_count: 2, check_runs: [check, { ...check, id: 302, conclusion: "failure" }] }); }],
   ["a publication for another PR", ({ check }) => { check.external_id = "g5:13:300:1"; }],
   ["a publication for another head", ({ check }) => { check.head_sha = "a".repeat(40); }],
   ["a publication newer than its producer", ({ check }) => { check.external_id = "g5:12:300:2"; }],

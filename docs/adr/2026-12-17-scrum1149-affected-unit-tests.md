@@ -205,7 +205,7 @@ Slice count: the work to balance is the file list that the plan selected, so the
   - unset or `off`: mode `full` or `docs-only` exactly as today;
   - `shadow`: the selector computes the affected set and writes it to the job summary and the `unit-plan` artifact, but returns `full`. After the full run, a step compares failing test files against the set; every failing file that was not selected is a SELECTION MISS and fails a non-required check;
   - `on`: the selector may return `affected`.
-- Turn-on gate (all must hold, recorded in SCRUM-1149): the merge queue ruleset applied and verified; at least 100 shadow PRs and zero selection misses (also run a mutation check: 20 random source edits, each selected set must contain the test that fails); `merge_group` runs have been green on the full suite for 3 days; owner approves.
+- Turn-on gate (all must hold, recorded in SCRUM-1149): the merge queue ruleset applied and verified; at least 100 shadow PRs and zero selection misses, not counting a run whose shadow check says "Incomplete comparison" (`docs/adr/2026-12-23-scrum1151-stop-slices-after-lint.md`) (also run a mutation check: 20 random source edits, each selected set must contain the test that fails); `merge_group` runs have been green on the full suite for 3 days; owner approves.
 - Kill switch: set the variable to `off`; no code change, effective for the next run. The selector also returns `full` if the variable has any other value.
 - Never `affected`: `merge_group`, `push`, `schedule`, `workflow_dispatch`, a PR from a fork, a PR whose changed set contains a rule 3 path, a PR with a label `full-ci`.
 
@@ -387,3 +387,20 @@ With the switch off, `selectUnitTests.mjs` statically imports only Node built-in
 ### Review round 7 (PR 1031): the required plan is written once
 
 The boundary is exact. REQUIRED (propagates, as on origin/main): the plan file write and the `$GITHUB_OUTPUT` append in `writeRequired`. BEST EFFORT, everything after: the shadow report, the summary. The report no longer overwrites `unit-plan.json`; it goes to its own file `unit-plan.affected.json` (the required plan plus an `affected` key), which the shadow-gated upload step ships together with the plan and `affected-shadow-check` reads. A failed write of that file is a `::warning`; nothing is restored or rewritten, because no required job reads `unit-plan.json` (the slices and the aggregator read only the job outputs). A fixture test makes every write after the required ones throw ENOSPC and requires the same plan and outputs and a normal exit for unset, empty, off, shadow and on.
+
+## Phase 2(d) as built: the runner accepts a selection
+
+`scripts/runVitestCoverageShards.mjs` reads the plan file named by `AUTOFLOW_UNIT_SELECTION`: `{ "mode": "affected", "selected": [paths], "sliceCount": n }`. No workflow sets the variable yet, so every run is still the full suite. With the variable unset or empty the runner plans, runs and merges exactly as before.
+
+- **Phases.** Only the `run` and `merge` phases accept a selection. The `all` phase refuses it, because a local full run must stay a full run.
+- **Pull requests only.** In CI the runner refuses a selection for every event except `pull_request`, and also when GitHub Actions gives no event name. A wrongly set variable therefore cannot reduce the merge queue's run, which is what catches a wrong selection.
+- **A malformed plan stops the run.** The runner refuses an unreadable file, invalid JSON, another mode, an empty list, a repeated path, a path that is not a test file of this tree, and a slice count different from the one the job declares. It never continues with a smaller set or with the full set, because either could hide a wrong plan. The runner cannot tell that a well-formed plan is too short, or that it was made for another commit. The planner and the workflow must guarantee both: the plan artifact comes from the same workflow run.
+- **The authority suite always runs.** `convex/unifiedDealFeeAuthority.test.ts` is its own work unit, whether or not the plan names it.
+- **A slice map belongs to one selection.** The slice records the SHA-256 of its selected files in the identity from `scripts/ci/runIdentity.mjs`, and the merge requires its own. Blob names are only numbers, so without this a slice and the merge could read two different plans of the same size and still merge.
+- **Thresholds.** The unit merge does not check the repository coverage thresholds for a selection and prints that it did not (section 4, item 3). The full run in the merge queue checks them before the merge.
+
+The planner does not write this file yet: `unit-plan.affected.json` nests the list under `affected` and has no slice count. The workflow change adds the file and the slice count formula of section 5.
+
+The tests replace the child processes and use real-format blobs. One local run on Windows used real Vitest processes: two selected files in two slices, then the unit merge and the Sonar merge. Each slice ran only its own files, 179 tests in all with the authority suite, and both merges succeeded.
+
+Not verified: a run in GitHub Actions with a selection.

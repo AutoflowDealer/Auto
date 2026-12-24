@@ -131,6 +131,7 @@ export function NotificationsBell() {
         onClick={() => setOpen(!open)}
         aria-label={t("Notifications")}
         aria-expanded={open}
+        data-bell={notifications ? "loaded" : "loading"} // no badge means zero only once loaded: cross-screen-oracle.spec.ts
       >
         <Bell className="size-[21px]" aria-hidden="true" />
         {unreadCount > 0 && (

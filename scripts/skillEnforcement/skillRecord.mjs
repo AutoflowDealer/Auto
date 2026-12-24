@@ -19,6 +19,7 @@ import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
+import { normSkill } from "./policy.mjs";
 import { readRecord, SECTION } from "./prSkillEvidence.mjs";
 import { RECORD_END, RECORD_START, parseRecord, renderRecord } from "./skillRecordFormat.mjs";
 import { resolveTrustedGitExecutable } from "../trustedGit.mjs";
@@ -184,16 +185,63 @@ function skillStarts(records) {
   return { calls, starts: [...called, ...typed] };
 }
 
-/** The directory and text that a skill run loaded, or undefined: built-in commands load none. */
-function sourceOf(records, start) {
-  const sources = records.filter((r) => r.type === "user" && SOURCE_RECORD.test(textOf(r.message?.content).replaceAll("\r", "")));
-  const record = start.typed
-    ? records.slice(records.indexOf(start.record) + 1, records.indexOf(start.record) + 3).find((r) => sources.includes(r))
-    : sources.find((r) => r.sourceToolUseID === start.id);
-  if (!record) return undefined;
-  const text = textOf(record.message.content).replaceAll("\r", "");
+/** What a repeated Skill call links instead of the text after a compaction (Claude Code 2.1.354). */
+const loadedEarlierNote = (name) =>
+  `Skill /${normSkill(name)} was loaded earlier (see the invoked-skills reminder above); this is a NEW invocation — follow those instructions now, including any setup steps.`;
+
+/** The directory and text of a loaded skill, or undefined: the text of a built-in command names no directory. */
+function parseSource(content) {
+  const text = textOf(content).replaceAll("\r", "");
   const header = text.match(SOURCE_RECORD);
-  return { dir: header[1].trim().replaceAll("\\", "/"), body: text.slice(header[0].length).trim() };
+  return header ? { dir: header[1].trim().replaceAll("\\", "/"), body: text.slice(header[0].length).trim() } : undefined;
+}
+
+/** The records that the harness adds for a start: the two after a typed command, or those that name the Skill call. */
+function linkedTo(records, start) {
+  const at = records.indexOf(start.record);
+  return start.typed ? records.slice(at + 1, at + 3) : records.filter((r) => r.sourceToolUseID === start.id);
+}
+
+/** The source that the start itself loaded, with the record that carries it, or undefined. */
+const loadOf = (records, start) =>
+  linkedTo(records, start).filter((r) => r.type === "user")
+    .map((record) => ({ start, record, source: parseSource(record.message?.content) })).find((load) => load.source);
+
+/** True for a typed command, and for a Skill call that has a result without an error. */
+function succeeded(start, results) {
+  const result = results.get(start.id);
+  return start.typed || Boolean(result && !result.block.is_error);
+}
+
+/**
+ * The text of a repeated call's skill that the session still held: the latest invoked-skills reminder before the call lists it.
+ * The last newer text of that skill replaces the list, and it stops when that text's call failed or has no result.
+ * Without a newer text it stops unless the list has one text for the skill. A text that names no directory must be the built-in's.
+ */
+function heldSourceOf(records, start, results) {
+  const name = normSkill(start.name);
+  const before = records.slice(0, records.indexOf(start.record));
+  const at = before.findLastIndex((r) => r.type === "attachment" && r.attachment?.type === "invoked_skills");
+  if (at < 0) throw unknown("user sourceToolUseID");
+  const newer = before.slice(at + 1);
+  const last = skillStarts(newer).starts.filter((s) => normSkill(s.name) === name)
+    .map((s) => loadOf(newer, s)).filter(Boolean)
+    .sort((a, b) => newer.indexOf(a.record) - newer.indexOf(b.record)).at(-1);
+  if (last && !succeeded(last.start, results)) throw unknown("user sourceToolUseID");
+  if (last) return last.source;
+  const listed = before[at].attachment.skills;
+  const [held, ...others] = Array.isArray(listed) ? listed.filter((s) => typeof s?.name === "string" && normSkill(s.name) === name) : [];
+  const source = typeof held?.content === "string" && held.content.trim() ? parseSource(held.content) : null;
+  if (source === null || others.length > 0 || (!source && held.path !== `bundled:${name}`)) throw unknown("user sourceToolUseID");
+  return source;
+}
+
+/** What a run is judged by: the source it loaded, or for a repeated Skill call the text the session still held. */
+function sourceOf(records, start, results) {
+  const loaded = loadOf(records, start)?.source;
+  if (loaded || start.typed) return loaded;
+  const repeated = linkedTo(records, start).some((r) => textOf(r.message?.content).startsWith(loadedEarlierNote(start.name)));
+  return repeated ? heldSourceOf(records, start, results) : undefined;
 }
 
 /** True when the run loaded this repository's text of the skill, from a `.claude/skills` folder that is not personal. */
@@ -208,14 +256,11 @@ function loadedRepositorySkill(source, name, texts, personalDirs) {
 /** One qualifying run per start, or null. */
 function runOf(start, context) {
   const { records, calls, results, skillBodies, personalDirs } = context;
-  const name = start.name.replace(/^\/+/, "").split(":").pop();
-  const isSimplify = start.name.replace(/^\//, "") === "simplify";
+  const name = normSkill(start.name).split(":").pop();
+  const isSimplify = normSkill(start.name) === "simplify";
   if (!isSimplify && !skillBodies.has(name)) return null;
-  if (!start.typed) {
-    const result = results.get(start.id);
-    if (!result || result.block.is_error) return null;
-  }
-  const source = sourceOf(records, start);
+  if (!succeeded(start, results)) return null;
+  const source = sourceOf(records, start, results);
   if (isSimplify) {
     // A copy of /simplify loads a source record; the built-in loads none.
     if (source) return null;

@@ -5,6 +5,7 @@ import { authenticatedConvexClient, resolveOrgId, testDataSuffix, testVin, APPRO
 import { newContainedContext } from "../containedContext";
 import { recordCashSale } from "../fixtures/cashSale";
 import { ensureFinanceCompany, openDealDetails } from "../fixtures/financedDeal";
+import { closedMark, exactlyOneOf } from "../fixtures/dealPageEither";
 import {
   type FinancedScenario, scenarioCustomer, quoteFinancedDeal, startApplication,
   approveCreditDecision, recordApproved, recordQuotationAmount, prepareFinancedDealForClosing,
@@ -97,7 +98,7 @@ async function sourcedFinance(page: Page, browser: Browser, route: "THROUGH_DEAL
       // External payment advice is not a dealership bank receipt.
       await page.reload();
       await openDealDetails(page);
-      await page.getByRole("button", { name: "Record payment to the supplier", exact: true }).click();
+      await page.getByRole("button", { name: exactlyOneOf("Record payment to the supplier", "They were paid") }).click();
       const advice = page.getByRole("dialog");
       await advice.locator("#supplier-advice-amount").fill("12500");
       await advice.locator("#supplier-advice-reference").fill("QA TEST G8 advice");
@@ -107,7 +108,7 @@ async function sourcedFinance(page: Page, browser: Browser, route: "THROUGH_DEAL
       expectLedgerDelta(await ledgerDelta(await authenticatedConvexClient(page), orgId, adviceBefore), {});
     }
     await managerPage.reload();
-    await expect(managerPage.getByTestId("deal-header").getByText("Closed", { exact: true })).toBeVisible();
+    await expect(closedMark(managerPage)).toBeVisible();
   } finally { await manager.close(); }
 }
 

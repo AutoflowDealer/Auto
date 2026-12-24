@@ -1,0 +1,24 @@
+{
+  "id": "a-quote-with-a-live-sale-cannot-be-closed",
+  "domain": "money",
+  "level": "backend",
+  "steps": [
+    { "actor": { "role": "salesperson", "org": "A" }, "action": "quotes.updateQuoteStatus", "input": { "quote": "ACCEPTED_WITH_PENDING_SALE", "status": "EXPIRED" } },
+    { "actor": { "role": "salesperson", "org": "A" }, "action": "quotes.updateQuoteStatus", "input": { "quote": "ACCEPTED_WITH_COMPLETED_SALE", "status": "EXPIRED" } }
+  ],
+  "expected": [
+    { "observable": "updateQuoteStatus.refusalCode", "value": "QUOTE_HAS_LIVE_DEAL" },
+    { "observable": "quote.status", "value": "ACCEPTED" }
+  ],
+  "matrixRow": "SCRUM1247-quote-close-live-deal",
+  "impl": {
+    "file": "convex/quoteBoard.test.ts",
+    "testName": "scenario a-quote-with-a-live-sale-cannot-be-closed: it is refused while a sale on it is live"
+  },
+  "status": "active",
+  "source": { "hunter": "scripted", "runId": "scrum1247-quote-close", "firstSeen": "2026-12-24" },
+  "rulings": [
+    { "id": "SCRUM-760#c22465", "digest": "689dad8b9d6c5ccb59e1cf37e13e0439e09ad0712b13facbfd4305bd325c2519" }
+  ],
+  "fingerprint": "96ab52765b1c9afeb77594e8627bf800951fd413d45dc9b15dfc0742016431d3"
+}

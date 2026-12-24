@@ -37,12 +37,12 @@ const COPY = {
   "denied-expenses": { en: "Access Not Allowed", ar: "الوصول غير مسموح" },
   "deposit-empty": { en: "No deposits are waiting for confirmation.", ar: "لا توجد عربونات بانتظار التأكيد." },
   "sales-empty": { en: "No sales found.", ar: "لم يتم العثور على مبيعات." },
-  "lead-source": { en: "Synthetic configured channel", ar: "Synthetic configured channel" },
+  "lead-source": { en: "How they reached us", ar: "كيف وصلنا" },
   "quote-choice": { en: "Synthetic eligibility", ar: "Synthetic eligibility" },
-  "lead-reader": { en: "No leads found.", ar: "لم يتم العثور على عملاء محتملين." },
+  "lead-reader": { en: "There is nobody to follow up.", ar: "ما في حدا لازم تتابعوه." },
   "lead-reader-detail": { en: "Synthetic Buyer", ar: "Synthetic Buyer" },
   "marketplace-reply": { en: "Not available", ar: "غير متوفرة" },
-  "lead-source-loading": { en: "Lead Source", ar: "مصدر العميل المحتمل" },
+  "lead-source-loading": { en: "How they reached us", ar: "كيف وصلنا" },
   "quote-status-loading": { en: "Loading customer statuses…", ar: "جارٍ تحميل حالات العميل…" },
   "marketplace-default": { en: "I have something similar", ar: "عندي سيارة مشابهة" },
 } as const;
@@ -62,13 +62,13 @@ async function paint(browser: Parameters<typeof newContainedContext>[0], info: T
             await expect(page.getByTestId("pending-deposit-empty")).toHaveCount(0);
           } else {
             // Responsive sales markup includes a hidden counterpart; require
-            // the actual painted copy rather than choosing the first DOM node. The lead\n            // source label carries a required-field asterisk, so it matches as a substring.
-            await expect(page.getByText(COPY[state][locale], { exact: state !== "lead-source-loading" }).filter({ visible: true }).first()).toBeVisible();
+            // the actual painted copy rather than choosing the first DOM node.
+            await expect(page.getByText(COPY[state][locale], { exact: true }).filter({ visible: true }).first()).toBeVisible();
           }
           if (state === "deposit-empty") await expect(page.getByTestId("pending-deposit-loading")).toHaveCount(0);
           if (state === "sales-empty") await expect(page.getByRole("dialog", { includeHidden: true })).toHaveCount(0);
           if (state === "lead-reader") {
-            await expect(page.getByRole("button", { name: locale === "en" ? "Add Lead" : "إضافة عميل محتمل" })).toHaveCount(0);
+            await expect(page.getByRole("button", { name: locale === "en" ? "Add a lead" : "ضيف مهتم" })).toHaveCount(0);
             await expect(page.getByRole("dialog", { includeHidden: true })).toHaveCount(0);
           }
           if (state === "lead-reader-detail") {
@@ -80,11 +80,8 @@ async function paint(browser: Parameters<typeof newContainedContext>[0], info: T
             await expect(page.getByRole("combobox")).toHaveCount(1);
           }
           if (state === "lead-source-loading") {
-            await expect(page.getByRole("listbox")).toBeVisible();
-            await expect(page.getByRole("option")).toHaveCount(0);
-            // Radix hides the surrounding dialog from assistive technology
-            // while its select portal owns focus; the dialog is still painted.
-            await expect(page.getByRole("dialog", { includeHidden: true })).toBeVisible();
+            await expect(page.getByRole("dialog")).toBeVisible();
+            await expect(page.getByRole("combobox", { name: COPY[state][locale] }).locator("option")).toHaveCount(0);
           }
           if (state === "quote-status-loading") {
             await expect(page.getByText(locale === "en" ? "No customer statuses configured yet — set them up in Finance Settings." : "لم يتم تكوين حالات العميل بعد — قم بإعدادها في إعدادات التمويل.", { exact: true })).toHaveCount(0);
@@ -94,8 +91,7 @@ async function paint(browser: Parameters<typeof newContainedContext>[0], info: T
           }
           if (state === "lead-source") {
             await expect(page.getByRole("dialog")).toHaveCSS("opacity", "1");
-            await expect(page.getByRole("combobox", { name: locale === "en" ? "Lead Source" : "مصدر العميل المحتمل" })).toHaveText("Synthetic configured channel");
-            await expect(page.getByRole("listbox")).toHaveCount(0);
+            await expect(page.getByRole("combobox", { name: COPY[state][locale] }).locator("option", { hasText: "Synthetic configured channel" })).toHaveCount(1);
           }
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${state} fits ${width}px`).toBe(true);
           await captureWithDiagnostics(page, {

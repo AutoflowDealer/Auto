@@ -104,13 +104,40 @@ export type HandoverAnswer =
   | Readonly<{ kind: "STOPPED"; waitingOn: WaitingOn; stops: readonly StopCode[] }>;
 
 export function handoverAnswer(read: DealDecisionRead | undefined): HandoverAnswer {
-  if (!read) return { kind: "NOT_COVERED" };
-  if (read.state !== "ANSWERED") return { kind: "UNCHECKED", because: read.state };
-  if (!read.decision) return { kind: "NOT_COVERED" };
-  const { mode, now, blockers } = read.decision;
-  if (mode !== "ACTIVE" || now.kind === "NOT_COVERED" || now.action !== "HAND_OVER") return { kind: "NOT_COVERED" };
+  const answer = answerAbout("HAND_OVER", read);
+  if (answer.kind !== "ANSWERED") return answer;
+  const { now, blockers } = answer;
   if (now.kind === "UNKNOWN") return { kind: "UNKNOWN" };
   if (now.kind === "WAIT") return { kind: "STOPPED", waitingOn: now.waitingOn, stops: blockers };
   // The two halves of one answer disagree: do not call it ready.
   return blockers.length > 0 ? { kind: "UNKNOWN" } : { kind: "READY" };
+}
+
+/** Who has the delivery papers. `DO` is this person, and comes from the server alone, as `READY` does above. */
+export type PapersAnswer =
+  | Readonly<{ kind: "DO" | "UNKNOWN" }>
+  | NoAnswer
+  | Readonly<{ kind: "WAIT"; waitingOn: WaitingOn }>;
+
+export function papersAnswer(read: DealDecisionRead | undefined): PapersAnswer {
+  const answer = answerAbout("COMPLETE_PAPERS", read);
+  if (answer.kind !== "ANSWERED") return answer;
+  const { now } = answer;
+  return now.kind === "WAIT" ? { kind: "WAIT", waitingOn: now.waitingOn } : { kind: now.kind };
+}
+
+type Now = Exclude<DealDecision["now"], { kind: "NOT_COVERED" }>;
+type NoAnswer = Readonly<{ kind: "NOT_COVERED" }> | Readonly<{ kind: "UNCHECKED"; because: "LOADING" | "FAILED" }>;
+
+/** What the server said about one action, or why it said nothing about it. */
+function answerAbout(
+  action: Now["action"],
+  read: DealDecisionRead | undefined,
+): NoAnswer | Readonly<{ kind: "ANSWERED"; now: Now; blockers: DealDecision["blockers"] }> {
+  if (!read) return { kind: "NOT_COVERED" };
+  if (read.state !== "ANSWERED") return { kind: "UNCHECKED", because: read.state };
+  if (!read.decision) return { kind: "NOT_COVERED" };
+  const { mode, now, blockers } = read.decision;
+  if (mode !== "ACTIVE" || now.kind === "NOT_COVERED" || now.action !== action) return { kind: "NOT_COVERED" };
+  return { kind: "ANSWERED", now, blockers };
 }

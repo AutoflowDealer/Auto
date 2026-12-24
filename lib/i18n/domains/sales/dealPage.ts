@@ -14,6 +14,10 @@ const page = defineBilingualMessages({
   DealPageCancel: ["Cancel deal", "إلغاء الصفقة"],
   DealPageUnwind: ["Unwind deal", "إرجاع الصفقة"],
   DealPageUnwindResume: ["Continue unwinding", "كمّل إرجاع الصفقة"],
+  DealPageUnwindPaidNote: [
+    "The finance company has already paid this deal. Unwinding records the return of what we sent them, refunds everything they paid, then reverses the sale.",
+    "شركة التمويل دفعت عن هالصفقة. الإرجاع بيسجّل استرداد المبلغ اللي حوّلناه إلها، وبيرجّع كل اللي دفعته، وبعدها بيلغي البيع.",
+  ],
   DealPageFinancedBy: ["financed by {company}", "تمويل {company}"],
   DealPageCashSale: ["cash sale", "بيع كاش"],
   DealPageNumberWord: ["deal", "صفقة"],

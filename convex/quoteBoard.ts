@@ -10,7 +10,8 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { getOrgCurrency } from "./accounting/workflowHooks";
 import { isSystemOwnerRole, PERMISSIONS } from "./utils/permissions";
 import { refuseCashDealOnSourcedVehicle } from "./utils/quoteIntakeRefusals";
-import { isCashQuote, isDeadApplication, isLiveSale, quoteState, type QuoteState } from "./utils/quoteStep";
+import { linksOf, readUntil } from "./utils/quoteLinks";
+import { isCashQuote, quoteState, type QuoteState } from "./utils/quoteStep";
 import { requireTenantAuth, sameOrgOrNull } from "./utils/tenancy";
 import { hasReadHeadroom, readBoundedStream } from "./utils/transactionReadHeadroom";
 import { assertQuotableVehicle } from "./utils/vehicleLiveness";
@@ -70,49 +71,6 @@ function quotesOf(ctx: QueryCtx, orgId: Id<"organizations">, createdBy?: Id<"use
     ? table.withIndex("by_org_createdBy", (q) => q.eq("orgId", orgId).eq("createdBy", createdBy))
     : table.withIndex("by_org", (q) => q.eq("orgId", orgId));
   return source.order("desc");
-}
-
-/**
- * Rows up to and with the first one that settles the question, or all of them. Undefined when the
- * read budget ended first, so that a half-read history is never classified.
- */
-async function readUntil<Row>(ctx: QueryCtx, source: AsyncIterable<Row>, settles: (row: Row) => boolean) {
-  const iterator = source[Symbol.asyncIterator]();
-  const rows: Row[] = [];
-  try {
-    while (await hasReadHeadroom(ctx)) {
-      const next = await iterator.next();
-      if (next.done) return rows;
-      rows.push(next.value);
-      if (settles(next.value)) return rows;
-    }
-    return undefined;
-  } finally {
-    await iterator.return?.();
-  }
-}
-
-/** The sales and applications that decide whether a quote ended. Undefined when they could not be read. */
-async function linksOf(ctx: QueryCtx, quote: Doc<"quotes">) {
-  if (quote.supersededAt !== undefined) return { applications: [], sales: [] };
-  const own = (row: { orgId: Id<"organizations"> }) => row.orgId === quote.orgId;
-  const rows = await readUntil(
-    ctx,
-    ctx.db.query("sales").withIndex("by_quote", (q) => q.eq("quoteId", quote._id)),
-    (sale) => own(sale) && isLiveSale(sale)
-  );
-  if (!rows) return undefined;
-  const sales = rows.filter(own);
-  if (sales.some(isLiveSale)) return { applications: [], sales };
-  const applications = await readUntil(
-    ctx,
-    ctx.db
-      .query("financeApplications")
-      .withIndex("by_org_quote", (q) => q.eq("orgId", quote.orgId).eq("quoteId", quote._id))
-      .order("desc"),
-    (application) => !isDeadApplication(application)
-  );
-  return applications && { applications, sales };
 }
 
 /** When the quote's longest-waiting deposit request was made. Undefined when it could not be read. */

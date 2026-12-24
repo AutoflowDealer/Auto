@@ -337,7 +337,7 @@ for (const locale of LOCALES) {
     for (const viewport of VIEWPORTS) {
       test(`${locale} · ${theme} · ${viewport.name}px: paints on-screen, in theme, in direction, in the shell, without sideways scroll`, async ({
         browser,
-      }) => {
+      }, testInfo) => {
         const context = await newContainedContext(browser, {
           viewport: { width: viewport.width, height: viewport.height },
           colorScheme: theme,
@@ -493,9 +493,9 @@ for (const locale of LOCALES) {
               `blank space under the collapsed toggle: ${JSON.stringify(collapsedEnd)}`,
             ).toBeLessThanOrEqual(0.5);
           }
-          await page.screenshot({
+          await captureWithDiagnostics(page, {
             path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}-top.png`),
-          });
+          }, () => testInfo.outputPath("capture-failure-top.json"));
           // STATIC EXPANDED-LAYOUT COVERAGE, not an interaction test. The page is
           // server-rendered markup with no hydration, so nothing here proves the
           // toggle works in a browser: the collapsed state above is what the markup
@@ -604,13 +604,13 @@ for (const locale of LOCALES) {
           // collapsed record, taken above), the same screen with Deal details
           // opened, and the foot of the cockpit once `main` — not the document,
           // which is `h-screen overflow-hidden` — is scrolled to its end.
-          await page.screenshot({
+          await captureWithDiagnostics(page, {
             path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}-expanded-top.png`),
-          });
+          }, () => testInfo.outputPath("capture-failure-expanded-top.json"));
           await main.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
-          await page.screenshot({
+          await captureWithDiagnostics(page, {
             path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}-bottom.png`),
-          });
+          }, () => testInfo.outputPath("capture-failure-bottom.json"));
         } finally {
           await context.close();
         }
@@ -713,9 +713,9 @@ for (const locale of LOCALES) {
             await openMobileRail(page, viewport.width);
             await expect(rail).toBeVisible();
             expect(await rail.getByRole("button").count()).toBe(8);
-            await page.screenshot({
+            await captureWithDiagnostics(page, {
               path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}-ux5-rail-open.png`),
-            });
+            }, () => testInfo.outputPath("capture-failure-rail-open.json"));
           }
         } finally {
           await context.close();
@@ -874,7 +874,7 @@ for (const variant of WITHHELD_CLOSE_VARIANTS) {
       for (const viewport of VIEWPORTS) {
         test(`${locale} · ${theme} · ${viewport.name}px: ${variant.title}`, async ({
           browser,
-        }) => {
+        }, testInfo) => {
           const context = await newContainedContext(browser, {
             viewport: { width: viewport.width, height: viewport.height },
             colorScheme: theme,
@@ -913,14 +913,14 @@ for (const variant of WITHHELD_CLOSE_VARIANTS) {
             ).toBeLessThanOrEqual(overflow.clientWidth);
 
             await nextStep.scrollIntoViewIfNeeded();
-            await page.screenshot({
+            await captureWithDiagnostics(page, {
               path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}${variant.suffix}-next-step.png`),
-            });
+            }, () => testInfo.outputPath("capture-failure-next-step.json"));
             if (variant.panelTestId) {
               await page.getByTestId(variant.panelTestId).scrollIntoViewIfNeeded();
-              await page.screenshot({
+              await captureWithDiagnostics(page, {
                 path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}${variant.suffix}-panel.png`),
-              });
+              }, () => testInfo.outputPath("capture-failure-panel.json"));
             }
           } finally {
             await context.close();
@@ -941,7 +941,7 @@ for (const variant of UX4_VARIANTS) {
   for (const locale of LOCALES) {
     for (const theme of THEMES) {
       for (const viewport of VIEWPORTS) {
-        test(`${locale} · ${theme} · ${viewport.name}px: ${variant.title}`, async ({ browser }) => {
+        test(`${locale} · ${theme} · ${viewport.name}px: ${variant.title}`, async ({ browser }, testInfo) => {
           const context = await newContainedContext(browser, {
             viewport: { width: viewport.width, height: viewport.height },
             colorScheme: theme,
@@ -986,9 +986,9 @@ for (const variant of UX4_VARIANTS) {
               await expect(nextStep.getByRole("button", { name: /confirm.*(payment|disbursement)|تأكيد.*(دفع|صرف)/i })).toHaveCount(0);
               expect(await page.getByText(/Nothing is expected from the finance company|لا يوجد مبلغ متوقّع من شركة التمويل/).count()).toBe(0);
               await node.scrollIntoViewIfNeeded();
-              await page.screenshot({
+              await captureWithDiagnostics(page, {
                 path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}${variant.suffix}-rail.png`),
-              });
+              }, () => testInfo.outputPath("capture-failure-rail.json"));
             }
 
             if (variant.mode === null && !variant.na) {
@@ -1048,9 +1048,9 @@ for (const variant of UX4_VARIANTS) {
               `main scrolls sideways at ${viewport.width}px (${JSON.stringify(overflow)})`,
             ).toBeLessThanOrEqual(overflow.clientWidth);
 
-            await page.screenshot({
+            await captureWithDiagnostics(page, {
               path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}${variant.suffix}.png`),
-            });
+            }, () => testInfo.outputPath("capture-failure-page.json"));
           } finally {
             await context.close();
           }
@@ -1069,7 +1069,7 @@ for (const variant of FORWARD_VARIANTS) {
   for (const locale of LOCALES) {
     for (const theme of THEMES) {
       for (const viewport of VIEWPORTS) {
-        test(`${locale} · ${theme} · ${viewport.name}px: ${variant.title}`, async ({ browser }) => {
+        test(`${locale} · ${theme} · ${viewport.name}px: ${variant.title}`, async ({ browser }, testInfo) => {
           const context = await newContainedContext(browser, {
             viewport: { width: viewport.width, height: viewport.height },
             colorScheme: theme,
@@ -1092,9 +1092,9 @@ for (const variant of FORWARD_VARIANTS) {
               `main scrolls sideways at ${viewport.width}px (${JSON.stringify(overflow)})`,
             ).toBeLessThanOrEqual(overflow.clientWidth);
             await nextStep.scrollIntoViewIfNeeded();
-            await page.screenshot({
+            await captureWithDiagnostics(page, {
               path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}${variant.suffix}.png`),
-            });
+            }, () => testInfo.outputPath("capture-failure-page.json"));
           } finally {
             await context.close();
           }
@@ -1111,7 +1111,7 @@ for (const variant of FORWARD_VARIANTS) {
 for (const locale of LOCALES) {
   for (const theme of THEMES) {
     for (const viewport of VIEWPORTS) {
-      test(`${locale} · ${theme} · ${viewport.name}px: the cheque-returned-by-bank action is offered in the header`, async ({ browser }) => {
+      test(`${locale} · ${theme} · ${viewport.name}px: the cheque-returned-by-bank action is offered in the header`, async ({ browser }, testInfo) => {
         const context = await newContainedContext(browser, {
           viewport: { width: viewport.width, height: viewport.height },
           colorScheme: theme,
@@ -1135,10 +1135,10 @@ for (const locale of LOCALES) {
           expect(await page.evaluate(() => getComputedStyle(document.body).direction)).toBe(locale === "ar" ? "rtl" : "ltr");
           const overflow = await main.evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
           expect(overflow.scrollWidth, `main scrolls sideways (${JSON.stringify(overflow)})`).toBeLessThanOrEqual(overflow.clientWidth);
-          await page.screenshot({
+          await captureWithDiagnostics(page, {
             path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}${CHEQUE_RETURN_SUFFIX}.png`),
             clip: { x: 0, y: 0, width: viewport.width, height: Math.min(viewport.height, 360) },
-          });
+          }, () => testInfo.outputPath("capture-failure-header.json"));
         } finally {
           await context.close();
         }
@@ -1150,7 +1150,7 @@ for (const locale of LOCALES) {
 for (const locale of LOCALES) {
   for (const theme of THEMES) {
     for (const viewport of VIEWPORTS) {
-      test(`${locale} · ${theme} · ${viewport.name}px: a finished deal with a not-needed step is summarised neutrally, with no completion tick`, async ({ browser }) => {
+      test(`${locale} · ${theme} · ${viewport.name}px: a finished deal with a not-needed step is summarised neutrally, with no completion tick`, async ({ browser }, testInfo) => {
         const context = await newContainedContext(browser, {
           viewport: { width: viewport.width, height: viewport.height },
           colorScheme: theme,
@@ -1179,9 +1179,9 @@ for (const locale of LOCALES) {
           const overflow = await main.evaluate((el) => ({ scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }));
           expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
           await summary.scrollIntoViewIfNeeded();
-          await page.screenshot({
+          await captureWithDiagnostics(page, {
             path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}${NA_FINISHED_SUFFIX}.png`),
-          });
+          }, () => testInfo.outputPath("capture-failure-finished.json"));
           await summary.screenshot({
             path: resolve(RUN_DIR, `deal-cockpit-${locale}-${theme}-${viewport.name}${NA_FINISHED_SUFFIX}-summary.png`),
           });

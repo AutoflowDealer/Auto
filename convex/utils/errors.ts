@@ -295,6 +295,7 @@ export const AppErrorCode = {
   APPLICATION_SINGLE_VEHICLE_ONLY: "APPLICATION_SINGLE_VEHICLE_ONLY",
   APPLICATION_ALREADY_EXISTS_FOR_QUOTE: "APPLICATION_ALREADY_EXISTS_FOR_QUOTE",
   VEHICLE_HAS_ACTIVE_APPLICATION: "VEHICLE_HAS_ACTIVE_APPLICATION",
+  QUOTE_HAS_LIVE_DEAL: "QUOTE_HAS_LIVE_DEAL",
   // SCRUM-724/SCRUM-795 c22479 + Sol Q7: pilot containment of customer-credit payouts. Translated under ServerError_<code>.
   CUSTOMER_CREDIT_PAYOUT_DISABLED: "CUSTOMER_CREDIT_PAYOUT_DISABLED",
   DEAL_COMMISSION_LINES_DISABLED: "DEAL_COMMISSION_LINES_DISABLED",
@@ -537,10 +538,8 @@ export const AppErrorCode = {
 
 export type AppErrorCode = typeof AppErrorCode[keyof typeof AppErrorCode];
 
-/**
- * The one structured `ConvexError` payload: a machine code plus the English message `lib/errors.ts` `getErrorMessage` shows.
- * A domain with its own code vocabulary (e.g. the closing-readiness reasons, SCRUM-414) widens `C` rather than another shape.
- */
+/** The one structured `ConvexError` payload: a machine code plus the English message `lib/errors.ts` `getErrorMessage` shows.
+ * A domain with its own code vocabulary (e.g. the closing-readiness reasons, SCRUM-414) widens `C` rather than another shape. */
 export type AppErrorData<C extends string = AppErrorCode> = {
   code: C;
   message: string;

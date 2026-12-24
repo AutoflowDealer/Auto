@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { test, expect, type Page } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 /**
  * SCRUM-694 Gate B: the Deals list, painted. EN and AR x light and dark x
@@ -135,7 +136,7 @@ for (const view of VIEWS) {
   for (const locale of LOCALES) {
     for (const theme of THEMES) {
       for (const viewport of VIEWPORTS) {
-        test(`deals-list · ${view} · ${locale} · ${theme} · ${viewport.name}px`, async ({ browser }) => {
+        test(`deals-list · ${view} · ${locale} · ${theme} · ${viewport.name}px`, async ({ browser }, testInfo) => {
           const context = await newContainedContext(browser, {
             viewport: { width: viewport.width, height: viewport.height },
             colorScheme: theme,
@@ -276,7 +277,7 @@ for (const view of VIEWS) {
             await page.evaluate(
               () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
             );
-            await page.screenshot({ path: resolve(SHOTS, `deals-${view}-${locale}-${theme}-${viewport.name}.png`) });
+            await captureWithDiagnostics(page, { path: resolve(SHOTS, `deals-${view}-${locale}-${theme}-${viewport.name}.png`) }, () => testInfo.outputPath("capture-failure.json"));
           } finally {
             await context.close();
           }

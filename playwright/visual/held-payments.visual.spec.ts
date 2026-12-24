@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { test, expect } from "@playwright/test";
 import { newContainedContext } from "../containedContext";
+import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
 
 /**
  * SCRUM-571 S1 — the held-payments section and the Expire-link confirmation,
@@ -119,7 +120,7 @@ function documentFor(name: string, locale: (typeof LOCALES)[number]): string {
 for (const locale of LOCALES) {
   for (const viewport of VIEWPORTS) {
     for (const state of STATES) {
-      test(`${state.name} · ${locale} · ${viewport.name}px`, async ({ browser }) => {
+      test(`${state.name} · ${locale} · ${viewport.name}px`, async ({ browser }, testInfo) => {
         const context = await newContainedContext(browser, { viewport: { width: viewport.width, height: viewport.height } });
         const page = await context.newPage();
         try {
@@ -159,10 +160,10 @@ for (const locale of LOCALES) {
           );
           expect(overflow, "sideways scroll").toBeLessThanOrEqual(0);
 
-          await page.screenshot({
+          await captureWithDiagnostics(page, {
             path: resolve(OUT_DIR, `shot-${state.name}-${locale}-${viewport.name}.png`),
             fullPage: true,
-          });
+          }, () => testInfo.outputPath("capture-failure.json"));
         } finally {
           await context.close();
         }

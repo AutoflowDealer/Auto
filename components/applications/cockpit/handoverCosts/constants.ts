@@ -62,6 +62,11 @@ export const FEE_TYPE_LABEL: Record<string, string> = {
   OTHER_CLOSING_EXPENSE: "FeeTypeOtherClosing",
 };
 
+/** The words for a kind of cost. A kind this screen does not know yet is an "other" cost: its code is never shown. */
+export function feeTypeLabelKey(feeType: string): string {
+  return FEE_TYPE_LABEL[feeType] ?? "FeeTypeOtherClosing";
+}
+
 export const TREATMENT_LABEL: Record<HandoverTreatment, string> = {
   OWNERSHIP_TRANSFER_EXPENSE: "TreatmentOwnershipTransferExpense",
   SELLING_EXPENSE: "TreatmentSellingExpense",

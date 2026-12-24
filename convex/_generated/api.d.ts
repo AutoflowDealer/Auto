@@ -564,6 +564,7 @@ import type * as utils_manualJournalValidation from "../utils/manualJournalValid
 import type * as utils_marketplaceMatching from "../utils/marketplaceMatching.js";
 import type * as utils_marketplaceWeeklyReportEmail from "../utils/marketplaceWeeklyReportEmail.js";
 import type * as utils_materialization from "../utils/materialization.js";
+import type * as utils_messageMembership from "../utils/messageMembership.js";
 import type * as utils_messageView from "../utils/messageView.js";
 import type * as utils_metaText from "../utils/metaText.js";
 import type * as utils_money from "../utils/money.js";
@@ -674,6 +675,7 @@ import type * as utils_quoteDepositPosting from "../utils/quoteDepositPosting.js
 import type * as utils_quoteDepositSettledAway from "../utils/quoteDepositSettledAway.js";
 import type * as utils_quoteEconomicsAnchor from "../utils/quoteEconomicsAnchor.js";
 import type * as utils_quoteIntakeRefusals from "../utils/quoteIntakeRefusals.js";
+import type * as utils_quoteLinks from "../utils/quoteLinks.js";
 import type * as utils_quoteStep from "../utils/quoteStep.js";
 import type * as utils_quotedCommercialDeal from "../utils/quotedCommercialDeal.js";
 import type * as utils_receiptVoidEligibility from "../utils/receiptVoidEligibility.js";
@@ -1376,6 +1378,7 @@ declare const fullApi: ApiFromModules<{
   "utils/marketplaceMatching": typeof utils_marketplaceMatching;
   "utils/marketplaceWeeklyReportEmail": typeof utils_marketplaceWeeklyReportEmail;
   "utils/materialization": typeof utils_materialization;
+  "utils/messageMembership": typeof utils_messageMembership;
   "utils/messageView": typeof utils_messageView;
   "utils/metaText": typeof utils_metaText;
   "utils/money": typeof utils_money;
@@ -1486,6 +1489,7 @@ declare const fullApi: ApiFromModules<{
   "utils/quoteDepositSettledAway": typeof utils_quoteDepositSettledAway;
   "utils/quoteEconomicsAnchor": typeof utils_quoteEconomicsAnchor;
   "utils/quoteIntakeRefusals": typeof utils_quoteIntakeRefusals;
+  "utils/quoteLinks": typeof utils_quoteLinks;
   "utils/quoteStep": typeof utils_quoteStep;
   "utils/quotedCommercialDeal": typeof utils_quotedCommercialDeal;
   "utils/receiptVoidEligibility": typeof utils_receiptVoidEligibility;

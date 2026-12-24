@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { LEADS } from "../fixtures/leadsScreen";
 import {
   ensurePublishedDealerWebsite,
   ensureTurnstileToken,
@@ -90,15 +91,15 @@ test.describe("public dealer website", () => {
       }
       await gotoOrgRoute(page, "leads");
       await page
-        .getByRole("searchbox", { name: "Search by customer, vehicle, or salesperson..." })
+        .getByRole("searchbox", { name: LEADS.search, exact: true })
         .fill(submission.lastName);
 
-      await expect(page.getByText("Counts and filters cover loaded leads only.", { exact: true })).toBeHidden();
-      const results = page.locator("#lead-results");
+      // Pages that may hold a match arrive by themselves; the last name is new in each run, so one row is left.
+      const results = page.getByRole("region", { name: LEADS.list, exact: true });
       await expect(results.getByRole("listitem")).toHaveCount(1);
       await expect(
-        results.getByRole("button", {
-          name: `Open ${submission.firstName} ${submission.lastName}`,
+        results.getByRole("link", {
+          name: `${submission.firstName} ${submission.lastName}`,
           exact: true,
         }),
       ).toBeVisible();
