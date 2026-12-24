@@ -758,6 +758,7 @@ import type * as utils_supplierObligationPage from "../utils/supplierObligationP
 import type * as utils_supplierPaymentAmounts from "../utils/supplierPaymentAmounts.js";
 import type * as utils_supplierPaymentsReconciliation from "../utils/supplierPaymentsReconciliation.js";
 import type * as utils_supplierReadCache from "../utils/supplierReadCache.js";
+import type * as utils_supplierReceiptInput from "../utils/supplierReceiptInput.js";
 import type * as utils_supplierRegistry from "../utils/supplierRegistry.js";
 import type * as utils_supplierSettledRows from "../utils/supplierSettledRows.js";
 import type * as utils_supplierSettlement from "../utils/supplierSettlement.js";
@@ -1572,6 +1573,7 @@ declare const fullApi: ApiFromModules<{
   "utils/supplierPaymentAmounts": typeof utils_supplierPaymentAmounts;
   "utils/supplierPaymentsReconciliation": typeof utils_supplierPaymentsReconciliation;
   "utils/supplierReadCache": typeof utils_supplierReadCache;
+  "utils/supplierReceiptInput": typeof utils_supplierReceiptInput;
   "utils/supplierRegistry": typeof utils_supplierRegistry;
   "utils/supplierSettledRows": typeof utils_supplierSettledRows;
   "utils/supplierSettlement": typeof utils_supplierSettlement;

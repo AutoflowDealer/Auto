@@ -8,6 +8,7 @@ import { leadsEn, leadsAr } from "./domains/leads";
 import { salesEn, salesAr } from "./domains/sales";
 import { financeCockpitErrors } from "./domains/financeCockpitErrors";
 import { settingsEn, settingsAr } from "./domains/settings";
+import { settingsListsEn, settingsListsAr } from "./domains/settingsLists";
 import { expensesEn, expensesAr } from "./domains/expenses";
 import { reportsEn, reportsAr } from "./domains/reports";
 import { chatEn, chatAr } from "./domains/chat";
@@ -41,10 +42,12 @@ import { cashDealBalanceEn, cashDealBalanceAr } from "./domains/cashDealBalance"
 import { adsEn, adsAr } from "./domains/ads";
 import { tasksEn, tasksAr } from "./domains/tasks";
 import { quotesEn, quotesAr } from "./domains/quotes";
+import { printsEn, printsAr } from "./domains/prints";
 import { vehicleLotEn, vehicleLotAr } from "./domains/vehicleLot";
 import { vehiclePageEn, vehiclePageAr } from "./domains/vehiclePage";
 import { teamChatEn, teamChatAr } from "./domains/teamChat";
 import { alertsEn, alertsAr } from "./domains/alerts";
+import { dealsDeskEn, dealsDeskAr } from "./domains/dealsDesk";
 import { leadsDeskEn, leadsDeskAr } from "./domains/leadsDesk";
 import { leadDeskEn, leadDeskAr } from "./domains/leadDesk";
 import { customerDeskEn, customerDeskAr } from "./domains/customerDesk";
@@ -64,6 +67,7 @@ const en = {
   ...salesEn,
   ...financeCockpitErrors.en,
   ...settingsEn,
+  ...settingsListsEn,
   ...expensesEn,
   ...reportsEn,
   ...chatEn,
@@ -97,10 +101,12 @@ const en = {
   ...adsEn,
   ...tasksEn,
   ...quotesEn,
+  ...printsEn,
   ...vehicleLotEn,
   ...vehiclePageEn,
   ...teamChatEn,
   ...alertsEn,
+  ...dealsDeskEn,
   ...leadsDeskEn,
   ...leadDeskEn,
   ...customerDeskEn,
@@ -139,6 +145,7 @@ const ar: Record<keyof typeof en, string> = {
   ...salesAr,
   ...financeCockpitErrors.ar,
   ...settingsAr,
+  ...settingsListsAr,
   ...expensesAr,
   ...reportsAr,
   ...chatAr,
@@ -172,10 +179,12 @@ const ar: Record<keyof typeof en, string> = {
   ...adsAr,
   ...tasksAr,
   ...quotesAr,
+  ...printsAr,
   ...vehicleLotAr,
   ...vehiclePageAr,
   ...teamChatAr,
   ...alertsAr,
+  ...dealsDeskAr,
   ...leadsDeskAr,
   ...leadDeskAr,
   ...customerDeskAr,

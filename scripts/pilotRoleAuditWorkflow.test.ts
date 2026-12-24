@@ -18,6 +18,7 @@ test.each([
 ] as const)("dashboard audit models the actual %s landing destination", (role, destination) => {
   expect(auditDestination("dashboard", role)).toBe(destination);
   expect(auditDestination("applications", role)).toBe("deals");
+  expect(auditDestination("sales/sales", role)).toBe("deals");
   expect(auditDestination("customers", role)).toBe("customers");
 });
 
