@@ -107,14 +107,20 @@ describe("owner ownership verification", () => {
 });
 
 describe("Meta ad response compatibility", () => {
-  test("an unversioned next link supplies only the cursor to the pinned ownership request", async () => {
+  test.each([
+    ["unversioned", ""],
+    ["another Graph version", "/v24.0"],
+  ])("a next link with %s supplies only the cursor to the pinned ownership request", async (_kind, prefix) => {
     const s = await confirmed();
     const calls = adsGraph({ "1001": [] }, ({ url }) => {
       if (url.searchParams.get("after") === "p2") return { body: { data: [ours("9002")] } };
       return {
         body: {
           data: [ours("9001")],
-          paging: { next: "https://graph.facebook.com/act_1001/ads?after=p2&fields=name&limit=1&access_token=LEAKED" },
+          paging: {
+            cursors: { after: "p2" },
+            next: `https://graph.facebook.com${prefix}/act_1001/ads?after=p2&fields=name&limit=1&access_token=LEAKED`,
+          },
         },
       };
     });
