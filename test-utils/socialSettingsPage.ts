@@ -5,8 +5,9 @@
 import { afterEach, beforeEach, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
-import { PLANS } from "@/convex/utils/subscriptionFeatures";
-import { dictionaries } from "@/lib/i18n/dictionaries";
+// Relative: convex/tsconfig.json also checks this folder, and it does not know "@/".
+import { PLANS } from "../convex/utils/subscriptionFeatures";
+import { dictionaries } from "../lib/i18n/dictionaries";
 
 export const server = {
   rows: {} as Record<string, unknown>,
