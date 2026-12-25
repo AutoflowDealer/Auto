@@ -101,6 +101,8 @@ function stepNamed(name: string): Step {
 const indexOfRun = (run: string) => steps.findIndex((item) => item.run?.trim() === run);
 
 const LOCAL_BACKEND = "node scripts/localConvexBackend.mjs";
+// SCRUM-1271: the required `convex-backend` job type-checks this commit (mergeQueueWorkflows.test.ts).
+const DEPLOY = "pnpm exec convex deploy --typecheck disable --yes";
 const SUITE = "pnpm exec playwright test";
 const ASSERT_APPROVE = "node scripts/assertApproveDoorRan.mjs playwright-json/results.json";
 const FORBIDDEN = /CONVEX_PREVIEW_DEPLOY_KEY|CONVEX_DEPLOY_KEY|--preview-create|previewDeploymentLifecycle|convexPreviewAuthority/;
@@ -162,7 +164,7 @@ describe("SCRUM-892 trusted main E2E: required-check identity is unchanged", () 
       },
       { name: "Start the local Convex backend", run: `${LOCAL_BACKEND} start` },
       { name: "Set and verify the local backend environment allowlist", run: `${LOCAL_BACKEND} env`, env: backendEnv },
-      { name: "Deploy main to the local Convex backend", run: "pnpm exec convex deploy --typecheck enable --yes", env: selfHosted },
+      { name: "Deploy main to the local Convex backend", run: DEPLOY, env: selfHosted },
       { name: "Mint the disposable-preview marker and record the tripwire baseline", run: `${LOCAL_BACKEND} mark`, env: backendEnv },
       {
         name: "Seed the QA dealership on the local backend",
@@ -252,7 +254,7 @@ describe("SCRUM-892 trusted main E2E: a per-job local backend and no cloud crede
     expect(commands).toEqual([
       `${LOCAL_BACKEND} start`,
       `${LOCAL_BACKEND} env`,
-      "pnpm exec convex deploy --typecheck enable --yes",
+      DEPLOY,
       `${LOCAL_BACKEND} mark`,
       "node scripts/e2ePreviewBootstrap.mjs",
       SUITE,
@@ -299,7 +301,7 @@ describe("SCRUM-892 trusted main E2E: a per-job local backend and no cloud crede
       CONVEX_SELF_HOSTED_URL: "${{ env.CONVEX_SELF_HOSTED_URL }}",
       CONVEX_SELF_HOSTED_ADMIN_KEY: "${{ env.CONVEX_SELF_HOSTED_ADMIN_KEY }}",
     };
-    const deploy = steps[indexOfRun("pnpm exec convex deploy --typecheck enable --yes")];
+    const deploy = steps[indexOfRun(DEPLOY)];
     expect(deploy?.env).toEqual(selfHosted);
     const mark = steps[indexOfRun(`${LOCAL_BACKEND} mark`)];
     expect(mark?.env).toMatchObject({ NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3000" });
@@ -354,8 +356,8 @@ describe("SCRUM-892 trusted main E2E: a per-job local backend and no cloud crede
     const at = (run: string) => indexOfRun(run);
     const upload = steps.findIndex((item) => item.name === "Upload Playwright report");
     expect(at(`${LOCAL_BACKEND} start`)).toBeLessThan(at(`${LOCAL_BACKEND} env`));
-    expect(at(`${LOCAL_BACKEND} env`)).toBeLessThan(at("pnpm exec convex deploy --typecheck enable --yes"));
-    expect(at("pnpm exec convex deploy --typecheck enable --yes")).toBeLessThan(at(`${LOCAL_BACKEND} mark`));
+    expect(at(`${LOCAL_BACKEND} env`)).toBeLessThan(at(DEPLOY));
+    expect(at(DEPLOY)).toBeLessThan(at(`${LOCAL_BACKEND} mark`));
     expect(at(`${LOCAL_BACKEND} mark`)).toBeLessThan(at("node scripts/e2ePreviewBootstrap.mjs"));
     expect(at("node scripts/e2ePreviewBootstrap.mjs")).toBeLessThan(at(SUITE));
     expect(at(SUITE)).toBeLessThan(at(ASSERT_APPROVE));

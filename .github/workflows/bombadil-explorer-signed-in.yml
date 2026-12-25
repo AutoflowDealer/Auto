@@ -101,8 +101,9 @@ jobs:
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
           NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3000"
 
+      # No type check here: the required `convex-backend` job type-checks this exact commit in the merge queue.
       - name: Deploy main to the local Convex backend
-        run: pnpm exec convex deploy --typecheck enable --yes
+        run: pnpm exec convex deploy --typecheck disable --yes
         env:
           CONVEX_SELF_HOSTED_URL: ${{ env.CONVEX_SELF_HOSTED_URL }}
           CONVEX_SELF_HOSTED_ADMIN_KEY: ${{ env.CONVEX_SELF_HOSTED_ADMIN_KEY }}

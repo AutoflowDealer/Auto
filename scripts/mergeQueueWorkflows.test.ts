@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
+import { parse } from "yaml";
 import { decide } from "./ci/selectUnitTests.mjs";
 import { resolveBaseRef } from "../quality/guardrails/check.mjs";
 
@@ -104,6 +105,58 @@ describe("the queue producers cannot be supplied by the candidate tree", () => {
 
   test("scenario-runner is untouched: its evidence is bound to the pull_request merge ref", () => {
     expect(triggers(workflow("scenario-runner.yml"))).not.toContain("merge_group");
+  });
+});
+
+// SCRUM-1271: some workflows deploy to a disposable local backend without a type check, because the required
+// `convex-backend` job type-checks the same commit (docs/adr/2026-12-17-scrum1149-convex-typecheck-dedupe.md).
+describe("the type check that lets local deploys skip theirs", () => {
+  type Step = { run?: string; if?: string; shell?: string; "continue-on-error"?: unknown };
+  type Workflow = { on: Record<string, unknown>; jobs: Record<string, { steps?: Step[] }> };
+  const parsed = (file: string): Workflow => parse(workflow(file));
+  /** The commands of a `run:` block: continuation lines joined, blank and comment lines dropped. */
+  const commands = (run = "") =>
+    run.replace(/\\\n\s*/g, " ").split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+
+  test("test.yml runs on the queue commit and on a push to main", () => {
+    expect(parsed("test.yml").on.merge_group).toEqual({ types: ["checks_requested"], branches: ["main"] });
+    expect(parsed("test.yml").on.push).toEqual({ branches: ["main"] });
+  });
+
+  test("convex-backend is required, cannot be skipped or forgiven, and ends a step with the type-checking push", () => {
+    expect(contexts).toContain("convex-backend");
+    const job = parsed("test.yml").jobs["convex-backend"];
+    // `if` or a failed `needs` skips the job, and a skipped job satisfies a required check. `name` renames the check.
+    for (const key of ["if", "needs", "name", "continue-on-error"]) expect(job, key).not.toHaveProperty(key);
+    const steps = job?.steps ?? [];
+    for (const step of steps) expect(step).not.toHaveProperty("continue-on-error");
+    const checking = steps.filter((step) => commands(step.run).at(-1) === "pnpm exec convex dev --once --typecheck enable");
+    expect(checking).toHaveLength(1);
+    expect(checking[0]).not.toHaveProperty("if");
+    expect(checking[0]).not.toHaveProperty("shell");
+  });
+
+  test("only these workflows deploy without a type check, and the production deploy never does", () => {
+    const deploys = readdirSync(resolve(process.cwd(), ".github/workflows"))
+      .filter((file) => /\.ya?ml$/.test(file))
+      .flatMap((file) =>
+        Object.values(parsed(file).jobs)
+          .flatMap((job) => job.steps ?? [])
+          .flatMap((step) => commands(step.run))
+          .filter((line) => /convex(\/bin\/main\.js)? deploy\b/.test(line))
+          .map((line) => ({ file, unchecked: /--typecheck[ =]disable\b/.test(line) })),
+      );
+    const unchecked = [...new Set(deploys.filter((deploy) => deploy.unchecked).map((deploy) => deploy.file))];
+    expect(unchecked.sort()).toEqual([
+      "bombadil-explorer-signed-in.yml",
+      "bombadil-explorer.yml",
+      "browser-attack-swarm.yml",
+      "trusted-accounting-rehearsal.yml",
+      "trusted-main-e2e.yml",
+    ]);
+    // Not vacuous: the production deploys are among the commands read.
+    expect(deploys.filter((deploy) => deploy.file === "deploy-production.yml")).not.toHaveLength(0);
+    expect(unchecked).not.toContain("deploy-production.yml");
   });
 });
 
