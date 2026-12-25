@@ -136,6 +136,25 @@ test("an empty field is answered here, without asking the server", () => {
   expect(server.sent).toEqual([]);
 });
 
+test("with no connection the token is not handed to the client, and reconnecting sends nothing by itself", async () => {
+  server.online = false;
+  const page = openForm();
+  const field = tokenField();
+  paste();
+  await finish(en.SetAdsCheck);
+  expect(server.sent).toEqual([]);
+  expect(field.value).toBe("");
+  expect(screen.getByRole("alert").textContent).toBe(en.SetAdsNoInternet);
+  expect(document.activeElement).toBe(field);
+
+  server.online = true;
+  page.rerender(<AdsSettingsPage />);
+  expect(server.sent).toEqual([]);
+  paste();
+  await finish(en.SetAdsCheck);
+  expect(server.sent).toEqual([["ads/metaConnection:connect", { orgId: "org-a", token: PASTED }]]);
+});
+
 test("while it is checked the button is busy, the field cannot change, and a second press sends nothing", async () => {
   const answer = server.hold();
   openForm();

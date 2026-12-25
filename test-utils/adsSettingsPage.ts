@@ -57,6 +57,8 @@ export const OFF = connection({
 /** The server: what each read gives (undefined while it is on its way), what it was asked and sent. */
 export const server = {
   locale: "en" as "ar" | "en",
+  /** Whether the client's socket to the server is open. */
+  online: true,
   /** The dealership the person is looking at. */
   orgId: "org-a",
   membership: undefined as { isSystemOwnerRole: boolean } | undefined,
@@ -72,6 +74,7 @@ export const server = {
   },
   reset() {
     server.locale = "en";
+    server.online = true;
     server.orgId = "org-a";
     server.membership = { isSystemOwnerRole: true };
     server.connection = connection();
@@ -91,6 +94,7 @@ const change = (reference: never) => (args: Record<string, unknown>) => {
   return server.answer();
 };
 export const convexReact = {
+  useConvex: () => ({ connectionState: () => ({ isWebSocketConnected: server.online }) }),
   useQuery: (reference: never, args: Record<string, unknown>) => read(reference, args),
   useQueries: (asked: Record<string, { query: never; args: Record<string, unknown> }>) =>
     Object.fromEntries(Object.entries(asked).map(([key, { query, args }]) => [key, read(query, args)])),

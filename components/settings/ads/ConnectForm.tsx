@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { useAction } from "convex/react";
+import { useAction, useConvex } from "convex/react";
 import { ClosedRow, ClosedRows } from "@/components/page-kit/ClosedRow";
 import { PageHead } from "@/components/page-kit/PageFrame";
 import { withValues } from "@/components/page-kit/StatusPanel";
@@ -24,6 +24,7 @@ export function ConnectForm({ orgId, onBack, onConnected }: Readonly<{
 }>) {
   const { t } = useLanguage();
   const connect = useAction(api.ads.metaConnection.connect);
+  const convex = useConvex();
   const id = useId();
   const field = useRef<HTMLInputElement>(null);
   const here = useRef(true);
@@ -58,6 +59,14 @@ export function ConnectForm({ orgId, onBack, onConnected }: Readonly<{
     const token = input.value.trim();
     if (!token) {
       setProblem({ words: t("SetAdsNoToken") });
+      return;
+    }
+    // Offline, the client keeps a call, token included, and sends it on reconnect, even after this form is
+    // gone. So it is not handed over. The limit: the flag stays true while the client is refreshing sign-in,
+    // so a drop in that moment can still leave the request queued.
+    if (!convex.connectionState().isWebSocketConnected) {
+      input.value = "";
+      setProblem({ words: t("SetAdsNoInternet") });
       return;
     }
     running.current = true;

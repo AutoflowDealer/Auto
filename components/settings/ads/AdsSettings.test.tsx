@@ -332,6 +332,8 @@ test("changing accounts when the token sees none any more: the same words, and n
   render(<AdsSettingsPage />);
   press(en.SetAdsChange);
   expect(shown(en.SetAdsNoneSeen)).toBe(true);
+  // There is nothing to pick, so the page does not ask for a pick.
+  expect(shown(en.SetAdsPickNote)).toBe(false);
   expect(screen.queryByRole("button", { name: en.SetAdsPickSave })).toBeNull();
   press(en.SetAdsAgain);
   expect(heading()).toBe(en.SetAdsConnect);

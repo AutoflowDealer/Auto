@@ -42,8 +42,8 @@ function Choices({ orgId, onBack, onConnect }: Leave) {
   }, [gone, onBack]);
   return (
     <>
-      {/* That the token works is said only once the read that shows it has answered. */}
-      <PageHead title={t("SetAdsPick")} note={working && t("SetAdsPickNote")} />
+      {/* Asked for only once the read has answered with something to pick. */}
+      <PageHead title={t("SetAdsPick")} note={working && working.pendingAccounts.length > 0 && t("SetAdsPickNote")} />
       {!working && <ListBones />}
       {working?.pendingAccounts.length === 0 && (
         <EmptyList title={t("SetAdsNoneSeen")} note={t("SetAdsNoneSeenNote")}>

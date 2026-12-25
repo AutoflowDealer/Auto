@@ -58,6 +58,10 @@ const settingsAdsMessages = defineBilingualMessages({
 
   // Our words for each refusal of convex/ads/metaConnectionErrors.ts (see adsWords.ts).
   SetAdsNoToken: ["Paste the token first.", "الصق الرمز بالأول."],
+  SetAdsNoInternet: [
+    "There is no internet connection, so nothing was sent. Paste the token again when you are back online.",
+    "ما في اتصال بالإنترنت، فما انبعت شي. الصق الرمز كمان مرة لما يرجع الاتصال.",
+  ],
   SetAdsTokenShape: [
     "This does not look like a Facebook token. Copy the whole line and paste it again.",
     "هاد مش شكل رمز فيسبوك. انسخ السطر كامل والصقه من جديد.",
