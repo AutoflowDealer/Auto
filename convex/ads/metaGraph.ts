@@ -11,6 +11,8 @@
  * invalid; 102 = session error, the subcode says why) and /docs/graph-api/results/ (cursor paging).
  */
 
+import { parseCreativeSignals, type CreativeSignals } from "./metaAdOwnership";
+
 export const META_ADS_GRAPH_VERSION = "v25.0";
 const GRAPH_ORIGIN = "https://graph.facebook.com";
 const PAGE_LIMIT = 100;
@@ -32,7 +34,9 @@ export type MetaAdsReasonCode =
   | "decrypt_failed"
   | "not_configured"
   | "deselected"
-  | "account_unavailable";
+  | "account_unavailable"
+  | "access_missing"
+  | "request_refused";
 
 export type GraphResult<T> =
   | { kind: "ok"; value: T }
@@ -49,7 +53,13 @@ export interface DiscoveredAdAccount {
 
 // Session subcodes under code 102 that mean the token is no longer valid for the user.
 const INVALID_SESSION_SUBCODES: ReadonlySet<number> = new Set([458, 459, 460, 463, 467]);
-const THROTTLE_CODES: ReadonlySet<number> = new Set([4, 17, 32, 613, 80000, 80003, 80004]);
+const THROTTLE_CODES: ReadonlySet<number> = new Set([4, 17, 32, 341, 368, 613, 80000, 80003, 80004, 80014]);
+const TEMPORARY_CODES: ReadonlySet<number> = new Set([1, 2]);
+
+/** 10 and 200-299: the permission is not granted or was removed. */
+function isMissingAccess(code: number): boolean {
+  return code === 10 || (code >= 200 && code <= 299);
+}
 
 type GraphEnvelope = { error?: { code?: unknown; error_subcode?: unknown }; data?: unknown; paging?: unknown } | null;
 
@@ -60,9 +70,13 @@ function classifyErrorBody(status: number, body: GraphEnvelope): GraphResult<nev
   if (code === 102 && typeof subcode === "number" && INVALID_SESSION_SUBCODES.has(subcode)) {
     return { kind: "lost", reasonCode: "session_invalid" };
   }
+  if (typeof code === "number" && isMissingAccess(code)) return { kind: "lost", reasonCode: "access_missing" };
   if (status === 429 || (typeof code === "number" && THROTTLE_CODES.has(code))) {
     return { kind: "failed", reasonCode: "throttled" };
   }
+  if (typeof code === "number" && TEMPORARY_CODES.has(code)) return { kind: "failed", reasonCode: "transient" };
+  // Meta refused a parameter or field: the request is ours to fix, which `malformed` would hide.
+  if (code === 100) return { kind: "failed", reasonCode: "request_refused" };
   return { kind: "failed", reasonCode: status >= 500 ? "transient" : "malformed" };
 }
 
@@ -103,7 +117,7 @@ function edgeOf(url: URL): string {
  * "none" only when there is no `paging`, or it is an object with no `next`. Any other shape is not a last
  * page. A `next` URL must stay on the fixed origin and on the edge being read.
  */
-function nextPageUrl(paging: unknown, edge: string): URL | "none" | "invalid" {
+function nextPageUrl(paging: unknown, first: URL, samePath: boolean): URL | "none" | "invalid" {
   if (paging === undefined) return "none";
   if (typeof paging !== "object" || paging === null || Array.isArray(paging)) return "invalid";
   const { next } = paging as { next?: unknown };
@@ -111,7 +125,8 @@ function nextPageUrl(paging: unknown, edge: string): URL | "none" | "invalid" {
   if (typeof next !== "string") return "invalid";
   try {
     const url = new URL(next);
-    if (url.origin !== GRAPH_ORIGIN || edgeOf(url) !== edge) return "invalid";
+    const matches = samePath ? url.pathname === first.pathname : edgeOf(url) === edgeOf(first);
+    if (url.origin !== GRAPH_ORIGIN || !matches) return "invalid";
     url.searchParams.delete("access_token");
     return url;
   } catch {
@@ -123,10 +138,21 @@ function nextPageUrl(paging: unknown, edge: string): URL | "none" | "invalid" {
  * Reads a Graph list completely or not at all. Hitting the page bound, a broken page or a malformed row
  * returns a failure, never a partial list, so a caller cannot mistake an unread row for an absent one.
  */
-async function readAllPages<T>(first: URL, token: string, parseRow: (row: unknown) => T | null): Promise<GraphResult<T[]>> {
+async function readAllPages<T>(
+  first: URL,
+  token: string,
+  parseRow: (row: unknown) => T | null,
+  {
+    maxPages = META_ADS_MAX_PAGES,
+    deadline = Number.POSITIVE_INFINITY,
+    samePath = false,
+    canRead = async () => true,
+  }: { maxPages?: number; deadline?: number; samePath?: boolean; canRead?: () => Promise<boolean> } = {}
+): Promise<GraphResult<T[]>> {
   const rows: T[] = [];
   let url = first;
-  for (let page = 0; page < META_ADS_MAX_PAGES; page += 1) {
+  for (let page = 0; page < maxPages; page += 1) {
+    if (!(await canRead()) || Date.now() >= deadline) return { kind: "failed", reasonCode: "incomplete" };
     const res = await getJson(url, token);
     if (res.kind !== "ok") return res;
     const data = res.value?.data;
@@ -136,7 +162,7 @@ async function readAllPages<T>(first: URL, token: string, parseRow: (row: unknow
       if (row === null) return { kind: "failed", reasonCode: "malformed" };
       rows.push(row);
     }
-    const next = nextPageUrl(res.value?.paging, edgeOf(first));
+    const next = nextPageUrl(res.value?.paging, first, samePath);
     if (next === "none") return { kind: "ok", value: rows };
     if (next === "invalid") return { kind: "failed", reasonCode: "malformed" };
     url = next;
@@ -177,4 +203,62 @@ export async function enumerateAdAccounts(token: string): Promise<GraphResult<Di
   const res = await readAllPages(url, token, parseAccount);
   if (res.kind !== "ok") return res;
   return { kind: "ok", value: [...new Map(res.value.map((a) => [a.accountId, a])).values()] };
+}
+
+/** One ad as far as this client reads it: its number and the identity fields of its creative. */
+export interface AccountAd {
+  adId: string;
+  signals: CreativeSignals | null;
+}
+
+/** An account shared with other businesses holds more ads than the other lists here. */
+export const META_ADS_MAX_AD_PAGES = 50;
+
+/**
+ * Identity only. No name, text, picture or spend may be added: these ads include other businesses'.
+ * Fields: https://developers.facebook.com/documentation/ads-commerce/marketing-api/reference/ad-creative
+ */
+const AD_FIELDS =
+  "id,creative{actor_id,effective_object_story_id,instagram_user_id,branded_content,branded_content_sponsor_page_id," +
+  "facebook_branded_content}";
+
+/**
+ * Every status an ad list returns. `DELETED` cannot be listed; `ARCHIVED` is omitted unless asked for
+ * (developers.facebook.com/documentation/ads-commerce/marketing-api/best-practices/manage-your-ad-object-status).
+ */
+const LISTABLE_AD_STATUSES = [
+  "ACTIVE",
+  "PAUSED",
+  "PENDING_REVIEW",
+  "DISAPPROVED",
+  "PREAPPROVED",
+  "PENDING_BILLING_INFO",
+  "CAMPAIGN_PAUSED",
+  "ARCHIVED",
+  "ADSET_PAUSED",
+  "IN_PROCESS",
+  "WITH_ISSUES",
+];
+
+function parseAd(row: unknown): AccountAd | null {
+  const r = row as { id?: unknown; creative?: unknown } | null;
+  if (!r || typeof r.id !== "string" || !/^[0-9]+$/.test(r.id)) return null;
+  return { adId: r.id, signals: parseCreativeSignals(r.creative) };
+}
+
+/** Reads all the ads of one ad account, completely or not at all. `deadline` stops the next page. */
+export async function enumerateAccountAds(
+  token: string,
+  accountId: string,
+  deadline: number,
+  canRead: () => Promise<boolean>
+): Promise<GraphResult<AccountAd[]>> {
+  // The id goes into the path, so anything but digits is refused.
+  if (!/^[0-9]+$/.test(accountId)) return { kind: "failed", reasonCode: "malformed" };
+  const url = graphUrl(`/act_${accountId}/ads`, {
+    fields: AD_FIELDS,
+    effective_status: JSON.stringify(LISTABLE_AD_STATUSES),
+    limit: String(PAGE_LIMIT),
+  });
+  return await readAllPages(url, token, parseAd, { maxPages: META_ADS_MAX_AD_PAGES, deadline, samePath: true, canRead });
 }

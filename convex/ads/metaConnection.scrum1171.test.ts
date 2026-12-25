@@ -129,7 +129,18 @@ describe("secret handling (I2)", () => {
     }
     // Object keys are unique, so comparing them as sets loses nothing.
     expect(new Set(Object.keys(status))).toEqual(
-      new Set(["accounts", "connectedAt", "generation", "lastCheckedAt", "pendingAccounts", "reasonCode", "status"])
+      new Set([
+        "accounts",
+        "connectedAt",
+        "generation",
+        "identity",
+        "identityConfirmed",
+        "lastCheckedAt",
+        "pagePrefill",
+        "pendingAccounts",
+        "reasonCode",
+        "status",
+      ])
     );
     expect(JSON.stringify(status)).not.toMatch(/ciphertext|"iv"|keyVersion/);
   });

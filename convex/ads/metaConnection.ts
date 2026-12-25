@@ -12,7 +12,8 @@ import { requireOwner, requireTenantAuth } from "../utils/tenancy";
 import { PERMISSIONS, isSystemOwnerRole } from "../utils/permissions";
 import { checkReadOnlyPermissions, enumerateAdAccounts } from "./metaGraph";
 import { isMetaAdsEncryptionConfigured, sealMetaAdsToken } from "./metaAdsCrypto";
-import { META_ADS_MESSAGES, logMetaAdsFailure, throwBadSelection } from "./metaConnectionErrors";
+import { META_ADS_MESSAGES, rethrowFixed, throwBadSelection } from "./metaConnectionErrors";
+import { ownershipStatus, ownershipStatusFields, accountOwnership, accountOwnershipFields } from "./metaOwnershipStatus";
 import { MAX_ACCOUNT_ROWS, auditConnection, findConnection, orgAccounts, toPendingAccounts } from "./metaConnectionInternal";
 import { requireMetaAdsPilotOrg } from "./metaPilot";
 
@@ -48,12 +49,6 @@ export function parseConnectRequest(request: unknown): { orgId: string; token: s
   const { orgId, token } = request as { orgId?: unknown; token?: unknown };
   if (typeof orgId !== "string" || typeof token !== "string") return refuse();
   return { orgId, token };
-}
-
-function rethrowFixed(label: string, error: unknown): never {
-  if (error instanceof ConvexError) throw error;
-  logMetaAdsFailure(label, error);
-  throw new ConvexError(META_ADS_MESSAGES.unexpected);
 }
 
 /**
@@ -175,6 +170,8 @@ export const disconnect = mutation({
         generation: (row?.generation ?? 0) + 1,
         status: "disconnected" as const,
         pendingAccounts: [],
+        // The confirmed ids are released; the version is kept so it never goes back.
+        identityVersion: row?.identityVersion,
         updatedAt: Date.now(),
       };
       let connectionId = row?._id;
@@ -217,8 +214,10 @@ export const getConnectionStatus = query({
         metaAccountStatus: v.union(v.number(), v.null()),
         lastSpendSyncAt: v.union(v.number(), v.null()),
         lastLeadsSyncAt: v.union(v.number(), v.null()),
+        ...accountOwnershipFields,
       })
     ),
+    ...ownershipStatusFields,
   }),
   handler: async (ctx, args) => {
     try {
@@ -243,7 +242,9 @@ export const getConnectionStatus = query({
           metaAccountStatus: a.metaAccountStatus ?? null,
           lastSpendSyncAt: a.lastSpendSyncAt ?? null,
           lastLeadsSyncAt: a.lastLeadsSyncAt ?? null,
+          ...accountOwnership(row, a, isOwner),
         })),
+        ...(await ownershipStatus(ctx, args.orgId, row, isOwner)),
       };
     } catch (error) {
       return rethrowFixed("Meta ads status read failed", error);

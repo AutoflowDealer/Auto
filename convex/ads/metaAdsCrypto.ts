@@ -87,6 +87,21 @@ export async function sealMetaAdsToken(args: {
   return { ciphertext: bytesToBase64(new Uint8Array(sealed)), iv: bytesToBase64(iv), keyVersion: META_ADS_KEY_VERSION };
 }
 
+/** Opens a stored token for a read of Meta. A failure is ours (config or key), never Meta's. */
+export async function openStoredMetaAdsToken(args: {
+  orgId: string;
+  ciphertext: string;
+  iv: string;
+  keyVersion: number;
+  masterKey: string | undefined;
+}): Promise<{ kind: "ok"; token: string } | { kind: "failed"; reasonCode: "decrypt_failed" | "not_configured" }> {
+  try {
+    return { kind: "ok", token: await openMetaAdsToken(args) };
+  } catch {
+    return { kind: "failed", reasonCode: args.masterKey ? "decrypt_failed" : "not_configured" };
+  }
+}
+
 export async function openMetaAdsToken(args: {
   orgId: string;
   ciphertext: string;
