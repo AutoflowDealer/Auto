@@ -145,6 +145,7 @@ export const adsTables = {
       reason: v.string(), at: v.number(), generation: v.number(), identityVersion: v.number(), selectionVersion: v.number(),
     })),
     spendAttribution: v.optional(v.object({
+      mappingComplete: v.boolean(),
       timeZone: v.string(),
       trackingSince: v.string(),
       ads: v.array(v.object({ adId: v.string(), campaignId: v.id("adCampaigns") })),

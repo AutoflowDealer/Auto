@@ -92,7 +92,7 @@ export const publishSpend = internalMutation({
     ...attemptFields,
     result: v.union(v.object({ kind: v.literal("failed"), reason: v.string() }),
       v.object({ kind: v.literal("ok"), window: spendWindowValidator, days: v.array(campaignDayValidator),
-        timeZone: v.string(), trackingSince: v.string(),
+        timeZone: v.string(), trackingSince: v.string(), mappingComplete: v.boolean(),
         links: v.array(v.object({ adId: v.string(), metaCampaignId: v.string() })) })),
   },
   handler: async (ctx, args) => {
@@ -144,7 +144,7 @@ export const publishSpend = internalMutation({
       lastSpendSyncAt: now,
       lastSpendAttemptStartedAt: args.startedAt,
       spendWindow: { ...fence, ...result.window, currency: args.currency },
-      spendAttribution: { timeZone: result.timeZone, trackingSince, ads },
+      spendAttribution: { timeZone: result.timeZone, trackingSince, mappingComplete: result.mappingComplete, ads },
       spendFailure: undefined,
     });
     return true;

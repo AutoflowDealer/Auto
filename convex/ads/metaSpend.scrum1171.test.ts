@@ -87,7 +87,9 @@ test("counts a lead that qualified before being lost and uses spend from the sam
   const s = await connectedAdsOrg(modules);
   await s.owner.mutation(api.ads.metaOwnershipCheck.confirmIdentity, { orgId: s.orgId, pageId: OUR_PAGE });
   let insights = [spendRow("9001", "50.00")];
-  adsGraph({ "1001": [ours("9001")] }, ({ url }) => {
+  adsGraph({ "1001": [
+    { ...ours("9001"), campaign_id: "71" }, { ...ours("9002"), campaign_id: "71" },
+  ] }, ({ url }) => {
     if (url.pathname.endsWith("/act_1001")) return { body: { account_id: "1001", currency: "USD", timezone_name: "UTC" } };
     if (url.pathname.endsWith("/insights")) return { body: { data: insights } };
   });
@@ -100,7 +102,7 @@ test("counts a lead that qualified before being lost and uses spend from the sam
     const customerId = await ctx.db.insert("customers", { orgId: s.orgId, firstName: "Fixture", lastName: "Lead" });
     const leadId = await ctx.db.insert("leads", {
       orgId: s.orgId, customerId, source: "Messenger", stage: "LOST",
-      adAttribution: { adId: "9001", source: "messenger", capturedAt: Date.now() },
+      adAttribution: { adId: "9002", source: "messenger", capturedAt: Date.now() },
     });
     await ctx.db.insert("leadActivities", { orgId: s.orgId, leadId, action: "STAGE_CHANGED", field: "stage",
       toValue: "TEST_DRIVE", createdAt: Date.now() });
