@@ -277,13 +277,14 @@ describe("SCRUM-350 trusted browser swarm workflow authority", () => {
     expect(trustedMainE2EWorkflowSource).toContain("secrets.");
     expect(trustedMainE2EWorkflow.on?.workflow_run).toBeUndefined();
     expect(trustedMainE2EWorkflowSource).not.toMatch(/^\s*pull_request:/m);
-    expect(trustedMainE2EWorkflow.jobs?.playwright?.if).toBe(
+    // SCRUM-1271: the job that holds the secrets is `full-suite`.
+    expect(trustedMainE2EWorkflow.jobs?.["full-suite"]?.if).toBe(
       "github.ref == 'refs/heads/main'",
     );
   });
 
   it("SCRUM-892: gives the main E2E backend its public-form variables from the local env step, before the deploy, with no remote env setter", () => {
-    const steps = trustedMainE2EWorkflow.jobs?.playwright?.steps ?? [];
+    const steps = trustedMainE2EWorkflow.jobs?.["full-suite"]?.steps ?? [];
     // The disposable cloud preview and its cleanup pin are gone; the dealer-site
     // spec's variables (TURNSTILE_SECRET_KEY, NEXT_PUBLIC_APP_URL) are set by the
     // trusted `env` subcommand on this job's own local backend.

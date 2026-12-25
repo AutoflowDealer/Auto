@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
@@ -8,15 +10,16 @@ import openingProofConfig from "../playwright.opening-proof.config";
 import scenariosConfig from "../playwright.scenarios.config";
 
 /**
- * SCRUM-892, owner ruling c24441: trusted-main-e2e.yml gives its one job a
+ * SCRUM-892, owner ruling c24441: trusted-main-e2e.yml gives its suite job a
  * per-job local self-hosted Convex backend (scripts/localConvexBackend.mjs)
  * instead of a Convex cloud preview, so no cloud credential, deployment quota
  * or cleanup identity exists in it.
  *
- * On main this job produces the REQUIRED `github-actions/playwright` check that
- * the release guard reads (one result per SHA). So the job id, the workflow
- * name, the triggers, the main-only `if`, the concurrency group and the
- * permissions are pinned here to their exact values.
+ * SCRUM-1271: two jobs run side by side (`visual-gate`, `full-suite`) and the
+ * `playwright` job joins them. On main that joining job produces the REQUIRED
+ * `github-actions/playwright` check that the release guard reads (one result per
+ * SHA). So the job ids, the workflow name, the triggers, the main-only `if`,
+ * the concurrency group and the permissions are pinned here to their exact values.
  */
 const source = readFileSync(path.resolve(".github/workflows/trusted-main-e2e.yml"), "utf8");
 const raw: unknown = parse(source);
@@ -62,6 +65,7 @@ const stepSchema = z
 type Step = z.infer<typeof stepSchema>;
 const jobSchema = z
   .object({
+    needs: z.array(z.string()).optional(),
     if: z.string(),
     "runs-on": z.string(),
     "timeout-minutes": z.number(),
@@ -83,7 +87,8 @@ const strictParse = workflowSchema.safeParse(raw);
 // offending keys, and the other tests still read the raw document so each one
 // reports its own result instead of the whole file failing to load.
 const workflow: Workflow = strictParse.success ? strictParse.data : (raw as Workflow);
-const steps = workflow.jobs.playwright?.steps ?? [];
+/** The job that owns the backend, the secrets and the Playwright suite. */
+const steps = workflow.jobs["full-suite"]?.steps ?? [];
 
 /** The raw YAML, unfiltered, for explicit key checks. */
 const rawDoc = z
@@ -112,8 +117,27 @@ function forbiddenReferences(text: string): string[] {
   return [...text.matchAll(new RegExp(FORBIDDEN.source, "g"))].map((match) => match[0]);
 }
 
+const MAIN_ONLY = "github.ref == 'refs/heads/main'";
+const JOIN_IF = "always() && github.ref == 'refs/heads/main'";
+const JOIN_STEP = "Require both halves to have succeeded";
+const JOIN_RUN = [
+  'echo "visual-gate: $VISUAL_GATE_RESULT"',
+  'echo "full-suite: $FULL_SUITE_RESULT"',
+  'if [ "$VISUAL_GATE_RESULT" != "success" ] || [ "$FULL_SUITE_RESULT" != "success" ]; then',
+  '  echo "The release gate needs both halves to be success." >&2',
+  "  exit 1",
+  "fi",
+  "",
+].join("\n");
+const SETUP_STEPS = [
+  { uses: "actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5", with: { "persist-credentials": false } },
+  { uses: "pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa", with: { version: "11.13.0" } },
+  { name: "Use Node.js", uses: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020", with: { "node-version": "22.21.1", cache: "pnpm" } },
+  { name: "Install dependencies", run: "pnpm install --frozen-lockfile --ignore-scripts" },
+];
+
 describe("SCRUM-892 trusted main E2E: required-check identity is unchanged", () => {
-  test("workflow name, triggers, permissions, concurrency, job id and main-only guard keep their exact values", () => {
+  test("workflow name, triggers, permissions, concurrency, job ids and main-only guards keep their exact values", () => {
     expect(workflow.name).toBe("Trusted Main E2E (Playwright)");
     expect(Object.keys(workflow.on).sort()).toEqual(["push", "workflow_dispatch"]);
     expect(workflow.on.push).toEqual({ branches: ["main"] });
@@ -123,32 +147,33 @@ describe("SCRUM-892 trusted main E2E: required-check identity is unchanged", () 
       group: "trusted-main-playwright-${{ github.ref }}",
       "cancel-in-progress": true,
     });
-    // The job id `playwright` is the release guard's check name, and it is the only job.
-    expect(Object.keys(workflow.jobs)).toEqual(["playwright"]);
-    expect(workflow.jobs.playwright?.if).toBe("github.ref == 'refs/heads/main'");
-    expect(workflow.jobs.playwright?.["runs-on"]).toBe("ubuntu-latest");
-    expect(workflow.jobs.playwright?.["timeout-minutes"]).toBe(35);
+    // The job id `playwright` is the release guard's check name. No job has a
+    // `name` (the strict job schema), so it is the only check of that name.
+    expect(Object.keys(workflow.jobs)).toEqual(["visual-gate", "full-suite", "playwright"]);
+    expect(workflow.jobs["visual-gate"]?.if).toBe(MAIN_ONLY);
+    expect(workflow.jobs["full-suite"]?.if).toBe(MAIN_ONLY);
+    expect(workflow.jobs.playwright?.if).toBe(JOIN_IF);
+    for (const job of Object.values(workflow.jobs)) expect(job["runs-on"]).toBe("ubuntu-latest");
+    expect(workflow.jobs["visual-gate"]?.["timeout-minutes"]).toBe(25);
+    expect(workflow.jobs["full-suite"]?.["timeout-minutes"]).toBe(30);
+    expect(workflow.jobs.playwright?.["timeout-minutes"]).toBe(5);
+    // The halves run side by side; only the joining job waits.
+    expect(workflow.jobs["visual-gate"]?.needs).toBeUndefined();
+    expect(workflow.jobs["full-suite"]?.needs).toBeUndefined();
+    expect(workflow.jobs.playwright?.needs).toEqual(["visual-gate", "full-suite"]);
   });
 
   test("no env at the workflow or the job level (BASH_ENV, NODE_OPTIONS or a fingerprint would reach every step)", () => {
     expect(rawDoc).not.toHaveProperty("env");
-    expect(rawDoc.jobs.playwright).not.toHaveProperty("env");
+    for (const job of Object.values(rawDoc.jobs)) {
+      expect(job).not.toHaveProperty("env");
+      expect(job).not.toHaveProperty("outputs");
+    }
   });
 
-  test("every step of the playwright job equals this literal: keys, values, count and order", () => {
-    // Whole objects, read from the raw YAML. A shell, an env entry (BASH_ENV,
-    // NODE_OPTIONS), an `if`, a $GITHUB_ENV or $GITHUB_PATH write, or an extra
-    // step anywhere in the job changes this list. Every edit to the job is a
-    // reviewed edit to this literal.
-    const secret = (name: string) => `\${{ secrets.${name} }}`;
-    const fromEnv = (name: string) => `\${{ env.${name} }}`;
-    const backendEnv = { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: secret("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"), NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3000" };
-    const selfHosted = { CONVEX_SELF_HOSTED_URL: fromEnv("CONVEX_SELF_HOSTED_URL"), CONVEX_SELF_HOSTED_ADMIN_KEY: fromEnv("CONVEX_SELF_HOSTED_ADMIN_KEY") };
-    expect(rawDoc.jobs.playwright?.steps).toEqual([
-      { uses: "actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5", with: { "persist-credentials": false } },
-      { uses: "pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa", with: { version: "11.13.0" } },
-      { name: "Use Node.js", uses: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020", with: { "node-version": "22.21.1", cache: "pnpm" } },
-      { name: "Install dependencies", run: "pnpm install --frozen-lockfile --ignore-scripts" },
+  test("every step of the visual-gate job equals this literal: keys, values, count and order", () => {
+    expect(rawDoc.jobs["visual-gate"]?.steps).toEqual([
+      ...SETUP_STEPS,
       { name: "Install Playwright browsers", run: "pnpm exec playwright install --with-deps chromium webkit" },
       {
         name: "Deal cockpit visual gate",
@@ -162,6 +187,52 @@ describe("SCRUM-892 trusted main E2E: required-check identity is unchanged", () 
         ].join("\n"),
         env: { CI: true },
       },
+      {
+        name: "Upload visual gate report",
+        uses: "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+        if: "always()",
+        with: {
+          name: "trusted-main-visual-gate-report",
+          path: "test-results/deal-cockpit-visual/artifacts/",
+          "retention-days": 14,
+        },
+      },
+    ]);
+  });
+
+  test("every step of the joining job equals this literal", () => {
+    expect(rawDoc.jobs.playwright?.steps).toEqual([
+      {
+        name: JOIN_STEP,
+        run: JOIN_RUN,
+        env: {
+          VISUAL_GATE_RESULT: "${{ needs.visual-gate.result }}",
+          FULL_SUITE_RESULT: "${{ needs.full-suite.result }}",
+        },
+      },
+    ]);
+  });
+
+  test("only the full-suite job reads a secret or starts a backend", () => {
+    for (const id of ["visual-gate", "playwright"]) {
+      expect(rawDoc.jobs[id], id).toBeDefined();
+      expect(JSON.stringify(rawDoc.jobs[id]), id).not.toMatch(/secrets\.|localConvexBackend|convex deploy|CONVEX_/);
+    }
+  });
+
+  test("every step of the full-suite job equals this literal: keys, values, count and order", () => {
+    // Whole objects, read from the raw YAML. A shell, an env entry (BASH_ENV,
+    // NODE_OPTIONS), an `if`, a $GITHUB_ENV or $GITHUB_PATH write, or an extra
+    // step anywhere in the job changes this list. Every edit to the job is a
+    // reviewed edit to this literal.
+    const secret = (name: string) => `\${{ secrets.${name} }}`;
+    const fromEnv = (name: string) => `\${{ env.${name} }}`;
+    const backendEnv = { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: secret("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"), NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3000" };
+    const selfHosted = { CONVEX_SELF_HOSTED_URL: fromEnv("CONVEX_SELF_HOSTED_URL"), CONVEX_SELF_HOSTED_ADMIN_KEY: fromEnv("CONVEX_SELF_HOSTED_ADMIN_KEY") };
+    expect(rawDoc.jobs["full-suite"]?.steps).toEqual([
+      ...SETUP_STEPS,
+      // The suite's projects are Desktop Chrome only (playwright.config.ts).
+      { name: "Install Playwright browsers", run: "pnpm exec playwright install --with-deps chromium" },
       { name: "Start the local Convex backend", run: `${LOCAL_BACKEND} start` },
       { name: "Set and verify the local backend environment allowlist", run: `${LOCAL_BACKEND} env`, env: backendEnv },
       { name: "Deploy main to the local Convex backend", run: DEPLOY, env: selfHosted },
@@ -207,7 +278,7 @@ describe("SCRUM-892 trusted main E2E: required-check identity is unchanged", () 
         if: "always()",
         with: {
           name: "trusted-main-playwright-report",
-          path: "playwright-report/\nplaywright-json/\ntest-results/deal-cockpit-visual/artifacts/\n",
+          path: "playwright-report/\nplaywright-json/\n",
           "retention-days": 14,
         },
       },
@@ -229,7 +300,7 @@ describe("SCRUM-892 trusted main E2E: required-check identity is unchanged", () 
   });
 
   test("no step from mark through verify overrides the shell", () => {
-    const rawSteps = rawDoc.jobs.playwright?.steps ?? [];
+    const rawSteps = rawDoc.jobs["full-suite"]?.steps ?? [];
     const at = (run: string) => rawSteps.findIndex((step) => typeof step.run === "string" && step.run.trim() === run);
     const mark = at(`${LOCAL_BACKEND} mark`);
     const verify = at(`${LOCAL_BACKEND} verify`);
@@ -364,10 +435,6 @@ describe("SCRUM-892 trusted main E2E: a per-job local backend and no cloud crede
     expect(at(ASSERT_APPROVE)).toBeLessThan(at(`${LOCAL_BACKEND} verify`));
     expect(at(`${LOCAL_BACKEND} verify`)).toBeLessThan(upload);
     expect(at(`${LOCAL_BACKEND} verify`)).toBeLessThan(at(`${LOCAL_BACKEND} stop`));
-    // The static visual gate needs no backend and still comes first.
-    const gate = steps.findIndex((item) => item.name === "Deal cockpit visual gate");
-    expect(gate).toBeGreaterThanOrEqual(0);
-    expect(gate).toBeLessThan(at(`${LOCAL_BACKEND} start`));
   });
 
   test("the approve-door assertion and the report upload keep their exact contract", () => {
@@ -377,5 +444,36 @@ describe("SCRUM-892 trusted main E2E: a per-job local backend and no cloud crede
     const upload = stepNamed("Upload Playwright report");
     expect(upload.if).toBe("always()");
     expect(upload.with?.name).toBe("trusted-main-playwright-report");
+  });
+});
+
+/**
+ * The joining job's own script, taken from the YAML and run as GitHub runs a
+ * `run` step with no `shell` on Linux: `bash -e {0}`. `needs.<job>.result` is
+ * success, failure, cancelled or skipped; empty stands for a missing value.
+ */
+describe("SCRUM-1271 the joining job passes only when both halves succeeded", () => {
+  const RESULTS = ["success", "failure", "cancelled", "skipped", ""];
+  const GIT_BASH = "C:\\Program Files\\Git\\bin\\bash.exe";
+  const BASH = process.platform === "win32" && existsSync(GIT_BASH) ? GIT_BASH : "bash";
+  const pairs = RESULTS.flatMap((visual) => RESULTS.map((suite) => ({ visual, suite })));
+
+  test.each(pairs)("visual-gate $visual, full-suite $suite", ({ visual, suite }) => {
+    const script = workflow.jobs.playwright?.steps.find((step) => step.name === JOIN_STEP)?.run;
+    expect(script, "the joining step's script").toBeDefined();
+    const work = mkdtempSync(path.join(tmpdir(), "join-"));
+    try {
+      writeFileSync(path.join(work, "step.sh"), script ?? "");
+      const result = spawnSync(BASH, ["-e", "step.sh"], {
+        cwd: work,
+        encoding: "utf8",
+        env: { ...process.env, VISUAL_GATE_RESULT: visual, FULL_SUITE_RESULT: suite },
+      });
+      expect(result.status, result.stderr).toBe(visual === "success" && suite === "success" ? 0 : 1);
+      expect(result.stdout).toContain(`visual-gate: ${visual}`);
+      expect(result.stdout).toContain(`full-suite: ${suite}`);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
   });
 });

@@ -695,6 +695,22 @@ describe("CI must be green at the exact commit, and waivers expire", () => {
       expect(verdict.passed).not.toContain("github-actions/playwright");
     });
 
+    // SCRUM-1271: a half that is cancelled or skipped must not release either.
+    test.each(["cancelled", "skipped"])("a %s playwright is a refusal", async (conclusion) => {
+      const policy = await loadPolicy();
+      const verdict = evaluateRequiredChecks({
+        required: policy.required,
+        results: observeAll(policy.required, { playwright: conclusion }),
+        waivers: policy.waivers,
+        now: NOW,
+      });
+
+      expect(verdict.ok).toBe(false);
+      expect(verdict.failures.join("\n")).toContain("github-actions/playwright");
+      expect(verdict.failures.join("\n")).toContain(conclusion);
+      expect(verdict.passed).not.toContain("github-actions/playwright");
+    });
+
     test("REGRESSION: an ABSENT playwright is a refusal — a rename or a deleted job is not a pass", async () => {
       const policy = await loadPolicy();
       const verdict = evaluateRequiredChecks({
