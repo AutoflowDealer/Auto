@@ -1,7 +1,7 @@
 import { act, fireEvent, screen } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
 import { vi } from "vitest";
-import { dictionaries, type TranslationKey } from "@/lib/i18n/dictionaries";
+import { dictionaries, type TranslationKey } from "../lib/i18n/dictionaries";
 
 /**
  * What the tests of the ads settings page stand on (SCRUM-1171 S2): the real page and the real words,
