@@ -50,7 +50,7 @@ Delete the redundant step; keep `--typecheck enable`, which is the Convex-docume
 
 ## Addition 2026-12-25 (SCRUM-1271)
 
-Decision: three workflows now deploy to the disposable local backend with `--typecheck disable`. They are `trusted-main-e2e.yml`, `bombadil-explorer.yml` and `bombadil-explorer-signed-in.yml`. The required `convex-backend` job already type-checks the same commit. In run 51687645155 the type check took 99 to 243 seconds in each of the six jobs. The production deploy does not change.
+Decision: three workflows now deploy to the disposable local backend with `--typecheck disable`. They are `trusted-main-e2e.yml`, `bombadil-explorer.yml` and `bombadil-explorer-signed-in.yml`. The required `convex-backend` job already type-checks the same commit. In run 51687645155, each of the six jobs logged 99 to 243 seconds between "Running TypeScript" and "Deployed". That time is the type check plus the rest of the push. The production deploy does not change.
 
 Proof:
 
