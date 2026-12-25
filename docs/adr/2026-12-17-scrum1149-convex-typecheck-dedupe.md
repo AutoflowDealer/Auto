@@ -50,14 +50,14 @@ Delete the redundant step; keep `--typecheck enable`, which is the Convex-docume
 
 ## Addition 2026-12-25 (SCRUM-1271)
 
-Decision: three workflows now deploy to the disposable local backend with `--typecheck disable`. They are `trusted-main-e2e.yml`, `bombadil-explorer.yml` and `bombadil-explorer-signed-in.yml`. The required `convex-backend` job already type-checks the same commit. The ticket puts the saving at 2 to 4 minutes a run, and this change did not measure it. The production deploy does not change.
+Decision: three workflows now deploy to the disposable local backend with `--typecheck disable`. They are `trusted-main-e2e.yml`, `bombadil-explorer.yml` and `bombadil-explorer-signed-in.yml`. The required `convex-backend` job already type-checks the same commit. In run 51687645155 the type check took 99 to 243 seconds in each of the six jobs. The production deploy does not change.
 
 Proof:
 
 - Convex 1.48.0 uses one type check for `convex dev` and `convex deploy`. Both reach `typeCheckFunctions` in `node_modules/convex/src/cli/lib/typecheck.ts`, which runs `tsc --project convex`.
-- `convex-backend` is a required check, and `test.yml` runs it on `merge_group`. `scripts/mergeQueueWorkflows.test.ts` fails if either stops being true.
+- `convex-backend` is a required check, and `test.yml` runs it on `merge_group`. `scripts/mergeQueueWorkflows.test.ts` fails if either stops being true. It reads the required list from `docs/adr/2026-12-16-merge-queue-ruleset.json`, not from the live GitHub settings.
 - Main commit `e48a303bd` has a green `merge_group` run of `convex-backend` at the same SHA (run 51659387224). So does `d908e9b0b` (run 51685968016).
 
-Limit: a commit that reaches main around the queue gets its type check only from the push run of `test.yml`. That run goes on beside the browser runs, so it does not stop them.
+Limit: a commit that reaches main without the queue gets its type check only from the push run of `test.yml`. That run runs in parallel with the browser runs, so it does not stop them.
 
 Rollback: set `--typecheck enable` again in the three workflows, then restore their three pins and the test values.

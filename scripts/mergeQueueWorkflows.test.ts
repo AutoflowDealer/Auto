@@ -111,7 +111,7 @@ describe("the queue producers cannot be supplied by the candidate tree", () => {
 // SCRUM-1271: some workflows deploy to a disposable local backend without a type check, because the required
 // `convex-backend` job type-checks the same commit (docs/adr/2026-12-17-scrum1149-convex-typecheck-dedupe.md).
 describe("the type check that lets local deploys skip theirs", () => {
-  type Step = { run?: string; if?: string; shell?: string; "continue-on-error"?: unknown };
+  type Step = { name?: string; run?: string; if?: string; shell?: string; "continue-on-error"?: unknown };
   type Workflow = { on: Record<string, unknown>; jobs: Record<string, { steps?: Step[] }> };
   const parsed = (file: string): Workflow => parse(workflow(file));
   /** The commands of a `run:` block: continuation lines joined, blank and comment lines dropped. */
@@ -123,17 +123,25 @@ describe("the type check that lets local deploys skip theirs", () => {
     expect(parsed("test.yml").on.push).toEqual({ branches: ["main"] });
   });
 
-  test("convex-backend is required, cannot be skipped or forgiven, and ends a step with the type-checking push", () => {
+  test("convex-backend is required, cannot be skipped or forgiven, and runs exactly the type-checking commands", () => {
     expect(contexts).toContain("convex-backend");
+    // `defaults` can swap the shell of every `run:` block for one that does not stop on a failed command.
+    expect(parsed("test.yml")).not.toHaveProperty("defaults");
     const job = parsed("test.yml").jobs["convex-backend"];
     // `if` or a failed `needs` skips the job, and a skipped job satisfies a required check. `name` renames the check.
-    for (const key of ["if", "needs", "name", "continue-on-error"]) expect(job, key).not.toHaveProperty(key);
+    for (const key of ["if", "needs", "name", "continue-on-error", "defaults"]) expect(job, key).not.toHaveProperty(key);
     const steps = job?.steps ?? [];
     for (const step of steps) expect(step).not.toHaveProperty("continue-on-error");
-    const checking = steps.filter((step) => commands(step.run).at(-1) === "pnpm exec convex dev --once --typecheck enable");
-    expect(checking).toHaveLength(1);
-    expect(checking[0]).not.toHaveProperty("if");
-    expect(checking[0]).not.toHaveProperty("shell");
+    const checking = steps.find((step) => step.name === "Generate Convex bindings and validate backend types");
+    // The whole list: an earlier `exit 0` or `if false; then` would leave the last line in place and never run it.
+    expect(commands(checking?.run)).toEqual([
+      "pnpm exec convex dev --once --typecheck disable || true",
+      "pnpm exec convex env set CLERK_JWT_ISSUER_DOMAIN https://ci-placeholder.clerk.accounts.dev",
+      "pnpm exec convex env set CLERK_DEV_JWT_ISSUER_DOMAIN https://ci-placeholder-dev.clerk.accounts.dev",
+      "pnpm exec convex dev --once --typecheck enable",
+    ]);
+    expect(checking).not.toHaveProperty("if");
+    expect(checking).not.toHaveProperty("shell");
   });
 
   test("only these workflows deploy without a type check, and the production deploy never does", () => {
@@ -146,17 +154,19 @@ describe("the type check that lets local deploys skip theirs", () => {
           .filter((line) => /convex(\/bin\/main\.js)? deploy\b/.test(line))
           .map((line) => ({ file, unchecked: /--typecheck[ =]disable\b/.test(line) })),
       );
-    const unchecked = [...new Set(deploys.filter((deploy) => deploy.unchecked).map((deploy) => deploy.file))];
-    expect(unchecked.sort()).toEqual([
-      "bombadil-explorer-signed-in.yml",
-      "bombadil-explorer.yml",
-      "browser-attack-swarm.yml",
-      "trusted-accounting-rehearsal.yml",
-      "trusted-main-e2e.yml",
-    ]);
-    // Not vacuous: the production deploys are among the commands read.
+    // A count per file, so a second unchecked deploy in a listed workflow fails too.
+    const unchecked: Record<string, number> = {};
+    for (const { file } of deploys.filter((deploy) => deploy.unchecked)) unchecked[file] = (unchecked[file] ?? 0) + 1;
+    expect(unchecked).toEqual({
+      "bombadil-explorer-signed-in.yml": 1,
+      "bombadil-explorer.yml": 1,
+      // Five jobs; YAML aliases repeat the deploy step.
+      "browser-attack-swarm.yml": 5,
+      "trusted-accounting-rehearsal.yml": 1,
+      "trusted-main-e2e.yml": 1,
+    });
+    // Not vacuous: the production deploys are among the commands read, and the list above has none of them.
     expect(deploys.filter((deploy) => deploy.file === "deploy-production.yml")).not.toHaveLength(0);
-    expect(unchecked).not.toContain("deploy-production.yml");
   });
 });
 
