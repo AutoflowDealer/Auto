@@ -336,6 +336,22 @@ describe("matchMessageVehicle", () => {
   });
 });
 
+describe("a car whose model field carries its trim", () => {
+  test("the strict link stays when the typed words leave the trim out", () => {
+    const xli = stock("xli", "Toyota", "Corolla XLI");
+    const text = "Toyota Corolla 2023";
+    expect(matchMessageVehicle({ text, typedText: text }, [xli, nano])).toBe(xli._id);
+    expect(messageContradictsVehicle("كورولا متوفرة؟", stock("le", "Toyota", "Corolla LE"))).toBe(false);
+  });
+
+  test.each([
+    ["كورولا متوفرة؟", "Toyota", "Corolla Cross"],
+    ["BYD Qin متوفرة؟", "BYD", "Qin L"],
+  ])("%s is still another car than the %s %s", (text, make, model) => {
+    expect(messageContradictsVehicle(text, stock("base", make, model))).toBe(true);
+  });
+});
+
 describe("a name outside the stock still counts against the linked car", () => {
   test.each([
     "BYD Tang متوفرة؟",

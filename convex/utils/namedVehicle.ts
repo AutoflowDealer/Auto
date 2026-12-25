@@ -287,13 +287,20 @@ export function findNamedVehicle(text: string, vehicles: StockCar[]): Id<"vehicl
   return only && !another ? only._id : undefined;
 }
 
+/** "Corolla" is the car "Corolla XLI", where the rest is only a trim, and not the car "Corolla Cross". */
+function isSameModel(named: string, carsModel: string): boolean {
+  const lead = textWords(named);
+  const words = textWords(carsModel);
+  return lead.every((word, i) => word === words[i]) && !words.slice(lead.length).some(isVariantWord);
+}
+
 /** True when a message names another model or make than `car`, or a year that is not its own. */
 export function messageContradictsVehicle(text: string, car: CarName): boolean {
   const read = readMessage(text, [car]);
   const model = carModel(car);
   const make = carMake(car);
   return (
-    [...read.models, ...read.doubtfulModels].some((named) => named !== model) ||
+    [...read.models, ...read.doubtfulModels].some((named) => !isSameModel(named, model)) ||
     [...read.makes].some((named) => named !== make) ||
     (read.years.size > 0 && !read.years.has(car.year))
   );
