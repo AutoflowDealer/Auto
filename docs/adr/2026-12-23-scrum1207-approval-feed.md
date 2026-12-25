@@ -147,6 +147,13 @@ nothing*).
 Finishing the instant is acceptable because the time is the server's and one deciding mutation writes one row of a kind,
 so an instant holds few rows.
 
+On the screen a new decision moves the end of the page that holds it. The screen reads one more page for the gap this
+leaves, and the older pages keep their cursor. What was on the screen stays until every page of the new list has
+answered (*a new answer takes nothing away*, `components/approvals/useDecidedPages.test.tsx`), and the new list reaches
+at least as far back (*new answers over %s reach as far back as before*). Pages can overlap, and a decision on two of
+them is shown once. A page that cannot be read says so in its place and can be asked again (*a gap that cannot be read
+is said in its place*).
+
 A page has 20 decisions by default and at most 30, plus the rest of its last instant. For an owner (11 kinds) the worst
 usual cost is about 340 rows of the kinds, up to 200 more for the car edits and as many for the deposits, and for each listed decision its car, its
 customer, its application and two names.
