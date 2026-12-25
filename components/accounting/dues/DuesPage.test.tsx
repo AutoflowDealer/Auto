@@ -136,6 +136,23 @@ describe("the people", () => {
       "Rania HaddadAll of it is late600 JOD",
     ]);
     expect(words(screen.getByRole("region", { name: "Not late yet" }))).toContain("Aida Nassar9,800 JOD");
+    expect(late.querySelectorAll("[data-late]")).toHaveLength(2);
+  });
+
+  test.each([
+    ["en", "We do not know if these are late", "Not known", /not late|largest|most late/i],
+    ["ar", "ما بنعرف إذا هدول متأخرين", "مش معروف", /مش متأخرين|لسا ما إجا|بالأول/],
+  ])("in a total read in part, whoever was not seen late is not called on time (%s)", async (locale, heading, filter, claims) => {
+    vi.stubGlobal("localStorage", { getItem: () => locale, setItem: vi.fn() });
+    server.answers[TOTALS] = totals({ complete: false });
+    await openPart();
+    const unknown = screen.getByRole("region", { name: heading });
+    expect([...unknown.querySelectorAll("details")]).toEqual([rowOf("Aida Nassar"), rowOf("Hani Saleh")]);
+    expect(words(main())).not.toMatch(claims);
+    expect(document.querySelectorAll("[data-bar]")).toHaveLength(4);
+    expect(document.querySelectorAll("[data-late]")).toHaveLength(0);
+    press(main(), filter);
+    expect(names()).toEqual(["Aida Nassar", "Hani Saleh"]);
   });
 
   test("the main button opens the latest person's row and goes to it, also when a filter or a search hides it", async () => {
@@ -382,7 +399,10 @@ describe("the end of the page", () => {
     await openPart();
     expect(askedFor("collections:listReceivablesDueBetween")).toEqual([]);
     openRow("By month");
-    expect(askedFor("collections:listReceivablesDueBetween").length).toBeGreaterThan(0);
+    // From the first moment of December to its last, on this device's calendar.
+    const december1 = new Date(2026, 11, 1).getTime();
+    const january1 = new Date(2027, 0, 1).getTime();
+    expect(askedFor("collections:listReceivablesDueBetween")[0]).toEqual({ orgId: "org-a", startDate: december1, endDate: january1 - 1 });
   });
 
   test("a row that was closed again asks for nothing more", async () => {

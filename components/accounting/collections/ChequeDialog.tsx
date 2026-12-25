@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
-import { dateInputToUtcMs as dateInputToMs } from "@/lib/dateInput";
+import { dateInputToUtcMs as dateInputToMs, todayDateInput } from "@/lib/dateInput";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { Button } from "@/components/ui/button";
@@ -18,8 +18,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/sonner";
-import { collectionActionErrorMessage } from "./collectionActionErrorMessage";
-import { todayInput, type ReceivableRow } from "./collectionShared";
+import { debtActionErrorMessage } from "./collectionActionErrorMessage";
+import type { ReceivableRow } from "./collectionShared";
 
 type ChequeReceivable = Pick<ReceivableRow, "_id" | "customerId" | "vehicleId" | "saleId" | "customerName">;
 
@@ -29,7 +29,7 @@ export function ChequeDialog({ receivable, onOpenChange }: { receivable: ChequeR
   const registerCheque = useMutation(api.collections.registerCheque);
   const [bank, setBank] = useState("");
   const [chequeNumber, setChequeNumber] = useState("");
-  const [chequeDate, setChequeDate] = useState(todayInput);
+  const [chequeDate, setChequeDate] = useState(todayDateInput);
   const [amount, setAmount] = useState("");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -57,7 +57,7 @@ export function ChequeDialog({ receivable, onOpenChange }: { receivable: ChequeR
       setAmount("");
       setNotes("");
     } catch (error) {
-      toast.error(collectionActionErrorMessage(error, locale, t));
+      toast.error(debtActionErrorMessage(error, locale, t));
     } finally {
       setSubmitting(false);
     }

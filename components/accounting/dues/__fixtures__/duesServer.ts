@@ -60,7 +60,7 @@ export const OMAR = [
 export const recorded = (more: Record<string, unknown> = {}) => ({
   _id: "row-open", _creationTime: NOW, orgId: "org-a", customerId: "customer-omar", customerName: "Omar Khalil", title: "Instalment 3 of 12",
   sourceType: "INTERNAL_INSTALLMENT", status: "OPEN", originalAmount: 400, outstandingAmount: 250, dueDate: december(12), vehicleLabel: "2021 Kia Sportage",
-  vehicleId: "car-1", saleId: "sale-1", ...more,
+  vehicleId: "car-1", ...more,
 });
 
 const roleOf = (name: string) => [...DEFAULT_ROLE_TEMPLATES.find((role) => role.name === name)!.permissions] as string[];

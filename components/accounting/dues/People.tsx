@@ -18,10 +18,14 @@ export function openRow(place: Element | null) {
   row.querySelector("summary")?.focus();
 }
 
-function Tools({ show, onShow, bothGroups, typed, onType, said: { t } }: Readonly<{
+/** Of a total read in part, nobody who was not seen late can be called on time: a late debt may lie past the read. */
+const wordOf = (one: Show, whole: boolean) => (one === "next" && !whole ? "unknown" : one);
+
+function Tools({ show, onShow, bothGroups, whole, typed, onType, said: { t } }: Readonly<{
   show: Show;
   onShow: (show: Show) => void;
   bothGroups: boolean;
+  whole: boolean;
   typed: string;
   onType: (typed: string) => void;
   said: Said;
@@ -57,7 +61,7 @@ function Tools({ show, onShow, bothGroups, typed, onType, said: { t } }: Readonl
         <div role="group" aria-label={t("FolkFilter")} className="flex flex-wrap gap-2">
           {(["all", ...GROUPS] as const).map((one) => (
             <button key={one} type="button" aria-pressed={show === one} onClick={() => onShow(one)} className={cn(outlineButton, pressed, "px-4")}>
-              {t(`DuesShow_${one}`)}
+              {t(`DuesShow_${wordOf(one, whole)}`)}
             </button>
           ))}
         </div>
@@ -98,6 +102,7 @@ export function People({ owing, choice: { show, typed }, onChoice, onOpenAll, ..
         <Tools
           show={kept}
           bothGroups={bothGroups}
+          whole={complete}
           typed={typed}
           said={said}
           onShow={(next) => onChoice({ show: next, typed })}
@@ -114,9 +119,9 @@ export function People({ owing, choice: { show, typed }, onChoice, onOpenAll, ..
           <section key={group} aria-labelledby={`dues-${group}`}>
             <div className="mb-2.5 flex flex-wrap items-baseline gap-x-3">
               <h2 id={`dues-${group}`} className="text-[1.1875rem] font-extrabold leading-snug">
-                {t(`DuesGroup_${group}`)}
+                {t(`DuesGroup_${wordOf(group, complete)}`)}
               </h2>
-              {people.length > 1 && <p className={line}>{t(`DuesGroup_${group}_order`)}</p>}
+              {complete && people.length > 1 && <p className={line}>{t(`DuesGroup_${group}_order`)}</p>}
             </div>
             <div className="border-t">
               {people.map((person) => (

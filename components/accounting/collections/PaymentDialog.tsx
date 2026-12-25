@@ -4,7 +4,8 @@ import { useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Doc, Id } from "@/convex/_generated/dataModel";
-import { dateInputToUtcMs as dateInputToMs } from "@/lib/dateInput";
+import { dateInputToUtcMs as dateInputToMs, todayDateInput } from "@/lib/dateInput";
+import { getErrorMessage } from "@/lib/errors";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { Button } from "@/components/ui/button";
@@ -28,12 +29,15 @@ import {
 import { toast } from "@/components/ui/sonner";
 import { useCommandIdentity, type CommandIdentity } from "@/hooks/useCommandIdentity";
 import { ReceiptBankSelect, useReceiptBankOptions } from "../ReceiptBankSelect";
-import { collectionActionErrorMessage } from "./collectionActionErrorMessage";
+import { debtActionErrorMessage } from "./collectionActionErrorMessage";
 import { collectionLabel } from "./collectionLabels";
-import { todayInput, type ReceivableRow } from "./collectionShared";
+import type { ReceivableRow } from "./collectionShared";
 
 type PaymentReceivable = Pick<ReceivableRow, "_id" | "customerName" | "title" | "outstandingAmount">;
 type PaymentDialogProps = { receivable: PaymentReceivable | null; onOpenChange: (open: boolean) => void };
+
+/** The server already holds a payment under this identity, with other details (convex/utils/idempotency.ts). */
+const sentBefore = (error: unknown) => getErrorMessage(error).includes("Idempotency key reused with different request content");
 
 /**
  * Keyed by the debt, so each one opens with nothing typed. The identities of the payments live outside that key: one
@@ -50,11 +54,12 @@ function PaymentForm({ command, receivable, onOpenChange }: PaymentDialogProps &
   const recordPayment = useMutation(api.collections.recordPayment);
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState("CASH");
-  const [paymentDate, setPaymentDate] = useState(todayInput);
+  const [paymentDate, setPaymentDate] = useState(todayDateInput);
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
   const [bankAccountId, setBankAccountId] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [changed, setChanged] = useState(false);
   const needsBank = method === "BANK_TRANSFER" || method === "CARD";
   const bankOptions = useReceiptBankOptions(activeOrgId ?? undefined, needsBank && !!receivable, bankAccountId);
 
@@ -63,6 +68,7 @@ function PaymentForm({ command, receivable, onOpenChange }: PaymentDialogProps &
     if (needsBank && !bankOptions.chosenOffered) return;
     const intent = `collection-payment:${receivable._id}`;
     setSubmitting(true);
+    setChanged(false);
     try {
       await recordPayment({
         orgId: activeOrgId,
@@ -79,14 +85,15 @@ function PaymentForm({ command, receivable, onOpenChange }: PaymentDialogProps &
       toast.success(t("CollectionToastPaymentRecorded" as any));
       onOpenChange(false);
     } catch (error) {
-      toast.error(collectionActionErrorMessage(error, locale, t));
+      if (sentBefore(error)) setChanged(true);
+      else toast.error(debtActionErrorMessage(error, locale, t));
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <Dialog open={!!receivable} onOpenChange={onOpenChange}>
+    <Dialog open={!!receivable} onOpenChange={(open) => { if (open || !submitting) onOpenChange(open); }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("RecordPayment" as any)}</DialogTitle>
@@ -107,8 +114,9 @@ function PaymentForm({ command, receivable, onOpenChange }: PaymentDialogProps &
           <Input value={reference} onChange={(event) => setReference(event.target.value)} placeholder={t("Reference" as any)} />
           <Textarea value={notes} onChange={(event) => setNotes(event.target.value)} placeholder={t("NotesLabel" as any)} />
         </div>
+        {changed && <p role="alert" className="text-sm text-destructive">{t("DuesPaidBefore")}</p>}
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("Cancel" as any)}</Button>
+          <Button variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>{t("Cancel" as any)}</Button>
           <Button onClick={submit} disabled={submitting || !amount || (needsBank && !bankOptions.chosenOffered)}>{submitting ? t("Saving" as any) : t("Record" as any)}</Button>
         </DialogFooter>
       </DialogContent>

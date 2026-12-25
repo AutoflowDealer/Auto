@@ -55,6 +55,7 @@ const list = () => ({
     recorded({ customerName: people()[0].name, title: say("Instalment 3 of 12", "قسط 3 من 12"), vehicleLabel: car() }),
     recorded({ _id: "row-paid", status: "PAID", outstandingAmount: 0, dueDate: december(1), customerName: people()[1].name, title: say("Down payment", "دفعة أولى"), vehicleLabel: undefined }),
     recorded({ _id: "row-late", status: "OVERDUE", outstandingAmount: 400, customerName: people()[3].name, title: say("Spare parts", "قطع غيار"), sourceType: "OTHER", vehicleLabel: undefined }),
+    recorded({ _id: "row-sale", saleId: "sale-1", customerName: people()[2].name, title: say("Rest of the price", "باقي سعر السيارة"), sourceType: "OTHER", dueDate: december(30), originalAmount: 250, vehicleLabel: car() }),
   ],
   status: "CanLoadMore",
 });

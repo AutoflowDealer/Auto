@@ -47,10 +47,13 @@ const accountingDuesMessages = defineBilingualMessages({
   DuesShow_all: ["All", "الكل"],
   DuesShow_late: ["Late", "متأخرين"],
   DuesShow_next: ["Not late", "مش متأخرين"],
+  DuesShow_unknown: ["Not known", "مش معروف"],
   DuesGroup_late: ["Late", "متأخرين"],
   DuesGroup_late_order: ["The most late money is first", "اللي متأخر عليه أكثر بالأول"],
   DuesGroup_next: ["Not late yet", "لسا ما إجا موعدهم"],
   DuesGroup_next_order: ["The largest amount is first", "اللي عليه أكثر بالأول"],
+  // Of a total read in part: a late debt of theirs may lie past what was read.
+  DuesGroup_unknown: ["We do not know if these are late", "ما بنعرف إذا هدول متأخرين"],
   DuesNoMatch: ["Nobody shown here has that name.", "ما في حدا هون بهالاسم."],
   DuesTop: [
     "These are {n} of the {total} customers who owe us. What was recorded for the rest is in the recorded debts, by status.",
@@ -96,6 +99,16 @@ const accountingDuesMessages = defineBilingualMessages({
   DuesDo_cheque: ["We got a cheque", "أخذنا شيك"],
   DuesDo_date: ["Ask for a new date", "اطلب موعد جديد"],
   DuesDo_refund: ["Ask for a refund", "اطلب ترجيع المبلغ"],
+
+  // What the windows say when the server refuses
+  DuesSaleRefused: [
+    "This debt belongs to a sale, so it is paid from its deal. Nothing was recorded.",
+    "هالدين تابع لبيعة، فبيندفع من صفقتها. ما تسجّل شي.",
+  ],
+  DuesPaidBefore: [
+    "A payment for this debt was sent before with other details, and it may already be recorded. Check the payments of this debt before you record another.",
+    "انبعتت قبل هيك دفعة على هالدين بتفاصيل ثانية، وممكن تكون تسجّلت. راجع دفعات هالدين قبل ما تسجّل دفعة ثانية.",
+  ],
 
   // The end of the page
   DuesAll: ["All recorded debts", "كل الديون المسجّلة"],
