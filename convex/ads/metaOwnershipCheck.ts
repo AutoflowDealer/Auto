@@ -1,4 +1,4 @@
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { action } from "../_generated/server";
 import { mutation } from "../functions";
 import { internal } from "../_generated/api";
@@ -77,14 +77,19 @@ export const confirmIdentity = mutation({
   },
 });
 
-/** Three counts and the bounded numbers of the unknown ads. An ad listed twice with two answers is unknown. */
-function tally(ads: readonly AccountAd[], identity: ConfirmedIdentity) {
+/** An ad listed twice with two answers is unknown. */
+function classifyById(ads: readonly AccountAd[], identity: ConfirmedIdentity) {
   const byId = new Map<string, AdOwnership>();
   for (const { adId, signals } of ads) {
     const next = classifyAd(signals, identity);
     const seen = byId.get(adId);
     byId.set(adId, seen === undefined || seen === next ? next : "unknown");
   }
+  return byId;
+}
+
+/** Three counts and the bounded numbers of the unknown ads. */
+function tally(byId: ReadonlyMap<string, AdOwnership>) {
   const counts = { ours: 0, not_ours: 0, unknown: 0 };
   const unknownAdIds: string[] = [];
   for (const [adId, ownership] of byId) {
@@ -94,16 +99,49 @@ function tally(ads: readonly AccountAd[], identity: ConfirmedIdentity) {
   return { oursCount: counts.ours, notOursCount: counts.not_ours, unknownCount: counts.unknown, unknownAdIds };
 }
 
+const MAX_SAMPLE_ADS = 20;
+const META_OBJECT_ID = /^[0-9]{1,32}$/;
+const validationSample = v.object({
+  metaAccountId: v.string(),
+  expectedBloomIds: v.array(v.string()),
+  expectedOtherIds: v.array(v.string()),
+});
+const sampleCounts = v.object({ ours: v.number(), not_ours: v.number(), unknown: v.number(), missing: v.number() });
+const sampleResult = v.object({ expectedBloom: sampleCounts, expectedOther: sampleCounts });
+const ownershipSummary = v.object({
+  checked: v.number(),
+  failed: v.number(),
+  dropped: v.number(),
+  sample: v.optional(sampleResult),
+});
+
+function validateSample(sample: Infer<typeof validationSample>): void {
+  const count = sample.expectedBloomIds.length + sample.expectedOtherIds.length;
+  if (count === 0 || count > MAX_SAMPLE_ADS) throw new ConvexError("Provide between 1 and 20 ad IDs to verify.");
+  const ids = [...sample.expectedBloomIds, ...sample.expectedOtherIds];
+  if (new Set(ids).size !== count) throw new ConvexError("Use each verification ad ID only once.");
+  if (!META_OBJECT_ID.test(sample.metaAccountId) || !ids.every((id) => META_OBJECT_ID.test(id))) {
+    throw new ConvexError("The verification account and ad IDs must contain only digits.");
+  }
+}
+
+function countSample(ids: readonly string[], byId: ReadonlyMap<string, AdOwnership>): Infer<typeof sampleCounts> {
+  const counts = { ours: 0, not_ours: 0, unknown: 0, missing: 0 };
+  for (const id of ids) counts[byId.get(id) ?? "missing"] += 1;
+  return counts;
+}
+
 /**
  * Checks every selected account, one after the other, and writes each result as it is read. An account
  * that cannot be read completely stores a reason code and keeps its earlier result. Nothing here changes
  * the connection: losing access to one account or ad is not losing the token.
  */
 export const checkAdOwnership = action({
-  args: { orgId: v.id("organizations") },
-  returns: v.object({ checked: v.number(), failed: v.number(), dropped: v.number() }),
-  handler: async (ctx, args): Promise<{ checked: number; failed: number; dropped: number }> => {
+  args: { orgId: v.id("organizations"), sample: v.optional(validationSample) },
+  returns: ownershipSummary,
+  handler: async (ctx, args): Promise<Infer<typeof ownershipSummary>> => {
     try {
+      if (args.sample) validateSample(args.sample);
       // Refuses a caller who is not the owner or a pilot org, before anything is read.
       const run = await ctx.runMutation(internal.ads.metaOwnershipInternal.startOwnershipCheck, { orgId: args.orgId });
       const deadline = Date.now() + CHECK_BUDGET_MS;
@@ -112,19 +150,21 @@ export const checkAdOwnership = action({
         ...run.sealed,
         masterKey: getValidatedEnv().META_ADS_ENCRYPTION_KEY,
       });
-      const summary = { checked: 0, failed: 0, dropped: 0 };
+      const summary: Infer<typeof ownershipSummary> = { checked: 0, failed: 0, dropped: 0 };
+      const runScope = { orgId: args.orgId, generation: run.generation, identityVersion: run.identityVersion };
+      let sampledAccountId: Id<"metaAdAccounts"> | undefined;
       for (const [index, { accountId, metaAccountId }] of run.accounts.entries()) {
-        const scope = { orgId: args.orgId, accountId, generation: run.generation, identityVersion: run.identityVersion };
+        const scope = { ...runScope, accountId };
         const read =
           opened.kind === "ok"
             ? await enumerateAccountAds(opened.token, metaAccountId, deadline, () =>
                 ctx.runQuery(internal.ads.metaOwnershipInternal.canReadOwnershipPage, scope)
               )
             : opened;
-        const outcome =
-          read.kind === "ok"
-            ? { kind: "ok" as const, ...tally(read.value, run.identity) }
-            : { kind: "failed" as const, reasonCode: read.reasonCode };
+        const classified = read.kind === "ok" ? { kind: "ok" as const, byId: classifyById(read.value, run.identity) } : read;
+        const outcome = classified.kind === "ok"
+          ? { kind: "ok" as const, ...tally(classified.byId) }
+          : { kind: "failed" as const, reasonCode: classified.reasonCode };
         const { applied, stop } = await ctx.runMutation(internal.ads.metaOwnershipInternal.recordOwnership, {
           ...scope,
           outcome,
@@ -134,8 +174,24 @@ export const checkAdOwnership = action({
           break;
         }
         if (!applied) summary.dropped += 1;
-        else if (outcome.kind === "ok") summary.checked += 1;
-        else summary.failed += 1;
+        else if (classified.kind === "ok") {
+          summary.checked += 1;
+          if (args.sample?.metaAccountId === metaAccountId) {
+            sampledAccountId = accountId;
+            summary.sample = {
+              expectedBloom: countSample(args.sample.expectedBloomIds, classified.byId),
+              expectedOther: countSample(args.sample.expectedOtherIds, classified.byId),
+            };
+          }
+        } else summary.failed += 1;
+      }
+      // Another account may have been read after the sample. Recheck the sampled account before returning proof.
+      if (sampledAccountId) {
+        const current = await ctx.runQuery(internal.ads.metaOwnershipInternal.canReadOwnershipPage, {
+          ...runScope,
+          accountId: sampledAccountId,
+        });
+        if (!current) delete summary.sample;
       }
       return summary;
     } catch (error) {

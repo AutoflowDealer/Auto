@@ -22,12 +22,15 @@ const REQUEST_TIMEOUT_MS = 10_000;
 /** Permissions a read-only ads token may carry. `ads_management` or anything else refuses the token. */
 export const META_ADS_ALLOWED_PERMISSIONS: readonly string[] = ["ads_read", "public_profile"];
 
+type MalformedStage = "http" | "body" | "data" | "row" | "paging";
+
 export type MetaAdsReasonCode =
   | "token_invalid"
   | "session_invalid"
   | "throttled"
   | "transient"
   | "malformed"
+  | `malformed_${MalformedStage}`
   | "incomplete"
   | "not_read_only"
   | "missing_ads_read"
@@ -63,7 +66,12 @@ function isMissingAccess(code: number): boolean {
 
 type GraphEnvelope = { error?: { code?: unknown; error_subcode?: unknown }; data?: unknown; paging?: unknown } | null;
 
-function classifyErrorBody(status: number, body: GraphEnvelope): GraphResult<never> {
+/** The ads check can identify the failed stage without returning or storing Meta's response body. */
+function malformedResponse(adsRead: boolean, stage: MalformedStage): GraphResult<never> {
+  return { kind: "failed", reasonCode: adsRead ? `malformed_${stage}` : "malformed" };
+}
+
+function classifyErrorBody(status: number, body: GraphEnvelope, adsRead: boolean): GraphResult<never> {
   const code = body?.error?.code;
   const subcode = body?.error?.error_subcode;
   if (code === 190) return { kind: "lost", reasonCode: "token_invalid" };
@@ -77,10 +85,11 @@ function classifyErrorBody(status: number, body: GraphEnvelope): GraphResult<nev
   if (typeof code === "number" && TEMPORARY_CODES.has(code)) return { kind: "failed", reasonCode: "transient" };
   // Meta refused a parameter or field: the request is ours to fix, which `malformed` would hide.
   if (code === 100) return { kind: "failed", reasonCode: "request_refused" };
-  return { kind: "failed", reasonCode: status >= 500 ? "transient" : "malformed" };
+  if (status >= 500) return { kind: "failed", reasonCode: "transient" };
+  return malformedResponse(adsRead, "http");
 }
 
-async function getJson(url: URL, token: string): Promise<GraphResult<GraphEnvelope>> {
+async function getJson(url: URL, token: string, adsRead: boolean): Promise<GraphResult<GraphEnvelope>> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
@@ -91,8 +100,8 @@ async function getJson(url: URL, token: string): Promise<GraphResult<GraphEnvelo
       signal: controller.signal,
     });
     const body = (await res.json().catch(() => null)) as GraphEnvelope;
-    if (!res.ok) return classifyErrorBody(res.status, body);
-    if (body === null || typeof body !== "object") return { kind: "failed", reasonCode: "malformed" };
+    if (!res.ok) return classifyErrorBody(res.status, body, adsRead);
+    if (body === null || typeof body !== "object") return malformedResponse(adsRead, "body");
     return { kind: "ok", value: body };
   } catch {
     // Transport, timeout or redirect failure. The cause is dropped: it could echo request details.
@@ -113,11 +122,22 @@ function edgeOf(url: URL): string {
   return url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
 }
 
+/** Meta documents versionless next links. Keep the first request's version, account and identity-only fields. */
+function nextAdsCursor(url: URL, first: URL): URL | "invalid" {
+  const unversioned = first.pathname.slice(META_ADS_GRAPH_VERSION.length + 1);
+  if (url.pathname !== first.pathname && url.pathname !== unversioned) return "invalid";
+  const cursors = url.searchParams.getAll("after");
+  if (cursors.length !== 1 || !cursors[0]) return "invalid";
+  const next = new URL(first);
+  next.searchParams.set("after", cursors[0]);
+  return next;
+}
+
 /**
  * "none" only when there is no `paging`, or it is an object with no `next`. Any other shape is not a last
  * page. A `next` URL must stay on the fixed origin and on the edge being read.
  */
-function nextPageUrl(paging: unknown, first: URL, samePath: boolean): URL | "none" | "invalid" {
+function nextPageUrl(paging: unknown, first: URL, adsRead: boolean): URL | "none" | "invalid" {
   if (paging === undefined) return "none";
   if (typeof paging !== "object" || paging === null || Array.isArray(paging)) return "invalid";
   const { next } = paging as { next?: unknown };
@@ -125,8 +145,9 @@ function nextPageUrl(paging: unknown, first: URL, samePath: boolean): URL | "non
   if (typeof next !== "string") return "invalid";
   try {
     const url = new URL(next);
-    const matches = samePath ? url.pathname === first.pathname : edgeOf(url) === edgeOf(first);
-    if (url.origin !== GRAPH_ORIGIN || !matches) return "invalid";
+    if (url.origin !== GRAPH_ORIGIN) return "invalid";
+    if (adsRead) return nextAdsCursor(url, first);
+    if (edgeOf(url) !== edgeOf(first)) return "invalid";
     url.searchParams.delete("access_token");
     return url;
   } catch {
@@ -145,26 +166,26 @@ async function readAllPages<T>(
   {
     maxPages = META_ADS_MAX_PAGES,
     deadline = Number.POSITIVE_INFINITY,
-    samePath = false,
+    adsRead = false,
     canRead = async () => true,
-  }: { maxPages?: number; deadline?: number; samePath?: boolean; canRead?: () => Promise<boolean> } = {}
+  }: { maxPages?: number; deadline?: number; adsRead?: boolean; canRead?: () => Promise<boolean> } = {}
 ): Promise<GraphResult<T[]>> {
   const rows: T[] = [];
   let url = first;
   for (let page = 0; page < maxPages; page += 1) {
     if (!(await canRead()) || Date.now() >= deadline) return { kind: "failed", reasonCode: "incomplete" };
-    const res = await getJson(url, token);
+    const res = await getJson(url, token, adsRead);
     if (res.kind !== "ok") return res;
     const data = res.value?.data;
-    if (!Array.isArray(data)) return { kind: "failed", reasonCode: "malformed" };
+    if (!Array.isArray(data)) return malformedResponse(adsRead, "data");
     for (const raw of data as unknown[]) {
       const row = parseRow(raw);
-      if (row === null) return { kind: "failed", reasonCode: "malformed" };
+      if (row === null) return malformedResponse(adsRead, "row");
       rows.push(row);
     }
-    const next = nextPageUrl(res.value?.paging, first, samePath);
+    const next = nextPageUrl(res.value?.paging, first, adsRead);
     if (next === "none") return { kind: "ok", value: rows };
-    if (next === "invalid") return { kind: "failed", reasonCode: "malformed" };
+    if (next === "invalid") return malformedResponse(adsRead, "paging");
     url = next;
   }
   return { kind: "failed", reasonCode: "incomplete" };
@@ -260,5 +281,5 @@ export async function enumerateAccountAds(
     effective_status: JSON.stringify(LISTABLE_AD_STATUSES),
     limit: String(PAGE_LIMIT),
   });
-  return await readAllPages(url, token, parseAd, { maxPages: META_ADS_MAX_AD_PAGES, deadline, samePath: true, canRead });
+  return await readAllPages(url, token, parseAd, { maxPages: META_ADS_MAX_AD_PAGES, deadline, adsRead: true, canRead });
 }
