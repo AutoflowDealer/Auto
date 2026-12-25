@@ -17,7 +17,7 @@ export function firstMetaTouch(orgId: Id<"organizations">, candidate: string | u
 }
 
 function dateStart(date: string, timeZone: string, offset = 0): number {
-  const [year, month, day] = date.split("-").map(Number);
+  const [year, month, day] = date.split("-").map((part) => Number(part));
   const at = new Date(Date.UTC(year, month - 1, day + offset));
   return startOfCalendarDateInZone(timeZone, { year: at.getUTCFullYear(), month: at.getUTCMonth() + 1, day: at.getUTCDate() });
 }
