@@ -91,7 +91,9 @@ export const publishSpend = internalMutation({
     accountId: v.id("metaAdAccounts"),
     ...attemptFields,
     result: v.union(v.object({ kind: v.literal("failed"), reason: v.string() }),
-      v.object({ kind: v.literal("ok"), window: spendWindowValidator, days: v.array(campaignDayValidator) })),
+      v.object({ kind: v.literal("ok"), window: spendWindowValidator, days: v.array(campaignDayValidator),
+        timeZone: v.string(), trackingSince: v.string(), mappingComplete: v.boolean(),
+        links: v.array(v.object({ adId: v.string(), metaCampaignId: v.string() })) })),
   },
   handler: async (ctx, args) => {
     const account = await requireOwnedRow(ctx, args.orgId, "metaAdAccounts", args.accountId, "Ad account unavailable.");
@@ -128,10 +130,21 @@ export const publishSpend = internalMutation({
       // Keep other consumers' lead history. Only this run's rows appear in the spend report.
       await ctx.db.patch(previousRow._id, { spendMinor: 0 });
     }
+    const previousAttribution = account.spendAttribution;
+    const prior = account.spendWindow;
+    const sameScope = prior?.generation === fence.generation && prior.identityVersion === fence.identityVersion &&
+      prior.selectionVersion === fence.selectionVersion;
+    const trackingSince = sameScope && previousAttribution?.timeZone === result.timeZone ?
+      previousAttribution.trackingSince : result.trackingSince;
+    const ads = result.links.flatMap(({ adId, metaCampaignId }) => {
+      const campaignId = campaigns.get(metaCampaignId);
+      return campaignId ? [{ adId, campaignId }] : [];
+    });
     await ctx.db.patch(account._id, {
       lastSpendSyncAt: now,
       lastSpendAttemptStartedAt: args.startedAt,
       spendWindow: { ...fence, ...result.window, currency: args.currency },
+      spendAttribution: { timeZone: result.timeZone, trackingSince, mappingComplete: result.mappingComplete, ads },
       spendFailure: undefined,
     });
     return true;

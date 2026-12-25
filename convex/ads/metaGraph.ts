@@ -230,6 +230,7 @@ export async function enumerateAdAccounts(token: string): Promise<GraphResult<Di
 
 /** One ad as far as this client reads it: its number and the identity fields of its creative. */
 export interface AccountAd {
+  campaignId?: string;
   adId: string;
   signals: CreativeSignals | null;
 }
@@ -264,9 +265,10 @@ const LISTABLE_AD_STATUSES = [
 ];
 
 function parseAd(row: unknown): AccountAd | null {
-  const r = row as { id?: unknown; creative?: unknown } | null;
+  const r = row as { id?: unknown; creative?: unknown; campaign_id?: unknown } | null;
   if (!r || typeof r.id !== "string" || !/^[0-9]+$/.test(r.id)) return null;
-  return { adId: r.id, signals: parseCreativeSignals(r.creative) };
+  const campaignId = typeof r.campaign_id === "string" && /^\d+$/.test(r.campaign_id) ? r.campaign_id : undefined;
+  return { adId: r.id, signals: parseCreativeSignals(r.creative), ...(campaignId ? { campaignId } : {}) };
 }
 
 /** Reads all the ads of one ad account, completely or not at all. `deadline` stops the next page. */
@@ -274,12 +276,14 @@ export async function enumerateAccountAds(
   token: string,
   accountId: string,
   deadline: number,
-  canRead: () => Promise<boolean>
+  canRead: () => Promise<boolean>,
+  includeCampaign = false
 ): Promise<GraphResult<AccountAd[]>> {
   // The id goes into the path, so anything but digits is refused.
   if (!/^[0-9]+$/.test(accountId)) return { kind: "failed", reasonCode: "malformed" };
   const url = graphUrl(`/act_${accountId}/ads`, {
-    fields: AD_FIELDS,
+    // The spend reader discards campaign IDs for every ad it cannot verify as owned.
+    fields: includeCampaign ? `${AD_FIELDS},campaign_id` : AD_FIELDS,
     effective_status: JSON.stringify(LISTABLE_AD_STATUSES),
     limit: String(PAGE_LIMIT),
   });

@@ -27,6 +27,7 @@ export const adAttributionSourceValidator = v.union(
   v.literal("leadgen"),
   v.literal("messenger"),
   v.literal("instagram"),
+  v.literal("whatsapp"),
 );
 
 /** Stored on `leads.adAttribution`. Optional on the lead, so no migration is needed. */
@@ -142,6 +143,12 @@ export const adsTables = {
     })),
     spendFailure: v.optional(v.object({
       reason: v.string(), at: v.number(), generation: v.number(), identityVersion: v.number(), selectionVersion: v.number(),
+    })),
+    spendAttribution: v.optional(v.object({
+      mappingComplete: v.boolean(),
+      timeZone: v.string(),
+      trackingSince: v.string(),
+      ads: v.array(v.object({ adId: v.string(), campaignId: v.id("adCampaigns") })),
     })),
     lastLeadsSyncAt: v.optional(v.number()),
     ownershipCheck: v.optional(adOwnershipCheckValidator),
