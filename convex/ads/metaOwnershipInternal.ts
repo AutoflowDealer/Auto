@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { internalQuery, type QueryCtx } from "../_generated/server";
 import type { Infer } from "convex/values";
 import { internalMutation } from "../functions";
-import { requireOwner } from "../utils/tenancy";
+import { requireOwnedRow, requireOwner } from "../utils/tenancy";
 import { META_ADS_MESSAGES } from "./metaConnectionErrors";
 import { findConnection, isCheckableOrg, orgAccounts, sealedTokenOf } from "./metaConnectionInternal";
 import { isCurrent } from "./metaOwnershipStatus";
@@ -63,15 +63,18 @@ const ownershipScope = {
   identityVersion: v.number(),
 };
 const ownershipScopeValidator = v.object(ownershipScope);
+const OWNERSHIP_ACCOUNT_NOT_FOUND = "Ad account not found.";
 
 async function checkScope(ctx: QueryCtx, scope: Infer<typeof ownershipScopeValidator>) {
   if (!isCurrent(await findConnection(ctx, scope.orgId), scope)) return { kind: "stop" } as const;
   if (!(await isCheckableOrg(ctx, scope.orgId))) return { kind: "stop" } as const;
-  const account = await ctx.db.get(scope.accountId);
-  if (!account || account.orgId !== scope.orgId || account.reasonCode === "deselected") {
-    return { kind: "drop" } as const;
+  try {
+    const account = await requireOwnedRow(ctx, scope.orgId, "metaAdAccounts", scope.accountId, OWNERSHIP_ACCOUNT_NOT_FOUND);
+    if (account.reasonCode !== "deselected") return { kind: "current", account } as const;
+  } catch (error) {
+    if (!(error instanceof ConvexError && error.data === OWNERSHIP_ACCOUNT_NOT_FOUND)) throw error;
   }
-  return { kind: "current", account } as const;
+  return { kind: "drop" } as const;
 }
 
 export const canReadOwnershipPage = internalQuery({

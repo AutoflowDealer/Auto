@@ -422,9 +422,9 @@ describe("the fence: a result is written only if nothing moved", () => {
     expect(calls.map(({ url }) => url.pathname)).toEqual([expect.stringMatching(/\/act_1001\/ads$/)]);
   });
 
-  test("an account of another organization is never written through this organization's check", async () => {
+  test.each(["foreign", "missing"])("a %s account is neither read nor written through this organization's check", async (kind) => {
     const s = await confirmed();
-    const foreign = await s.t.run((ctx) =>
+    const accountId = await s.t.run((ctx) =>
       ctx.db.insert("metaAdAccounts", {
         orgId: s.otherOrgId,
         metaAccountId: "1001",
@@ -435,15 +435,15 @@ describe("the fence: a result is written only if nothing moved", () => {
         updatedAt: 1,
       })
     );
+    if (kind === "missing") await s.t.run((ctx) => ctx.db.delete(accountId));
+    const scope = { orgId: s.orgId, accountId, generation: 1, identityVersion: 1 };
+    await expect(s.t.query(internal.ads.metaOwnershipInternal.canReadOwnershipPage, scope)).resolves.toBe(false);
     const written = await s.t.mutation(internal.ads.metaOwnershipInternal.recordOwnership, {
-      orgId: s.orgId,
-      accountId: foreign,
-      generation: 1,
-      identityVersion: 1,
+      ...scope,
       outcome: { kind: "ok", oursCount: 1, notOursCount: 0, unknownCount: 0, unknownAdIds: [] },
     });
     expect(written).toEqual({ applied: false });
-    expect((await s.t.run((ctx) => ctx.db.get(foreign)))?.ownershipCheck).toBeUndefined();
+    expect((await s.t.run((ctx) => ctx.db.get(accountId)))?.ownershipCheck).toBeUndefined();
   });
 });
 
