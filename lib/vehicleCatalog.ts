@@ -7,7 +7,7 @@
 // browse autosuggest, and the Convex matching code (same import pattern as
 // lib/financing.ts).
 
-import { ELECTRIC_MODEL_ALIASES } from "./vehicleCatalogElectricAliases";
+import { ELECTRIC_MAKES, ELECTRIC_MODEL_ALIASES } from "./vehicleCatalogElectricAliases";
 
 export type CanonicalMake = {
   /** Canonical English display name, e.g. "Toyota". */
@@ -264,14 +264,7 @@ export const VEHICLE_MAKES: CanonicalMake[] = [
     aliases: ["ميني", "ميني كوبر", "mini cooper"],
     popularModels: ["Cooper", "Countryman", "Clubman"],
   },
-  { name: "Zeekr", aliases: ["زيكر", "زيكير"], popularModels: ["001", "007", "X"] },
-  { name: "Xpeng", aliases: ["اكسبينج", "اكسبنغ", "اكس بنج"], popularModels: [] },
-  { name: "Deepal", aliases: ["ديبال"], popularModels: [] },
-  { name: "Avatr", aliases: ["افاتر"], popularModels: [] },
-  // "ايون" alone is a battery ion, so the make needs "GAC" in Arabic.
-  { name: "Aion", aliases: ["gac aion", "جي ايه سي ايون", "غاك ايون"], popularModels: [] },
-  { name: "Li Auto", aliases: ["لي اوتو"], popularModels: [] },
-  { name: "Voyah", aliases: ["فويا", "فوياه"], popularModels: [] },
+  ...ELECTRIC_MAKES,
 ];
 
 // Arabic (and common variant) spellings of popular model names, folded to the
@@ -353,15 +346,6 @@ const MODEL_ALIASES: Record<string, string> = {
   "رنج روفر": "Range Rover",
   "ديفندر": "Defender",
   "ديسكفري": "Discovery",
-  // BYD
-  "تانغ": "Tang",
-  "تانج": "Tang",
-  "سونغ": "Song",
-  "سونج": "Song",
-  "سونغ بلس": "Song Plus",
-  "سونج بلس": "Song Plus",
-  "ديستروير 05": "Destroyer 05",
-  "دستروير 05": "Destroyer 05",
   ...ELECTRIC_MODEL_ALIASES,
 };
 

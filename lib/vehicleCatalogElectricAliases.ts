@@ -3,6 +3,8 @@
  * to the catalogue's model name. "بني" (brown), "بيني" (between me) and "سلفي"
  * (salafi) are ordinary words and are deliberately not aliases.
  */
+import type { CanonicalMake } from "./vehicleCatalog";
+
 export const ELECTRIC_MODEL_ALIASES: Record<string, string> = {
   "benni": "E-Star",
   "benni estar": "E-Star",
@@ -34,4 +36,24 @@ export const ELECTRIC_MODEL_ALIASES: Record<string, string> = {
   "سيجال": "Seagull",
   "سيغال": "Seagull",
   "dolphin mini": "Seagull",
+  "تانغ": "Tang",
+  "تانج": "Tang",
+  "سونغ": "Song",
+  "سونج": "Song",
+  "سونغ بلس": "Song Plus",
+  "سونج بلس": "Song Plus",
+  "ديستروير 05": "Destroyer 05",
+  "دستروير 05": "Destroyer 05",
 };
+
+/** Electric makes a customer may name; a make listed without models still counts against another car. */
+export const ELECTRIC_MAKES: CanonicalMake[] = [
+  { name: "Zeekr", aliases: ["زيكر", "زيكير"], popularModels: ["001", "007", "X"] },
+  { name: "Xpeng", aliases: ["اكسبينج", "اكسبنغ", "اكس بنج"], popularModels: [] },
+  { name: "Deepal", aliases: ["ديبال"], popularModels: [] },
+  { name: "Avatr", aliases: ["افاتر"], popularModels: [] },
+  // "ايون" alone is a battery ion, so the make needs "GAC" in Arabic.
+  { name: "Aion", aliases: ["gac aion", "جي ايه سي ايون", "غاك ايون"], popularModels: [] },
+  { name: "Li Auto", aliases: ["لي اوتو"], popularModels: [] },
+  { name: "Voyah", aliases: ["فويا", "فوياه"], popularModels: [] },
+];
