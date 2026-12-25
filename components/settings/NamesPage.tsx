@@ -5,6 +5,7 @@ import { mainButton, outlineButton } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { ReadyListButton } from "./ReadyListButton";
+import { SectionHead } from "./SectionHead";
 import { MoveDialog, NameDialog, SettingsDialog } from "./SettingsDialog";
 import { EmptyList, ListBones, RowActions, SettingsList, SettingsRow } from "./SettingsList";
 import { ShowHideButton } from "./ShowHideButton";
@@ -45,7 +46,7 @@ export type NamesChanges<Id extends string> = Readonly<{
 type Asking<Id extends string> = { what: "add" } | { what: "name" | "move" | "hide" | "delete"; row: NameRow<Id> };
 
 /** A settings page that is one list of names: add, rename, move, hide, delete. It sits in a <SettingsFrame>. */
-export function NamesPage<Id extends string>({ rows, words, changes, hideNote, deleteNote, picture, notice }: Readonly<{
+export function NamesPage<Id extends string>({ rows, words, changes, hideNote, deleteNote, picture, notice, sectionId }: Readonly<{
   /** Undefined while loading. */
   rows: readonly NameRow<Id>[] | undefined;
   words: NamesWords;
@@ -57,6 +58,8 @@ export function NamesPage<Id extends string>({ rows, words, changes, hideNote, d
   picture: ReactNode;
   /** Something to know before reading the list. */
   notice?: ReactNode;
+  /** For a list that is one part of its page: its title is then a smaller one, with this id. */
+  sectionId?: string;
 }>) {
   const [asking, setAsking] = useState<Asking<Id> | null>(null);
   const add = () => setAsking({ what: "add" });
@@ -68,7 +71,11 @@ export function NamesPage<Id extends string>({ rows, words, changes, hideNote, d
   );
   return (
     <>
-      <PageHead title={words.title} note={words.note} action={rows && !isEmpty ? addButton(mainButton) : undefined} />
+      {sectionId ? (
+        <SectionHead id={sectionId} title={words.title} note={words.note} action={rows && !isEmpty ? addButton(outlineButton) : undefined} />
+      ) : (
+        <PageHead title={words.title} note={words.note} action={rows && !isEmpty ? addButton(mainButton) : undefined} />
+      )}
       {!rows && <ListBones />}
       {isEmpty && (
         <EmptyList picture={picture} title={words.emptyTitle} note={words.emptyNote}>

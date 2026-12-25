@@ -94,11 +94,6 @@ export const dealWizardMessages = defineBilingualMessages({
   ],
   // G8 — the cash rail.
   CompleteCashSaleAction: ["Complete the sale", "إتمام البيع"],
-  // W3 — above the working step: what is outstanding, never "nothing is outstanding".
-  StageCashSaleIsDraft: [
-    "This sale is still a draft. Complete it to record the sale.",
-    "هذا البيع ما زال مسودة. أتمّه لتسجيل البيع.",
-  ],
   // W3 — the sale's own dialog saves through edit:sales and completes through create:sales.
   CashSaleCompletionNeedsPermission: [
     "This sale is still a draft. A Manager completes it.",
@@ -156,7 +151,4 @@ export const dealWizardMessages = defineBilingualMessages({
   ],
   ClosingCheckGoToCosts: ["Go to handover costs", "الانتقال إلى رسوم التسليم"],
   ClosingCheckGoToCustody: ["Go to custody", "الانتقال إلى العهدة"],
-  // SCRUM-417 UX3 (O1): the step workbench and the collapsed record beneath it.
-  DealDetailsHeading: ["Deal details", "تفاصيل الصفقة"],
-  DealDetailsHint: ["The rest of this deal's information", "بقية معلومات الصفقة"],
 });

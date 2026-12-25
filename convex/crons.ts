@@ -18,7 +18,6 @@ import { toYearMonth } from "./utils/expenseAmortization";
 import type { DepreciationSkipReason } from "./fixedAssets";
 import type { RecognitionSkipReason } from "./dealerProductDeferrals";
 import { firstOfferableMonthIndex, occurredAtForMonthIndex, yearMonthFromIndex, yearMonthIndex } from "./utils/expenseAmortization";
-
 const crons = cronJobs();
 crons.interval("social-own-number-bootstrap", { minutes: 1 }, makeFunctionReference<"mutation", Record<string, never>, null>("socialOwnNumberMigration:drive"));
 
@@ -219,15 +218,14 @@ crons.cron(
 
 // Post one calendar month of prepaid-expense amortization for every ACTIVE
 // prepaid schedule, across every org. Same monthly shape and idempotency
-// reasoning as the two crons above — amortizePrepaidExpenseForMonth recognizes
-// the delta due through its calendar month, so a re-run posts nothing and a
-// missed month is caught up.
+// reasoning as the two crons above — amortizePrepaidExpenseForMonth recognizes the delta due through its calendar month, so a re-run posts nothing and a missed month is caught up.
 crons.cron(
   "prepaid-expense-amortization",
   "0 5 1 * *",
   internal.crons.triggerPrepaidExpenseAmortization,
   {}
 );
+crons.cron("meta-ads", "30 3 * * *", internal.ads.metaHealth.checkAll, {});
 
 export default crons;
 

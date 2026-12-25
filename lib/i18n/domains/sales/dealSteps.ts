@@ -5,10 +5,6 @@ import { defineBilingualMessages } from "../../defineBilingualMessages";
  * past / future step views (O3). Defined once per message, like the rail's own.
  */
 export const dealStepMessages = defineBilingualMessages({
-  ChecklistHeading: ["Steps in this stage", "خطوات هذه المرحلة"],
-  ChecklistDone: ["Done", "تم"],
-  ChecklistCurrent: ["Next", "التالي"],
-  ChecklistPending: ["Not yet", "لاحقًا"],
   ChecklistApprovedAmountRecorded: ["Approved amount recorded", "تسجيل المبلغ المعتمد"],
   ChecklistShortfallSettled: ["Shortfall settled", "تسوية الفرق"],
   ChecklistDocumentsUploaded: ["Required documents uploaded", "رفع المستندات المطلوبة"],
@@ -30,9 +26,6 @@ export const dealStepMessages = defineBilingualMessages({
   ChecklistSaleClosed: ["Sale closed", "إغلاق البيع"],
   ChecklistPaymentConfirmed: ["Finance company payment confirmed", "تأكيد صرف شركة التمويل"],
 
-  BackToCurrentStep: ["Back to current step", "العودة إلى الخطوة الحالية"],
-  StageViewBack: ["Close this view", "إغلاق هذا العرض"],
-  StageViewing: ["viewing", "قيد العرض"],
   StageViewPastNote: [
     "You are looking at a step that is already done. This is a read-only view of what was recorded.",
     "أنت تعرض خطوة منتهية. هذا عرض للقراءة فقط لما تم تسجيله.",
@@ -72,9 +65,6 @@ export const dealStepMessages = defineBilingualMessages({
     "A deposit request on this deal is waiting for a manager or accountant to confirm receipt or reject it. The deal can't be closed until it is resolved.",
     "طلب عربون على هذه الصفقة بانتظار أن يؤكّد مدير أو محاسب استلامه أو يرفضه. لا يمكن إغلاق الصفقة قبل معالجته.",
   ],
-  StageViewNeedsHeading: ["What it will need", "ما تحتاجه"],
-  StageViewWhoActs: ["Who acts", "الجهة المنفّذة"],
-  StageViewShowRecord: ["Show the recorded details", "عرض التفاصيل المسجّلة"],
   CorrectRecordedLegalInvoiceAction: ["Correct the recorded legal invoice", "تصحيح الفاتورة القانونية المسجّلة"],
   CorrectSubmittedQuotationAction: ["Correct the submitted quotation", "تصحيح عرض السعر المُرسَل"],
   ReopenForQuotationAction: ["Withdraw approval and correct quotation", "سحب الاعتماد وتصحيح عرض السعر"],

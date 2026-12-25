@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "file": "components/accounting/collections/ChequeDialog.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/accounting/collections/ChequeDialog.tsx",
+      "callSiteId": "components/accounting/collections/ChequeDialog.tsx:41:13",
+      "functionId": "collections:registerCheque",
+      "contractPath": "chequeDate",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "4baeb708f86a18da",
+      "multiplicity": 1,
+      "rationale": "KNOWN DEFECT SCRUM-1210, not a contract skew: Cheque registration date uses the same UTC-date conversion. Native requires number. This is primitive producer debt, not proof of valid cheque dates, lifecycle constraints or successful registration.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ChequeDialog.tsx\",\"d07178260416bb5e32a6b1f424d859570ea15e1a\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+    }
+  ]
+}

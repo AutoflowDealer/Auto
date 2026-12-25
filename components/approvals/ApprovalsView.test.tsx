@@ -222,6 +222,17 @@ test("a deposit that did not arrive needs a reason, which outlives the dialog an
   expect(mock.mutate.mock.calls).toEqual([["depositRequests:reject", { orgId, requestId: "d1", reason: "no transfer" }]]);
 });
 
+test("the reason for refusing a balance goes, trimmed, as its decision notes", async () => {
+  show([balance]);
+  press("Refuse");
+  type("  no guarantee  ");
+  await send("Refuse");
+  expect(mock.mutate).toHaveBeenCalledWith(
+    "cashSaleBalanceApprovals:decideBalanceApproval",
+    expect.objectContaining({ status: "REJECTED", decisionNotes: "no guarantee" }),
+  );
+});
+
 test("a balance the server refused to decide is sent again as a new attempt", async () => {
   mock.mutate.mockRejectedValueOnce(new ConvexError("Cannot decide it now"));
   show([balance]);

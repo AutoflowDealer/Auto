@@ -2,6 +2,7 @@ import { test, expect, type Page, type TestInfo } from "@playwright/test";
 import { createVehicle, gotoOrgRoute, testDataSuffix } from "../utils";
 import { openDealSections } from "../fixtures/dealPageEither";
 import { recordQuoteDeposit } from "../fixtures/dealScenarios";
+import { chooseCar, continueButton, openCashCustomer, openSale } from "../fixtures/saleWizardEither";
 
 /**
  * Pilot browser checks for two owner-ruled behaviours, run against the
@@ -31,18 +32,16 @@ async function shot(page: Page, testInfo: TestInfo, name: string): Promise<void>
 async function cashQuote(page: Page, model: string): Promise<void> {
   const lastName = `Buyer-${testDataSuffix()}`;
   await gotoOrgRoute(page, "sales");
-  await page.locator("#btn-new-cash-sale").click();
+  const screen = await openSale(page, "cash");
 
-  await page.getByRole("button", { name: /Select an available vehicle/ }).click();
-  await page.keyboard.type(model);
-  await page.getByRole("button", { name: new RegExp(model) }).click();
-  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await chooseCar(page, screen, model);
+  await openCashCustomer(page, screen);
 
   await page.getByRole("button", { name: "Create a new customer", exact: true }).click();
   await page.getByRole("textbox", { name: /First Name/ }).fill("Playwright");
   await page.getByRole("textbox", { name: /Last Name/ }).fill(lastName);
   await page.getByRole("button", { name: "Create & Select", exact: true }).click();
-  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await continueButton(page).click();
 
   await page.getByRole("button", { name: "Generate Quote", exact: true }).click();
   await expect(page.getByText("Quote generated and saved!")).toBeVisible();

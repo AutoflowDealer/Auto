@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "file": "components/accounting/collections/ReconciliationDialog.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/accounting/collections/ReconciliationDialog.tsx",
+      "callSiteId": "components/accounting/collections/ReconciliationDialog.tsx:36:5",
+      "functionId": "collections:getReconciliationDraft",
+      "contractPath": "businessDate",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "3d363f0f556acebd",
+      "multiplicity": 1,
+      "rationale": "Reconciliation draft query sends a converted businessDate only with active organization/open dialog, otherwise skips. Native requires number. Date validity and business-day accounting semantics are not certified.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReconciliationDialog.tsx\",\"4f7f0d926f421028aa03d9750f2fdb1a9132f65f\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/accounting/collections/ReconciliationDialog.tsx",
+      "callSiteId": "components/accounting/collections/ReconciliationDialog.tsx:57:13",
+      "functionId": "collections:submitCashierReconciliation",
+      "contractPath": "businessDate",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "a7dee5231cac49c9",
+      "multiplicity": 1,
+      "rationale": "Cashier reconciliation submits converted businessDate to native required number. This bounds the input producer without proving valid calendar day, period eligibility, reconciliation correctness or persistence.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReconciliationDialog.tsx\",\"4f7f0d926f421028aa03d9750f2fdb1a9132f65f\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/accounting/collections/ReconciliationDialog.tsx",
+      "callSiteId": "components/accounting/collections/ReconciliationDialog.tsx:57:13",
+      "functionId": "collections:submitCashierReconciliation",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "Cashier-reconciliation key is a retained ref minted as a UUID-prefixed string before submission. Native requires string. Economic replay, duplicate protection and actual reconciliation writes remain unproved.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReconciliationDialog.tsx\",\"4f7f0d926f421028aa03d9750f2fdb1a9132f65f\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+    }
+  ]
+}

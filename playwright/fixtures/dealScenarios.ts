@@ -6,13 +6,17 @@ import type { Id } from "../../convex/_generated/dataModel";
 import { createCustomer, gotoOrgRoute, testDataSuffix, testVin } from "../utils";
 import {
   CUSTOMER_STATUS,
+  addFinanceCompany,
   approveCreditDecision,
   dismissOverlays,
+  financeCompanyRow,
   hideFloatingButtons,
   openDealDetails,
+  openFinanceCompanies,
   recordFirstPaymentEvidence,
 } from "./financedDeal";
 import { closedMark, dealsListRow, exactlyOneOf, openDealSections, pressDealOption } from "./dealPageEither";
+import { chooseCar, continueButton, openFinanceTerms, openSale } from "./saleWizardEither";
 
 /**
  * The steps of a whole deal, parameterised, for the accounting-verified
@@ -57,31 +61,14 @@ export async function ensureCompany(
   page: Page,
   company: { name: string; ltvPercent: number },
 ): Promise<void> {
-  await gotoOrgRoute(page, "settings/finance");
-  await dismissOverlays(page);
-  await expect(page.getByRole("button", { name: "Add Status" })).toBeVisible();
-  await hideFloatingButtons(page);
-  // The status must exist before a company can accept it; the configured
-  // fixture creates it, and every scenario run calls that first.
-  await expect(page.getByText(CUSTOMER_STATUS, { exact: true }).first()).toBeVisible();
-
-  const row = page.getByRole("row").filter({ hasText: company.name }).first();
-  const exists = await row
+  // The kind of work it accepts must exist first; the configured fixture creates it, and every
+  // scenario run calls that before this.
+  await openFinanceCompanies(page);
+  const exists = await financeCompanyRow(page, company.name)
     .waitFor({ state: "visible", timeout: 10_000 })
     .then(() => true)
     .catch(() => false);
-  if (exists) return;
-
-  await page.getByRole("button", { name: "Add Company" }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.locator("#company-name").fill(company.name);
-  await dialog.locator("#default-ltv-percent").fill(String(company.ltvPercent));
-  await dialog.locator("#admin-fees").fill("0");
-  await dialog.locator("#first-payment-offset-rule").selectOption("yes");
-  await dialog.getByLabel(CUSTOMER_STATUS).first().check();
-  await dialog.locator("#default-ltv-percent").press("Enter");
-  await expect(dialog).not.toBeVisible();
-  await expect(page.getByText(company.name, { exact: true }).first()).toBeVisible();
+  if (!exists) await addFinanceCompany(page, { name: company.name, adminFees: "0", ltvPercent: String(company.ltvPercent) });
 }
 
 /**
@@ -154,31 +141,22 @@ export async function quoteFinancedDeal(
 ): Promise<void> {
   await gotoOrgRoute(page, "sales");
   await dismissOverlays(page);
-  await page.locator("#btn-new-installment-sale").click();
   await hideFloatingButtons(page);
+  const screen = await openSale(page, "installment");
 
-  const startFresh = page.getByRole("button", { name: "Start Fresh" });
-  const selectVehicle = page.getByRole("button", { name: /Select an available vehicle/ });
-  await expect(startFresh.or(selectVehicle).first()).toBeVisible();
-  if (await startFresh.isVisible()) {
-    await startFresh.click();
-    await expect(selectVehicle).toBeVisible();
-  }
-
-  await selectVehicle.click();
-  await page.getByPlaceholder(/Search by make, model/).fill(fixtures.model);
-  await page.getByText(fixtures.model, { exact: false }).first().click();
+  await chooseCar(page, screen, fixtures.model);
   await page.locator('input[name="vehiclePrice"]').fill(String(s.vehicle.price));
+  await openFinanceTerms(page, screen);
   await page.locator('input[name="downPayment"]').fill(String(s.downPayment));
   await page.locator('input[name="termMonths"]').fill("60");
   await page.getByText(CUSTOMER_STATUS, { exact: true }).first().click();
   // exact: one company's name can be a prefix of another's.
   await page.getByText(s.company.name, { exact: true }).first().click();
-  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await continueButton(page).click();
 
   await page.getByPlaceholder(/Search by name, phone/).fill(fixtures.customer);
   await page.getByText(fixtures.customer, { exact: false }).first().click();
-  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await continueButton(page).click();
 
   await page.getByRole("button", { name: "Generate Quote", exact: true }).click();
   await expect(page.getByText("Quote generated and saved!")).toBeVisible();

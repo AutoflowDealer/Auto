@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "file": "components/accounting/collections/ApprovalRequestDialog.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/accounting/collections/ApprovalRequestDialog.tsx",
+      "callSiteId": "components/accounting/collections/ApprovalRequestDialog.tsx:73:13",
+      "functionId": "collections:requestApproval",
+      "contractPath": "bankAccountId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "client sends an unbranded string where the backend declares id: it is a string, but NOT verified as a document id for this table",
+      "fingerprint": "eba9851517e7658f",
+      "multiplicity": 1,
+      "rationale": "Refund approval sends bankAccountId only when refundNeedsBank, asserting selected state to bankAccounts ID. Native optionality matches the intent. Namespace and permitted disbursement destination remain unproved.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ApprovalRequestDialog.tsx\",\"ab3710af17212740d3db28c729208374a0995c36\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/accounting/collections/ApprovalRequestDialog.tsx",
+      "callSiteId": "components/accounting/collections/ApprovalRequestDialog.tsx:73:13",
+      "functionId": "collections:requestApproval",
+      "contractPath": "requestedDueDate",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "3f85aee84e81b6c4",
+      "multiplicity": 1,
+      "rationale": "Requested due date is parsed only for RESCHEDULE and otherwise omitted. Native permits optional number. The conditional avoids unrelated dates but does not certify calendar validity, chronology or approval rules.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ApprovalRequestDialog.tsx\",\"ab3710af17212740d3db28c729208374a0995c36\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+    }
+  ]
+}

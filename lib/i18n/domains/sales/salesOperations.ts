@@ -3,11 +3,6 @@ import { defineBilingualMessages } from "../../defineBilingualMessages";
 
 const salesOperationsMessages = defineBilingualMessages({
   // The tasks page has its own texts: lib/i18n/domains/tasks.ts
-  PickerHour: ["Hour", "الساعة"],
-  PickerMinute: ["Minute", "الدقيقة"],
-  PickerDone: ["Done", "تم"],
-  PickerPrev: ["Previous month", "الشهر السابق"],
-  PickerNext: ["Next month", "الشهر التالي"],
   QueueFilters: ["Filters", "تصفية"],
   QueueRetry: ["Try again", "إعادة المحاولة"],
   TasksAndCRM: ["Tasks & CRM", "المهام وإدارة العملاء"],
@@ -64,7 +59,6 @@ const salesOperationsMessages = defineBilingualMessages({
   TaskTitlePlaceholder: ["e.g. Call customer for follow-up", "مثال: الاتصال بالعميل للمتابعة"],
   AssignTo: ["Assign To", "تعيين إلى"],
   SelectTeamMember: ["Select team member", "اختر عضو الفريق"],
-  DueDateTime: ["Due Date & Time", "تاريخ ووقت الاستحقاق"],
   SelectCustomer: ["Select customer", "اختر العميل"],
   GeneralTaskNoCustomer: ["-- General Task (No Customer) --", "-- مهمة عامة (بدون عميل) --"],
   RelatedVehicle: ["Related Vehicle", "المركبة المرتبطة"],
@@ -110,7 +104,6 @@ const salesOperationsMessages = defineBilingualMessages({
   ExpensePending: ["Pending", "قيد الانتظار"],
   ExpensePaid: ["Paid", "مدفوع"],
   // Test Drives
-  TestDrives: ["Test Drives", "تجارب القيادة"],
   LogTestDrive: ["Log Test Drive", "سجّل تجربة قيادة"],
   CompleteDrive: ["Complete Drive", "السيارة رجعت"],
   DemoPlate: ["Demo Plate", "لوحة التجربة"],
@@ -130,8 +123,6 @@ const salesOperationsMessages = defineBilingualMessages({
   SelectSalesperson: ["Select salesperson", "اختر مسؤول المبيعات"],
   Optional: ["Optional", "اختياري"],
   AnyIssuesReported: ["Any issues reported during the drive?", "أي مشاكل تم الإبلاغ عنها أثناء التجربة؟"],
-  // Work Orders
-  WorkOrders: ["Work Orders", "أوامر الشغل"],
 });
 
 const workOrderMessages = defineBilingualMessages({

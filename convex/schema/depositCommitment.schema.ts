@@ -38,7 +38,8 @@ export const depositCommitmentTables = {
   })
     .index("by_org_status", ["orgId", "status"])
     .index("by_quote_status", ["quoteId", "status"])
-    .index("by_quote", ["quoteId"]),
+    .index("by_quote", ["quoteId"])
+    .index("by_org_resolvedAt", ["orgId", "resolvedAt"]),
 
   deposits: defineTable({
     orgId: v.id("organizations"),

@@ -33,7 +33,7 @@
     "apps/mobile/src/features/workspace/modules/vehicles.tsx": 1267,
     "apps/mobile/src/features/workspace/modules/website.tsx": 769,
     "apps/mobile/src/features/workspace/salesWizard/SalesWizardScreen.tsx": 2619,
-    "components/accounting/CollectionsTab.tsx": 2461,
+    "components/accounting/CollectionsTab.tsx": 1048,
     "components/accounting/FixedAssetsTab.tsx": 921,
     "components/accounting/PartnerEquityTab.tsx": 816,
     "components/accounting/PrepaidExpensesTab.tsx": 1402,
@@ -60,8 +60,6 @@
     "components/sales/wizard/steps/Step4QuoteSuccess.tsx": 739,
     "components/suppliers/management/SupplierDetailScreen.tsx": 681,
     "components/suppliers/management/SupplierStatementSection.tsx": 614,
-    "components/ui/sidebar.tsx": 724,
-    "components/vehicles/VehicleDetailsDialog.tsx": 1909,
     "components/vehicles/VehicleDialog.tsx": 1690,
     "components/vehicles/VehicleImportDialog.tsx": 1235,
     "convex/accounting/accountSnapshots.ts": 937,
@@ -442,16 +440,6 @@
       "rule": "components-no-convex-utils",
       "from": "components/vehicles/ApprovalOwnershipChooser.tsx",
       "to": "convex/utils/vehicleSourceShape"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/vehicles/VehicleDetailsDialog.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/vehicles/VehicleDetailsDialog.tsx",
-      "to": "convex/utils/rt11DoorContainment"
     },
     {
       "rule": "components-no-convex-utils",

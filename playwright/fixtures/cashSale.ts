@@ -2,6 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { getDictionary, type Locale } from "../../lib/i18n/dictionaries";
 import { createVehicle, gotoOrgRoute, testDataSuffix } from "../utils";
 import { recordQuoteDeposit } from "./dealScenarios";
+import { chooseCar, continueButton, openCashCustomer, openSale } from "./saleWizardEither";
 
 /** Original sales.spec journey, shared so its UI assertions remain identical. */
 export async function recordCashSale(page: Page, vehicle?: { model: string }, depositAmount = 15_000, locale: Locale = "en"): Promise<void> {
@@ -13,15 +14,11 @@ export async function recordCashSale(page: Page, vehicle?: { model: string }, de
     const lastName = `Buyer-${testDataSuffix()}`;
 
     await gotoOrgRoute(page, "sales");
-    await page.locator("#btn-new-cash-sale").click();
+    const screen = await openSale(page, "cash", locale);
 
     // Step 1 — vehicle + price
-    await page
-      .getByRole("button", { name: copy.SelectAvailableVehicle })
-      .click();
-    await page.keyboard.type(model);
-    await page.getByRole("button", { name: new RegExp(model) }).click();
-    await page.getByRole("button", { name: copy.Next, exact: true }).click();
+    await chooseCar(page, screen, model, locale);
+    await openCashCustomer(page, screen, locale);
 
     // Step 2 — create the customer in the selected language.
     await page
@@ -32,7 +29,7 @@ export async function recordCashSale(page: Page, vehicle?: { model: string }, de
     await page
       .getByRole("button", { name: copy.CreateAndSelectCustomer, exact: true })
       .click();
-    await page.getByRole("button", { name: copy.Next, exact: true }).click();
+    await continueButton(page, locale).click();
 
     // Step 3 — review + generate the quote (this only creates a Quote row,
     // not a Sale yet — completeFromQuote below is what actually sells it)

@@ -263,6 +263,16 @@
   "reason": "platform support staffing"
  },
  {
+  "door": "ads/metaConnection.disconnect",
+  "class": "NON_FINANCIAL",
+  "reason": "owner removes the org's stored Meta ads token; writes only the connection row and an audit row"
+ },
+ {
+  "door": "ads/metaConnection.selectAccounts",
+  "class": "NON_FINANCIAL",
+  "reason": "owner picks which Meta ad accounts to read; writes only ad-account rows and an audit row"
+ },
+ {
   "door": "adminSystem.retryWebhookEvent",
   "class": "NON_FINANCIAL",
   "reason": "platform site configuration and webhook retry"
