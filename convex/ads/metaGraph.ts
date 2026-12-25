@@ -122,10 +122,11 @@ function edgeOf(url: URL): string {
   return url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
 }
 
-/** Meta documents versionless next links. Keep the first request's version, account and identity-only fields. */
+/** Meta can return a different version or omit it. Keep the first request's version, account and fields. */
 function nextAdsCursor(url: URL, first: URL): URL | "invalid" {
   const unversioned = first.pathname.slice(META_ADS_GRAPH_VERSION.length + 1);
-  if (url.pathname !== first.pathname && url.pathname !== unversioned) return "invalid";
+  const nextEdge = url.pathname.replace(/^\/v\d+\.\d+(?=\/)/, "");
+  if (nextEdge !== unversioned) return "invalid";
   const cursors = url.searchParams.getAll("after");
   if (cursors.length !== 1 || !cursors[0]) return "invalid";
   const next = new URL(first);
