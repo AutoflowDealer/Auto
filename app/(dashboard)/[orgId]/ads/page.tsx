@@ -15,6 +15,8 @@ import { useNow } from "@/components/page-kit/When";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { PERMISSIONS } from "@/convex/utils/permissions";
+import { fromMinorUnits, supportedCurrencyScale } from "@/convex/utils/money";
+import { useCurrencyFormatterInCurrency } from "@/hooks/useCurrencyFormatter";
 import { cn } from "@/lib/utils";
 
 export default function AdsPage() {
@@ -76,24 +78,67 @@ function AdsConnection({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
           </ul>
         )}
       </section>
-      {connected && (
-        <>
-          <div className={lowerGrid}>
-            <section className="min-w-0 space-y-2">
-              <h2 className="text-lg font-extrabold">{t("AdsSuggestions")}</h2>
-              <p className="text-muted-foreground">{t("AdsSuggestionsPending")}</p>
-            </section>
-            <section data-showroom-cash className="min-w-0 space-y-3 rounded-[22px] bg-(--show-cash) p-6 text-(--show-ink-text)">
-              <h2 className="font-bold text-(--show-cash-soft)">{t("AdsSpending")}</h2>
-              <p className="text-balance text-2xl font-extrabold">{t("AdsSpendingPending")}</p>
-            </section>
-          </div>
-          <section className="space-y-2 border-t pt-5">
-            <h2 className="text-lg font-extrabold">{t("AdsCampaigns")}</h2>
-            <p className="text-muted-foreground">{t("AdsCampaignsPending")}</p>
-          </section>
-        </>
+      {connection.status !== "disconnected" && accounts.length > 0 && (
+        <DashboardPanel label={t("AdsFiguresFailed")}>
+          <AdsFigures orgId={orgId} connected={connected} />
+        </DashboardPanel>
       )}
     </div>
+  );
+}
+
+function AdsFigures({ orgId, connected }: Readonly<{ orgId: Id<"organizations">; connected: boolean }>) {
+  const { t } = useLanguage();
+  const formatCurrency = useCurrencyFormatterInCurrency();
+  const result = useQuery(api.ads.metaSpend.dashboardSpend, { orgId });
+  const accounts = Array.isArray(result) ? result : [];
+  const published = accounts.flatMap((account) => account.report ? [{ ...account, report: account.report }] : []);
+  const failed = accounts.some((account) => account.syncFailed);
+
+  if (!connected && published.length === 0) return null;
+
+  const displayed = (minor: number, currency: string) =>
+    formatCurrency(fromMinorUnits(minor, currency), currency, supportedCurrencyScale(currency) ?? 2);
+
+  return (
+    <>
+      <div className={lowerGrid}>
+        <section className="min-w-0 space-y-2">
+          <h2 className="text-lg font-extrabold">{t("AdsSuggestions")}</h2>
+          <p className="text-muted-foreground">{t(published.length > 0 ? "AdsSuggestionsEmpty" : "AdsSuggestionsPending")}</p>
+        </section>
+        <section data-showroom-cash className="min-w-0 space-y-3 rounded-[22px] bg-(--show-cash) p-6 text-(--show-ink-text)">
+          <h2 className="font-bold text-(--show-cash-soft)">{t("AdsSpending")}</h2>
+          {published.length === 0 && <p className="text-balance text-2xl font-extrabold">{t("AdsSpendingPending")}</p>}
+          {published.map(({ accountId, name, currency, report }) => (
+            <div key={accountId}>
+              {accounts.length > 1 && <p className="break-words"><bdi>{name}</bdi></p>}
+              <p className="text-2xl font-extrabold"><bdi>{displayed(report.totalMinor, currency)}</bdi></p>
+              <p className="text-sm"><bdi>{report.since} – {report.until}</bdi></p>
+            </div>
+          ))}
+          {failed && <p role="status">{t("AdsFiguresFailed")}</p>}
+        </section>
+      </div>
+      <section className="space-y-2 border-t pt-5">
+        <h2 className="text-lg font-extrabold">{t("AdsCampaigns")}</h2>
+        {published.length === 0 && <p className="text-muted-foreground">{t("AdsCampaignsPending")}</p>}
+        {published.map(({ accountId, name, currency, report }) => (
+          <div key={accountId} className="space-y-2">
+            {accounts.length > 1 && <h3 className="break-words font-semibold"><bdi>{name}</bdi></h3>}
+            {!report.campaigns?.length ? <p className="text-muted-foreground">{t("AdsCampaignsEmpty")}</p> : (
+              <ul className="divide-y">
+                {report.campaigns.map((campaign) => (
+                  <li key={campaign.id} className="flex min-w-0 flex-wrap justify-between gap-2 py-2">
+                    <bdi className="min-w-0 break-words">{campaign.name}</bdi>
+                    <bdi className="shrink-0">{displayed(campaign.spendMinor, currency)}</bdi>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
+      </section>
+    </>
   );
 }
