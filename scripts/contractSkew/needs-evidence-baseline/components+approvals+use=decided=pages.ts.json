@@ -5,17 +5,17 @@
     {
       "surface": "web",
       "file": "components/approvals/useDecidedPages.ts",
-      "callSiteId": "components/approvals/useDecidedPages.ts:37:61",
+      "callSiteId": "components/approvals/useDecidedPages.ts:40:61",
       "functionId": "approvalFeed:decided",
       "contractPath": "orgId",
       "kind": "TYPE_UNKNOWN",
       "cause": "key is declared (id) but the value is `any`: shape-safe, value NOT verified",
       "fingerprint": "41f426ce86a1bd62",
       "multiplicity": 1,
-      "rationale": "Every page of the history asks for the organization of the page, typed Id<\"organizations\"> and handed to the hook as orgId. The arguments also take the cursor from the page list, which goes through a local copy that the checker reads as any, so the whole object stays unproven here. The cursor is undefined on the first page and the olderThan number of the page above on the others. The backend checks both and who may read this organization (convex/approvalFeed.ts:155). The UNKNOWN is kept, not converted to PASS.",
+      "rationale": "Every page of the history asks for the organization of the page, typed Id<\"organizations\"> and handed to the hook as orgId. The arguments also take the cursor from the page list, which goes through a local copy that the checker reads as any, so the whole object stays unproven here. The cursor is undefined on the first page and, on the others, an olderThan number that the server gave. The backend checks both and who may read this organization (convex/approvalFeed.ts:155). The UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 first review 2026-12-25 (Claude Code implementer session, source review; not live-spec evidence, not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecidedPages.ts\",\"e41904216630ec47822d5661fd79f6784200bce5\"],[\"convex/approvalFeed.ts\",\"b4bc8929d0bd9db2223ebce9e961b05ac8bdd5a1\"]]"
+      "renewal": "SCRUM-1207 second review 2026-12-25, after the pages keep their rows (Claude Code implementer session, source review; not live-spec evidence, not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecidedPages.ts\",\"a12e80cd974829e70195971d5eada116dddc905c\"],[\"convex/approvalFeed.ts\",\"b4bc8929d0bd9db2223ebce9e961b05ac8bdd5a1\"]]"
     }
   ]
 }
