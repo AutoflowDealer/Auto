@@ -14,9 +14,11 @@ export default async function AccountingPartPage({
 }: Readonly<{ params: Promise<{ orgId: string; part: string }> }>) {
   const { part } = await params;
   if (!isAccountingPart(part)) notFound();
+  const page = <AccountingPart part={part} />;
   return (
     <RoleGuard permissions={["view:finance"]}>
-      <AccountingPart part={part} />
+      {/* The people who had this tab on the old Collections screen. */}
+      {part === "collection-requests" ? <RoleGuard anyPermissions={["approve:requests", "manage:finance"]}>{page}</RoleGuard> : page}
     </RoleGuard>
   );
 }

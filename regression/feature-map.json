@@ -316,6 +316,7 @@
         "convex/chartOfAccounts.ts",
         "convex/claims.ts",
         "convex/collections.ts",
+        "convex/customerFacts.ts",
         "convex/customers.ts",
         "convex/deposits.ts",
         "convex/financialAudit.ts",
@@ -348,7 +349,12 @@
         {
           "kind": "link",
           "from": "components/accounting/front/AccountingFront.tsx",
-          "note": "one door for each page"
+          "note": "one door for each page, but the four reached from the dues page"
+        },
+        {
+          "kind": "link",
+          "from": "components/accounting/dues/DuesPage.tsx",
+          "note": "payments, payment links, collection reports and requests about debts"
         },
         {
           "kind": "redirect",
@@ -407,7 +413,7 @@
         {
           "covers": "interaction",
           "testName": null,
-          "gap": "no scripted browser scenario records anything on the dues, finance-dues, cheques, drawer, prepaid, assets or partners page; the traversal only opens them"
+          "gap": "no scripted browser scenario records anything on the dues, payments, payment-links, collection-reports, collection-requests, finance-dues, cheques, drawer, prepaid, assets or partners page; the traversal only opens them"
         }
       ]
     },

@@ -1,14 +1,15 @@
 /**
  * SCRUM-760 ruling 11: the legacy collection REFUND request and approval are blocked SERVER-SIDE
- * (convex/utils/legacyCollectionRefundContainment.ts). The Collections screen must not offer them
- * and must say why, in English and Arabic; REJECTING a pending refund request stays offered, and the
+ * (convex/utils/legacyCollectionRefundContainment.ts). The recorded debts on the dues page and the Collections
+ * requests must not offer them and must say why, in English and Arabic; REJECTING a pending refund request stays offered, and the
  * other approval types are untouched. The server refusal remains the guarantee, not this screen.
  *
  * Not asserted here: RTL layout direction (the component reads no RTL flag; this pins the text).
  */
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { Doc } from "@/convex/_generated/dataModel";
+import type { Doc, Id } from "@/convex/_generated/dataModel";
+import { accountingDuesAr, accountingDuesEn } from "@/lib/i18n/domains/accountingDues";
 import { commonAr } from "@/lib/i18n/domains/common";
 
 const stubs = vi.hoisted(() => ({
@@ -32,7 +33,6 @@ vi.mock("@/hooks/useCurrencyFormatter", () => ({ useCurrencyFormatter: () => (n:
 vi.mock("@/hooks/useCommandIdentity", () => ({ useCommandIdentity: () => ({ for: (i: string) => i, retire: () => {} }) }));
 vi.mock("@/components/accounting/collections/CashDrawerPanel", () => ({ CashDrawerPanel: () => null }));
 vi.mock("@/components/accounting/collections/PaymentLinksPanel", () => ({ PaymentLinksPanel: () => null }));
-vi.mock("@/components/accounting/collections/InstallmentCalendar", () => ({ InstallmentCalendar: () => null }));
 vi.mock("@/components/accounting/RetainedCreditRefundsSection", () => ({ RetainedCreditRefundsSection: () => null }));
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
@@ -48,6 +48,7 @@ vi.mock("convex/react", async () => {
 });
 
 import { CollectionsTab } from "./CollectionsTab";
+import { RecordedDebts } from "./dues/RecordedDebts";
 
 const KEY = "ServerError_LEGACY_COLLECTION_REFUND_PILOT_DISABLED";
 const ENGLISH =
@@ -87,10 +88,18 @@ function mount() {
   stubs.queryResults.set("collections:summary", {
     totalOutstanding: 0, overdueOutstanding: 0, dueToday: 0, collectedToday: 0, upcomingChequeTotal: 0,
   });
-  stubs.paginated.set("collections:listReceivables", [receivable]);
   stubs.queryResults.set("collections:listApprovals", [approval("REFUND"), approval("RESCHEDULE")]);
   render(<CollectionsTab />);
 }
+
+const onAct = vi.fn();
+function mountDebts() {
+  onAct.mockClear();
+  stubs.paginated.set("collections:listReceivables", [receivable]);
+  const today = { asOf: Date.UTC(2026, 9, 12), timeZone: "Asia/Amman" };
+  render(<RecordedDebts orgId={"org1" as Id<"organizations">} said={{ t: stubs.t, locale: "en", currency: "JOD", today }} onAct={onAct} />);
+}
+const refunds = () => screen.queryAllByRole("button", { name: /^(DuesDo_refund|Ask for a refund|اطلب ترجيع المبلغ)/ });
 
 function openApprovals() {
   const tab = screen.getByRole("tab", { name: "Approvals" });
@@ -99,20 +108,19 @@ function openApprovals() {
 }
 
 describe("Collections: legacy refund is blocked for the pilot", () => {
-  test("the Refund action is disabled and the notice says why (English)", () => {
-    stubs.t = (key: string) => (key === KEY ? ENGLISH : key);
-    mount();
-    const refund = screen.getByRole("button", { name: ENGLISH }) as HTMLButtonElement;
-    expect(refund.disabled).toBe(true);
-    expect(screen.getByTestId("collection-refund-pilot-notice").textContent).toBe(ENGLISH);
+  test("a recorded debt offers no refund, and the reason is said once (English)", () => {
+    stubs.t = (key: string) => (accountingDuesEn as Record<string, string>)[key] ?? key;
+    mountDebts();
+    expect(refunds()).toEqual([]);
+    expect(screen.getAllByText("A refund on a recorded debt is not available during the pilot.")).toHaveLength(1);
+    // The rest that can be done about the debt still is.
+    expect(screen.getAllByRole("button", { name: /Reservation, Layla Haddad$/ })).toHaveLength(3);
   });
 
-  test("the notice and the Refund label render the Arabic text, not the key", () => {
-    stubs.t = (key: string) => (key === KEY ? (commonAr as Record<string, string>)[key] ?? key : key);
-    mount();
-    expect((commonAr as Record<string, string>)[KEY]).toBe(ARABIC);
-    expect(screen.getByTestId("collection-refund-pilot-notice").textContent).toBe(ARABIC);
-    expect((screen.getByRole("button", { name: ARABIC }) as HTMLButtonElement).disabled).toBe(true);
+  test("the reason is the Arabic text, not the key", () => {
+    stubs.t = (key: string) => (accountingDuesAr as Record<string, string>)[key] ?? key;
+    mountDebts();
+    expect(screen.getAllByText("ترجيع مبلغ على دين مسجّل مش متاح بالمرحلة التجريبية.")).toHaveLength(1);
   });
 
   test("a pending REFUND request cannot be approved but can be rejected; a RESCHEDULE request is untouched", () => {
@@ -134,11 +142,25 @@ describe("Collections: legacy refund is blocked for the pilot", () => {
     expect(buttons(rescheduleRow as HTMLElement).approve.disabled).toBe(false);
   });
 
+  test.each([
+    ["English", ENGLISH],
+    ["Arabic", ARABIC],
+  ])("the reason beside a pending refund request is the %s text, not the key", (language, reason) => {
+    const words: Record<string, string> = language === "Arabic" ? commonAr : { [KEY]: ENGLISH };
+    stubs.t = (key: string) => (key === KEY ? words[key] ?? key : key);
+    mount();
+    openApprovals();
+    expect(screen.getByTestId("collection-refund-pilot-disabled").textContent).toBe(reason);
+  });
+
   test("CONTROL: with the switch off the screen offers Refund and Approve again", () => {
     pilot.legacyCollectionRefund = false;
+    mountDebts();
+    expect(screen.queryByText("DuesRefundOff")).toBeNull();
+    fireEvent.click(refunds()[0]);
+    expect(onAct).toHaveBeenCalledWith("refund", receivable);
+    cleanup();
     mount();
-    expect((screen.getByRole("button", { name: "Refund" }) as HTMLButtonElement).disabled).toBe(false);
-    expect(screen.queryByTestId("collection-refund-pilot-notice")).toBeNull();
     openApprovals();
     expect(screen.queryByTestId("collection-refund-pilot-disabled")).toBeNull();
   });
