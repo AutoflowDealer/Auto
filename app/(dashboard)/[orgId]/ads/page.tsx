@@ -16,7 +16,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import { fromMinorUnits, supportedCurrencyScale } from "@/convex/utils/money";
-import { useCurrencyFormatterInCurrency } from "@/hooks/useCurrencyFormatter";
+import { formatInCurrency } from "@/lib/currencyFormat";
 import { cn } from "@/lib/utils";
 
 export default function AdsPage() {
@@ -88,8 +88,7 @@ function AdsConnection({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
 }
 
 function AdsFigures({ orgId, connected }: Readonly<{ orgId: Id<"organizations">; connected: boolean }>) {
-  const { t } = useLanguage();
-  const formatCurrency = useCurrencyFormatterInCurrency();
+  const { isRtl, t } = useLanguage();
   const result = useQuery(api.ads.metaSpend.dashboardSpend, { orgId });
   const accounts = Array.isArray(result) ? result : [];
   const published = accounts.flatMap((account) => account.report ? [{ ...account, report: account.report }] : []);
@@ -98,7 +97,7 @@ function AdsFigures({ orgId, connected }: Readonly<{ orgId: Id<"organizations">;
   if (!connected && published.length === 0) return null;
 
   const displayed = (minor: number, currency: string) =>
-    formatCurrency(fromMinorUnits(minor, currency), currency, supportedCurrencyScale(currency) ?? 2);
+    formatInCurrency(isRtl ? "ar" : "en-US", currency, fromMinorUnits(minor, currency), supportedCurrencyScale(currency) ?? 2);
 
   return (
     <>
