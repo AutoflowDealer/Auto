@@ -108,7 +108,32 @@ export async function dumpEverything(t: Harness): Promise<string> {
   const tables = await t.run(async (ctx) => ({
     connections: await ctx.db.query("metaAdConnections").collect(),
     accounts: await ctx.db.query("metaAdAccounts").collect(),
+    audit: await ctx.db.query("adminAuditLog").collect(),
     scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
   }));
   return JSON.stringify(tables);
+}
+
+export interface AdsOrgs {
+  t: Harness;
+  orgId: Id<"organizations">;
+  otherOrgId: Id<"organizations">;
+  owner: ReturnType<Harness["withIdentity"]>;
+  otherOwner: ReturnType<Harness["withIdentity"]>;
+}
+
+/** Two orgs with their owners; `pilot` says which are admitted. Callers unstub the env afterwards. */
+export async function setupAdsOrgs(modules: ModuleMap, pilot: "both" | "first" = "both"): Promise<AdsOrgs> {
+  const t = newHarness(modules);
+  const orgId = await seedOrg(t, "ads_owner");
+  const otherOrgId = await seedOrg(t, "other_owner");
+  vi.stubEnv("META_ADS_PILOT_ORG_IDS", pilot === "both" ? `${orgId},${otherOrgId}` : orgId);
+  vi.stubEnv("META_ADS_ENCRYPTION_KEY", MASTER_KEY);
+  return {
+    t,
+    orgId,
+    otherOrgId,
+    owner: t.withIdentity({ subject: "ads_owner" }),
+    otherOwner: t.withIdentity({ subject: "other_owner" }),
+  };
 }

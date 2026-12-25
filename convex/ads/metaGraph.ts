@@ -32,7 +32,9 @@ export type MetaAdsReasonCode =
   | "decrypt_failed"
   | "not_configured"
   | "deselected"
-  | "account_unavailable";
+  | "account_unavailable"
+  | "access_missing"
+  | "request_refused";
 
 export type GraphResult<T> =
   | { kind: "ok"; value: T }
@@ -49,7 +51,13 @@ export interface DiscoveredAdAccount {
 
 // Session subcodes under code 102 that mean the token is no longer valid for the user.
 const INVALID_SESSION_SUBCODES: ReadonlySet<number> = new Set([458, 459, 460, 463, 467]);
-const THROTTLE_CODES: ReadonlySet<number> = new Set([4, 17, 32, 613, 80000, 80003, 80004]);
+const THROTTLE_CODES: ReadonlySet<number> = new Set([4, 17, 32, 341, 368, 613, 80000, 80003, 80004, 80014]);
+const TEMPORARY_CODES: ReadonlySet<number> = new Set([1, 2]);
+
+/** 10 and 200-299: the permission is not granted or was removed. */
+function isMissingAccess(code: number): boolean {
+  return code === 10 || (code >= 200 && code <= 299);
+}
 
 type GraphEnvelope = { error?: { code?: unknown; error_subcode?: unknown }; data?: unknown; paging?: unknown } | null;
 
@@ -60,9 +68,13 @@ function classifyErrorBody(status: number, body: GraphEnvelope): GraphResult<nev
   if (code === 102 && typeof subcode === "number" && INVALID_SESSION_SUBCODES.has(subcode)) {
     return { kind: "lost", reasonCode: "session_invalid" };
   }
+  if (typeof code === "number" && isMissingAccess(code)) return { kind: "lost", reasonCode: "access_missing" };
   if (status === 429 || (typeof code === "number" && THROTTLE_CODES.has(code))) {
     return { kind: "failed", reasonCode: "throttled" };
   }
+  if (typeof code === "number" && TEMPORARY_CODES.has(code)) return { kind: "failed", reasonCode: "transient" };
+  // Meta refused a parameter or field: the request is ours to fix, which `malformed` would hide.
+  if (code === 100) return { kind: "failed", reasonCode: "request_refused" };
   return { kind: "failed", reasonCode: status >= 500 ? "transient" : "malformed" };
 }
 
