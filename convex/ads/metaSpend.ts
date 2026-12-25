@@ -14,6 +14,7 @@ import { enumerateAccountAds, readAdsAccountTimeZone, readVerifiedAdSpend } from
 import { requireMetaAdsPilotOrg } from "./metaPilot";
 import { groupCampaignDays, isCurrentSpendFence, MAX_SPEND_ROWS, reportingWindow, type DailySpend } from "./metaSpendData";
 import { windowRows } from "./metaSpendInternal";
+import { readCampaignLeadCohort } from "./metaLeadAttribution";
 
 export const syncAll = internalAction({
   args: {},
@@ -78,8 +79,16 @@ export const syncAccount = internalAction({
       }
       const days = groupCampaignDays(rows);
       if (!days) return await fail("incomplete");
+      const timeZone = zone.value;
+      const nextDay = new Date(Date.parse(window.until + "T00:00:00Z") + 2 * 86400000).toISOString().slice(0, 10);
+      const links = new Map<string, string>();
+      for (const row of rows) {
+        const campaign = links.get(row.adId);
+        links.set(row.adId, campaign === undefined || campaign === row.metaCampaignId ? row.metaCampaignId : "");
+      }
       return await ctx.runMutation(internal.ads.metaSpendInternal.publishSpend, {
-        ...attempt, result: { kind: "ok", window, days },
+        ...attempt, result: { kind: "ok", window, days, timeZone, trackingSince: nextDay,
+          links: [...links].filter(([, campaign]) => campaign !== "").map(([adId, metaCampaignId]) => ({ adId, metaCampaignId })) },
       });
     } catch (error) {
       logMetaAdsFailure("Meta ads spend sync failed", error);
@@ -102,17 +111,26 @@ async function accountSpend(ctx: QueryCtx, account: Doc<"metaAdAccounts">, conne
   const daily = await windowRows(ctx, account.orgId, account._id, window);
   if (daily.length > MAX_SPEND_ROWS) return { ...state, report: null };
   const byCampaign = new Map<Id<"adCampaigns">, number>();
+  const cohort = await readCampaignLeadCohort(ctx, account);
+  const cohortSpend = new Map<Id<"adCampaigns">, number>();
   let totalMinor = 0;
   for (const row of daily) {
     if (row.fetchedAt !== fetchedAt || row.currency !== account.currency) continue;
     totalMinor += row.spendMinor;
     byCampaign.set(row.campaignId, (byCampaign.get(row.campaignId) ?? 0) + row.spendMinor);
+    if (cohort && row.date >= cohort.since) {
+      cohortSpend.set(row.campaignId, (cohortSpend.get(row.campaignId) ?? 0) + row.spendMinor);
+    }
   }
   if (!Number.isSafeInteger(totalMinor)) return { ...state, report: null };
   const campaigns = await Promise.all([...byCampaign].map(async ([id, spendMinor]) => {
     const campaign = await ctx.db.get(id);
+    const stats = cohort?.counts.get(id);
+    const qualified = stats?.qualified ?? 0;
+    const attribution = cohort ? { since: cohort.since, leads: stats?.leads ?? 0, qualified,
+      costPerQualifiedMinor: qualified > 0 ? Math.round((cohortSpend.get(id) ?? 0) / qualified) : null } : null;
     return campaign?.orgId === account.orgId && campaign.accountId === account._id ?
-      { id, name: campaign.name, spendMinor } : null;
+      { id, name: campaign.name, spendMinor, attribution } : null;
   }));
   if (campaigns.some((campaign) => campaign === null)) return { ...state, report: null };
   return { ...state, report: { since: window.since, until: window.until, fetchedAt, totalMinor,
@@ -131,7 +149,9 @@ export const dashboardSpend = query({
       until: v.string(),
       fetchedAt: v.number(),
       totalMinor: v.number(),
-      campaigns: v.array(v.object({ id: v.id("adCampaigns"), name: v.string(), spendMinor: v.number() })),
+      campaigns: v.array(v.object({ id: v.id("adCampaigns"), name: v.string(), spendMinor: v.number(),
+        attribution: v.union(v.null(), v.object({ since: v.string(), leads: v.number(), qualified: v.number(),
+          costPerQualifiedMinor: v.union(v.number(), v.null()) })) })),
     })),
   })),
   handler: async (ctx, { orgId }) => {

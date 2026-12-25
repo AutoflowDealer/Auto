@@ -127,6 +127,7 @@ import type * as ads_metaConnectionInternal from "../ads/metaConnectionInternal.
 import type * as ads_metaCronSchedules from "../ads/metaCronSchedules.js";
 import type * as ads_metaGraph from "../ads/metaGraph.js";
 import type * as ads_metaHealth from "../ads/metaHealth.js";
+import type * as ads_metaLeadAttribution from "../ads/metaLeadAttribution.js";
 import type * as ads_metaOwnershipCheck from "../ads/metaOwnershipCheck.js";
 import type * as ads_metaOwnershipInternal from "../ads/metaOwnershipInternal.js";
 import type * as ads_metaOwnershipStatus from "../ads/metaOwnershipStatus.js";
@@ -957,6 +958,7 @@ declare const fullApi: ApiFromModules<{
   "ads/metaCronSchedules": typeof ads_metaCronSchedules;
   "ads/metaGraph": typeof ads_metaGraph;
   "ads/metaHealth": typeof ads_metaHealth;
+  "ads/metaLeadAttribution": typeof ads_metaLeadAttribution;
   "ads/metaOwnershipCheck": typeof ads_metaOwnershipCheck;
   "ads/metaOwnershipInternal": typeof ads_metaOwnershipInternal;
   "ads/metaOwnershipStatus": typeof ads_metaOwnershipStatus;

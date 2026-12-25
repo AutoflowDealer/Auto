@@ -82,3 +82,33 @@ test("publishes only a complete owned-ad snapshot and preserves it on a rejected
   const status = await s.owner.query(api.ads.metaConnection.getConnectionStatus, { orgId: s.orgId });
   expect(status.accounts.find(({ accountId }) => accountId === "1001")?.lastSpendSyncAt).toBeNull();
 });
+
+test("counts a lead that qualified before being lost and uses spend from the same tracked dates", async () => {
+  const s = await connectedAdsOrg(modules);
+  await s.owner.mutation(api.ads.metaOwnershipCheck.confirmIdentity, { orgId: s.orgId, pageId: OUR_PAGE });
+  let insights = [spendRow("9001", "50.00")];
+  adsGraph({ "1001": [ours("9001")] }, ({ url }) => {
+    if (url.pathname.endsWith("/act_1001")) return { body: { account_id: "1001", currency: "USD", timezone_name: "UTC" } };
+    if (url.pathname.endsWith("/insights")) return { body: { data: insights } };
+  });
+  await s.owner.action(api.ads.metaOwnershipCheck.checkAdOwnership, { orgId: s.orgId });
+  const [account] = await s.t.run((ctx) => ctx.db.query("metaAdAccounts").collect());
+  const args = { orgId: s.orgId, accountId: account._id };
+  await expect(s.t.action(internal.ads.metaSpend.syncAccount, args)).resolves.toBe(true);
+  vi.setSystemTime(Date.UTC(2026, 11, 26, 12));
+  await s.t.run(async (ctx) => {
+    const customerId = await ctx.db.insert("customers", { orgId: s.orgId, firstName: "Fixture", lastName: "Lead" });
+    const leadId = await ctx.db.insert("leads", {
+      orgId: s.orgId, customerId, source: "Messenger", stage: "LOST",
+      adAttribution: { adId: "9001", source: "messenger", capturedAt: Date.now() },
+    });
+    await ctx.db.insert("leadActivities", { orgId: s.orgId, leadId, action: "STAGE_CHANGED", field: "stage",
+      toValue: "TEST_DRIVE", createdAt: Date.now() });
+  });
+  vi.setSystemTime(Date.UTC(2026, 11, 27, 12));
+  insights = [spendRow("9001", "50.00"), spendRow("9001", "12.34", "2026-12-26")];
+  await expect(s.t.action(internal.ads.metaSpend.syncAccount, args)).resolves.toBe(true);
+  const report = await s.owner.query(api.ads.metaSpend.dashboardSpend, { orgId: s.orgId });
+  expect(report[0].report?.campaigns[0]).toMatchObject({ spendMinor: 6234,
+    attribution: { since: "2026-12-26", leads: 1, qualified: 1, costPerQualifiedMinor: 1234 } });
+});
