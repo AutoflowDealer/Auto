@@ -151,8 +151,10 @@ export const checkAdOwnership = action({
         masterKey: getValidatedEnv().META_ADS_ENCRYPTION_KEY,
       });
       const summary: Infer<typeof ownershipSummary> = { checked: 0, failed: 0, dropped: 0 };
+      const runScope = { orgId: args.orgId, generation: run.generation, identityVersion: run.identityVersion };
+      let sampledAccountId: Id<"metaAdAccounts"> | undefined;
       for (const [index, { accountId, metaAccountId }] of run.accounts.entries()) {
-        const scope = { orgId: args.orgId, accountId, generation: run.generation, identityVersion: run.identityVersion };
+        const scope = { ...runScope, accountId };
         const read =
           opened.kind === "ok"
             ? await enumerateAccountAds(opened.token, metaAccountId, deadline, () =>
@@ -175,12 +177,21 @@ export const checkAdOwnership = action({
         else if (classified.kind === "ok") {
           summary.checked += 1;
           if (args.sample?.metaAccountId === metaAccountId) {
+            sampledAccountId = accountId;
             summary.sample = {
               expectedBloom: countSample(args.sample.expectedBloomIds, classified.byId),
               expectedOther: countSample(args.sample.expectedOtherIds, classified.byId),
             };
           }
         } else summary.failed += 1;
+      }
+      // Another account may have been read after the sample. Recheck the sampled account before returning proof.
+      if (sampledAccountId) {
+        const current = await ctx.runQuery(internal.ads.metaOwnershipInternal.canReadOwnershipPage, {
+          ...runScope,
+          accountId: sampledAccountId,
+        });
+        if (!current) delete summary.sample;
       }
       return summary;
     } catch (error) {

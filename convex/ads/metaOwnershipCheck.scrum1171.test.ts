@@ -150,6 +150,27 @@ describe("what is read and counted", () => {
     expect(calls).toHaveLength(0);
   });
 
+  test.each([
+    { change: "the owner disconnects", checked: 1, dropped: 1 },
+    { change: "the sampled account is deselected", checked: 2, dropped: 0 },
+  ])("a sample is suppressed when $change later in the same run", async ({ change, checked, dropped }) => {
+    const s = await confirmed(["1001", "1002"]);
+    adsGraph({ "1001": [ours("9001")], "1002": [ours("9002")] }, async ({ url }) => {
+      if (url.pathname.endsWith("/act_1002/ads")) {
+        if (change === "the owner disconnects") {
+          await s.owner.mutation(api.ads.metaConnection.disconnect, { orgId: s.orgId });
+        } else {
+          await s.owner.mutation(api.ads.metaConnection.selectAccounts, { orgId: s.orgId, generation: 1, accountIds: ["1002"] });
+        }
+      }
+      return undefined;
+    });
+    await expect(s.owner.action(api.ads.metaOwnershipCheck.checkAdOwnership, {
+      orgId: s.orgId,
+      sample: { metaAccountId: "1001", expectedBloomIds: ["9001"], expectedOtherIds: [] },
+    })).resolves.toEqual({ checked, failed: 0, dropped });
+  });
+
   test("five ads are ours, five are not, a partner ad and a signal-less ad are unknown", async () => {
     const s = await confirmed();
     adsGraph({ "1001": MIXED_ADS });
