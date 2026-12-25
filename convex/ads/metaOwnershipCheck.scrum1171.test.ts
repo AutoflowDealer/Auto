@@ -104,6 +104,52 @@ describe("who may run the check", () => {
 });
 
 describe("what is read and counted", () => {
+  test("an owner verifies the ten known IDs using counts only from the chosen account", async () => {
+    const s = await confirmed(["1001", "1002"]);
+    adsGraph({ "1001": MIXED_ADS, "1002": [ours("9102")] });
+    const outcome = await s.owner.action(api.ads.metaOwnershipCheck.checkAdOwnership, {
+      orgId: s.orgId,
+      sample: {
+        metaAccountId: "1001",
+        expectedBloomIds: MIXED_ADS.slice(0, 5).map(({ id }) => id),
+        expectedOtherIds: MIXED_ADS.slice(5, 10).map(({ id }) => id),
+      },
+    });
+    expect(outcome).toEqual({
+      checked: 2,
+      failed: 0,
+      dropped: 0,
+      sample: {
+        expectedBloom: { ours: 5, not_ours: 0, unknown: 0, missing: 0 },
+        expectedOther: { ours: 0, not_ours: 5, unknown: 0, missing: 0 },
+      },
+    });
+    expect(JSON.stringify(await dumpEverything(s.t))).not.toContain(CANARY.theirAdId);
+  });
+
+  test("unknown and missing sample ads are visible as counts instead of successful matches", async () => {
+    const s = await confirmed();
+    adsGraph({ "1001": [ad("9001", null), theirs("9101")] });
+    const result = await s.owner.action(api.ads.metaOwnershipCheck.checkAdOwnership, {
+      orgId: s.orgId,
+      sample: { metaAccountId: "1001", expectedBloomIds: ["9001", "9999"], expectedOtherIds: ["9101"] },
+    });
+    expect(result.sample).toEqual({
+      expectedBloom: { ours: 0, not_ours: 0, unknown: 1, missing: 1 },
+      expectedOther: { ours: 0, not_ours: 1, unknown: 0, missing: 0 },
+    });
+  });
+
+  test("an ID cannot count toward both groups in an ownership sample", async () => {
+    const s = await confirmed();
+    const calls = adsGraph({ "1001": [ours("9001")] });
+    await expect(s.owner.action(api.ads.metaOwnershipCheck.checkAdOwnership, {
+      orgId: s.orgId,
+      sample: { metaAccountId: "1001", expectedBloomIds: ["9001"], expectedOtherIds: ["9001"] },
+    })).rejects.toThrow(/each verification ad ID only once/);
+    expect(calls).toHaveLength(0);
+  });
+
   test("five ads are ours, five are not, a partner ad and a signal-less ad are unknown", async () => {
     const s = await confirmed();
     adsGraph({ "1001": MIXED_ADS });
@@ -197,6 +243,28 @@ describe("what is read and counted", () => {
 describe("paging", () => {
   const next = (cursor: string) => `https://graph.facebook.com/v25.0/act_1001/ads?after=${cursor}&access_token=LEAKED`;
 
+  test("an unversioned next link supplies only the cursor to the pinned ownership request", async () => {
+    const s = await confirmed();
+    const calls = adsGraph({ "1001": [] }, ({ url }) => {
+      if (url.searchParams.get("after") === "p2") return { body: { data: [ours("9002")] } };
+      return {
+        body: {
+          data: [ours("9001")],
+          paging: { next: "https://graph.facebook.com/act_1001/ads?after=p2&fields=name&limit=1&access_token=LEAKED" },
+        },
+      };
+    });
+
+    await expect(check(s)).resolves.toEqual({ checked: 1, failed: 0, dropped: 0 });
+    const [first, second] = calls.map(({ url }) => url);
+    expect(second?.pathname).toBe(first?.pathname);
+    expect(second?.searchParams.get("fields")).toBe(first?.searchParams.get("fields"));
+    expect(second?.searchParams.get("effective_status")).toBe(first?.searchParams.get("effective_status"));
+    expect(second?.searchParams.get("limit")).toBe(first?.searchParams.get("limit"));
+    expect(second?.searchParams.has("access_token")).toBe(false);
+    expect((await firstAccount(s))?.ownershipCheck).toMatchObject({ oursCount: 2 });
+  });
+
   test("an empty page with a next link is not the end", async () => {
     const s = await confirmed();
     const calls = adsGraph({ "1001": [] }, (call) => {
@@ -212,6 +280,8 @@ describe("paging", () => {
     ["a next link on another origin", { next: "https://evil.example/v25.0/act_1001/ads?after=x" }],
     ["a next link on another edge", { next: "https://graph.facebook.com/v25.0/act_1001/campaigns?after=x" }],
     ["a next link on another account", { next: "https://graph.facebook.com/v25.0/act_1002/ads?after=x" }],
+    ["a versionless link on another account", { next: "https://graph.facebook.com/act_1002/ads?after=x" }],
+    ["a next link with competing cursors", { next: "https://graph.facebook.com/act_1001/ads?after=x&after=y" }],
     ["a next link that is not text", { next: 7 }],
     ["paging that is not an object", "more"],
   ])("%s fails the account and stores no counts", async (_label, paging) => {
@@ -220,7 +290,7 @@ describe("paging", () => {
     await expect(check(s)).resolves.toEqual({ checked: 0, failed: 1, dropped: 0 });
     const row = await firstAccount(s);
     expect(row?.ownershipCheck).toBeUndefined();
-    expect(row?.ownershipFailure).toMatchObject({ reasonCode: "malformed" });
+    expect(row?.ownershipFailure).toMatchObject({ reasonCode: "malformed_paging" });
   });
 
   test.each([
@@ -231,7 +301,7 @@ describe("paging", () => {
     const s = await confirmed();
     adsGraph({ "1001": [] }, () => ({ body: { data: [ours("9001"), row] } }));
     await expect(check(s)).resolves.toEqual({ checked: 0, failed: 1, dropped: 0 });
-    expect((await firstAccount(s))?.ownershipFailure).toMatchObject({ reasonCode: "malformed" });
+    expect((await firstAccount(s))?.ownershipFailure).toMatchObject({ reasonCode: "malformed_row" });
   });
 
   test("disconnecting before the next page stops the Meta read", async () => {
@@ -287,6 +357,19 @@ describe("paging", () => {
 });
 
 describe("a failed read", () => {
+  test("the owner can distinguish an unrecognized HTTP rejection from a malformed success page", async () => {
+    const s = await confirmed();
+    adsGraph({ "1001": [] }, () => ({ status: 400, body: { error: { code: 99999, message: CANARY.body } } }));
+    await check(s);
+    expect((await firstAccount(s))?.ownershipFailure).toMatchObject({ reasonCode: "malformed_http" });
+
+    later();
+    adsGraph({ "1001": [] }, () => ({ body: { data: { body: CANARY.body } } }));
+    await check(s);
+    expect((await firstAccount(s))?.ownershipFailure).toMatchObject({ reasonCode: "malformed_data" });
+    expect(JSON.stringify([await dumpEverything(s.t), logged])).not.toContain(CANARY.body);
+  });
+
   test.each([
     ["missing access on the account's ads", 403, 200, "access_missing"],
     ["a permission error", 400, 10, "access_missing"],
