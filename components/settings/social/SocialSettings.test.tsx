@@ -126,11 +126,15 @@ describe("what is not known is not said", () => {
     expect(screen.queryByRole("switch", { name: "Share new leads among the salespeople" })).toBeNull();
   });
 
-  test("an empty answer about how leads are shared is not shown as off", () => {
+  test("a showroom with no settings stored yet shares no leads, and one press starts it", async () => {
     server.rows["orgSettings:get"] = null;
     render(<IntegrationsPage />);
-    expect(screen.queryByRole("switch", { name: "Share new leads among the salespeople" })).toBeNull();
-    expect(screen.getByRole("alert").textContent).toBe(dictionaries.en.SetSocShareFailed);
+    const name = "Share new leads among the salespeople";
+    expect(screen.queryAllByRole("switch", { name }).map((one) => one.getAttribute("aria-checked"))).toEqual(["false"]);
+    flip(screen, name);
+    await waitFor(() =>
+      expect(server.sent).toEqual([["orgSettings:setGeneratedLeadAutoAssignmentEnabled", { orgId: "org-a", enabled: true }]]),
+    );
   });
 });
 

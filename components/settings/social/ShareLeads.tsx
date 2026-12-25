@@ -17,18 +17,12 @@ function ShareSwitch({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const share = useMutation(api.orgSettings.setGeneratedLeadAutoAssignmentEnabled);
   const { busy, run } = useDirectChange();
   if (settings === undefined) return <div aria-hidden className={cn(skeletonBar, "h-11")} />;
-  // The server answers null when it could not check who is asking. That is not "off".
-  if (settings === null)
-    return (
-      <p role="alert" className="font-bold text-(--show-accent-text)">
-        {t("SetSocShareFailed")}
-      </p>
-    );
+  // Only the owner gets here, so null means no settings row yet; the first press creates it.
   return (
     <Toggle
       label={t("SetSocShareAuto")}
       note={t("SetSocShareAutoNote")}
-      on={settings.generatedLeadAutoAssignmentEnabled ?? false}
+      on={settings?.generatedLeadAutoAssignmentEnabled ?? false}
       busy={busy}
       onChange={(enabled) => void run(() => share({ orgId, enabled }), t("SetSocSaved"))}
     />
