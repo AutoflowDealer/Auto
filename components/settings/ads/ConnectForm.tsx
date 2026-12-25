@@ -61,12 +61,12 @@ export function ConnectForm({ orgId, onBack, onConnected }: Readonly<{
       setProblem({ words: t("SetAdsNoToken") });
       return;
     }
-    // Offline, the client keeps a call, token included, and sends it on reconnect, even after this form is
-    // gone. So it is not handed over. The limit: the flag stays true while the client is refreshing sign-in,
-    // so a drop in that moment can still leave the request queued.
+    // With our server out of reach, the client keeps a call, token included, and sends it on reconnect, even
+    // after this form is gone. So it is not handed over. The limit: the flag stays true while the client is
+    // refreshing sign-in, so a drop in that moment can still leave the request queued.
     if (!convex.connectionState().isWebSocketConnected) {
       input.value = "";
-      setProblem({ words: t("SetAdsNoInternet") });
+      setProblem({ words: t("SetAdsNoServer") });
       return;
     }
     running.current = true;

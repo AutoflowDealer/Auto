@@ -30,9 +30,9 @@ export const refusalWord = (error: unknown, otherwise: AdsWord): AdsWord => REFU
 
 export const saysNotAvailable = (error: Error) => getErrorMessage(error) === NOT_AVAILABLE;
 
-const LISTED_MOVED: readonly string[] = [META_ADS_MESSAGES.badSelection, META_ADS_MESSAGES.stale];
+const LISTED_MOVED: ReadonlySet<string> = new Set([META_ADS_MESSAGES.badSelection, META_ADS_MESSAGES.stale]);
 /** What was picked no longer fits the connection: another window changed it. */
-export const listMoved = (error: unknown) => LISTED_MOVED.includes(getErrorMessage(error));
+export const listMoved = (error: unknown) => LISTED_MOVED.has(getErrorMessage(error));
 
 type NamedAccount = Readonly<{ accountId: string; name: string }>;
 /** Whether another account of the list carries the same name, so that only the numbers tell them apart. */

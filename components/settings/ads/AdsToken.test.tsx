@@ -8,7 +8,7 @@ import { ConvexError } from "convex/values";
 import AdsSettingsPage from "@/app/(dashboard)/[orgId]/settings/ads/page";
 import { META_ADS_MESSAGES } from "@/convex/ads/metaConnectionErrors";
 import { META_ADS_NOT_AVAILABLE } from "@/convex/ads/metaPilot";
-import { connection, en, finish, heading, OFF, paste, PASTED, press, server, shown, toast, tokenField } from "@/test-utils/adsSettingsPage";
+import { ar, connection, en,finish, heading, OFF, paste, PASTED, press, server, shown, toast, tokenField } from "@/test-utils/adsSettingsPage";
 
 vi.mock("convex/react", async () => (await import("@/test-utils/adsSettingsPage")).convexReact);
 vi.mock("@/components/ui/sonner", async () => ({ toast: (await import("@/test-utils/adsSettingsPage")).toast }));
@@ -136,7 +136,10 @@ test("an empty field is answered here, without asking the server", () => {
   expect(server.sent).toEqual([]);
 });
 
-test("with no connection the token is not handed to the client, and reconnecting sends nothing by itself", async () => {
+test("with our server out of reach the token is not handed to the client, and reconnecting sends nothing by itself", async () => {
+  // The closed socket shows only that our server was not reached, whatever the reason.
+  expect(en.SetAdsNoServer).not.toContain("no internet");
+  expect(ar.SetAdsNoServer).not.toContain("ما في اتصال بالإنترنت");
   server.online = false;
   const page = openForm();
   const field = tokenField();
@@ -144,7 +147,7 @@ test("with no connection the token is not handed to the client, and reconnecting
   await finish(en.SetAdsCheck);
   expect(server.sent).toEqual([]);
   expect(field.value).toBe("");
-  expect(screen.getByRole("alert").textContent).toBe(en.SetAdsNoInternet);
+  expect(screen.getByRole("alert").textContent).toBe(en.SetAdsNoServer);
   expect(document.activeElement).toBe(field);
 
   server.online = true;
