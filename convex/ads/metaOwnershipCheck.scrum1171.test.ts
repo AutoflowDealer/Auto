@@ -211,6 +211,7 @@ describe("paging", () => {
   test.each([
     ["a next link on another origin", { next: "https://evil.example/v25.0/act_1001/ads?after=x" }],
     ["a next link on another edge", { next: "https://graph.facebook.com/v25.0/act_1001/campaigns?after=x" }],
+    ["a next link on another account", { next: "https://graph.facebook.com/v25.0/act_1002/ads?after=x" }],
     ["a next link that is not text", { next: 7 }],
     ["paging that is not an object", "more"],
   ])("%s fails the account and stores no counts", async (_label, paging) => {
@@ -231,6 +232,19 @@ describe("paging", () => {
     adsGraph({ "1001": [] }, () => ({ body: { data: [ours("9001"), row] } }));
     await expect(check(s)).resolves.toEqual({ checked: 0, failed: 1, dropped: 0 });
     expect((await firstAccount(s))?.ownershipFailure).toMatchObject({ reasonCode: "malformed" });
+  });
+
+  test("disconnecting before the next page stops the Meta read", async () => {
+    const s = await confirmed();
+    const calls = adsGraph({ "1001": [] }, async (call) => {
+      if (call.url.searchParams.has("after")) return { body: { data: [] } };
+      await s.owner.mutation(api.ads.metaConnection.disconnect, { orgId: s.orgId });
+      return { body: { data: [ours("9001")], paging: { next: next("p2") } } };
+    });
+
+    await expect(check(s)).resolves.toEqual({ checked: 0, failed: 0, dropped: 1 });
+    expect(calls).toHaveLength(1);
+    expect((await firstAccount(s))?.ownershipCheck).toBeUndefined();
   });
 
   const endless = (pages: number) => {

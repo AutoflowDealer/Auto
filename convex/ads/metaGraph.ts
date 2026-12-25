@@ -117,7 +117,7 @@ function edgeOf(url: URL): string {
  * "none" only when there is no `paging`, or it is an object with no `next`. Any other shape is not a last
  * page. A `next` URL must stay on the fixed origin and on the edge being read.
  */
-function nextPageUrl(paging: unknown, edge: string): URL | "none" | "invalid" {
+function nextPageUrl(paging: unknown, first: URL, samePath: boolean): URL | "none" | "invalid" {
   if (paging === undefined) return "none";
   if (typeof paging !== "object" || paging === null || Array.isArray(paging)) return "invalid";
   const { next } = paging as { next?: unknown };
@@ -125,7 +125,8 @@ function nextPageUrl(paging: unknown, edge: string): URL | "none" | "invalid" {
   if (typeof next !== "string") return "invalid";
   try {
     const url = new URL(next);
-    if (url.origin !== GRAPH_ORIGIN || edgeOf(url) !== edge) return "invalid";
+    const matches = samePath ? url.pathname === first.pathname : edgeOf(url) === edgeOf(first);
+    if (url.origin !== GRAPH_ORIGIN || !matches) return "invalid";
     url.searchParams.delete("access_token");
     return url;
   } catch {
@@ -141,12 +142,17 @@ async function readAllPages<T>(
   first: URL,
   token: string,
   parseRow: (row: unknown) => T | null,
-  { maxPages = META_ADS_MAX_PAGES, deadline = Number.POSITIVE_INFINITY } = {}
+  {
+    maxPages = META_ADS_MAX_PAGES,
+    deadline = Number.POSITIVE_INFINITY,
+    samePath = false,
+    canRead = async () => true,
+  }: { maxPages?: number; deadline?: number; samePath?: boolean; canRead?: () => Promise<boolean> } = {}
 ): Promise<GraphResult<T[]>> {
   const rows: T[] = [];
   let url = first;
   for (let page = 0; page < maxPages; page += 1) {
-    if (Date.now() >= deadline) return { kind: "failed", reasonCode: "incomplete" };
+    if (!(await canRead()) || Date.now() >= deadline) return { kind: "failed", reasonCode: "incomplete" };
     const res = await getJson(url, token);
     if (res.kind !== "ok") return res;
     const data = res.value?.data;
@@ -156,7 +162,7 @@ async function readAllPages<T>(
       if (row === null) return { kind: "failed", reasonCode: "malformed" };
       rows.push(row);
     }
-    const next = nextPageUrl(res.value?.paging, edgeOf(first));
+    const next = nextPageUrl(res.value?.paging, first, samePath);
     if (next === "none") return { kind: "ok", value: rows };
     if (next === "invalid") return { kind: "failed", reasonCode: "malformed" };
     url = next;
@@ -241,7 +247,12 @@ function parseAd(row: unknown): AccountAd | null {
 }
 
 /** Reads all the ads of one ad account, completely or not at all. `deadline` stops the next page. */
-export async function enumerateAccountAds(token: string, accountId: string, deadline: number): Promise<GraphResult<AccountAd[]>> {
+export async function enumerateAccountAds(
+  token: string,
+  accountId: string,
+  deadline: number,
+  canRead: () => Promise<boolean>
+): Promise<GraphResult<AccountAd[]>> {
   // The id goes into the path, so anything but digits is refused.
   if (!/^[0-9]+$/.test(accountId)) return { kind: "failed", reasonCode: "malformed" };
   const url = graphUrl(`/act_${accountId}/ads`, {
@@ -249,5 +260,5 @@ export async function enumerateAccountAds(token: string, accountId: string, dead
     effective_status: JSON.stringify(LISTABLE_AD_STATUSES),
     limit: String(PAGE_LIMIT),
   });
-  return await readAllPages(url, token, parseAd, { maxPages: META_ADS_MAX_AD_PAGES, deadline });
+  return await readAllPages(url, token, parseAd, { maxPages: META_ADS_MAX_AD_PAGES, deadline, samePath: true, canRead });
 }

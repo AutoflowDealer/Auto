@@ -205,7 +205,7 @@ export const recordHealth = internalMutation({
   args: { orgId: v.id("organizations"), generation: v.number(), outcome: healthOutcomeValidator },
   handler: async (ctx, args): Promise<{ applied: boolean }> => {
     const row = await findConnection(ctx, args.orgId);
-    if (!row || row.generation !== args.generation || row.status === "disconnected") return { applied: false };
+    if (!row || row.generation !== args.generation || !sealedTokenOf(row)) return { applied: false };
     if (!(await isCheckableOrg(ctx, args.orgId))) return { applied: false };
     const now = Date.now();
     const outcome = args.outcome;

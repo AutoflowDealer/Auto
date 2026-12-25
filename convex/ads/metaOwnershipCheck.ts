@@ -114,16 +114,19 @@ export const checkAdOwnership = action({
       });
       const summary = { checked: 0, failed: 0, dropped: 0 };
       for (const [index, { accountId, metaAccountId }] of run.accounts.entries()) {
-        const read = opened.kind === "ok" ? await enumerateAccountAds(opened.token, metaAccountId, deadline) : opened;
+        const scope = { orgId: args.orgId, accountId, generation: run.generation, identityVersion: run.identityVersion };
+        const read =
+          opened.kind === "ok"
+            ? await enumerateAccountAds(opened.token, metaAccountId, deadline, () =>
+                ctx.runQuery(internal.ads.metaOwnershipInternal.canReadOwnershipPage, scope)
+              )
+            : opened;
         const outcome =
           read.kind === "ok"
             ? { kind: "ok" as const, ...tally(read.value, run.identity) }
             : { kind: "failed" as const, reasonCode: read.reasonCode };
         const { applied, stop } = await ctx.runMutation(internal.ads.metaOwnershipInternal.recordOwnership, {
-          orgId: args.orgId,
-          accountId,
-          generation: run.generation,
-          identityVersion: run.identityVersion,
+          ...scope,
           outcome,
         });
         if (stop) {

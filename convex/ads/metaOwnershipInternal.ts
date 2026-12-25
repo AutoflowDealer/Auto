@@ -1,4 +1,6 @@
 import { ConvexError, v } from "convex/values";
+import { internalQuery, type QueryCtx } from "../_generated/server";
+import type { Infer } from "convex/values";
 import { internalMutation } from "../functions";
 import { requireOwner } from "../utils/tenancy";
 import { META_ADS_MESSAGES } from "./metaConnectionErrors";
@@ -54,25 +56,45 @@ export const ownershipOutcomeValidator = v.union(
   v.object({ kind: v.literal("failed"), reasonCode: v.string() })
 );
 
+const ownershipScope = {
+  orgId: v.id("organizations"),
+  accountId: v.id("metaAdAccounts"),
+  generation: v.number(),
+  identityVersion: v.number(),
+};
+const ownershipScopeValidator = v.object(ownershipScope);
+
+async function checkScope(ctx: QueryCtx, scope: Infer<typeof ownershipScopeValidator>) {
+  if (!isCurrent(await findConnection(ctx, scope.orgId), scope)) return { kind: "stop" } as const;
+  if (!(await isCheckableOrg(ctx, scope.orgId))) return { kind: "stop" } as const;
+  const account = await ctx.db.get(scope.accountId);
+  if (!account || account.orgId !== scope.orgId || account.reasonCode === "deselected") {
+    return { kind: "drop" } as const;
+  }
+  return { kind: "current", account } as const;
+}
+
+export const canReadOwnershipPage = internalQuery({
+  args: ownershipScope,
+  returns: v.boolean(),
+  handler: async (ctx, scope) => (await checkScope(ctx, scope)).kind === "current",
+});
+
 /**
  * Writes one account's result. Dropped unless the connection, the identity, the pilot list, the org and
  * the account's selection are still what the run started from. A failure stores no counts.
  */
 export const recordOwnership = internalMutation({
   args: {
-    orgId: v.id("organizations"),
-    accountId: v.id("metaAdAccounts"),
-    generation: v.number(),
-    identityVersion: v.number(),
+    ...ownershipScope,
     outcome: ownershipOutcomeValidator,
   },
   handler: async (ctx, args): Promise<{ applied: boolean; stop?: true }> => {
-    const dropped = { applied: false };
+    const scope = await checkScope(ctx, args);
+    if (scope.kind === "stop") return { applied: false, stop: true };
+    if (scope.kind === "drop") return { applied: false };
+    const { account } = scope;
     const fence = { generation: args.generation, identityVersion: args.identityVersion };
-    if (!isCurrent(await findConnection(ctx, args.orgId), fence)) return { applied: false, stop: true };
-    if (!(await isCheckableOrg(ctx, args.orgId))) return { applied: false, stop: true };
-    const account = await ctx.db.get(args.accountId);
-    if (!account || account.orgId !== args.orgId || account.reasonCode === "deselected") return dropped;
 
     const now = Date.now();
     const outcome = args.outcome;
