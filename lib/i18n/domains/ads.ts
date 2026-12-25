@@ -12,8 +12,11 @@ const messages = defineBilingualMessages({
   AdsSpendingPending: ["Spending has not arrived yet", "المصروف لسا ما وصل"],
   AdsSuggestions: ["Today's suggestions", "اقتراحات اليوم"],
   AdsSuggestionsPending: ["Suggestions start after the first figures arrive.", "الاقتراحات بتبلّش بس توصل أول أرقام."],
+  AdsSuggestionsEmpty: ["No suggestions yet.", "لسا ما في اقتراحات."],
   AdsCampaigns: ["Campaigns", "الحملات"],
   AdsCampaignsPending: ["Campaigns appear here once the spending arrives from Facebook.", "الحملات بتبيّن هون بس يوصل المصروف من فيسبوك."],
+  AdsCampaignsEmpty: ["No campaigns reported spending in this period.", "ما في حملات ظهر إلها مصروف بهالفترة."],
+  AdsFiguresFailed: ["Meta figures could not be refreshed.", "ما قدرنا نحدّث الأرقام من ميتا."],
 });
 
 export const adsEn = messages.en;

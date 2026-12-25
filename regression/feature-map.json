@@ -1547,6 +1547,7 @@
         "app/(dashboard)/[orgId]/ads/page.tsx",
         "components/settings/ads/**",
         "convex/ads/metaConnection.ts",
+        "convex/ads/metaSpend.ts",
         "convex/memberships.ts",
         "convex/organizations.ts"
       ],

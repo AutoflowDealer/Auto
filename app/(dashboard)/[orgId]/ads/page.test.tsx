@@ -25,3 +25,20 @@ test.each([["en", en], ["ar", ar]] as const)("shows the connected account and pe
   expect(screen.getByRole("link", { name: words.AdsSettingsLink }).getAttribute("href")).toBe("/org-a/settings/ads");
   expect(server.sent).toEqual([]);
 });
+
+test("places the measured spend and campaigns in the existing Ads sections", () => {
+  server.reset();
+  Object.assign(server.membership ?? {}, { permissions: [PERMISSIONS.VIEW_ADS_PERFORMANCE] });
+  server.spend = [{
+    accountId: MAIN.accountId, name: MAIN.name, currency: "USD", syncFailed: false,
+    report: { since: "2026-11-27", until: "2026-12-24", fetchedAt: 0, totalMinor: 1200,
+      campaigns: [{ id: "campaign-a", name: "Bloom Campaign", spendMinor: 700 }] },
+  }];
+
+  render(<AdsPage />);
+
+  expect(screen.getByText("$12.00")).not.toBeNull();
+  expect(screen.getByText("$7.00")).not.toBeNull();
+  expect(screen.getByText("Bloom Campaign")).not.toBeNull();
+  expect(screen.queryByText(en.AdsSpendingPending)).toBeNull();
+});
