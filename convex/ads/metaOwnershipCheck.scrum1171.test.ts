@@ -366,6 +366,19 @@ describe("the fence: a result is written only if nothing moved", () => {
     expect(row?.ownershipFailure).toBeUndefined();
   });
 
+  test("disconnecting during the first account stops reads for remaining accounts", async () => {
+    const s = await confirmed(["1001", "1002"]);
+    const calls = adsGraph({ "1001": [ours("9001")], "1002": [ours("9002")] }, async (call) => {
+      if (call.url.pathname.endsWith("/act_1001/ads")) {
+        await s.owner.mutation(api.ads.metaConnection.disconnect, { orgId: s.orgId });
+      }
+      return undefined;
+    });
+
+    await expect(check(s)).resolves.toEqual({ checked: 0, failed: 0, dropped: 2 });
+    expect(calls.map(({ url }) => url.pathname)).toEqual([expect.stringMatching(/\/act_1001\/ads$/)]);
+  });
+
   test("an account of another organization is never written through this organization's check", async () => {
     const s = await confirmed();
     const foreign = await s.t.run((ctx) =>

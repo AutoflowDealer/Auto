@@ -113,19 +113,23 @@ export const checkAdOwnership = action({
         masterKey: getValidatedEnv().META_ADS_ENCRYPTION_KEY,
       });
       const summary = { checked: 0, failed: 0, dropped: 0 };
-      for (const { accountId, metaAccountId } of run.accounts) {
+      for (const [index, { accountId, metaAccountId }] of run.accounts.entries()) {
         const read = opened.kind === "ok" ? await enumerateAccountAds(opened.token, metaAccountId, deadline) : opened;
         const outcome =
           read.kind === "ok"
             ? { kind: "ok" as const, ...tally(read.value, run.identity) }
             : { kind: "failed" as const, reasonCode: read.reasonCode };
-        const { applied } = await ctx.runMutation(internal.ads.metaOwnershipInternal.recordOwnership, {
+        const { applied, stop } = await ctx.runMutation(internal.ads.metaOwnershipInternal.recordOwnership, {
           orgId: args.orgId,
           accountId,
           generation: run.generation,
           identityVersion: run.identityVersion,
           outcome,
         });
+        if (stop) {
+          summary.dropped += run.accounts.length - index;
+          break;
+        }
         if (!applied) summary.dropped += 1;
         else if (outcome.kind === "ok") summary.checked += 1;
         else summary.failed += 1;

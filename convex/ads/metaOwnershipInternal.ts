@@ -66,11 +66,11 @@ export const recordOwnership = internalMutation({
     identityVersion: v.number(),
     outcome: ownershipOutcomeValidator,
   },
-  handler: async (ctx, args): Promise<{ applied: boolean }> => {
+  handler: async (ctx, args): Promise<{ applied: boolean; stop?: true }> => {
     const dropped = { applied: false };
     const fence = { generation: args.generation, identityVersion: args.identityVersion };
-    if (!isCurrent(await findConnection(ctx, args.orgId), fence)) return dropped;
-    if (!(await isCheckableOrg(ctx, args.orgId))) return dropped;
+    if (!isCurrent(await findConnection(ctx, args.orgId), fence)) return { applied: false, stop: true };
+    if (!(await isCheckableOrg(ctx, args.orgId))) return { applied: false, stop: true };
     const account = await ctx.db.get(args.accountId);
     if (!account || account.orgId !== args.orgId || account.reasonCode === "deselected") return dropped;
 
