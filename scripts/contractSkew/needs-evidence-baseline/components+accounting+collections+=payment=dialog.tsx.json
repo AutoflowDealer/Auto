@@ -5,7 +5,7 @@
     {
       "surface": "web",
       "file": "components/accounting/collections/PaymentDialog.tsx",
-      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:63:13",
+      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:67:13",
       "functionId": "collections:recordPayment",
       "contractPath": "bankAccountId",
       "kind": "TYPE_UNKNOWN",
@@ -15,27 +15,27 @@
       "rationale": "Payment bankAccountId is conditionally spread when needsBank and asserted from selection state. Native optional bankAccounts ID matches intended optionality. Namespace and financial attribution remain UNKNOWN.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"1a207fb985e1be4c03be64ed234026792b0f23a9\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the form is keyed by the debt so each one starts empty; the lines that build this argument are unchanged and moved lines only. Earlier review history is in this shard at commit d22a2c167. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"7f0a5b9e2076030b2b882a7dc608ee1b1181ccc2\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/collections/PaymentDialog.tsx",
-      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:63:13",
+      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:67:13",
       "functionId": "collections:recordPayment",
       "contractPath": "idempotencyKey",
       "kind": "TYPE_UNKNOWN",
       "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
       "fingerprint": "92b6fcbbf29d0cd9",
       "multiplicity": 1,
-      "rationale": "Payment key is a ref initialized by a collection-payment UUID before sending. Native requires string. No concrete wrong primitive is shown; retained-key correctness and economic replay behavior are not certified.",
+      "rationale": "Payment key is minted by useCommandIdentity for the debt's intent and kept until the payment succeeds. Native requires string. No concrete wrong primitive is shown; economic replay behavior is not certified here.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"1a207fb985e1be4c03be64ed234026792b0f23a9\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the key now comes from useCommandIdentity, one kept for each debt until its payment succeeds; for() returns a string, so the sent type is the same and the value stays UNKNOWN. Earlier review history is in this shard at commit d22a2c167. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"7f0a5b9e2076030b2b882a7dc608ee1b1181ccc2\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/collections/PaymentDialog.tsx",
-      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:63:13",
+      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:67:13",
       "functionId": "collections:recordPayment",
       "contractPath": "method",
       "kind": "TYPE_UNKNOWN",
@@ -45,12 +45,12 @@
       "rationale": "The actual payment invocation asserts method to the recorded collection-payment union and no unsupported concrete choice was established. The picker's native method literals were CASH, BANK_TRANSFER, CARD and OTHER; PR #868 narrows them to CASH, BANK_TRANSFER and CARD (OTHER is refused by the backend), so the sent value is a subset of the literals the fingerprint was taken against. SCRUM-711/2026-11-01 resolve the missing tracking fields; the assertion still does not prove runtime membership.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"1a207fb985e1be4c03be64ed234026792b0f23a9\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the form is keyed by the debt so each one starts empty; the lines that build this argument are unchanged and moved lines only. Earlier review history is in this shard at commit d22a2c167. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"7f0a5b9e2076030b2b882a7dc608ee1b1181ccc2\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/collections/PaymentDialog.tsx",
-      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:63:13",
+      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:67:13",
       "functionId": "collections:recordPayment",
       "contractPath": "paymentDate",
       "kind": "TYPE_UNKNOWN",
@@ -60,7 +60,7 @@
       "rationale": "Collection paymentDate uses the shared UTC parser wrapper, with native required number. No specific wrong primitive is identified; valid dates, open periods and financial posting semantics remain unproved.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"1a207fb985e1be4c03be64ed234026792b0f23a9\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the form is keyed by the debt so each one starts empty; the lines that build this argument are unchanged and moved lines only. Earlier review history is in this shard at commit d22a2c167. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"7f0a5b9e2076030b2b882a7dc608ee1b1181ccc2\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     }
   ]
 }
