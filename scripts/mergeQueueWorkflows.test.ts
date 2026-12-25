@@ -7,6 +7,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
+import { parse } from "yaml";
 import { decide } from "./ci/selectUnitTests.mjs";
 import { resolveBaseRef } from "../quality/guardrails/check.mjs";
 
@@ -104,6 +105,105 @@ describe("the queue producers cannot be supplied by the candidate tree", () => {
 
   test("scenario-runner is untouched: its evidence is bound to the pull_request merge ref", () => {
     expect(triggers(workflow("scenario-runner.yml"))).not.toContain("merge_group");
+  });
+});
+
+// SCRUM-1271: some workflows deploy to a disposable local backend without a type check, because the required
+// `convex-backend` job type-checks the same commit (docs/adr/2026-12-17-scrum1149-convex-typecheck-dedupe.md).
+describe("the type check that lets local deploys skip theirs", () => {
+  type Step = { name?: string; run?: string; if?: string; shell?: string; "continue-on-error"?: unknown };
+  type Workflow = { on: Record<string, unknown>; jobs: Record<string, { steps?: Step[] }> };
+  const parsed = (file: string): Workflow => parse(workflow(file));
+  /** A `run:` block's commands: comment lines dropped first (a `\` ending one continues nothing), then lines joined. */
+  const commands = (run = "") =>
+    run.replace(/^\s*#.*$/gm, "").replace(/\\\n\s*/g, " ").split("\n").map((line) => line.trim()).filter(Boolean);
+
+  test("test.yml runs on the queue commit and on a push to main", () => {
+    expect(parsed("test.yml").on.merge_group).toEqual({ types: ["checks_requested"], branches: ["main"] });
+    expect(parsed("test.yml").on.push).toEqual({ branches: ["main"] });
+  });
+
+  test("convex-backend is required, cannot be skipped or forgiven, and runs exactly the type-checking commands", () => {
+    expect(contexts).toContain("convex-backend");
+    // `defaults` can swap the shell of every `run:` block for one that does not stop on a failed command.
+    expect(parsed("test.yml")).not.toHaveProperty("defaults");
+    const job = parsed("test.yml").jobs["convex-backend"];
+    // `if` or a failed `needs` skips the job, and a skipped job satisfies a required check. `name` renames the check.
+    for (const key of ["if", "needs", "name", "continue-on-error", "defaults"]) expect(job, key).not.toHaveProperty(key);
+    const steps = job?.steps ?? [];
+    for (const step of steps) expect(step).not.toHaveProperty("continue-on-error");
+    const checking = steps.find((step) => step.name === "Generate Convex bindings and validate backend types");
+    // The whole list: an earlier `exit 0` or `if false; then` would leave the last line in place and never run it.
+    expect(commands(checking?.run)).toEqual([
+      "pnpm exec convex dev --once --typecheck disable || true",
+      "pnpm exec convex env set CLERK_JWT_ISSUER_DOMAIN https://ci-placeholder.clerk.accounts.dev",
+      "pnpm exec convex env set CLERK_DEV_JWT_ISSUER_DOMAIN https://ci-placeholder-dev.clerk.accounts.dev",
+      "pnpm exec convex dev --once --typecheck enable",
+    ]);
+    expect(checking).not.toHaveProperty("if");
+    expect(checking).not.toHaveProperty("shell");
+  });
+
+  // An exact list, not a parse of flags: a new, changed or removed deploy line fails until someone edits it here.
+  test("every deploy line in every workflow is on this list, with or without a type check", () => {
+    const deploys = readdirSync(resolve(process.cwd(), ".github/workflows"))
+      .filter((file) => /\.ya?ml$/.test(file))
+      .sort()
+      .flatMap((file) =>
+        Object.values(parsed(file).jobs)
+          .flatMap((job) => job.steps ?? [])
+          .flatMap((step) => commands(step.run))
+          .filter((line) => /\bconvex\b.*\bdeploy\b/.test(line))
+          .map((command) => ({ file, command })),
+      );
+
+    // May skip the type check: a disposable local backend, on a commit that `convex-backend` type-checks.
+    const LOCAL = "pnpm exec convex deploy --typecheck disable --yes";
+    // May skip it: the older trusted runs deploy a staged candidate to a throwaway container backend.
+    const CONTAINER = [
+      "docker run --rm",
+      "--name autoflow-trusted-staged-backend-deploy",
+      '--network "container:${AUTOFLOW_LOCAL_CONVEX_CONTAINER}"',
+      "--read-only",
+      "--tmpfs /tmp:rw,size=512m",
+      "--cap-drop ALL",
+      "--security-opt no-new-privileges",
+      '--volume "$RUNNER_TEMP/candidate-backend:/app:ro"',
+      '--volume "$GITHUB_WORKSPACE/trusted/node_modules:/app/node_modules:ro"',
+      "--workdir /app",
+      "--env HOME=/tmp/home",
+      "--env CONVEX_SELF_HOSTED_URL",
+      "--env CONVEX_SELF_HOSTED_ADMIN_KEY",
+      "node:22.21.1-bookworm-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5",
+      "node /app/node_modules/convex/bin/main.js deploy --typecheck disable --codegen disable --yes",
+    ].join("  ");
+    // Everything below type-checks: these two name it, and production keeps the CLI default.
+    const CHECKED = "pnpm exec convex deploy --typecheck enable --yes";
+    const PREVIEW = [
+      "pnpm exec convex deploy",
+      "--typecheck enable",
+      '--preview-create "$CONVEX_PREVIEW_NAME"',
+      "--preview-run e2eBootstrap:markPreviewDeployment",
+      `--cmd 'echo "NEXT_PUBLIC_CONVEX_URL=$NEXT_PUBLIC_CONVEX_URL" >> "$GITHUB_ENV"; echo "CONVEX_PREVIEW_URL=$NEXT_PUBLIC_CONVEX_URL" >> "$GITHUB_ENV"'`,
+      "--cmd-url-env-var-name NEXT_PUBLIC_CONVEX_URL",
+    ].join("  ");
+
+    expect(deploys).toEqual([
+      { file: "bombadil-explorer-signed-in.yml", command: LOCAL },
+      { file: "bombadil-explorer.yml", command: LOCAL },
+      // Five jobs; YAML aliases repeat the deploy step.
+      ...Array(5).fill({ file: "browser-attack-swarm.yml", command: CONTAINER }),
+      { file: "deal-scenarios-e2e.yml", command: `retry_convex ${PREVIEW}` },
+      { file: "deploy-production.yml", command: "pnpm exec convex deploy" },
+      { file: "deploy-production.yml", command: "pnpm exec convex deploy" },
+      { file: "explorer-shard-benchmark.yml", command: CHECKED },
+      { file: "hunt-preview.yml", command: PREVIEW },
+      { file: "pilot-role-audit.yml", command: CHECKED },
+      { file: "regression-library.yml", command: CHECKED },
+      { file: "regression-library.yml", command: CHECKED },
+      { file: "trusted-accounting-rehearsal.yml", command: CONTAINER },
+      { file: "trusted-main-e2e.yml", command: LOCAL },
+    ]);
   });
 });
 

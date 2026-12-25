@@ -208,12 +208,14 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // checkout or secret other than the Clerk keys the suite already read.
     // Verify now runs exactly always(), so a missing baseline refuses (#760 round 3).
     // Previous pin 3ff3286a70bdbaffe6a228184f7c1933c4c9c111b08925c9bee2b3412709c437.
-    "4022cb739d446ac59dc204737ebbc5eb1bf08dda9c586b9a079ed754a016baa1",
+    // SCRUM-1271: the local deploy skips the type check that `convex-backend` already ran. No trigger, grant, checkout or secret changed. Previous pin 4022cb739d446ac59dc204737ebbc5eb1bf08dda9c586b9a079ed754a016baa1.
+    "c650d1e5e6eec13ce78f607876dee26dfcc8f31c813ca2068e423fba10e30723",
   // SCRUM-1005: advisory Bombadil explorer of the signed-out pages (main, nightly,
   // manual; no pull_request trigger). The explorer step blanks the local admin key
   // and holds no secret; only the app step reads the two Clerk values.
   "bombadil-explorer.yml":
-    "b90bd209372a11c6cb2b87d6901341abb3679cae7fe7a9ce3aace2128ff9c2f8",
+    // SCRUM-1271: the local deploy skips the type check that `convex-backend` already ran. No trigger, grant, checkout or secret changed. Previous pin b90bd209372a11c6cb2b87d6901341abb3679cae7fe7a9ce3aace2128ff9c2f8.
+    "da0493e9502d33e4c7fab6f75f935657c60279e6bbd2e353b7db3c1d5f4757c9",
   // SCRUM-1177: advisory signed-in Bombadil explorer, one job per product role (main,
   // nightly, manual; no pull_request trigger). Only the sign-in step holds the E2E
   // seat credentials; the explorer step blanks the local admin key and holds no
@@ -231,5 +233,6 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
   // next one; two roles run at a time. It still runs only main. No step, secret, grant or checkout
   // changed. Previous pin 2031319934f9fb4537be956d2371bb97beb7d66132767a064cda6786112ed623.
   "bombadil-explorer-signed-in.yml":
-    "4c065abe2914394d3271c6695ccde9f7f2f06318e21a4ce712fb6043286b21a3",
+    // SCRUM-1271: the local deploy skips the type check that `convex-backend` already ran. No trigger, grant, checkout or secret changed. Previous pin 4c065abe2914394d3271c6695ccde9f7f2f06318e21a4ce712fb6043286b21a3.
+    "e223aa393ceb8cb498d822b2c8ad5fdcaae71b168d4e37ce0e57af11d305d796",
 };
