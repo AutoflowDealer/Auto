@@ -202,8 +202,8 @@ const financeApplicationStages = defineBilingualMessages({
 const financeApplicationTerms = defineBilingualMessages({
   CustomerStatusReqs: ["Customer Status Requirements", "متطلبات حالة العميل"],
   NoCustomerStatusesConfigured: [
-    "No customer statuses configured yet — set them up in Finance Settings.",
-    "لم يتم تكوين حالات العميل بعد — قم بإعدادها في إعدادات التمويل.",
+    "No customer statuses configured yet — set them up in Settings, under Lead sources.",
+    "لم يتم تكوين حالات العميل بعد — قم بإعدادها في الإعدادات، في صفحة «من وين بيجوا المهتمين».",
   ],
   SelectStatusFilter: [
     "Select customer status to view available financing companies.",

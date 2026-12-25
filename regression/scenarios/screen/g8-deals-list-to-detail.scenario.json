@@ -55,6 +55,6 @@
     "hooks/use-permissions.ts",
     "app/**/applications/**",
     "app/**/settings/finance/**",
-    "components/settings/FinanceCompanyDialog.tsx"
+    "components/settings/finance/TermsDialog.tsx"
   ]
 }

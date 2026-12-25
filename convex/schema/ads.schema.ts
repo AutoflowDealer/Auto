@@ -51,13 +51,49 @@ export const orgAdsSettingsValidator = v.object({
   aiSummaryEnabled: v.optional(v.boolean()),
 });
 
+/** S2: the state of one org's Meta ads connection. `disconnected` is a row with no secret. */
+export const metaAdConnectionStatusValidator = v.union(
+  v.literal("healthy"),
+  v.literal("lost"),
+  v.literal("failed"),
+  v.literal("disconnected"),
+);
+
+/** An ad account discovered with the token and waiting for the owner to pick it (no secret, no money). */
+export const pendingAdAccountValidator = v.object({
+  accountId: v.string(),
+  name: v.string(),
+  currency: v.string(),
+});
+
 export const adsTables = {
+  // S2: one row per org. `ciphertext`/`iv` are the AES-GCM sealed token (domain-separated key and
+  // AAD, convex/ads/metaAdsCrypto.ts); no plaintext is ever stored. `generation` fences every async
+  // result: connect and disconnect bump it, and a result carrying an older number is dropped.
+  metaAdConnections: defineTable({
+    orgId: v.id("organizations"),
+    generation: v.number(),
+    status: metaAdConnectionStatusValidator,
+    reasonCode: v.optional(v.string()),
+    ciphertext: v.optional(v.string()),
+    iv: v.optional(v.string()),
+    keyVersion: v.optional(v.number()),
+    pendingAccounts: v.array(pendingAdAccountValidator),
+    connectedAt: v.optional(v.number()),
+    lastCheckedAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  }).index("by_org", ["orgId"]),
+
   metaAdAccounts: defineTable({
     orgId: v.id("organizations"),
     metaAccountId: v.string(),
     name: v.string(),
     currency: v.string(),
     status: metaAdAccountStatusValidator,
+    // S2: why the account is `lost` or `failed` (a fixed code), and Meta's own `account_status`,
+    // kept apart from our connection status. Both optional so S1 rows stay valid.
+    reasonCode: v.optional(v.string()),
+    metaAccountStatus: v.optional(v.number()),
     // D9: spend and leads keep separate freshness clocks; each moves only on a successful sync.
     lastSpendSyncAt: v.optional(v.number()),
     lastLeadsSyncAt: v.optional(v.number()),

@@ -1,0 +1,180 @@
+/**
+ * SCRUM-1171 S2: the one read-only Meta Graph client for ads discovery and health.
+ *
+ * - Fixed origin and version; only GET exists here, so no write endpoint is reachable.
+ * - The token travels in the `Authorization: Bearer` header (RFC 6750), never in the URL.
+ * - A `paging.next` URL is accepted only on the fixed origin, and its `access_token` query is dropped.
+ * - Errors are classified into fixed reason codes from the allowlisted `error.code` and
+ *   `error.error_subcode` fields. The Graph body and the token are never returned, thrown or logged.
+ *
+ * Meta docs: https://developers.facebook.com/docs/graph-api/guides/error-handling/ (190 = token
+ * invalid; 102 = session error, the subcode says why) and /docs/graph-api/results/ (cursor paging).
+ */
+
+export const META_ADS_GRAPH_VERSION = "v25.0";
+const GRAPH_ORIGIN = "https://graph.facebook.com";
+const PAGE_LIMIT = 100;
+export const META_ADS_MAX_PAGES = 10;
+const REQUEST_TIMEOUT_MS = 10_000;
+
+/** Permissions a read-only ads token may carry. `ads_management` or anything else refuses the token. */
+export const META_ADS_ALLOWED_PERMISSIONS: readonly string[] = ["ads_read", "public_profile"];
+
+export type MetaAdsReasonCode =
+  | "token_invalid"
+  | "session_invalid"
+  | "throttled"
+  | "transient"
+  | "malformed"
+  | "incomplete"
+  | "not_read_only"
+  | "missing_ads_read"
+  | "decrypt_failed"
+  | "not_configured"
+  | "deselected"
+  | "account_unavailable";
+
+export type GraphResult<T> =
+  | { kind: "ok"; value: T }
+  | { kind: "lost"; reasonCode: MetaAdsReasonCode }
+  | { kind: "failed"; reasonCode: MetaAdsReasonCode };
+
+export interface DiscoveredAdAccount {
+  accountId: string;
+  name: string;
+  currency: string;
+  /** Meta's own `account_status`, kept apart from the connection status. */
+  accountStatus: number;
+}
+
+// Session subcodes under code 102 that mean the token is no longer valid for the user.
+const INVALID_SESSION_SUBCODES: ReadonlySet<number> = new Set([458, 459, 460, 463, 467]);
+const THROTTLE_CODES: ReadonlySet<number> = new Set([4, 17, 32, 613, 80000, 80003, 80004]);
+
+type GraphEnvelope = { error?: { code?: unknown; error_subcode?: unknown }; data?: unknown; paging?: unknown } | null;
+
+function classifyErrorBody(status: number, body: GraphEnvelope): GraphResult<never> {
+  const code = body?.error?.code;
+  const subcode = body?.error?.error_subcode;
+  if (code === 190) return { kind: "lost", reasonCode: "token_invalid" };
+  if (code === 102 && typeof subcode === "number" && INVALID_SESSION_SUBCODES.has(subcode)) {
+    return { kind: "lost", reasonCode: "session_invalid" };
+  }
+  if (status === 429 || (typeof code === "number" && THROTTLE_CODES.has(code))) {
+    return { kind: "failed", reasonCode: "throttled" };
+  }
+  return { kind: "failed", reasonCode: status >= 500 ? "transient" : "malformed" };
+}
+
+async function getJson(url: URL, token: string): Promise<GraphResult<GraphEnvelope>> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch(url.toString(), {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      redirect: "error",
+      signal: controller.signal,
+    });
+    const body = (await res.json().catch(() => null)) as GraphEnvelope;
+    if (!res.ok) return classifyErrorBody(res.status, body);
+    if (body === null || typeof body !== "object") return { kind: "failed", reasonCode: "malformed" };
+    return { kind: "ok", value: body };
+  } catch {
+    // Transport, timeout or redirect failure. The cause is dropped: it could echo request details.
+    return { kind: "failed", reasonCode: "transient" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function graphUrl(path: string, params: Record<string, string>): URL {
+  const url = new URL(`${GRAPH_ORIGIN}/${META_ADS_GRAPH_VERSION}${path}`);
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  return url;
+}
+
+/** The list a URL reads: its last path segment. Meta may name the user by numeric id instead of `me` before it. */
+function edgeOf(url: URL): string {
+  return url.pathname.slice(url.pathname.lastIndexOf("/") + 1);
+}
+
+/**
+ * "none" only when there is no `paging`, or it is an object with no `next`. Any other shape is not a last
+ * page. A `next` URL must stay on the fixed origin and on the edge being read.
+ */
+function nextPageUrl(paging: unknown, edge: string): URL | "none" | "invalid" {
+  if (paging === undefined) return "none";
+  if (typeof paging !== "object" || paging === null || Array.isArray(paging)) return "invalid";
+  const { next } = paging as { next?: unknown };
+  if (next === undefined) return "none";
+  if (typeof next !== "string") return "invalid";
+  try {
+    const url = new URL(next);
+    if (url.origin !== GRAPH_ORIGIN || edgeOf(url) !== edge) return "invalid";
+    url.searchParams.delete("access_token");
+    return url;
+  } catch {
+    return "invalid";
+  }
+}
+
+/**
+ * Reads a Graph list completely or not at all. Hitting the page bound, a broken page or a malformed row
+ * returns a failure, never a partial list, so a caller cannot mistake an unread row for an absent one.
+ */
+async function readAllPages<T>(first: URL, token: string, parseRow: (row: unknown) => T | null): Promise<GraphResult<T[]>> {
+  const rows: T[] = [];
+  let url = first;
+  for (let page = 0; page < META_ADS_MAX_PAGES; page += 1) {
+    const res = await getJson(url, token);
+    if (res.kind !== "ok") return res;
+    const data = res.value?.data;
+    if (!Array.isArray(data)) return { kind: "failed", reasonCode: "malformed" };
+    for (const raw of data as unknown[]) {
+      const row = parseRow(raw);
+      if (row === null) return { kind: "failed", reasonCode: "malformed" };
+      rows.push(row);
+    }
+    const next = nextPageUrl(res.value?.paging, edgeOf(first));
+    if (next === "none") return { kind: "ok", value: rows };
+    if (next === "invalid") return { kind: "failed", reasonCode: "malformed" };
+    url = next;
+  }
+  return { kind: "failed", reasonCode: "incomplete" };
+}
+
+// The statuses Meta documents for a permission. Any other value cannot be read as "not granted".
+const PERMISSION_STATUSES: readonly string[] = ["granted", "declined", "expired"];
+
+function parsePermission(row: unknown): { permission: string; status: string } | null {
+  const r = row as { permission?: unknown; status?: unknown } | null;
+  if (!r || typeof r.permission !== "string" || typeof r.status !== "string") return null;
+  if (!PERMISSION_STATUSES.includes(r.status)) return null;
+  return { permission: r.permission, status: r.status };
+}
+
+/** Reads `/me/permissions`; the token is read-only only if it holds ads_read and nothing outside the allowlist. */
+export async function checkReadOnlyPermissions(token: string): Promise<GraphResult<true>> {
+  const res = await readAllPages(graphUrl("/me/permissions", { limit: String(PAGE_LIMIT) }), token, parsePermission);
+  if (res.kind !== "ok") return res;
+  const granted = res.value.filter((entry) => entry.status === "granted").map((entry) => entry.permission);
+  if (granted.some((p) => !META_ADS_ALLOWED_PERMISSIONS.includes(p))) return { kind: "failed", reasonCode: "not_read_only" };
+  if (!granted.includes("ads_read")) return { kind: "failed", reasonCode: "missing_ads_read" };
+  return { kind: "ok", value: true };
+}
+
+function parseAccount(row: unknown): DiscoveredAdAccount | null {
+  const r = row as { account_id?: unknown; name?: unknown; currency?: unknown; account_status?: unknown } | null;
+  if (!r || typeof r.account_id !== "string" || !r.account_id) return null;
+  if (typeof r.name !== "string" || typeof r.currency !== "string" || typeof r.account_status !== "number") return null;
+  return { accountId: r.account_id, name: r.name, currency: r.currency, accountStatus: r.account_status };
+}
+
+/** Enumerates `/me/adaccounts`, one entry per account id. */
+export async function enumerateAdAccounts(token: string): Promise<GraphResult<DiscoveredAdAccount[]>> {
+  const url = graphUrl("/me/adaccounts", { fields: "account_id,name,currency,account_status", limit: String(PAGE_LIMIT) });
+  const res = await readAllPages(url, token, parseAccount);
+  if (res.kind !== "ok") return res;
+  return { kind: "ok", value: [...new Map(res.value.map((a) => [a.accountId, a])).values()] };
+}

@@ -59,7 +59,7 @@
     "app/**/customers/**",
     "app/**/settings/finance/**",
     "app/**/accounting/**",
-    "components/settings/FinanceCompanyDialog.tsx",
+    "components/settings/finance/TermsDialog.tsx",
     "components/accounting/**"
   ]
 }

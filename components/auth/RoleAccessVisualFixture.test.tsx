@@ -160,7 +160,7 @@ test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
   state.values.set("customers:list", []);
   mount(<QuoteDialog open onOpenChange={vi.fn()} />);
   expect(screen.getByText(locale === "en" ? "Loading customer statuses…" : "جارٍ تحميل حالات العميل…")).toBeTruthy();
-  expect(screen.queryByText(locale === "en" ? "No customer statuses configured yet — set them up in Finance Settings." : "لم يتم تكوين حالات العميل بعد — قم بإعدادها في إعدادات التمويل.")).toBeNull();
+  expect(screen.queryByText(locale === "en" ? "No customer statuses configured yet — set them up in Settings, under Lead sources." : "لم يتم تكوين حالات العميل بعد — قم بإعدادها في الإعدادات، في صفحة «من وين بيجوا المهتمين».")).toBeNull();
   capture("quote-status-loading");
 
   state.overridePermissions = ["marketplace:respond", "view:org"];

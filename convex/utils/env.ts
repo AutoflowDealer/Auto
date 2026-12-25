@@ -92,6 +92,11 @@ const backendEnvSchema = z.object({
   // as "encryption not configured" and refuses to save, rather than failing
   // every function that reads the environment.
   AI_KEY_ENCRYPTION_KEY: z.string().optional(),
+
+  // SCRUM-1171 S2: Meta ads token seal key (base64 of 32 bytes, convex/ads/metaAdsCrypto.ts) and the
+  // comma-separated org ids allowed to connect Meta ads. Both unset = the feature refuses everywhere.
+  META_ADS_ENCRYPTION_KEY: z.string().optional(),
+  META_ADS_PILOT_ORG_IDS: z.string().optional(),
 });
 
 // auth.config.ts is special: Convex statically scans every process.env
@@ -161,6 +166,8 @@ export function getValidatedEnv() {
     VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY,
     VAPID_SUBJECT: process.env.VAPID_SUBJECT,
     AI_KEY_ENCRYPTION_KEY: process.env.AI_KEY_ENCRYPTION_KEY,
+    META_ADS_ENCRYPTION_KEY: process.env.META_ADS_ENCRYPTION_KEY,
+    META_ADS_PILOT_ORG_IDS: process.env.META_ADS_PILOT_ORG_IDS,
   });
   
   if (!result.success) {
