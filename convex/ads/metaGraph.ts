@@ -125,7 +125,7 @@ function edgeOf(url: URL): string {
 /** Meta can return a different version or omit it. Keep the first request's version, account and fields. */
 function nextAdsCursor(url: URL, first: URL): URL | "invalid" {
   const unversioned = first.pathname.slice(META_ADS_GRAPH_VERSION.length + 1);
-  const nextEdge = url.pathname.replace(/^\/v[0-9]+\.[0-9]+(?=\/)/, "");
+  const nextEdge = url.pathname.replace(/^\/v\d+\.\d+(?=\/)/, "");
   if (nextEdge !== unversioned) return "invalid";
   const cursors = url.searchParams.getAll("after");
   if (cursors.length !== 1 || !cursors[0]) return "invalid";
