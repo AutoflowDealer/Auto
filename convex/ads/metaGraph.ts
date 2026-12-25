@@ -11,6 +11,8 @@
  * invalid; 102 = session error, the subcode says why) and /docs/graph-api/results/ (cursor paging).
  */
 
+import { parseCreativeSignals, type CreativeSignals } from "./metaAdOwnership";
+
 export const META_ADS_GRAPH_VERSION = "v25.0";
 const GRAPH_ORIGIN = "https://graph.facebook.com";
 const PAGE_LIMIT = 100;
@@ -135,10 +137,16 @@ function nextPageUrl(paging: unknown, edge: string): URL | "none" | "invalid" {
  * Reads a Graph list completely or not at all. Hitting the page bound, a broken page or a malformed row
  * returns a failure, never a partial list, so a caller cannot mistake an unread row for an absent one.
  */
-async function readAllPages<T>(first: URL, token: string, parseRow: (row: unknown) => T | null): Promise<GraphResult<T[]>> {
+async function readAllPages<T>(
+  first: URL,
+  token: string,
+  parseRow: (row: unknown) => T | null,
+  { maxPages = META_ADS_MAX_PAGES, deadline = Number.POSITIVE_INFINITY } = {}
+): Promise<GraphResult<T[]>> {
   const rows: T[] = [];
   let url = first;
-  for (let page = 0; page < META_ADS_MAX_PAGES; page += 1) {
+  for (let page = 0; page < maxPages; page += 1) {
+    if (Date.now() >= deadline) return { kind: "failed", reasonCode: "incomplete" };
     const res = await getJson(url, token);
     if (res.kind !== "ok") return res;
     const data = res.value?.data;
@@ -189,4 +197,57 @@ export async function enumerateAdAccounts(token: string): Promise<GraphResult<Di
   const res = await readAllPages(url, token, parseAccount);
   if (res.kind !== "ok") return res;
   return { kind: "ok", value: [...new Map(res.value.map((a) => [a.accountId, a])).values()] };
+}
+
+/** One ad as far as this client reads it: its number and the identity fields of its creative. */
+export interface AccountAd {
+  adId: string;
+  signals: CreativeSignals | null;
+}
+
+/** An account shared with other businesses holds more ads than the other lists here. */
+export const META_ADS_MAX_AD_PAGES = 50;
+
+/**
+ * Identity only. No name, text, picture or spend may be added: these ads include other businesses'.
+ * Fields: https://developers.facebook.com/documentation/ads-commerce/marketing-api/reference/ad-creative
+ */
+const AD_FIELDS =
+  "id,creative{actor_id,effective_object_story_id,instagram_user_id,branded_content,branded_content_sponsor_page_id," +
+  "facebook_branded_content}";
+
+/**
+ * Every status an ad list returns. `DELETED` cannot be listed; `ARCHIVED` is omitted unless asked for
+ * (developers.facebook.com/documentation/ads-commerce/marketing-api/best-practices/manage-your-ad-object-status).
+ */
+const LISTABLE_AD_STATUSES = [
+  "ACTIVE",
+  "PAUSED",
+  "PENDING_REVIEW",
+  "DISAPPROVED",
+  "PREAPPROVED",
+  "PENDING_BILLING_INFO",
+  "CAMPAIGN_PAUSED",
+  "ARCHIVED",
+  "ADSET_PAUSED",
+  "IN_PROCESS",
+  "WITH_ISSUES",
+];
+
+function parseAd(row: unknown): AccountAd | null {
+  const r = row as { id?: unknown; creative?: unknown } | null;
+  if (!r || typeof r.id !== "string" || !/^[0-9]+$/.test(r.id)) return null;
+  return { adId: r.id, signals: parseCreativeSignals(r.creative) };
+}
+
+/** Reads all the ads of one ad account, completely or not at all. `deadline` stops the next page. */
+export async function enumerateAccountAds(token: string, accountId: string, deadline: number): Promise<GraphResult<AccountAd[]>> {
+  // The id goes into the path, so anything but digits is refused.
+  if (!/^[0-9]+$/.test(accountId)) return { kind: "failed", reasonCode: "malformed" };
+  const url = graphUrl(`/act_${accountId}/ads`, {
+    fields: AD_FIELDS,
+    effective_status: JSON.stringify(LISTABLE_AD_STATUSES),
+    limit: String(PAGE_LIMIT),
+  });
+  return await readAllPages(url, token, parseAd, { maxPages: META_ADS_MAX_AD_PAGES, deadline });
 }

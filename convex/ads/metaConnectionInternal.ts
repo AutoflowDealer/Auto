@@ -67,8 +67,8 @@ export async function findConnection(ctx: QueryCtx, orgId: Doc<"organizations">[
   return await ctx.db.query("metaAdConnections").withIndex("by_org", (q) => q.eq("orgId", orgId)).unique();
 }
 
-/** A health check may run, and write, only for a pilot org that exists and is not suspended. */
-async function isCheckableOrg(ctx: QueryCtx, orgId: Doc<"organizations">["_id"]): Promise<boolean> {
+/** A background read of Meta may run, and write, only for a pilot org that exists and is not suspended. */
+export async function isCheckableOrg(ctx: QueryCtx, orgId: Doc<"organizations">["_id"]): Promise<boolean> {
   if (!isMetaAdsPilotOrg(orgId)) return false;
   const org = await ctx.db.get(orgId);
   return org !== null && !org.suspended;
@@ -137,6 +137,10 @@ export const saveConnection = internalMutation({
       pendingAccounts: toPendingAccounts(args.accounts),
       connectedAt: now,
       lastCheckedAt: now,
+      // The dealership's identity is not the token's: a reconnect keeps it.
+      identityPageId: row?.identityPageId,
+      identityInstagramId: row?.identityInstagramId,
+      identityVersion: row?.identityVersion,
       updatedAt: now,
     };
     let connectionId = row?._id;

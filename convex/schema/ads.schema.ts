@@ -66,6 +66,29 @@ export const pendingAdAccountValidator = v.object({
   currency: v.string(),
 });
 
+/**
+ * S3a: the last complete ownership check of one ad account. Ids of `unknown` ads only (bounded, with
+ * the true count); an ad that is not ours leaves nothing but its place in `notOursCount`.
+ * `generation` and `identityVersion` are what it ran under; a different current pair makes it out of date.
+ */
+export const adOwnershipCheckValidator = v.object({
+  oursCount: v.number(),
+  notOursCount: v.number(),
+  unknownCount: v.number(),
+  unknownAdIds: v.array(v.string()),
+  checkedAt: v.number(),
+  generation: v.number(),
+  identityVersion: v.number(),
+});
+
+/** S3a: the last check that could not be completed. It stores no counts and leaves the earlier result. */
+export const adOwnershipFailureValidator = v.object({
+  reasonCode: v.string(),
+  at: v.number(),
+  generation: v.number(),
+  identityVersion: v.number(),
+});
+
 export const adsTables = {
   // S2: one row per org. `ciphertext`/`iv` are the AES-GCM sealed token (domain-separated key and
   // AAD, convex/ads/metaAdsCrypto.ts); no plaintext is ever stored. `generation` fences every async
@@ -81,8 +104,18 @@ export const adsTables = {
     pendingAccounts: v.array(pendingAdAccountValidator),
     connectedAt: v.optional(v.number()),
     lastCheckedAt: v.optional(v.number()),
+    // S3a: the Page (and optionally Instagram account) the owner confirmed as the dealership's. The
+    // version moves on every change of either and never goes back, so an older check is recognisable.
+    identityPageId: v.optional(v.string()),
+    identityInstagramId: v.optional(v.string()),
+    identityVersion: v.optional(v.number()),
+    // S3a: the last check that was started, for the cooldown.
+    ownershipCheckStartedAt: v.optional(v.number()),
+    ownershipCheckIdentityVersion: v.optional(v.number()),
     updatedAt: v.number(),
-  }).index("by_org", ["orgId"]),
+  })
+    .index("by_org", ["orgId"])
+    .index("by_identityPageId", ["identityPageId"]),
 
   metaAdAccounts: defineTable({
     orgId: v.id("organizations"),
@@ -97,6 +130,8 @@ export const adsTables = {
     // D9: spend and leads keep separate freshness clocks; each moves only on a successful sync.
     lastSpendSyncAt: v.optional(v.number()),
     lastLeadsSyncAt: v.optional(v.number()),
+    ownershipCheck: v.optional(adOwnershipCheckValidator),
+    ownershipFailure: v.optional(adOwnershipFailureValidator),
     createdAt: v.number(),
     updatedAt: v.number(),
   })

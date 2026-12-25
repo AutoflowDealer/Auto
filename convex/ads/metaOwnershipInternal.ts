@@ -1,0 +1,94 @@
+import { ConvexError, v } from "convex/values";
+import { internalMutation } from "../functions";
+import { requireOwner } from "../utils/tenancy";
+import { META_ADS_MESSAGES } from "./metaConnectionErrors";
+import { findConnection, isCheckableOrg, orgAccounts } from "./metaConnectionInternal";
+import { requireMetaAdsPilotOrg } from "./metaPilot";
+
+/**
+ * SCRUM-1171 S3a: the two writes of an ownership check, reachable only from `metaOwnershipCheck.ts`.
+ * No argument or result carries ad identity other than the numbers of the `unknown` ads.
+ */
+
+/** Longer than a run can read (`CHECK_BUDGET_MS`), so two runs of one identity never overlap. */
+export const CHECK_COOLDOWN_MS = 10 * 60_000;
+
+/**
+ * Admits one run and returns everything it works from, read in one transaction: the sealed token, the
+ * identity, the fence pair and the selected accounts. The same identity on the same connection may not
+ * start again within the cooldown.
+ */
+export const startOwnershipCheck = internalMutation({
+  args: { orgId: v.id("organizations") },
+  handler: async (ctx, args) => {
+    await requireOwner(ctx, args.orgId);
+    requireMetaAdsPilotOrg(args.orgId);
+    const row = await findConnection(ctx, args.orgId);
+    if (!row || !row.ciphertext || !row.iv || row.keyVersion === undefined || (row.status !== "healthy" && row.status !== "failed")) {
+      throw new ConvexError(META_ADS_MESSAGES.notConnected);
+    }
+    const { identityPageId, identityVersion } = row;
+    if (identityPageId === undefined || identityVersion === undefined) throw new ConvexError(META_ADS_MESSAGES.identityMissing);
+    const accounts = (await orgAccounts(ctx, args.orgId)).filter((account) => account.reasonCode !== "deselected");
+    if (accounts.length === 0) throw new ConvexError(META_ADS_MESSAGES.noAccounts);
+
+    const now = Date.now();
+    // A reconnect replaces the row, so a new generation has no stamp.
+    if (row.ownershipCheckIdentityVersion === identityVersion && now - (row.ownershipCheckStartedAt ?? 0) < CHECK_COOLDOWN_MS) {
+      throw new ConvexError(META_ADS_MESSAGES.checkTooSoon);
+    }
+    await ctx.db.patch(row._id, { ownershipCheckStartedAt: now, ownershipCheckIdentityVersion: identityVersion });
+    return {
+      generation: row.generation,
+      identityVersion,
+      identity: { pageId: identityPageId, instagramId: row.identityInstagramId },
+      sealed: { ciphertext: row.ciphertext, iv: row.iv, keyVersion: row.keyVersion },
+      accounts: accounts.map((account) => ({ accountId: account._id, metaAccountId: account.metaAccountId })),
+    };
+  },
+});
+
+export const ownershipOutcomeValidator = v.union(
+  v.object({
+    kind: v.literal("ok"),
+    oursCount: v.number(),
+    notOursCount: v.number(),
+    unknownCount: v.number(),
+    unknownAdIds: v.array(v.string()),
+  }),
+  v.object({ kind: v.literal("failed"), reasonCode: v.string() })
+);
+
+/**
+ * Writes one account's result. Dropped unless the connection, the identity, the pilot list, the org and
+ * the account's selection are still what the run started from. A failure stores no counts.
+ */
+export const recordOwnership = internalMutation({
+  args: {
+    orgId: v.id("organizations"),
+    accountId: v.id("metaAdAccounts"),
+    generation: v.number(),
+    identityVersion: v.number(),
+    outcome: ownershipOutcomeValidator,
+  },
+  handler: async (ctx, args): Promise<{ applied: boolean }> => {
+    const dropped = { applied: false };
+    const row = await findConnection(ctx, args.orgId);
+    if (!row || row.status === "disconnected") return dropped;
+    if (row.generation !== args.generation || row.identityVersion !== args.identityVersion) return dropped;
+    if (!(await isCheckableOrg(ctx, args.orgId))) return dropped;
+    const account = await ctx.db.get(args.accountId);
+    if (!account || account.orgId !== args.orgId || account.reasonCode === "deselected") return dropped;
+
+    const fence = { generation: args.generation, identityVersion: args.identityVersion };
+    const now = Date.now();
+    const outcome = args.outcome;
+    if (outcome.kind === "failed") {
+      await ctx.db.patch(account._id, { ownershipFailure: { reasonCode: outcome.reasonCode, at: now, ...fence } });
+    } else {
+      const { kind: _kind, ...counts } = outcome;
+      await ctx.db.patch(account._id, { ownershipCheck: { ...counts, checkedAt: now, ...fence }, ownershipFailure: undefined });
+    }
+    return { applied: true };
+  },
+});
