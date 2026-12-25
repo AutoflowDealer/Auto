@@ -32,7 +32,8 @@ test("places the measured spend and campaigns in the existing Ads sections", () 
   server.spend = [{
     accountId: MAIN.accountId, name: MAIN.name, currency: "USD", syncFailed: false,
     report: { since: "2026-11-27", until: "2026-12-24", fetchedAt: 0, totalMinor: 1200,
-      campaigns: [{ id: "campaign-a", name: "Bloom Campaign", spendMinor: 700 }] },
+      campaigns: [{ id: "campaign-a", name: "Bloom Campaign", spendMinor: 700,
+        attribution: { since: "2026-12-20", leads: 3, qualified: 2, costPerQualifiedMinor: 350 } }] },
   }];
 
   render(<AdsPage />);
@@ -40,5 +41,7 @@ test("places the measured spend and campaigns in the existing Ads sections", () 
   expect(screen.getByText("$12.00")).not.toBeNull();
   expect(screen.getByText("$7.00")).not.toBeNull();
   expect(screen.getByText("Bloom Campaign")).not.toBeNull();
+  expect(screen.getByText(en.AdsCostPerQualified)).not.toBeNull();
+  expect(screen.getByText("$3.50")).not.toBeNull();
   expect(screen.queryByText(en.AdsSpendingPending)).toBeNull();
 });

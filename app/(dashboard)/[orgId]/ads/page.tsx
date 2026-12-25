@@ -128,9 +128,20 @@ function AdsFigures({ orgId, connected }: Readonly<{ orgId: Id<"organizations">;
             {!report.campaigns?.length ? <p className="text-muted-foreground">{t("AdsCampaignsEmpty")}</p> : (
               <ul className="divide-y">
                 {report.campaigns.map((campaign) => (
-                  <li key={campaign.id} className="flex min-w-0 flex-wrap justify-between gap-2 py-2">
-                    <bdi className="min-w-0 break-words">{campaign.name}</bdi>
-                    <bdi className="shrink-0">{displayed(campaign.spendMinor, currency)}</bdi>
+                  <li key={campaign.id} className="min-w-0 space-y-1 py-2">
+                    <div className="flex min-w-0 flex-wrap justify-between gap-2">
+                      <bdi className="min-w-0 break-words">{campaign.name}</bdi>
+                      <bdi className="shrink-0">{displayed(campaign.spendMinor, currency)}</bdi>
+                    </div>
+                    {campaign.attribution ? (
+                      <p className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">
+                        <span>{t("AdsTrackedLeads")} <bdi>{campaign.attribution.leads}</bdi></span>
+                        <span>{t("AdsQualifiedLeads")} <bdi>{campaign.attribution.qualified}</bdi></span>
+                        <span>{t("AdsCostPerQualified")} <bdi>{campaign.attribution.costPerQualifiedMinor === null ?
+                          t("AdsNoQualifiedLeadCost") : displayed(campaign.attribution.costPerQualifiedMinor, currency)}</bdi></span>
+                        <bdi>{campaign.attribution.since} – {report.until}</bdi>
+                      </p>
+                    ) : <p className="text-sm text-muted-foreground">{t("AdsLeadTrackingPending")}</p>}
                   </li>
                 ))}
               </ul>
