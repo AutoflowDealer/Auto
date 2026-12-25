@@ -55,7 +55,7 @@ const ASKING = new Set([
 
 /** Where it is settled. These requests are on a page inside the one their stored link opens. */
 function placeOf({ type, link }: Notice): string | undefined {
-  return type === "collection.approval_requested" && link?.endsWith("/accounting") ? `${link}/dues` : link;
+  return type === "collection.approval_requested" && link?.endsWith("/accounting") ? `${link}/collection-requests` : link;
 }
 
 /** Each change says when it was not saved, and returns whether it was. */
