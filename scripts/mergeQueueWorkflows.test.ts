@@ -151,8 +151,9 @@ describe("the type check that lets local deploys skip theirs", () => {
         Object.values(parsed(file).jobs)
           .flatMap((job) => job.steps ?? [])
           .flatMap((step) => commands(step.run))
-          .filter((line) => /convex(\/bin\/main\.js)? deploy\b/.test(line))
-          .map((line) => ({ file, unchecked: /--typecheck[ =]disable\b/.test(line) })),
+          // One entry per invocation, not per line: `a && b` on one line is two deploys.
+          .flatMap((line) => [...line.matchAll(/convex(\/bin\/main\.js)? deploy\b[^;&|]*/g)])
+          .map(([call]) => ({ file, unchecked: /--typecheck[ =]["']?disable\b/.test(call) })),
       );
     // A count per file, so a second unchecked deploy in a listed workflow fails too.
     const unchecked: Record<string, number> = {};
