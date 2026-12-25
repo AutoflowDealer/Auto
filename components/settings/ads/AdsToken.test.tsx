@@ -13,7 +13,7 @@ import { connection, en, finish, heading, OFF, paste, PASTED, press, server, sho
 vi.mock("convex/react", async () => (await import("@/test-utils/adsSettingsPage")).convexReact);
 vi.mock("@/components/ui/sonner", async () => ({ toast: (await import("@/test-utils/adsSettingsPage")).toast }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/org-a/settings/ads" }));
-vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org-a" }) }));
+vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: server.orgId }) }));
 vi.mock("@/components/providers/LanguageProvider", async () => ({ useLanguage: (await import("@/test-utils/adsSettingsPage")).useLanguage }));
 
 beforeEach(() => {
@@ -47,7 +47,8 @@ test("the field hides what is typed, asks the browser not to keep it, and offers
   openForm();
   const field = tokenField();
   expect(field.type).toBe("password");
-  expect(field.getAttribute("autocomplete")).toBe("off");
+  // Browsers ignore "off" on a password field; this value keeps them from filling in a saved password.
+  expect(field.getAttribute("autocomplete")).toBe("new-password");
   expect(field.getAttribute("spellcheck")).toBe("false");
   expect(field.dir).toBe("ltr");
   // A browser that sends a form by itself puts named fields in the address.
@@ -163,6 +164,16 @@ test("going back empties the field, and a late answer does not pull the owner fo
   expect(heading()).toBe(en.SetAdsTitle);
   server.connection = connection({ accounts: [] });
   await answer({ generation: 4, accountCount: 3 });
+  expect(heading()).toBe(en.SetAdsTitle);
+});
+
+test("another dealership starts from the beginning, without the token typed for the one before", () => {
+  const page = openForm();
+  const field = tokenField();
+  paste();
+  server.orgId = "org-b";
+  page.rerender(<AdsSettingsPage />);
+  expect(field.value).toBe("");
   expect(heading()).toBe(en.SetAdsTitle);
 });
 

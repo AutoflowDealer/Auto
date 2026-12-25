@@ -57,6 +57,8 @@ export const OFF = connection({
 /** The server: what each read gives (undefined while it is on its way), what it was asked and sent. */
 export const server = {
   locale: "en" as "ar" | "en",
+  /** The dealership the person is looking at. */
+  orgId: "org-a",
   membership: undefined as { isSystemOwnerRole: boolean } | undefined,
   connection: undefined as Connection | Error | undefined,
   asked: [] as Call[],
@@ -70,6 +72,7 @@ export const server = {
   },
   reset() {
     server.locale = "en";
+    server.orgId = "org-a";
     server.membership = { isSystemOwnerRole: true };
     server.connection = connection();
     server.asked = [];

@@ -24,7 +24,6 @@ export function PickAccounts(props: Leave) {
   const { t } = useLanguage();
   return (
     <StepFrame title={t("SetAdsPick")} onBack={props.onBack}>
-      <PageHead title={t("SetAdsPick")} note={t("SetAdsPickNote")} />
       <Choices {...props} />
     </StepFrame>
   );
@@ -41,25 +40,29 @@ function Choices({ orgId, onBack, onConnect }: Leave) {
   useEffect(() => {
     if (gone) onBack();
   }, [gone, onBack]);
-  if (!working) return <ListBones />;
-  if (working.pendingAccounts.length === 0) {
-    return (
-      <EmptyList title={t("SetAdsNoneSeen")} note={t("SetAdsNoneSeenNote")}>
-        <button type="button" onClick={onConnect} className={mainButton}>
-          {t("SetAdsAgain")}
-        </button>
-      </EmptyList>
-    );
-  }
   return (
-    <PickForm
-      key={again?.round ?? 0}
-      orgId={orgId}
-      connection={working}
-      picked={again?.picked}
-      onMoved={(picked) => setAgain({ round: (again?.round ?? 0) + 1, picked })}
-      onSaved={onBack}
-    />
+    <>
+      {/* That the token works is said only once the read that shows it has answered. */}
+      <PageHead title={t("SetAdsPick")} note={working && t("SetAdsPickNote")} />
+      {!working && <ListBones />}
+      {working?.pendingAccounts.length === 0 && (
+        <EmptyList title={t("SetAdsNoneSeen")} note={t("SetAdsNoneSeenNote")}>
+          <button type="button" onClick={onConnect} className={mainButton}>
+            {t("SetAdsAgain")}
+          </button>
+        </EmptyList>
+      )}
+      {working && working.pendingAccounts.length > 0 && (
+        <PickForm
+          key={again?.round ?? 0}
+          orgId={orgId}
+          connection={working}
+          picked={again?.picked}
+          onMoved={(picked) => setAgain({ round: (again?.round ?? 0) + 1, picked })}
+          onSaved={onBack}
+        />
+      )}
+    </>
   );
 }
 
@@ -87,6 +90,7 @@ function PickForm({ orgId, connection, picked, onMoved, onSaved }: Readonly<{
     return new Set(list.map(({ accountId }) => accountId).filter((accountId) => before.has(accountId)));
   });
   const leaving = inUse.filter((account) => !list.some(({ accountId }) => accountId === account.accountId));
+  const here = useRef(true);
   const running = useRef(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState(picked ? t("SetAdsPickMoved") : null);
@@ -95,6 +99,12 @@ function PickForm({ orgId, connection, picked, onMoved, onSaved }: Readonly<{
   useEffect(() => {
     if (picked) reason.current?.focus();
   }, [picked]);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
 
   function toggle(accountId: string, on: boolean) {
     const next = new Set(chosen);
@@ -116,13 +126,15 @@ function PickForm({ orgId, connection, picked, onMoved, onSaved }: Readonly<{
     try {
       await selectAccounts({ orgId, generation, accountIds: [...chosen] });
       toast.success(t("SetAdsPickSaved"));
-      onSaved();
+      // Someone who went back meanwhile stays where they are.
+      if (here.current) onSaved();
     } catch (error) {
+      if (!here.current) return;
       if (listMoved(error)) onMoved(chosen);
       else setProblem(t(refusalWord(error, "SetAdsUnknown")));
     } finally {
       running.current = false;
-      setBusy(false);
+      if (here.current) setBusy(false);
     }
   }
   return (

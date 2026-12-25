@@ -6,7 +6,7 @@ import { defineBilingualMessages } from "../defineBilingualMessages";
  */
 const settingsAdsMessages = defineBilingualMessages({
   SetAdsTitle: ["Facebook and Instagram ads", "إعلانات فيسبوك وإنستغرام"],
-  SetAdsNote: ["We only read the spending and cannot change any ad", "بنقرأ المصروف بس، وما بنقدر نغيّر أي إعلان"],
+  SetAdsNote: ["We only read the ads and cannot change any of them", "بنقرأ الإعلانات بس، وما بنقدر نغيّر أي إعلان"],
   SetAdsFailed: ["We could not load the ad settings.", "ما قدرنا نجيب إعدادات الإعلانات."],
   SetAdsNeeded: ["Needed from you", "مطلوب منك"],
 
@@ -17,8 +17,8 @@ const settingsAdsMessages = defineBilingualMessages({
 
   SetAdsOffTitle: ["Your ads are not connected yet", "إعلاناتك مش موصولة لسا"],
   SetAdsOffNote: [
-    "You take a read-only token from Facebook and paste it here. We only read the spending and cannot change any ad.",
-    "بتاخد رمز قراءة من فيسبوك وبتحطه هون. بنقرأ المصروف بس، وما بنقدر نغيّر أي إعلان.",
+    "You take a read-only token from Facebook and paste it here. We only read the ads and cannot change any of them.",
+    "بتاخد رمز قراءة من فيسبوك وبتحطه هون. بنقرأ الإعلانات بس، وما بنقدر نغيّر أي إعلان.",
   ],
   SetAdsConnect: ["Connect your ads", "وصّل الإعلانات"],
 
@@ -75,8 +75,8 @@ const settingsAdsMessages = defineBilingualMessages({
     "هالرمز ما بيقدر يقرأ الإعلانات. اعمل رمز جديد وعليه صلاحية ads_read.",
   ],
   SetAdsOffline: [
-    "We could not reach Facebook. Nothing was saved. Paste the token again in a little while.",
-    "ما قدرنا نوصل لفيسبوك هلأ. ما انحفظ شي، الصق الرمز كمان مرة بعد شوي.",
+    "We could not finish the check with Facebook. Nothing was saved. Paste the token again in a little while.",
+    "ما قدرنا نكمّل الفحص مع فيسبوك هلأ. ما انحفظ شي، الصق الرمز كمان مرة بعد شوي.",
   ],
   SetAdsStale: [
     "The connection changed while we were checking, so this token was not saved. Go back and look at it, then paste the token again if you still need to.",
@@ -172,6 +172,11 @@ const settingsAdsMessages = defineBilingualMessages({
     "مش مطلوب منك شي، والسبب مش من فيسبوك. بنجرّب لحالنا كل يوم.",
   ],
 
+  SetAdsUnopenedNote: [
+    "We can no longer open the saved token. The cause is on our side, and pasting a token again fixes it.",
+    "ما عاد نقدر نفتح الرمز المحفوظ. السبب من عندنا، وبتنحل لما تلصق رمز من جديد.",
+  ],
+
   SetAdsDisconnect: ["Disconnect", "افصل الإعلانات"],
   SetAdsDisconnectAsk: ["Disconnect the ads?", "تفصل الإعلانات؟"],
   SetAdsDisconnectOk: ["Disconnect", "افصلها"],
@@ -181,8 +186,8 @@ const settingsAdsMessages = defineBilingualMessages({
   SetAdsStaysWhat: ["Everything already saved, and all leads", "كل المحفوظ من قبل، وكل المهتمين"],
   SetAdsRemoved: ["Is removed", "بينمسح"],
   SetAdsDisconnectNote: [
-    "The ads themselves keep running in Facebook. To connect again you need a new token.",
-    "الإعلانات نفسها بتضل شغّالة بفيسبوك. عشان ترجع توصّلها بدك رمز جديد.",
+    "The ads themselves keep running in Facebook. To connect again you need to paste a token again.",
+    "الإعلانات نفسها بتضل شغّالة بفيسبوك. عشان ترجع توصّلها لازم تلصق رمز من جديد.",
   ],
   SetAdsDisconnected: ["The ads were disconnected. What was saved is kept.", "انفصلت الإعلانات. المحفوظ بيضل مثل ما هو."],
   SetAdsDisconnectUnknown: [

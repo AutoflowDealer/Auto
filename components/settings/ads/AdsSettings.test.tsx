@@ -8,7 +8,7 @@ import { ConvexError } from "convex/values";
 import AdsSettingsPage from "@/app/(dashboard)/[orgId]/settings/ads/page";
 import { META_ADS_MESSAGES } from "@/convex/ads/metaConnectionErrors";
 import { META_ADS_NOT_AVAILABLE } from "@/convex/ads/metaPilot";
-import { ar, chosen, connection, en, finish, heading, MAIN, OFF, OTHER, press, SECOND, server, shown, toast } from "@/test-utils/adsSettingsPage";
+import { ar, chosen, connection, en, finish, heading, MAIN, OFF, OTHER, paste, PASTED, press, SECOND, server, shown, toast, tokenField } from "@/test-utils/adsSettingsPage";
 
 vi.mock("convex/react", async () => (await import("@/test-utils/adsSettingsPage")).convexReact);
 vi.mock("@/components/ui/sonner", async () => ({ toast: (await import("@/test-utils/adsSettingsPage")).toast }));
@@ -160,13 +160,79 @@ test("a failed check does not claim the token stopped working", () => {
   expect(screen.getByRole("button", { name: en.SetAdsAgain })).toBeTruthy();
 });
 
-test.each(["decrypt_failed", "not_configured"])("a check that failed on our side (%s) does not blame Facebook or the owner", (reasonCode) => {
-  server.connection = connection({ status: "failed", reasonCode });
+const buttons = () => screen.getAllByRole("button").map((button) => button.textContent);
+
+test("our server is not set up: nothing is asked of the owner, and no way to a token it would refuse", () => {
+  server.connection = connection({ status: "failed", reasonCode: "not_configured" });
   render(<AdsSettingsPage />);
   expect(shown(en.SetAdsOurs)).toBe(true);
-  expect(shown(en.SetAdsCheckFailedNote)).toBe(false);
+  expect(shown(en.SetAdsOursNote)).toBe(true);
   expect(shown(en.SetAdsNeeded)).toBe(false);
-  expect(screen.queryByRole("button", { name: en.SetAdsAgain })).toBeNull();
+  expect(buttons()).toEqual([en.SetAdsDisconnect]);
+});
+
+test("the saved token cannot be opened any more: our fault, and pasting a token again fixes it", () => {
+  server.connection = connection({ status: "failed", reasonCode: "decrypt_failed" });
+  render(<AdsSettingsPage />);
+  expect(buttons()).toEqual([en.SetAdsAgain, en.SetAdsDisconnect]);
+  expect(shown(en.SetAdsOurs)).toBe(true);
+  expect(shown(en.SetAdsUnopenedNote)).toBe(true);
+  expect(shown(en.SetAdsOursNote)).toBe(false);
+  expect(shown(en.SetAdsCheckFailedNote)).toBe(false);
+  press(en.SetAdsAgain);
+  expect(heading()).toBe(en.SetAdsConnect);
+});
+
+test.each([
+  // Spending is not read yet, a failed check may have reached Facebook, and the same token may be pasted again.
+  ["SetAdsNote", "spending", "المصروف"],
+  ["SetAdsOffNote", "spending", "المصروف"],
+  ["SetAdsOffline", "reach Facebook", "نوصل لفيسبوك"],
+  ["SetAdsDisconnectNote", "new token", "رمز جديد"],
+] as const)("%s does not claim more than happens, in either language", (key, english, arabic) => {
+  expect(en[key]).not.toContain(english);
+  expect(ar[key]).not.toContain(arabic);
+});
+
+test("while the accounts are being read the pick step claims nothing about the token, and the title keeps the keyboard", () => {
+  const page = render(<AdsSettingsPage />);
+  press(en.SetAdsChange);
+  expect(shown(en.SetAdsPickNote)).toBe(true);
+  server.connection = undefined;
+  page.rerender(<AdsSettingsPage />);
+  expect(screen.getByRole("status").textContent).toBe(en.SetListLoading);
+  expect(shown(en.SetAdsPickNote)).toBe(false);
+  expect(heading()).toBe(en.SetAdsPick);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  server.connection = connection();
+  page.rerender(<AdsSettingsPage />);
+  expect(shown(en.SetAdsPickNote)).toBe(true);
+});
+
+test("a save that answers after the owner went back does not move them, and keeps what they typed since", async () => {
+  const answer = server.hold();
+  render(<AdsSettingsPage />);
+  press(en.SetAdsChange);
+  press(en.SetAdsPickSave);
+  press(en.SetAdsTitle);
+  press(en.SetAdsReplace);
+  paste();
+  await answer({ selected: 2 });
+  expect(heading()).toBe(en.SetAdsConnect);
+  expect(tokenField().value).toBe(PASTED);
+  // It was saved, and that is still said.
+  expect(toast.success).toHaveBeenCalledWith(en.SetAdsPickSaved);
+});
+
+test("while the accounts are being saved a second submit sends nothing", async () => {
+  const answer = server.hold();
+  render(<AdsSettingsPage />);
+  press(en.SetAdsChange);
+  const form = screen.getByRole("group").closest("form")!;
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+  expect(server.sent).toHaveLength(1);
+  await answer({ selected: 2 });
 });
 
 test("the first pick starts with nothing chosen, and saves the ids with the generation that was read", async () => {

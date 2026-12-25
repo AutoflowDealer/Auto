@@ -96,7 +96,7 @@ export function ConnectForm({ orgId, onBack, onConnected }: Readonly<{
             ref={field}
             id={id}
             type="password"
-            autoComplete="off"
+            autoComplete="new-password"
             spellCheck={false}
             dir="ltr"
             required

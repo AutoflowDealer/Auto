@@ -67,9 +67,6 @@ function OwnerView({ orgId, onConnect, onPick }: Readonly<{ orgId: Id<"organizat
   );
 }
 
-/** The check stopped on our side, so a new token would not help. */
-const OURS: readonly (string | null)[] = ["decrypt_failed", "not_configured"];
-
 function Connected({ connection, onConnect, onPick, onDisconnect }: Readonly<{ connection: Connection; onDisconnect: () => void }> & Steps) {
   const { t } = useLanguage();
   const words = useAdsWords();
@@ -78,11 +75,14 @@ function Connected({ connection, onConnect, onPick, onDisconnect }: Readonly<{ c
   const accounts = connection.accounts.filter((account) => account.reasonCode !== "deselected");
   const checked = words.day(connection.lastCheckedAt, now);
   const healthy = status === "healthy";
-  const ours = status === "failed" && OURS.includes(reasonCode);
+  // Two checks stop on our side. A saved token we can no longer open is replaced by pasting one; while our
+  // server is not set up it refuses every token.
+  const unopened = status === "failed" && reasonCode === "decrypt_failed";
+  const notSetUp = status === "failed" && reasonCode === "not_configured";
+  const ours = unopened || notSetUp;
+  const oursNote = unopened ? "SetAdsUnopenedNote" : "SetAdsOursNote";
   const nonePicked = healthy && accounts.length === 0;
   const noneSeen = nonePicked && connection.pendingAccounts.length === 0;
-  // Where the panel already asks for a new token, the row below does not ask again.
-  const panelConnects = noneSeen || (!healthy && !ours);
   const token: Record<string, { tone: StatusTone; text: string }> = {
     healthy: { tone: "good", text: interpolate(t("SetAdsWorks"), { day: checked }) },
     lost: { tone: "bad", text: t("SetAdsDead") },
@@ -122,8 +122,8 @@ function Connected({ connection, onConnect, onPick, onDisconnect }: Readonly<{ c
           sentence={t("SetAdsCheckFailed")}
           values={{ day: checked }}
         >
-          <p>{ours ? t("SetAdsOursNote") : t("SetAdsCheckFailedNote")}</p>
-          {!ours && connectAgain}
+          <p>{t(ours ? oursNote : "SetAdsCheckFailedNote")}</p>
+          {!notSetUp && connectAgain}
         </StatusPanel>
       )}
       {accounts.length > 0 && (
@@ -155,7 +155,8 @@ function Connected({ connection, onConnect, onPick, onDisconnect }: Readonly<{ c
             <Status {...token[status]} />
           </div>
           <div className="flex flex-wrap gap-2.5">
-            {!panelConnects && (
+            {/* In every other state the panel above asks for the token, or no token would be accepted. */}
+            {healthy && !noneSeen && (
               <button type="button" onClick={onConnect} className={rowButton}>
                 {t("SetAdsReplace")}
               </button>
