@@ -114,9 +114,9 @@ describe("the type check that lets local deploys skip theirs", () => {
   type Step = { name?: string; run?: string; if?: string; shell?: string; "continue-on-error"?: unknown };
   type Workflow = { on: Record<string, unknown>; jobs: Record<string, { steps?: Step[] }> };
   const parsed = (file: string): Workflow => parse(workflow(file));
-  /** The commands of a `run:` block: continuation lines joined, blank and comment lines dropped. */
+  /** A `run:` block's commands: comment lines dropped first (a `\` ending one continues nothing), then lines joined. */
   const commands = (run = "") =>
-    run.replace(/\\\n\s*/g, " ").split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+    run.replace(/^\s*#.*$/gm, "").replace(/\\\n\s*/g, " ").split("\n").map((line) => line.trim()).filter(Boolean);
 
   test("test.yml runs on the queue commit and on a push to main", () => {
     expect(parsed("test.yml").on.merge_group).toEqual({ types: ["checks_requested"], branches: ["main"] });
@@ -153,7 +153,7 @@ describe("the type check that lets local deploys skip theirs", () => {
         Object.values(parsed(file).jobs)
           .flatMap((job) => job.steps ?? [])
           .flatMap((step) => commands(step.run))
-          .filter((line) => /convex(\/bin\/main\.js)? deploy\b/.test(line))
+          .filter((line) => /\bconvex\b.*\bdeploy\b/.test(line))
           .map((command) => ({ file, command })),
       );
 
