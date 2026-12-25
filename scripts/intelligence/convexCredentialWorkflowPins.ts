@@ -209,7 +209,8 @@ export const CREDENTIAL_WORKFLOW_PINS: Record<string, string> = {
     // Verify now runs exactly always(), so a missing baseline refuses (#760 round 3).
     // Previous pin 3ff3286a70bdbaffe6a228184f7c1933c4c9c111b08925c9bee2b3412709c437.
     // SCRUM-1271: the local deploy skips the type check that `convex-backend` already ran. No trigger, grant, checkout or secret changed. Previous pin 4022cb739d446ac59dc204737ebbc5eb1bf08dda9c586b9a079ed754a016baa1.
-    "c650d1e5e6eec13ce78f607876dee26dfcc8f31c813ca2068e423fba10e30723",
+    // SCRUM-1271: the static gate and the suite are two jobs joined by `playwright`. The backend and the secrets stay in one job (`full-suite`). No trigger or grant changed. Previous pin c650d1e5e6eec13ce78f607876dee26dfcc8f31c813ca2068e423fba10e30723.
+    "8560b9c845884de6a758d7debbd6d7a911d222ac1d79e74c410f31c18ff0af7a",
   // SCRUM-1005: advisory Bombadil explorer of the signed-out pages (main, nightly,
   // manual; no pull_request trigger). The explorer step blanks the local admin key
   // and holds no secret; only the app step reads the two Clerk values.
