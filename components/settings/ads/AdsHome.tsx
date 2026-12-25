@@ -171,4 +171,4 @@ function Connected({ connection, onConnect, onPick, onDisconnect }: Readonly<{ c
 }
 
 const bigButton = cn(mainButton, "mt-5 min-h-[54px] w-full px-7 text-lg @min-[640px]:w-auto");
-const rowButton = cn(outlineButton, "flex-1 @min-[640px]:flex-none");
+const rowButton = cn(outlineButton, "flex-auto px-3 @min-[640px]:flex-none @min-[640px]:px-5");

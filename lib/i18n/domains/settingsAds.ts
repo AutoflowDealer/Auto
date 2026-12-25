@@ -56,7 +56,7 @@ const settingsAdsMessages = defineBilingualMessages({
   SetAdsCheck: ["Check and connect", "تأكد ووصّل"],
   SetAdsChecking: ["Checking…", "عم نتأكد…"],
 
-  // Our words for each refusal of convex/ads/metaConnectionErrors.ts (see adsRefusals.ts).
+  // Our words for each refusal of convex/ads/metaConnectionErrors.ts (see adsWords.ts).
   SetAdsNoToken: ["Paste the token first.", "الصق الرمز بالأول."],
   SetAdsTokenShape: [
     "This does not look like a Facebook token. Copy the whole line and paste it again.",
