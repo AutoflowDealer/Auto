@@ -86,7 +86,11 @@ export const canReadOwnershipPage = internalQuery({
  */
 export const recordOwnership = internalMutation({
   args: {
-    ...ownershipScope,
+    // Declare tenant and row IDs here so the tenant-write audit includes this mutation.
+    orgId: v.id("organizations"),
+    accountId: v.id("metaAdAccounts"),
+    generation: ownershipScope.generation,
+    identityVersion: ownershipScope.identityVersion,
     outcome: ownershipOutcomeValidator,
   },
   handler: async (ctx, args): Promise<{ applied: boolean; stop?: true }> => {
