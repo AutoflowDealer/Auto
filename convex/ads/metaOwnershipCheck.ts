@@ -10,7 +10,7 @@ import { getValidatedEnv } from "../utils/env";
 import { openStoredMetaAdsToken } from "./metaAdsCrypto";
 import { classifyAd, type AdOwnership, type ConfirmedIdentity } from "./metaAdOwnership";
 import { META_ADS_MESSAGES, rethrowFixed } from "./metaConnectionErrors";
-import { findConnection } from "./metaConnectionInternal";
+import { findConnection, sealedTokenOf } from "./metaConnectionInternal";
 import { enumerateAccountAds, type AccountAd } from "./metaGraph";
 import { requireMetaAdsPilotOrg } from "./metaPilot";
 
@@ -55,7 +55,7 @@ export const confirmIdentity = mutation({
       const { user } = await requireOwner(ctx, args.orgId);
       requireMetaAdsPilotOrg(args.orgId);
       const row = await findConnection(ctx, args.orgId);
-      if (!row || row.status === "disconnected") throw new ConvexError(META_ADS_MESSAGES.notConnected);
+      if (!row || !sealedTokenOf(row)) throw new ConvexError(META_ADS_MESSAGES.notConnected);
       const pageId = parseIdentityId(args.pageId);
       const instagramId = args.instagramId === undefined ? undefined : parseIdentityId(args.instagramId);
       const version = row.identityVersion ?? 0;

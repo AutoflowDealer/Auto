@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { adOwnershipCountFields } from "../schema/ads.schema";
+import { sealedTokenOf } from "./metaConnectionInternal";
 
 /**
  * SCRUM-1171 S3a: the ownership part of `getConnectionStatus`. The owner sees the confirmed ids, the
@@ -32,7 +33,7 @@ type Connection = Doc<"metaAdConnections"> | null;
 export function isCurrent(row: Connection, result: { generation: number; identityVersion: number }): boolean {
   return (
     row !== null &&
-    row.status !== "disconnected" &&
+    sealedTokenOf(row) !== null &&
     row.generation === result.generation &&
     row.identityVersion === result.identityVersion
   );

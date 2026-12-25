@@ -366,6 +366,35 @@ describe("the fence: a result is written only if nothing moved", () => {
     expect(row?.ownershipFailure).toBeUndefined();
   });
 
+  test("a lost token stops further reads and makes previous ownership stale", async () => {
+    const s = await confirmed(["1001", "1002"]);
+    adsGraph({ "1001": MIXED_ADS, "1002": [ours("9002")] });
+    await check(s);
+    later();
+
+    const calls = adsGraph({ "1001": [ours("9011")], "1002": [ours("9012")] }, async (call) => {
+      if (call.url.pathname.endsWith("/act_1001/ads")) {
+        await s.t.mutation(internal.ads.metaConnectionInternal.recordHealth, {
+          orgId: s.orgId,
+          generation: 1,
+          outcome: { kind: "lost", reasonCode: "token_invalid" },
+        });
+      }
+      return undefined;
+    });
+
+    await expect(check(s)).resolves.toEqual({ checked: 0, failed: 0, dropped: 2 });
+    expect(calls.map(({ url }) => url.pathname)).toEqual([expect.stringMatching(/\/act_1001\/ads$/)]);
+    const connection = await status(s);
+    expect(connection.accounts.find((account) => account.accountId === "1001")?.ownership).toMatchObject({
+      outOfDate: true,
+      unknownAdIds: [],
+    });
+    await expect(
+      s.owner.mutation(api.ads.metaOwnershipCheck.confirmIdentity, { orgId: s.orgId, pageId: THEIR_PAGE })
+    ).rejects.toThrow(/Connect Meta ads/);
+  });
+
   test("disconnecting during the first account stops reads for remaining accounts", async () => {
     const s = await confirmed(["1001", "1002"]);
     const calls = adsGraph({ "1001": [ours("9001")], "1002": [ours("9002")] }, async (call) => {
