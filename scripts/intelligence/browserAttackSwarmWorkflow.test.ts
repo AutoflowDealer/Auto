@@ -277,7 +277,6 @@ describe("SCRUM-350 trusted browser swarm workflow authority", () => {
     expect(trustedMainE2EWorkflowSource).toContain("secrets.");
     expect(trustedMainE2EWorkflow.on?.workflow_run).toBeUndefined();
     expect(trustedMainE2EWorkflowSource).not.toMatch(/^\s*pull_request:/m);
-    // SCRUM-1271: the job that holds the secrets is `full-suite`.
     expect(trustedMainE2EWorkflow.jobs?.["full-suite"]?.if).toBe(
       "github.ref == 'refs/heads/main'",
     );

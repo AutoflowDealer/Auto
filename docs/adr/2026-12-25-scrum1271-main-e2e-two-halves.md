@@ -31,7 +31,7 @@ A release needs both halves green. Any other result refuses: `failure`, `cancell
 
 The joining job runs under `always()`. A job that needs a failed job is skipped by default ([needs](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds)), and we want a red check, not a skipped one.
 
-GitHub's [status check functions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions) page warns that `always()` also runs when a run is cancelled, and suggests `!cancelled()` for tasks that could hang. The joining job checks out nothing and has a 5 minute limit, so it cannot hang that way. With `always()` a cancelled run still ends in a failed check.
+GitHub's [status check functions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions) page warns that `always()` also runs when a run is cancelled, and suggests `!cancelled()` for tasks that could hang. The joining job checks out nothing and has a 5 minute limit, so it cannot hang that way. A cancelled run can end with this check failed, cancelled or missing. The release guard refuses all three.
 
 `scripts/trustedMainE2eWorkflow.test.ts` pins every step of the three jobs. It also runs the joining script with bash for every pair of results.
 

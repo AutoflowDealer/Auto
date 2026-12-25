@@ -680,23 +680,7 @@ describe("CI must be green at the exact commit, and waivers expire", () => {
       expect(waived).not.toContain("sonarqubecloud/SonarCloud Code Analysis");
     });
 
-    test("REGRESSION: a FAILED playwright is a refusal, never a waived result", async () => {
-      const policy = await loadPolicy();
-      const verdict = evaluateRequiredChecks({
-        required: policy.required,
-        results: observeAll(policy.required, { playwright: "failure" }),
-        waivers: policy.waivers,
-        now: NOW,
-      });
-
-      expect(verdict.ok).toBe(false);
-      expect(verdict.failures.join("\n")).toMatch(/github-actions\/playwright: "failure"/);
-      expect(verdict.waived.map((w) => w.name)).not.toContain("playwright");
-      expect(verdict.passed).not.toContain("github-actions/playwright");
-    });
-
-    // SCRUM-1271: a half that is cancelled or skipped must not release either.
-    test.each(["cancelled", "skipped"])("a %s playwright is a refusal", async (conclusion) => {
+    test.each(["failure", "cancelled", "skipped"])("REGRESSION: a %s playwright is a refusal", async (conclusion) => {
       const policy = await loadPolicy();
       const verdict = evaluateRequiredChecks({
         required: policy.required,
@@ -706,8 +690,8 @@ describe("CI must be green at the exact commit, and waivers expire", () => {
       });
 
       expect(verdict.ok).toBe(false);
-      expect(verdict.failures.join("\n")).toContain("github-actions/playwright");
-      expect(verdict.failures.join("\n")).toContain(conclusion);
+      expect(verdict.failures.join("\n")).toContain(`github-actions/playwright: "${conclusion}"`);
+      expect(verdict.waived.map((w) => w.name)).not.toContain("playwright");
       expect(verdict.passed).not.toContain("github-actions/playwright");
     });
 
