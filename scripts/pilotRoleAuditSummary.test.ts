@@ -2,6 +2,7 @@ import { afterAll, expect, test } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { SCREEN_AUDIT_ROUTES } from "../playwright/fixtures/screenAuditRoutes";
 import { publicAuditSummary } from "./pilotRoleAuditSummary.mjs";
 import { controlImage, dealCellKeys, isolationAttempts, sha, writeDealCells } from "./pilotRoleAuditTestFixtures";
 
@@ -35,7 +36,7 @@ test("all eight deal cells are published as fixed labels only, apart from the ro
   const files = writeDealCells(path.join(root, "deal-cells-all"), dealCellKeys, image);
   const summary = await publicAuditSummary(files, "OWNER", sha);
   expect(summary).toMatchObject({ expectedDealCells: 8, observedDealCells: 8, dealCellsMeasurement: "PASS",
-    expectedCells: 144, observedCells: 0, cells: [] });
+    expectedCells: SCREEN_AUDIT_ROUTES.length * 4, observedCells: 0, cells: [] });
   expect(summary.dealCells).toEqual(expect.arrayContaining(dealCellKeys.map(key => ({ ...key, access: "ALLOWED_ROUTE" }))));
   expect(summary.dealCells).toHaveLength(8);
   expect(JSON.stringify(summary)).not.toContain("synthetic-private");
