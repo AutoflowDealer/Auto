@@ -226,6 +226,7 @@ crons.cron(
   {}
 );
 crons.cron("meta-ads", "30 3 * * *", internal.ads.metaHealth.checkAll, {});
+crons.interval("meta-ads-spend", { hours: 6 }, internal.ads.metaSpend.syncAll, {});
 
 export default crons;
 

@@ -8,10 +8,10 @@ import { requireOwner } from "../utils/tenancy";
 import { writeAuditLog } from "../utils/auditLog";
 import { getValidatedEnv } from "../utils/env";
 import { openStoredMetaAdsToken } from "./metaAdsCrypto";
-import { classifyAd, type AdOwnership, type ConfirmedIdentity } from "./metaAdOwnership";
+import { classifyById, type AdOwnership } from "./metaAdOwnership";
 import { META_ADS_MESSAGES, rethrowFixed } from "./metaConnectionErrors";
 import { findConnection, sealedTokenOf } from "./metaConnectionInternal";
-import { enumerateAccountAds, type AccountAd } from "./metaGraph";
+import { enumerateAccountAds } from "./metaGraph";
 import { requireMetaAdsPilotOrg } from "./metaPilot";
 
 /**
@@ -76,17 +76,6 @@ export const confirmIdentity = mutation({
     }
   },
 });
-
-/** An ad listed twice with two answers is unknown. */
-function classifyById(ads: readonly AccountAd[], identity: ConfirmedIdentity) {
-  const byId = new Map<string, AdOwnership>();
-  for (const { adId, signals } of ads) {
-    const next = classifyAd(signals, identity);
-    const seen = byId.get(adId);
-    byId.set(adId, seen === undefined || seen === next ? next : "unknown");
-  }
-  return byId;
-}
 
 /** Three counts and the bounded numbers of the unknown ads. */
 function tally(byId: ReadonlyMap<string, AdOwnership>) {

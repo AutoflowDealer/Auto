@@ -132,8 +132,17 @@ export const adsTables = {
     // kept apart from our connection status. Both optional so S1 rows stay valid.
     reasonCode: v.optional(v.string()),
     metaAccountStatus: v.optional(v.number()),
+    selectionVersion: v.optional(v.number()),
     // D9: spend and leads keep separate freshness clocks; each moves only on a successful sync.
     lastSpendSyncAt: v.optional(v.number()),
+    lastSpendAttemptStartedAt: v.optional(v.number()),
+    spendWindow: v.optional(v.object({
+      since: v.string(), until: v.string(), currency: v.string(), generation: v.number(), identityVersion: v.number(),
+      selectionVersion: v.number(),
+    })),
+    spendFailure: v.optional(v.object({
+      reason: v.string(), at: v.number(), generation: v.number(), identityVersion: v.number(), selectionVersion: v.number(),
+    })),
     lastLeadsSyncAt: v.optional(v.number()),
     ownershipCheck: v.optional(adOwnershipCheckValidator),
     ownershipFailure: v.optional(adOwnershipFailureValidator),
