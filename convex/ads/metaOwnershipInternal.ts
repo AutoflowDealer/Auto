@@ -2,8 +2,10 @@ import { ConvexError, v } from "convex/values";
 import { internalMutation } from "../functions";
 import { requireOwner } from "../utils/tenancy";
 import { META_ADS_MESSAGES } from "./metaConnectionErrors";
-import { findConnection, isCheckableOrg, orgAccounts } from "./metaConnectionInternal";
+import { findConnection, isCheckableOrg, orgAccounts, sealedTokenOf } from "./metaConnectionInternal";
+import { isCurrent } from "./metaOwnershipStatus";
 import { requireMetaAdsPilotOrg } from "./metaPilot";
+import { adOwnershipCountFields } from "../schema/ads.schema";
 
 /**
  * SCRUM-1171 S3a: the two writes of an ownership check, reachable only from `metaOwnershipCheck.ts`.
@@ -24,9 +26,8 @@ export const startOwnershipCheck = internalMutation({
     await requireOwner(ctx, args.orgId);
     requireMetaAdsPilotOrg(args.orgId);
     const row = await findConnection(ctx, args.orgId);
-    if (!row || !row.ciphertext || !row.iv || row.keyVersion === undefined || (row.status !== "healthy" && row.status !== "failed")) {
-      throw new ConvexError(META_ADS_MESSAGES.notConnected);
-    }
+    const sealed = sealedTokenOf(row);
+    if (!row || !sealed) throw new ConvexError(META_ADS_MESSAGES.notConnected);
     const { identityPageId, identityVersion } = row;
     if (identityPageId === undefined || identityVersion === undefined) throw new ConvexError(META_ADS_MESSAGES.identityMissing);
     const accounts = (await orgAccounts(ctx, args.orgId)).filter((account) => account.reasonCode !== "deselected");
@@ -42,20 +43,14 @@ export const startOwnershipCheck = internalMutation({
       generation: row.generation,
       identityVersion,
       identity: { pageId: identityPageId, instagramId: row.identityInstagramId },
-      sealed: { ciphertext: row.ciphertext, iv: row.iv, keyVersion: row.keyVersion },
+      sealed,
       accounts: accounts.map((account) => ({ accountId: account._id, metaAccountId: account.metaAccountId })),
     };
   },
 });
 
 export const ownershipOutcomeValidator = v.union(
-  v.object({
-    kind: v.literal("ok"),
-    oursCount: v.number(),
-    notOursCount: v.number(),
-    unknownCount: v.number(),
-    unknownAdIds: v.array(v.string()),
-  }),
+  v.object({ kind: v.literal("ok"), ...adOwnershipCountFields }),
   v.object({ kind: v.literal("failed"), reasonCode: v.string() })
 );
 
@@ -73,14 +68,12 @@ export const recordOwnership = internalMutation({
   },
   handler: async (ctx, args): Promise<{ applied: boolean }> => {
     const dropped = { applied: false };
-    const row = await findConnection(ctx, args.orgId);
-    if (!row || row.status === "disconnected") return dropped;
-    if (row.generation !== args.generation || row.identityVersion !== args.identityVersion) return dropped;
+    const fence = { generation: args.generation, identityVersion: args.identityVersion };
+    if (!isCurrent(await findConnection(ctx, args.orgId), fence)) return dropped;
     if (!(await isCheckableOrg(ctx, args.orgId))) return dropped;
     const account = await ctx.db.get(args.accountId);
     if (!account || account.orgId !== args.orgId || account.reasonCode === "deselected") return dropped;
 
-    const fence = { generation: args.generation, identityVersion: args.identityVersion };
     const now = Date.now();
     const outcome = args.outcome;
     if (outcome.kind === "failed") {

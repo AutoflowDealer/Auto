@@ -156,15 +156,21 @@ export const saveConnection = internalMutation({
   },
 });
 
+/** The sealed token a background read may use: stored complete, on a connection that is healthy or failed. */
+export function sealedTokenOf(row: Doc<"metaAdConnections"> | null) {
+  if (!row?.ciphertext || !row.iv || row.keyVersion === undefined) return null;
+  if (row.status !== "healthy" && row.status !== "failed") return null;
+  return { ciphertext: row.ciphertext, iv: row.iv, keyVersion: row.keyVersion };
+}
+
 /** The sealed token for a health check, or null when there is nothing to check. */
 export const readSealedForHealth = internalQuery({
   args: { orgId: v.id("organizations") },
   handler: async (ctx, args) => {
     if (!(await isCheckableOrg(ctx, args.orgId))) return null;
     const row = await findConnection(ctx, args.orgId);
-    if (!row || !row.ciphertext || !row.iv || row.keyVersion === undefined) return null;
-    if (row.status === "disconnected" || row.status === "lost") return null;
-    return { generation: row.generation, ciphertext: row.ciphertext, iv: row.iv, keyVersion: row.keyVersion };
+    const sealed = sealedTokenOf(row);
+    return row && sealed ? { generation: row.generation, ...sealed } : null;
   },
 });
 

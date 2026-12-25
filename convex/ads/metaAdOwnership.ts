@@ -88,7 +88,7 @@ export function classifyAd(signals: CreativeSignals | null, identity: ConfirmedI
   // 2. A partner or sponsor that is not ours.
   if (signals.unreadPartner || signals.sponsorPageIds.some((id) => id !== pageId)) return "unknown";
   // An Instagram id says nothing until the owner has confirmed one.
-  const comparableInstagram = instagramId !== undefined && signals.instagramId !== null ? signals.instagramId : null;
+  const comparableInstagram = instagramId === undefined ? null : signals.instagramId;
   const ourPage = signals.pageIds.includes(pageId);
   const theirPage = signals.pageIds.some((id) => id !== pageId);
   const ourInstagram = comparableInstagram !== null && comparableInstagram === instagramId;

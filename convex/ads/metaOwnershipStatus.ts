@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { adOwnershipCountFields } from "../schema/ads.schema";
 
 /**
  * SCRUM-1171 S3a: the ownership part of `getConnectionStatus`. The owner sees the confirmed ids, the
@@ -16,10 +17,7 @@ export const ownershipStatusFields = {
 export const accountOwnershipFields = {
   ownership: v.union(
     v.object({
-      oursCount: v.number(),
-      notOursCount: v.number(),
-      unknownCount: v.number(),
-      unknownAdIds: v.array(v.string()),
+      ...adOwnershipCountFields,
       checkedAt: v.number(),
       outOfDate: v.boolean(),
     }),
@@ -31,7 +29,7 @@ export const accountOwnershipFields = {
 type Connection = Doc<"metaAdConnections"> | null;
 
 /** Whether a stored result was produced by the connection and identity that are in force now. */
-function isCurrent(row: Connection, result: { generation: number; identityVersion: number }): boolean {
+export function isCurrent(row: Connection, result: { generation: number; identityVersion: number }): boolean {
   return (
     row !== null &&
     row.status !== "disconnected" &&

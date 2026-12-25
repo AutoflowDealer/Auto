@@ -66,16 +66,21 @@ export const pendingAdAccountValidator = v.object({
   currency: v.string(),
 });
 
+/** What one complete check counted. */
+export const adOwnershipCountFields = {
+  oursCount: v.number(),
+  notOursCount: v.number(),
+  unknownCount: v.number(),
+  unknownAdIds: v.array(v.string()),
+};
+
 /**
  * S3a: the last complete ownership check of one ad account. Ids of `unknown` ads only (bounded, with
  * the true count); an ad that is not ours leaves nothing but its place in `notOursCount`.
  * `generation` and `identityVersion` are what it ran under; a different current pair makes it out of date.
  */
 export const adOwnershipCheckValidator = v.object({
-  oursCount: v.number(),
-  notOursCount: v.number(),
-  unknownCount: v.number(),
-  unknownAdIds: v.array(v.string()),
+  ...adOwnershipCountFields,
   checkedAt: v.number(),
   generation: v.number(),
   identityVersion: v.number(),
