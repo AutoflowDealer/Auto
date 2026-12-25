@@ -8,7 +8,7 @@ import type { Decided, DecidedPage, Request } from "./approvalItems";
 
 vi.mock("convex/react", async () => (await import("./__fixtures__/approvalsPageFixture")).convexReact());
 vi.mock("@/components/providers/LanguageProvider", async () => ({
-  useLanguage: (await import("./__fixtures__/approvalsPageFixture")).useEnglish,
+  useLanguage: (await import("./__fixtures__/approvalsPageFixture")).useWords,
 }));
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org1" }) }));
 vi.mock("@/hooks/useCurrency", () => ({ useCurrency: () => ({ code: "JOD" }) }));
@@ -21,7 +21,7 @@ import { ApprovalsView } from "./ApprovalsView";
 const NOW = Date.parse("2026-12-22T11:00:00Z");
 const TODAY = Date.parse("2026-12-22T09:05:00Z");
 const NOTHING = "There are no decisions to show yet.";
-const title = () => screen.getByText("Already decided");
+const title = () => screen.getByText(mock.locale === "ar" ? "طلبات انقرر فيها" : "Already decided");
 const history = () => within(title().closest("details")!);
 const text = () => (title().closest("details")!.textContent ?? "").replaceAll("\u00a0", " ").replace(/[\u2068\u2069]/g, "");
 const count = (part: string | RegExp) => text().split(part).length - 1;
@@ -62,16 +62,39 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("the closed row is there when nothing waits, while the list loads and when it failed, and reads nothing", () => {
+const LIST: [string, unknown, string][] = [
+  ["loads", undefined, "Loading the requests"],
+  ["is empty", feed([]), "No requests are waiting for you."],
+  ["failed", new Error("no"), "The requests could not be loaded, so we do not know what is waiting."],
+];
+test.each(LIST)("while the waiting list %s the closed row is there, reads nothing, and opens", async (_, list, words) => {
   const asked = vi.fn();
+  mock.answers.set(FEED, list);
   mock.answers.set(DECIDED, asked);
   render(<ApprovalsView orgId={orgId} can={NONE} moneyOnly />);
-  expect(title()).toBeTruthy();
-  push(FEED, feed([]));
-  expect(title()).toBeTruthy();
-  push(FEED, new Error("no"));
+  expect(page()).toContain(words);
   expect(title()).toBeTruthy();
   expect(asked).not.toHaveBeenCalled();
+  await openHistory();
+  expect(text()).toContain("Loading the decisions");
+  expect(text()).not.toContain(NOTHING);
+  push(DECIDED, pastPage([decided("PROFIT", "p9", TODAY, { vehicleLabel: "Kia Sportage" })]));
+  expect(text()).toContain("Kia Sportage");
+  expect(page()).toContain(words);
+});
+
+test("the note and the cost of a decided car have their Arabic words", async () => {
+  mock.locale = "ar";
+  await showPast(
+    pastPage([
+      decided("VEHICLE_EDIT", "e9", TODAY, { requestType: "CREATE", vehicleLabel: "Nissan Leaf", amount: 14900, purchaseCost: 12000, decisionNote: "تمام" }),
+      decided("CASH_DRAWER", "x1", TODAY - 1, { reason: "انعد مرتين", expectedCash: 100, countedCash: 80, difference: -20 }),
+    ]),
+  );
+  expect(text()).toContain("ملاحظة مع القرار: تمام");
+  expect(await facts(/Nissan Leaf/)).toContainEqual(expect.stringMatching(/^الكلفة اللي بالطلب وقت القرار: .*12,000/));
+  await facts(/عد الصندوق/);
+  expect(text()).toContain("ملاحظة على العد: انعد مرتين");
 });
 
 test("answers stand under the days of the dealership, newest first", async () => {
@@ -207,6 +230,86 @@ test("one day over two pages has one heading, and show older asks from where the
   expect(asked.at(-1)).toEqual({ orgId, before: TODAY });
   expect(history().getAllByRole("heading")).toHaveLength(1);
   expect(history().queryByRole("button", { name: "Show older" })).toBeNull();
+});
+
+const SPORTAGE = decided("PROFIT", "p9", TODAY, { vehicleLabel: "Kia Sportage" });
+const SARA = decided("REFUND", "r9", TODAY - 60_000, { customerName: "Sara", amount: 1250 });
+const olderButton = () => history().queryByRole("button", { name: "Show older" });
+/** Opens a history of one car with older ones left, and asks for them; `answer` gives the older page. */
+const askOlder = async () => {
+  const first = pastPage([SPORTAGE], { olderThan: TODAY });
+  const answers = (older?: DecidedPage | Error) => (args: { before?: number }) => (args.before === undefined ? first : older);
+  mock.answers.set(DECIDED, answers());
+  show();
+  await openHistory();
+  const button = olderButton()!;
+  // A reader hears only what changes in a line that was there before.
+  const line = history().getAllByRole("status").at(-1)!;
+  expect(line.textContent).toBe("");
+  button.focus();
+  fireEvent.click(button);
+  expect(document.activeElement).toBe(button);
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  return { button, line, answer: (older: DecidedPage | Error) => push(DECIDED, answers(older)) };
+};
+
+const OLDER: [string, DecidedPage | Error, string, string | null][] = [
+  ["adds some and leaves more", pastPage([SARA], { olderThan: 9 }), "Older decisions were added.", null],
+  ["holds none and leaves more", pastPage([], { olderThan: 9 }), "None found there. There may be older ones.", null],
+  ["is the last one", pastPage([SARA]), "There are no older decisions.", "Sara"],
+  ["is the last one and lacks a kind", pastPage([SARA], { unreadKinds: ["DEPOSIT"] }), "Older decisions were added.", "Deposit"],
+  ["fails", new Error("PRIVATE_DETAIL"), "", "These decisions could not be loaded."],
+];
+test.each(OLDER)("an older page that %s is said, and focus is not lost", async (_, older, said, landsOn) => {
+  const { button, line, answer } = await askOlder();
+  answer(older);
+  expect(line.isConnected).toBe(true);
+  expect(line.textContent).toBe(said);
+  if (landsOn === null) {
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute("aria-disabled")).toBe("false");
+  } else {
+    expect(olderButton()).toBeNull();
+    // Focus is on the page that came, so that the next step is into it.
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.textContent).toContain(landsOn);
+    expect(document.activeElement?.textContent).not.toContain("Kia Sportage");
+  }
+});
+
+test("an older page that comes does not take focus from where the person went", async () => {
+  const { answer } = await askOlder();
+  const elsewhere = title().closest("summary")!;
+  elsewhere.tabIndex = 0;
+  elsewhere.focus();
+  answer(pastPage([SARA]));
+  expect(document.activeElement).toBe(elsewhere);
+});
+
+const LACKING: [string, DecidedPage | Error, string][] = [
+  ["failed", new Error("PRIVATE_DETAIL"), "These decisions could not be loaded."],
+  ["lacks a kind", pastPage([SPORTAGE], { unreadKinds: ["REFUND"] }), "Money back to a customer"],
+];
+test.each(LACKING)("a page that %s keeps all it says while it is asked again, and then focus is on it", async (_, lacking, words) => {
+  await showPast(lacking);
+  const button = history().getByRole("button", { name: "Try again" });
+  const before = count("Kia Sportage");
+  const asked = vi.fn();
+  mock.answers.set(DECIDED, asked);
+  button.focus();
+  fireEvent.click(button);
+  await waitFor(() => expect(asked).toHaveBeenCalled());
+  expect(text()).toContain(words);
+  expect(count("Kia Sportage")).toBe(before);
+  expect(button.isConnected).toBe(true);
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(button.textContent).toBe("Loading the decisions…");
+  expect(document.activeElement).toBe(button);
+  push(DECIDED, pastPage([SPORTAGE, SARA]));
+  expect(button.isConnected).toBe(false);
+  expect(text()).not.toContain(words);
+  expect(document.activeElement).not.toBe(document.body);
+  expect(document.activeElement?.textContent).toMatch(/Kia Sportage.*Sara/);
 });
 
 test("an answer given now is shown until the history has it, and then only once", async () => {

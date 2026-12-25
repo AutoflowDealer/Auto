@@ -12,6 +12,8 @@ export const mock = {
   /** By function name: the answer, or what gives it for the arguments (the same object for the same ones). */
   answers: new Map<string, unknown>(),
   listeners: new Set<() => void>(),
+  /** The language of the page, for a test that replaces the provider by `useWords`. */
+  locale: "en" as "ar" | "en",
 };
 
 /** `usePaginatedQuery` finds its answer under this name, and `useQueries` under the function's own. */
@@ -50,11 +52,13 @@ export async function convexReact() {
   };
 }
 
-export const useEnglish = () => ({
-  locale: "en",
-  isRtl: false,
-  t: (key: string) => (dictionaries.en as Record<string, string>)[key] ?? key,
+const wordsIn = (locale: "ar" | "en") => ({
+  locale,
+  isRtl: locale === "ar",
+  t: (key: string) => (dictionaries[locale] as Record<string, string>)[key] ?? key,
 });
+export const useEnglish = () => wordsIn("en");
+export const useWords = () => wordsIn(mock.locale);
 
 export const FEED = "approvalFeed:waiting";
 export const DECIDED = "approvalFeed:decided";
@@ -102,6 +106,7 @@ export const pastPage = (items: Decided[], more: Partial<DecidedPage> = {}): Dec
 export function resetAnswers() {
   mock.mutate.mockReset().mockResolvedValue(null);
   mock.answers.clear();
+  mock.locale = "en";
   mock.answers.set(PRICES, [{ _id: "p1", listPrice: 15000, vehicleVin: "VIN1" }]);
   mock.answers.set(REFUNDS, { page: [{ _id: "r1", method: "CASH" }], isDone: true, continueCursor: "" });
   mock.answers.set(BALANCES, { page: [{ approvalId: "b1", decisionMode: "MAY_DECIDE" }], isDone: true, continueCursor: "" });

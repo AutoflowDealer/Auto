@@ -1,5 +1,5 @@
 "use client";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { counted, dayAndMonth, weekday } from "@/components/dashboard/showroom/wording";
 import { ClosedRow } from "@/components/page-kit/ClosedRow";
@@ -12,11 +12,12 @@ import { keyOf, type Decided } from "./approvalItems";
 import { rowOf } from "./decidedPages";
 import { RequestFacts, SaidText, type Page } from "./RequestParts";
 import { factsOf, kindsNamed, questionOf, type Say } from "./requestWords";
-import { useDecidedPages, type HistoryPart } from "./useDecidedPages";
+import { useDecidedPages, type HistoryPage } from "./useDecidedPages";
 import type { Decisions } from "./useDecisions";
 
 /** The history has everything it shows; what is left out of a waiting request is not read for it. */
 const ALL_THERE = { state: "ready", data: {} } as const;
+const quietWhileAsking = cn(outlineButton, "aria-disabled:opacity-60");
 
 /** A day on the dealership's calendar: "Today", "Saturday 19 December", with the year when it is another one. */
 function dayNamed({ t, locale, timeZone }: Say, at: number, now: number): string {
@@ -111,38 +112,52 @@ function Days({ page, items, under }: Readonly<{ page: Page; items: readonly Dec
   ));
 }
 
-function Notice({ say, role, retry, children }: Readonly<{ say: Say; role: "alert" | "status"; retry: () => void; children: ReactNode }>) {
+/**
+ * What a page lacks, and the way to ask it again. Both stay while the answer is on its way; the button then says so,
+ * and does nothing more.
+ */
+function Notice({ say, part }: Readonly<{ say: Say; part: HistoryPage }>) {
+  const { lacks, asking, retry } = part;
+  if (lacks === "nothing") return null;
+  const failed = lacks === "everything";
   return (
-    <div role={role} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
-      <p className="min-w-0 font-bold text-(--show-amber-text)">{children}</p>
-      <button type="button" onClick={retry} className={outlineButton}>
-        {say.t("WorkRetry")}
+    <div role={failed ? "alert" : "status"} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
+      <p className="min-w-0 font-bold text-(--show-amber-text)">
+        {failed ? say.t("ApvPastFailed") : withValues(say.t("ApvPastUnread"), { kinds: kindsNamed(say, lacks) })}
+      </p>
+      <button type="button" aria-disabled={asking} onClick={asking ? undefined : retry} className={quietWhileAsking}>
+        {say.t(asking ? "ApvPastLoading" : "WorkRetry")}
       </button>
     </div>
   );
 }
 
-function PartOf({ page, part, under }: Readonly<{ page: Page; part: HistoryPart; under?: string }>) {
-  const { say } = page;
-  if (part.kind === "items") return <Days page={page} items={part.items} under={under} />;
-  if (part.kind === "loading")
-    return (
-      <div role="status" className="space-y-3 py-3">
-        <span className="sr-only">{say.t("ApvPastLoading")}</span>
-        <span aria-hidden className={cn(skeletonBar, "block h-4 w-2/3")} />
-        <span aria-hidden className={cn(skeletonBar, "block h-4 w-1/3")} />
-      </div>
-    );
-  if (part.kind === "failed")
-    return (
-      <Notice say={say} role="alert" retry={part.retry}>
-        {say.t("ApvPastFailed")}
-      </Notice>
-    );
+/**
+ * One page's place in the list. The button that asked for the page can be gone when the answer comes; focus is then
+ * on nothing, and goes to the page that came. Focus that the person moved elsewhere stays there.
+ */
+function Place({ asking, children }: Readonly<{ asking: boolean; children: ReactNode }>) {
+  const place = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!asking) return;
+    const here = place.current;
+    return () => {
+      if (document.activeElement === document.body) here?.focus({ preventScroll: true });
+    };
+  }, [asking]);
   return (
-    <Notice say={say} role="status" retry={part.retry}>
-      {withValues(say.t("ApvPastUnread"), { kinds: kindsNamed(say, part.kinds) })}
-    </Notice>
+    <div ref={place} tabIndex={-1} className="outline-none">
+      {children}
+    </div>
+  );
+}
+
+function Skeleton() {
+  return (
+    <div aria-hidden className="space-y-3 py-3">
+      <span className={cn(skeletonBar, "block h-4 w-2/3")} />
+      <span className={cn(skeletonBar, "block h-4 w-1/3")} />
+    </div>
   );
 }
 
@@ -179,29 +194,62 @@ function Yours({ page: { say, now }, receipts }: Readonly<{ page: Page; receipts
   );
 }
 
+type Pages = Pick<ReturnType<typeof useDecidedPages>, "pages" | "end" | "loading">;
+
+/**
+ * The line at the foot, also for a screen reader: what is on its way, that there is nothing, and what "Show older"
+ * (`pressed`) brought. A line that repeats what is plain to see is `heard` only. A page that lacks something says
+ * so itself.
+ */
+function saidOf({ pages, end, loading }: Pages, pressed: boolean): { key: string; heard?: boolean } | null {
+  if (loading !== null) return { key: "ApvPastLoading", heard: true };
+  const whole = pages.every(({ lacks }) => lacks === "nothing");
+  if (whole && pages.every(({ items }) => items.length === 0)) return { key: end === "more" ? "ApvPastNoneYet" : "ApvPastNone" };
+  if (!pressed || end === null) return null;
+  if (end === "whole" && whole) return { key: "ApvPastEnd" };
+  if (pages[pages.length - 1].items.length > 0) return { key: "ApvPastAdded", heard: true };
+  return end === "more" ? { key: "ApvPastAddedNone" } : null;
+}
+
 /** The pages of the history, read from the moment this is on screen. */
 function History({ page, receipts }: Readonly<{ page: Page; receipts: Receipts }>) {
   const { say, now, orgId } = page;
   const { t } = say;
-  const { parts, end, older } = useDecidedPages(orgId);
-  const listed = new Set(parts.flatMap((part) => (part.kind === "items" ? part.items.map(rowOf) : [])));
+  const { pages, end, loading, older } = useDecidedPages(orgId);
+  const [pressed, setPressed] = useState(false);
+  const listed = new Set(pages.flatMap(({ items }) => items.map(rowOf)));
   const yours = receipts.filter(({ item }) => !listed.has(rowOf(item)));
-  const last = parts.at(-1);
-  // The button stays where it is while an older page is on its way, so that focus is not lost.
-  const asking = end === null && last?.kind === "loading" && last.page > 0;
-  const lastDays = parts.map((part) => (part.kind === "items" ? dayNamed(say, part.items[part.items.length - 1].decidedAt, now) : undefined));
+  const lastDays = pages.map(({ items }) => (items.length > 0 ? dayNamed(say, items[items.length - 1].decidedAt, now) : undefined));
+  const said = saidOf({ pages, end, loading }, pressed);
+  // What this person decided just now stands above, so beside it the list does not say that there is nothing.
+  const words = said === null || (said.key === "ApvPastNone" && yours.length > 0) ? "" : t(said.key);
+  const places = pages.map((part, index) => (
+    <Place key={part.key} asking={part.asking}>
+      <Days page={page} items={part.items} under={lastDays.slice(0, index).findLast(Boolean)} />
+      <Notice say={say} part={part} />
+    </Place>
+  ));
+  // In the same list, so that the page that comes takes the place of its own bars.
+  if (loading !== null)
+    places.push(
+      <Place key={loading} asking={pages.length > 0}>
+        <Skeleton />
+      </Place>,
+    );
+  const showOlder = () => {
+    setPressed(true);
+    older();
+  };
   return (
     <>
       {yours.length > 0 && <Yours page={page} receipts={yours} />}
-      <div>
-        {parts.map((part, index) => (
-          <PartOf key={`${part.page}:${part.kind}`} page={page} part={part} under={lastDays.slice(0, index).findLast(Boolean)} />
-        ))}
-      </div>
-      {parts.length === 0 && end === "more" && <p>{t("ApvPastNoneYet")}</p>}
-      {parts.length === 0 && end === "whole" && yours.length === 0 && <p>{t("ApvPastNone")}</p>}
-      {(end === "more" || asking) && (
-        <button type="button" aria-disabled={asking} onClick={asking ? undefined : older} className={cn(outlineButton, "aria-disabled:opacity-60")}>
+      <div>{places}</div>
+      <p role="status" className={cn((words === "" || said?.heard) && "sr-only")}>
+        {words}
+      </p>
+      {end === "more" && (
+        // It stays where it is while an older page is on its way, so that focus is not lost.
+        <button type="button" aria-disabled={loading !== null} onClick={loading === null ? showOlder : undefined} className={quietWhileAsking}>
           {t("ApvPastOlder")}
         </button>
       )}

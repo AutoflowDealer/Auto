@@ -345,6 +345,10 @@ export const approvalMessages = defineBilingualMessages({
   ApvPastNone: ["There are no decisions to show yet.", "لسا ما في قرارات تظهر هون."],
   ApvPastNoneYet: ["No decisions found so far. There may be older ones.", "لحد هون ما لقينا قرارات. ممكن يكون في أقدم."],
   ApvPastOlder: ["Show older", "اعرض الأقدم"],
+  // What "Show older" brought.
+  ApvPastAdded: ["Older decisions were added.", "انضافت قرارات أقدم."],
+  ApvPastAddedNone: ["None found there. There may be older ones.", "ما لقينا قرارات هناك. ممكن يكون في أقدم."],
+  ApvPastEnd: ["There are no older decisions.", "ما في قرارات أقدم."],
   ApvWas_APPROVED: ["Approved", "انوافق عليه"],
   ApvWas_REFUSED: ["Refused", "انرفض"],
   ApvWasBy_APPROVED: ["Approved by {name}", "انوافق عليه من {name}"],

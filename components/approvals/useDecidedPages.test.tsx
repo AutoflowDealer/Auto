@@ -8,7 +8,7 @@ import { ConvexProvider, type ConvexReactClient } from "convex/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { decided, orgId, pastPage } from "./__fixtures__/approvalsPageFixture";
 import type { Decided, DecidedPage } from "./approvalItems";
-import { useDecidedPages } from "./useDecidedPages";
+import { useDecidedPages, type HistoryPage } from "./useDecidedPages";
 
 type Args = { orgId: string; before?: number };
 type Held = { args: Args; answer: DecidedPage | Error | undefined; tell: Set<() => void> };
@@ -48,7 +48,8 @@ const client = {
       },
       localQueryResult: () => {
         const answer = server.held.get(token)?.answer;
-        if (answer instanceof Error) throw answer;
+        // The real client makes a new error at every look, too.
+        if (answer instanceof Error) throw new Error(answer.message);
         return answer;
       },
       journal: () => undefined,
@@ -72,8 +73,16 @@ const open = () =>
     wrapper: ({ children }: { children: ReactNode }) => <ConvexProvider client={client}>{children}</ConvexProvider>,
   }).result;
 type Opened = ReturnType<typeof open>;
-const ids = ({ current }: Opened) => current.parts.flatMap((part) => (part.kind === "items" ? part.items.map(({ id }) => id) : []));
-const marks = ({ current }: Opened) => current.parts.flatMap((part) => (part.kind === "items" ? [] : [part.kind]));
+const ids = ({ current }: Opened) => current.pages.flatMap(({ items }) => items.map(({ id }) => id));
+const markOf = ({ lacks }: HistoryPage) => (typeof lacks === "string" ? { nothing: "", everything: "failed" }[lacks] : "unread");
+const marks = ({ current }: Opened) => [...current.pages.map(markOf), current.loading === null ? "" : "loading"].filter(Boolean);
+/** Asks the page that has this mark again. */
+const retry = ({ current }: Opened, mark: string) =>
+  act(() => {
+    const page = current.pages.find((one) => markOf(one) === mark);
+    if (!page) throw new Error(`no ${mark} page`);
+    page.retry();
+  });
 const older = async (history: Opened) => {
   act(() => history.current.older());
   await settle();
@@ -83,6 +92,8 @@ const letGoTurn = () =>
     await vi.advanceTimersByTimeAsync(60);
   });
 const row = (at: number) => decided("PROFIT", `at${at}`, at);
+const arrival = (at: number) => server.rows.unshift(row(at));
+const rowsTo = (last: number) => server.rows.filter(({ decidedAt }) => decidedAt >= last).map(({ id }) => id);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -112,18 +123,72 @@ test("each page starts where the page above it ends, and the last one offers no 
   expect(history.current.end).toBe("whole");
 });
 
-test("a new answer moves every later page: no row falls between two pages and none shows twice", async () => {
+test("a new answer takes nothing away: all rows stay while the gap is read, and then each is there once", async () => {
   const history = open();
   await settle();
   await older(history);
   await older(history);
-  server.rows = [100, 90, 80, 70, 60, 50, 40, 30].map(row);
+  const before = ids(history);
+  expect(before).toEqual(["at90", "at80", "at70", "at60", "at50", "at40"]);
+  arrival(100);
+  server.asked = [];
   await arrive();
-  // The second page is on its way; what is already here is shown once.
-  expect(new Set(ids(history)).size).toBe(ids(history).length);
+  expect(ids(history)).toEqual(before);
   await settle();
-  expect(ids(history)).toEqual(["at100", "at90", "at80", "at70", "at60", "at50"]);
-  expect([...server.held.values()].map(({ args }) => args.before)).toEqual([undefined, 90, 70]);
+  expect(ids(history)).toEqual(["at100", ...before]);
+  // Only the gap was read; the older pages are where they were.
+  expect(server.asked).toEqual([90]);
+});
+
+test.each([
+  ["one page", 80, 0],
+  ["a history read to its end", 30, 3],
+])("new answers over %s reach as far back as before", async (_, last, presses) => {
+  const history = open();
+  await settle();
+  for (let press = 0; press < presses; press++) await older(history);
+  const { end } = history.current;
+  for (const at of [100, 110, 120, 130, 140, 150]) {
+    arrival(at);
+    await settle();
+    expect(ids(history)).toContain(`at${last}`);
+    expect(ids(history)).toEqual(server.rows.slice(0, ids(history).length).map(({ id }) => id));
+  }
+  expect(history.current.end).toBe(end);
+  // One question for each new answer, and a page that others cover is let go.
+  expect(server.asked).toHaveLength(1 + presses + 6);
+  expect(server.held.size).toBeLessThan(ids(history).length);
+});
+
+test("a second answer that comes while the gap is read loses nothing either", async () => {
+  const history = open();
+  await settle();
+  await older(history);
+  arrival(100);
+  await arrive();
+  arrival(110);
+  arrival(120);
+  await arrive();
+  expect(ids(history)).toEqual(["at90", "at80", "at70", "at60"]);
+  await settle();
+  expect(ids(history)).toEqual(rowsTo(60));
+});
+
+test("a gap that cannot be read is said in its place, between what is new and what is older", async () => {
+  const history = open();
+  await settle();
+  await older(history);
+  arrival(100);
+  server.instead.set(90, new Error("PRIVATE"));
+  await settle();
+  expect(marks(history)).toEqual(["failed"]);
+  expect(ids(history)).toEqual(["at100", "at90", "at70", "at60"]);
+  server.instead.clear();
+  retry(history, "failed");
+  await letGoTurn();
+  await settle();
+  expect(marks(history)).toEqual([]);
+  expect(ids(history)).toEqual(rowsTo(60));
 });
 
 test("a first page that suddenly reaches further back does not repeat what later pages still show", async () => {
@@ -147,6 +212,16 @@ test("a history that became shorter drops the pages after its end", async () => 
   expect(server.held.size).toBe(1);
 });
 
+test("a first page that names no older ones because a kind could not be read leaves the pages under it", async () => {
+  const history = open();
+  await settle();
+  await older(history);
+  server.instead.set(undefined, pastPage([row(90)], { unreadKinds: ["REFUND"] }));
+  await settle();
+  expect(marks(history)).toEqual(["unread"]);
+  expect(ids(history)).toEqual(["at90", "at70", "at60"]);
+});
+
 const BROKEN: [string, DecidedPage | Error, string][] = [
   ["fails", new Error("PRIVATE"), "failed"],
   ["has a kind that could not be read", pastPage([row(70)], { olderThan: 60, unreadKinds: ["REFUND"] }), "unread"],
@@ -158,18 +233,17 @@ test.each(BROKEN)("a later page that %s is asked again alone, with its own `befo
   await older(history);
   if (mark === "unread") await older(history);
   expect(marks(history)).toEqual([mark]);
-  const shown = ids(history).filter((id) => id !== "at70");
+  const shown = ids(history);
   server.asked = [];
   server.instead.clear();
-  const part = history.current.parts.find(({ kind }) => kind === mark);
-  act(() => {
-    if (part && "retry" in part) part.retry();
-  });
-  // The rest is not taken away meanwhile.
-  expect(marks(history)).toEqual(["loading"]);
+  retry(history, mark);
+  // Nothing is taken away until the answer comes, neither its rows nor what it said was missing.
+  expect(marks(history)).toEqual([mark]);
   expect(ids(history)).toEqual(shown);
   await letGoTurn();
   expect(server.asked).toEqual([80]);
+  expect(marks(history)).toEqual([mark]);
+  expect(ids(history)).toEqual(shown);
   await settle();
   expect(marks(history)).toEqual([]);
   expect(ids(history)).toContain("at70");
@@ -183,17 +257,14 @@ test("the first page can be asked again, also while it is the only one", async (
   expect(marks(history)).toEqual(["failed"]);
   expect(history.current.end).toBeNull();
   server.instead.clear();
-  const [part] = history.current.parts;
-  act(() => {
-    if (part.kind === "failed") part.retry();
-  });
+  retry(history, "failed");
   expect(server.held.size).toBe(0);
   await letGoTurn();
   await settle();
   expect(ids(history)).toEqual(["at90", "at80"]);
 });
 
-test("a page that fails after it was read leaves the older pages where they are", async () => {
+test("a page that fails after it was read leaves the older pages, and they are read on", async () => {
   const history = open();
   await settle();
   await older(history);
@@ -201,13 +272,18 @@ test("a page that fails after it was read leaves the older pages where they are"
   await settle();
   expect(marks(history)).toEqual(["failed"]);
   expect(ids(history)).toEqual(["at70", "at60"]);
+  expect(history.current.end).toBe("more");
+  await older(history);
+  expect(ids(history)).toEqual(["at70", "at60", "at50", "at40"]);
+  expect(marks(history)).toEqual(["failed"]);
 });
 
 test("an empty page does not end the history while something older is left", async () => {
   server.instead.set(undefined, pastPage([], { olderThan: 80 }));
   const history = open();
   await settle();
-  expect(history.current.parts).toEqual([]);
+  expect(ids(history)).toEqual([]);
+  expect(marks(history)).toEqual([]);
   expect(history.current.end).toBe("more");
   await older(history);
   expect(ids(history)).toEqual(["at70", "at60"]);
