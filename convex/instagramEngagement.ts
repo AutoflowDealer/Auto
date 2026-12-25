@@ -13,7 +13,7 @@ import { vehicleIdForPost } from "./utils/socialPostVehicle";
 import { postCommentReply, postDirectMessage, INSTAGRAM_GRAPH_VERSION } from "./utils/instagramApi";
 import { matchIntent, detectLocale } from "./utils/smartReplyIntent";
 import { buildSmartReplyText } from "./utils/smartReplyBuilder";
-import { matchVehicleFromText, suggestVehiclesFromText } from "./utils/vehicleTextMatch";
+import { matchMessageVehicle, suggestVehiclesFromText } from "./utils/vehicleTextMatch";
 import { attachSharedMobileNumberToCustomer, readSettingsAndSharedMobile, applyResolvedDisplayName, splitDisplayName } from "./utils/socialMobile";
 import { nextGeneratedLeadAssignee } from "./utils/leadAssignment";
 import { recordLeadCreated, recordLeadActivity, describeLeadFieldValue } from "./utils/leadActivity";
@@ -876,15 +876,15 @@ export const enrichEventVehicleFromPost = internalAction({
     externalId: v.string(),
     // mediaId absent for DMs (no post to fetch) — text-only path
     mediaId: v.optional(v.string()),
-    // The comment/DM text itself — tried before fetching the post caption
-    text: v.optional(v.string()),
+    text: v.optional(v.string()), // The comment/DM text, tried before the caption
+    typedText: v.optional(v.string()), // Only what a DM customer typed
   },
   handler: async (ctx, args): Promise<void> => {
     const vehicles = await ctx.runQuery(internal.instagramEngagement.getOrgVehicles, { orgId: args.orgId });
 
     // 1. Try matching from the event text (comment body or DM message).
     if (args.text) {
-      const matchedId = matchVehicleFromText(args.text, vehicles);
+      const matchedId = matchMessageVehicle(args, vehicles);
       if (matchedId) {
         await ctx.runMutation(internal.instagramEngagement.patchEventVehicle, {
           orgId: args.orgId,
@@ -918,7 +918,7 @@ export const enrichEventVehicleFromPost = internalAction({
     const caption: string | undefined = json.caption;
     if (!caption) return;
 
-    const matchedId = matchVehicleFromText(caption, vehicles);
+    const matchedId = matchMessageVehicle({ text: caption }, vehicles);
     if (!matchedId) {
       if (suggestVehiclesFromText(caption, vehicles).length > 0) {
         await ctx.runMutation(internal.instagramEngagement.patchEventVehicleHint, {

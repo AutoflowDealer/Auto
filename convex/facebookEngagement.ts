@@ -21,7 +21,7 @@ import {
 } from "./utils/facebookApi";
 import { matchIntent, detectLocale } from "./utils/smartReplyIntent";
 import { buildSmartReplyText } from "./utils/smartReplyBuilder";
-import { matchVehicleFromText, suggestVehiclesFromText } from "./utils/vehicleTextMatch";
+import { matchMessageVehicle, suggestVehiclesFromText } from "./utils/vehicleTextMatch";
 import { attachSharedMobileNumberToCustomer, readSettingsAndSharedMobile, applyResolvedDisplayName, splitDisplayName } from "./utils/socialMobile";
 import { nextGeneratedLeadAssignee } from "./utils/leadAssignment";
 import { recordLeadCreated, recordLeadActivity, describeLeadFieldValue } from "./utils/leadActivity";
@@ -761,8 +761,8 @@ export const enrichEventVehicleFromPost = internalAction({
     externalId: v.string(),
     // postId absent for DMs (no post to fetch) — text-only path
     postId: v.optional(v.string()),
-    // The comment/DM text itself — tried before fetching the post caption
-    text: v.optional(v.string()),
+    text: v.optional(v.string()), // The comment/DM text, tried before the caption
+    typedText: v.optional(v.string()), // Only what a DM customer typed
     // Reels surface a Video node (reel_id), not a Page Post — Video nodes
     // don't support "message"/"story"/"caption"/"name" and the Graph API
     // 400s the *entire* request if any requested field is invalid for the
@@ -774,7 +774,7 @@ export const enrichEventVehicleFromPost = internalAction({
 
     // 1. Try matching from the event text (comment body or DM message).
     if (args.text) {
-      const matchedId = matchVehicleFromText(args.text, vehicles);
+      const matchedId = matchMessageVehicle(args, vehicles);
       if (matchedId) {
         await ctx.runMutation(internal.facebookEngagement.patchEventVehicle, {
           orgId: args.orgId,
@@ -867,7 +867,7 @@ export const enrichEventVehicleFromPost = internalAction({
     const combined = parts.join(" ");
     if (!combined.trim()) return;
 
-    const matchedId = matchVehicleFromText(combined, vehicles);
+    const matchedId = matchMessageVehicle({ text: combined }, vehicles);
     if (!matchedId) {
       if (suggestVehiclesFromText(combined, vehicles).length > 0) {
         await ctx.runMutation(internal.facebookEngagement.patchEventVehicleHint, {

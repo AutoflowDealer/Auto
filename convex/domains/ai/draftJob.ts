@@ -1,7 +1,7 @@
 import type { Infer } from "convex/values";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
-import { newestDmEvents, readOrgSettings } from "../../utils/socialDmAccess";
+import { newestDmEvents, readConversationVehicle, readOrgSettings } from "../../utils/socialDmAccess";
 import { buildConversation, flattenSocialEvents } from "./draftContext";
 import type { DraftMessage } from "./draftContext";
 import { buildSentenceTable } from "./draftSentences";
@@ -29,17 +29,6 @@ async function readFacebookThread(ctx: QueryCtx, draft: Doc<"aiDrafts">): Promis
     messages.push({ direction: row.direction === "in" ? "customer" : "dealership", text: row.text });
   }
   return messages;
-}
-
-/** The conversation's vehicle, only while it belongs to the organization and is not deleted. */
-async function readVehicle(
-  ctx: QueryCtx,
-  orgId: Id<"organizations">,
-  vehicleId: Id<"vehicles"> | undefined
-): Promise<Doc<"vehicles"> | null> {
-  if (!vehicleId) return null;
-  const vehicle = await ctx.db.get(vehicleId);
-  return vehicle && vehicle.orgId === orgId && !vehicle.isDeleted ? vehicle : null;
 }
 
 async function readFinanceCompany(
@@ -75,7 +64,7 @@ export async function loadDraftJobData(ctx: QueryCtx, draftId: Id<"aiDrafts">): 
   if (dms.length === 0) return { ok: false, reason: "no_conversation" };
 
   const orgSettings = await readOrgSettings(ctx, draft.orgId);
-  const vehicle = await readVehicle(ctx, draft.orgId, dms.find((dm) => dm.vehicleId)?.vehicleId);
+  const vehicle = await readConversationVehicle(ctx, draft.orgId, dms);
   const financeCompany = await readFinanceCompany(ctx, draft.orgId, orgSettings);
 
   let messages = flattenSocialEvents([...dms].reverse());

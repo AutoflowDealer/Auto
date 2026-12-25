@@ -1356,8 +1356,7 @@ http.route({
               },
             );
           }
-          // Try to match a vehicle from the DM text (customer often mentions
-          // the car they saw in a post, e.g. "I want the E-Bora 2020").
+          // Match a vehicle from the DM, e.g. "I want the E-Bora 2020".
           if (result && !result.vehicleId && messageText) {
             await ctx.runAction(
               internal.instagramEngagement.enrichEventVehicleFromPost,
@@ -1368,6 +1367,7 @@ http.route({
                     `${senderId}-${optionalMetaId(messagingEvent.timestamp) ?? "unknown"}`,
                 ),
                 text: messageText,
+                typedText: senderMessageText(messagingEvent),
               },
             );
           }
@@ -1791,8 +1791,7 @@ http.route({
               replySource: result.replySource ?? "canned",
             });
           }
-          // Try to match a vehicle from the DM text (customer often mentions
-          // the car they saw in a post, e.g. "I want the E-Bora 2020").
+          // Match a vehicle from the DM, e.g. "I want the E-Bora 2020".
           if (result && !result.vehicleId && (messageText || mediaId)) {
             await ctx.runAction(
               internal.facebookEngagement.enrichEventVehicleFromPost,
@@ -1804,6 +1803,7 @@ http.route({
                 ),
                 postId: mediaId,
                 text: messageText,
+                typedText: senderMessageText(messagingEvent),
                 sourceSurface,
               },
             );

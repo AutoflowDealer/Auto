@@ -17,7 +17,7 @@ import {
 import type { AiTest, Dealership } from "../test-utils/aiDraftsFixture";
 import { advanceUntilSettled } from "../test-utils/fakeClock";
 import schema from "./schema";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { HANDOVER_SENTENCE_AR, HANDOVER_SENTENCE_EN } from "./domains/ai/draftAnswers";
 
 const ORIGINAL_MASTER = process.env.AI_KEY_ENCRYPTION_KEY;
@@ -403,6 +403,29 @@ describe("what staff get back", () => {
     // The vehicle is deleted, so neither answer is offered to the model and neither has a sentence.
     expect(network.anthropic[0]?.body ?? "").not.toContain("price: the listed price");
     expect(await view(t, d, draftId)).toEqual({ status: "ready", text: HANDOVER_SENTENCE_EN, handoverFallback: true });
+  });
+
+  test.each([
+    ["طيب والنانو بوكس متوفر؟", false],
+    ["هل Qin L متوفرة؟", true],
+  ])("a newer unlinked message %s keeps the linked car's sentences: %s", async (text, kept) => {
+    const t = newT();
+    const d = await seedDealership(t, {});
+    await switchOnAi(t, d);
+    await t.run((ctx) =>
+      ctx.db.insert("instagramEvents", {
+        orgId: d.orgId,
+        externalId: "ig_dm_newer",
+        kind: "dm",
+        senderInstagramId: "ig_sender_1",
+        customerId: d.customerId,
+        text,
+      })
+    );
+    const draftId = await requestDraft(t, d);
+    const job = await t.query(internal.aiDrafts.loadDraftJob, { draftId });
+    if (!job.ok) throw new Error(job.reason);
+    expect(JSON.stringify(job.sentences).includes("Qin L")).toBe(kept);
   });
 
   test("an Arabic customer asking only for the handover gets the Arabic handover sentence", async () => {

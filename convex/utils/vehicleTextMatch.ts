@@ -1,4 +1,5 @@
 import { Id } from "../_generated/dataModel";
+import { findNamedVehicle, messageContradictsVehicle, normalizeDigits } from "./namedVehicle";
 
 type VehicleRecord = {
   _id: Id<"vehicles">;
@@ -30,12 +31,6 @@ export type VehicleTextSuggestion = {
   matchedDetails: string[];
   missingDetails: string[];
 };
-
-function normalizeDigits(text: string): string {
-  return text
-    .replace(/[\u0660-\u0669]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
-    .replace(/[\u06f0-\u06f9]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0));
-}
 
 function escapeRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -227,4 +222,20 @@ export function matchVehicleFromText(
   }
 
   return tiedBest ? undefined : best?.id;
+}
+
+/**
+ * The strict match on the whole event text, then, for a private message only,
+ * the car named in `typedText`, which is what the customer typed. A strict match
+ * that the typed words contradict is no link at all, not a reason to try another car.
+ */
+export function matchMessageVehicle(
+  { text = "", typedText }: { text?: string; typedText?: string },
+  vehicles: VehicleRecord[]
+): Id<"vehicles"> | undefined {
+  const strict = matchVehicleFromText(text, vehicles);
+  if (!typedText) return strict;
+  if (!strict) return findNamedVehicle(typedText, vehicles);
+  const car = vehicles.find((vehicle) => vehicle._id === strict);
+  return car && !messageContradictsVehicle(typedText, car) ? strict : undefined;
 }
