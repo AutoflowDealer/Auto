@@ -144,30 +144,66 @@ describe("the type check that lets local deploys skip theirs", () => {
     expect(checking).not.toHaveProperty("shell");
   });
 
-  test("only these workflows deploy without a type check, and the production deploy never does", () => {
+  // An exact list, not a parse of flags: a new, changed or removed deploy line fails until someone edits it here.
+  test("every deploy line in every workflow is on this list, with or without a type check", () => {
     const deploys = readdirSync(resolve(process.cwd(), ".github/workflows"))
       .filter((file) => /\.ya?ml$/.test(file))
+      .sort()
       .flatMap((file) =>
         Object.values(parsed(file).jobs)
           .flatMap((job) => job.steps ?? [])
           .flatMap((step) => commands(step.run))
-          // One entry per invocation, not per line: `a && b` on one line is two deploys.
-          .flatMap((line) => [...line.matchAll(/convex(\/bin\/main\.js)? deploy\b[^;&|]*/g)])
-          .map(([call]) => ({ file, unchecked: /--typecheck[ =]["']?disable\b/.test(call) })),
+          .filter((line) => /convex(\/bin\/main\.js)? deploy\b/.test(line))
+          .map((command) => ({ file, command })),
       );
-    // A count per file, so a second unchecked deploy in a listed workflow fails too.
-    const unchecked: Record<string, number> = {};
-    for (const { file } of deploys.filter((deploy) => deploy.unchecked)) unchecked[file] = (unchecked[file] ?? 0) + 1;
-    expect(unchecked).toEqual({
-      "bombadil-explorer-signed-in.yml": 1,
-      "bombadil-explorer.yml": 1,
+
+    // May skip the type check: a disposable local backend, on a commit that `convex-backend` type-checks.
+    const LOCAL = "pnpm exec convex deploy --typecheck disable --yes";
+    // May skip it: the older trusted runs deploy a staged candidate to a throwaway container backend.
+    const CONTAINER = [
+      "docker run --rm",
+      "--name autoflow-trusted-staged-backend-deploy",
+      '--network "container:${AUTOFLOW_LOCAL_CONVEX_CONTAINER}"',
+      "--read-only",
+      "--tmpfs /tmp:rw,size=512m",
+      "--cap-drop ALL",
+      "--security-opt no-new-privileges",
+      '--volume "$RUNNER_TEMP/candidate-backend:/app:ro"',
+      '--volume "$GITHUB_WORKSPACE/trusted/node_modules:/app/node_modules:ro"',
+      "--workdir /app",
+      "--env HOME=/tmp/home",
+      "--env CONVEX_SELF_HOSTED_URL",
+      "--env CONVEX_SELF_HOSTED_ADMIN_KEY",
+      "node:22.21.1-bookworm-slim@sha256:83f487e0a63425e5b4d146fb5e5be574bcbe1b7b843d3ebafdd95eaf7767a7e5",
+      "node /app/node_modules/convex/bin/main.js deploy --typecheck disable --codegen disable --yes",
+    ].join("  ");
+    // Everything below type-checks: these two name it, and production keeps the CLI default.
+    const CHECKED = "pnpm exec convex deploy --typecheck enable --yes";
+    const PREVIEW = [
+      "pnpm exec convex deploy",
+      "--typecheck enable",
+      '--preview-create "$CONVEX_PREVIEW_NAME"',
+      "--preview-run e2eBootstrap:markPreviewDeployment",
+      `--cmd 'echo "NEXT_PUBLIC_CONVEX_URL=$NEXT_PUBLIC_CONVEX_URL" >> "$GITHUB_ENV"; echo "CONVEX_PREVIEW_URL=$NEXT_PUBLIC_CONVEX_URL" >> "$GITHUB_ENV"'`,
+      "--cmd-url-env-var-name NEXT_PUBLIC_CONVEX_URL",
+    ].join("  ");
+
+    expect(deploys).toEqual([
+      { file: "bombadil-explorer-signed-in.yml", command: LOCAL },
+      { file: "bombadil-explorer.yml", command: LOCAL },
       // Five jobs; YAML aliases repeat the deploy step.
-      "browser-attack-swarm.yml": 5,
-      "trusted-accounting-rehearsal.yml": 1,
-      "trusted-main-e2e.yml": 1,
-    });
-    // Not vacuous: the production deploys are among the commands read, and the list above has none of them.
-    expect(deploys.filter((deploy) => deploy.file === "deploy-production.yml")).not.toHaveLength(0);
+      ...Array(5).fill({ file: "browser-attack-swarm.yml", command: CONTAINER }),
+      { file: "deal-scenarios-e2e.yml", command: `retry_convex ${PREVIEW}` },
+      { file: "deploy-production.yml", command: "pnpm exec convex deploy" },
+      { file: "deploy-production.yml", command: "pnpm exec convex deploy" },
+      { file: "explorer-shard-benchmark.yml", command: CHECKED },
+      { file: "hunt-preview.yml", command: PREVIEW },
+      { file: "pilot-role-audit.yml", command: CHECKED },
+      { file: "regression-library.yml", command: CHECKED },
+      { file: "regression-library.yml", command: CHECKED },
+      { file: "trusted-accounting-rehearsal.yml", command: CONTAINER },
+      { file: "trusted-main-e2e.yml", command: LOCAL },
+    ]);
   });
 });
 
