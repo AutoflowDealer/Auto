@@ -121,6 +121,19 @@ async function accountSpend(ctx: QueryCtx, account: Doc<"metaAdAccounts">, conne
 
 export const dashboardSpend = query({
   args: { orgId: v.id("organizations") },
+  returns: v.array(v.object({
+    accountId: v.string(),
+    name: v.string(),
+    currency: v.string(),
+    syncFailed: v.boolean(),
+    report: v.union(v.null(), v.object({
+      since: v.string(),
+      until: v.string(),
+      fetchedAt: v.number(),
+      totalMinor: v.number(),
+      campaigns: v.array(v.object({ id: v.id("adCampaigns"), name: v.string(), spendMinor: v.number() })),
+    })),
+  })),
   handler: async (ctx, { orgId }) => {
     try {
       await requireTenantAuth(ctx, orgId, [PERMISSIONS.VIEW_ADS_PERFORMANCE]);

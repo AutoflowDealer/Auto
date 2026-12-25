@@ -18,6 +18,7 @@ import { toYearMonth } from "./utils/expenseAmortization";
 import type { DepreciationSkipReason } from "./fixedAssets";
 import type { RecognitionSkipReason } from "./dealerProductDeferrals";
 import { firstOfferableMonthIndex, occurredAtForMonthIndex, yearMonthFromIndex, yearMonthIndex } from "./utils/expenseAmortization";
+import { registerInstagramTokenRefresh, registerMetaAdsJobs, registerMetaReplyRetries } from "./ads/metaCronSchedules";
 const crons = cronJobs();
 crons.interval("social-own-number-bootstrap", { minutes: 1 }, makeFunctionReference<"mutation", Record<string, never>, null>("socialOwnNumberMigration:drive"));
 
@@ -157,14 +158,7 @@ crons.interval(
   {}
 );
 
-// Refresh Instagram long-lived tokens for orgs whose token expires within 7 days.
-// Instagram tokens last 60 days; refreshing weekly keeps them perpetually valid.
-crons.cron(
-  "instagram-token-refresh",
-  "0 5 * * *",
-  internal.crons.triggerInstagramTokenRefresh,
-  {}
-);
+registerInstagramTokenRefresh(crons);
 
 // Scan for webhook events stuck in "received" status for >2 h and flag them as
 // dead_letter so they surface clearly in the admin Webhook Delivery Log.
@@ -175,16 +169,7 @@ crons.interval(
   {}
 );
 
-// Retry Facebook/Instagram auto-replies that failed on the initial webhook
-// send. Picks up events where pendingAutoReplyText is set but autoRepliedAt
-// is not, retries up to 3 times, then leaves the conversation as
-// "needs reply" in the Social Inbox for manual follow-up.
-crons.interval(
-  "social-auto-reply-retries",
-  { minutes: 15 },
-  internal.crons.triggerSocialAutoReplyRetries,
-  {}
-);
+registerMetaReplyRetries(crons);
 
 // SCRUM-807: operational history (cronHeartbeats, webhookLogs, notifications,
 // facebookRevocations) is deliberately NOT pruned on a schedule. The owner
@@ -225,8 +210,7 @@ crons.cron(
   internal.crons.triggerPrepaidExpenseAmortization,
   {}
 );
-crons.cron("meta-ads", "30 3 * * *", internal.ads.metaHealth.checkAll, {});
-crons.interval("meta-ads-spend", { hours: 6 }, internal.ads.metaSpend.syncAll, {});
+registerMetaAdsJobs(crons);
 
 export default crons;
 
