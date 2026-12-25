@@ -136,8 +136,8 @@ test("a new answer takes nothing away: all rows stay while the gap is read, and 
   expect(ids(history)).toEqual(before);
   await settle();
   expect(ids(history)).toEqual(["at100", ...before]);
-  // Only the gap was read; the older pages are where they were.
-  expect(server.asked).toEqual([90]);
+  // One page is new; the older ones keep their cursor, which Convex has an answer for.
+  expect(server.asked).toEqual([90, 80, 60]);
 });
 
 test.each([
@@ -155,9 +155,11 @@ test.each([
     expect(ids(history)).toEqual(server.rows.slice(0, ids(history).length).map(({ id }) => id));
   }
   expect(history.current.end).toBe(end);
-  // One question for each new answer, and a page that others cover is let go.
-  expect(server.asked).toHaveLength(1 + presses + 6);
-  expect(server.held.size).toBeLessThan(ids(history).length);
+  // A page that others cover is let go, so there are no more pages than the rows need, and one that is not full.
+  expect(server.held.size).toBeLessThanOrEqual(Math.ceil(ids(history).length / SIZE) + 1);
+  server.asked = [];
+  await settle();
+  expect(server.asked).toEqual([]);
 });
 
 test("a second answer that comes while the gap is read loses nothing either", async () => {
@@ -273,7 +275,11 @@ test("a page that fails after it was read leaves the older pages, and they are r
   expect(marks(history)).toEqual(["failed"]);
   expect(ids(history)).toEqual(["at70", "at60"]);
   expect(history.current.end).toBe("more");
-  await older(history);
+  act(() => history.current.older());
+  // The page that failed is not the one that is on its way.
+  expect(history.current.loading).not.toBeNull();
+  expect(history.current.pages.map(({ asking }) => asking)).toEqual([false, false]);
+  await settle();
   expect(ids(history)).toEqual(["at70", "at60", "at50", "at40"]);
   expect(marks(history)).toEqual(["failed"]);
 });

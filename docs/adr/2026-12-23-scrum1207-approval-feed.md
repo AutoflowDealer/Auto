@@ -148,7 +148,8 @@ Finishing the instant is acceptable because the time is the server's and one dec
 so an instant holds few rows.
 
 On the screen a new decision moves the end of the page that holds it. The screen reads one more page for the gap this
-leaves, and the older pages keep their cursor. What was on the screen stays until every page of the new list has
+leaves, and the older pages keep their cursor; they are asked once more, because the list of questions is keyed by
+place. What was on the screen stays until every page of the new list has
 answered (*a new answer takes nothing away*, `components/approvals/useDecidedPages.test.tsx`), and the new list reaches
 at least as far back (*new answers over %s reach as far back as before*). Pages can overlap, and a decision on two of
 them is shown once. A page that cannot be read says so in its place and can be asked again (*a gap that cannot be read

@@ -236,7 +236,7 @@ const SPORTAGE = decided("PROFIT", "p9", TODAY, { vehicleLabel: "Kia Sportage" }
 const SARA = decided("REFUND", "r9", TODAY - 60_000, { customerName: "Sara", amount: 1250 });
 const olderButton = () => history().queryByRole("button", { name: "Show older" });
 /** Opens a history of one car with older ones left, and asks for them; `answer` gives the older page. */
-const askOlder = async () => {
+const askOlder = async ({ focused = true } = {}) => {
   const first = pastPage([SPORTAGE], { olderThan: TODAY });
   const answers = (older?: DecidedPage | Error) => (args: { before?: number }) => (args.before === undefined ? first : older);
   mock.answers.set(DECIDED, answers());
@@ -246,9 +246,9 @@ const askOlder = async () => {
   // A reader hears only what changes in a line that was there before.
   const line = history().getAllByRole("status").at(-1)!;
   expect(line.textContent).toBe("");
-  button.focus();
+  if (focused) button.focus();
   fireEvent.click(button);
-  expect(document.activeElement).toBe(button);
+  expect(document.activeElement).toBe(focused ? button : document.body);
   expect(button.getAttribute("aria-disabled")).toBe("true");
   return { button, line, answer: (older: DecidedPage | Error) => push(DECIDED, answers(older)) };
 };
@@ -286,6 +286,13 @@ test("an older page that comes does not take focus from where the person went", 
   expect(document.activeElement).toBe(elsewhere);
 });
 
+test("an older page gives no focus to a person who had none", async () => {
+  const { button, answer } = await askOlder({ focused: false });
+  answer(pastPage([SARA]));
+  expect(button.isConnected).toBe(false);
+  expect(document.activeElement).toBe(document.body);
+});
+
 const LACKING: [string, DecidedPage | Error, string][] = [
   ["failed", new Error("PRIVATE_DETAIL"), "These decisions could not be loaded."],
   ["lacks a kind", pastPage([SPORTAGE], { unreadKinds: ["REFUND"] }), "Money back to a customer"],
@@ -305,6 +312,10 @@ test.each(LACKING)("a page that %s keeps all it says while it is asked again, an
   expect(button.getAttribute("aria-disabled")).toBe("true");
   expect(button.textContent).toBe("Loading the decisions…");
   expect(document.activeElement).toBe(button);
+  // Pressing it once more asks nothing: that would let go of the answer that is on its way.
+  asked.mockClear();
+  fireEvent.click(button);
+  expect(asked).not.toHaveBeenCalled();
   push(DECIDED, pastPage([SPORTAGE, SARA]));
   expect(button.isConnected).toBe(false);
   expect(text()).not.toContain(words);

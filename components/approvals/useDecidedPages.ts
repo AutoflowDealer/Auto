@@ -14,24 +14,35 @@ const LET_GO_MS = 50;
 /** A page on the screen. One that lacks something can be asked again, alone; `asking` while that is on its way. */
 export type HistoryPage = Shown & Readonly<{ key: string; asking: boolean; retry: () => void }>;
 
+/**
+ * The questions to put to the server. A page that is let go asks what the page beside it asks, which Convex runs
+ * once, so that every other page keeps its place. The contract check follows a request map only when its list is
+ * built in the same file and its keys are places; so when a page is put in, those under it are asked once more.
+ */
+function listed(asks: readonly Ask[], letGo: Ask | null): Ask[] {
+  const out: Ask[] = [];
+  for (const [index, ask] of asks.entries()) {
+    const asked = ask === letGo ? (asks[index - 1] ?? asks[index + 1]) : ask;
+    if (asked) out.push(asked);
+  }
+  return out;
+}
+
 /** The decided requests, newest first, in pages that each start where the page above ends. */
 export function useDecidedPages(orgId: OrgId) {
   const [asks, setAsks] = useState(FIRST);
   const [letGo, setLetGo] = useState<Ask | null>(null);
   const [kept, setKept] = useState<readonly Asked[]>([]);
-  // Each page has the name of its cursor, so that Convex holds on to it when another one is added or dropped. The
-  // contract check follows a request map only when its list is built in the same file.
+  const pages = useMemo(() => listed(asks, letGo), [asks, letGo]);
   const queries = useMemo(
     (): RequestForQueries =>
       Object.fromEntries(
-        asks
-          .filter((ask) => ask !== letGo)
-          .map((ask) => [keyOfPage(ask), { query: api.approvalFeed.decided, args: { orgId, ...ask } }]),
+        pages.map((ask, index) => [`page${index}`, { query: api.approvalFeed.decided, args: { orgId, ...ask } }]),
       ),
-    [orgId, asks, letGo],
+    [orgId, pages],
   );
   const results: Record<string, Answer> = useQueries(queries);
-  const live = asks.map((ask): Asked => ({ ask, answer: results[keyOfPage(ask)] }));
+  const live = asks.map((ask, index): Asked => ({ ask, answer: ask === letGo ? undefined : results[`page${index}`] }));
 
   // Settled while rendering, as each answer decides what is asked next. What was on the screen stays there until
   // every page of the new list has answered; a page that failed has answered too, and says so in its place.
@@ -52,6 +63,7 @@ export function useDecidedPages(orgId: OrgId) {
     setTimeout(() => setLetGo((now) => (now === ask ? null : now)), LET_GO_MS);
   };
   const contents = contentsOf(shown);
+  const answerNow = (ask: Ask) => live.find((page) => page.ask === ask)?.answer;
   const last = shown.at(-1)?.answer;
   const end = endOf(last);
   const reading = typeof end === "number" && !settled && asks.at(-1)?.before === end;
@@ -59,7 +71,7 @@ export function useDecidedPages(orgId: OrgId) {
     pages: shown.map(({ ask, answer }, index): HistoryPage => ({
       ...contents[index],
       key: keyOfPage(ask),
-      asking: contents[index].lacks !== "nothing" && !settled && !sameAnswer(answer, results[keyOfPage(ask)]),
+      asking: contents[index].lacks !== "nothing" && !settled && !sameAnswer(answer, answerNow(ask)),
       retry: () => askAgain(ask),
     })),
     end: leftAfter(last),

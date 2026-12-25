@@ -134,15 +134,17 @@ function Notice({ say, part }: Readonly<{ say: Say; part: HistoryPage }>) {
 
 /**
  * One page's place in the list. The button that asked for the page can be gone when the answer comes; focus is then
- * on nothing, and goes to the page that came. Focus that the person moved elsewhere stays there.
+ * lost, and goes to the page that came. Focus that the person moved elsewhere stays there, and one who had none
+ * gets none.
  */
 function Place({ asking, children }: Readonly<{ asking: boolean; children: ReactNode }>) {
   const place = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!asking) return;
     const here = place.current;
+    const hadFocus = document.activeElement !== document.body;
     return () => {
-      if (document.activeElement === document.body) here?.focus({ preventScroll: true });
+      if (hadFocus && document.activeElement === document.body) here?.focus({ preventScroll: true });
     };
   }, [asking]);
   return (
