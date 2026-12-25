@@ -34,7 +34,7 @@ const LISTED_MOVED: readonly string[] = [META_ADS_MESSAGES.badSelection, META_AD
 /** What was picked no longer fits the connection: another window changed it. */
 export const listMoved = (error: unknown) => LISTED_MOVED.includes(getErrorMessage(error));
 
-export type NamedAccount = Readonly<{ accountId: string; name: string }>;
+type NamedAccount = Readonly<{ accountId: string; name: string }>;
 /** Whether another account of the list carries the same name, so that only the numbers tell them apart. */
 export const sharesName = (account: NamedAccount, all: readonly NamedAccount[]) =>
   all.some((other) => other.accountId !== account.accountId && other.name === account.name);

@@ -28,14 +28,12 @@ export function AdsSettings({ orgId }: Readonly<{ orgId: Id<"organizations"> }>)
     if (moved.current) document.getElementById(PAGE_TITLE_ID)?.focus();
   }, [step]);
   const home = useCallback(() => goTo("home"), [goTo]);
-  const connect = useCallback(() => goTo("connect"), [goTo]);
-  const pick = useCallback(() => goTo("pick"), [goTo]);
 
-  if (step === "connect") return <ConnectForm orgId={orgId} onBack={home} onConnected={pick} />;
-  if (step === "pick") return <PickAccounts orgId={orgId} onBack={home} onConnect={connect} />;
+  if (step === "connect") return <ConnectForm orgId={orgId} onBack={home} onConnected={() => goTo("pick")} />;
+  if (step === "pick") return <PickAccounts orgId={orgId} onBack={home} onConnect={() => goTo("connect")} />;
   return (
     <SettingsFrame title={t("SetAdsTitle")} failed={t("SetAdsFailed")}>
-      <AdsHome orgId={orgId} onConnect={connect} onPick={pick} />
+      <AdsHome orgId={orgId} onConnect={() => goTo("connect")} onPick={() => goTo("pick")} />
     </SettingsFrame>
   );
 }

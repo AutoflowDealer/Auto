@@ -16,10 +16,12 @@ import { BackToSettings } from "./BackToSettings";
  * that one (see BackToSettings), so pages in the old design keep it. The marked element has no box
  * of its own: <PageFrame> still measures itself against <main>.
  */
-export function SettingsFrame({ title, failed, children }: Readonly<{
+export function SettingsFrame({ title, failed, back, children }: Readonly<{
   title: string;
   /** What could not be loaded, in one sentence. */
   failed: string;
+  /** A way back that leads somewhere else than to Settings. */
+  back?: ReactNode;
   children: ReactNode;
 }>) {
   const { t } = useLanguage();
@@ -27,7 +29,7 @@ export function SettingsFrame({ title, failed, children }: Readonly<{
   return (
     <div data-settings-frame className="contents">
       <PageFrame className="max-w-[760px] pb-10">
-        <BackToSettings />
+        {back ?? <BackToSettings />}
         <MoneySurfaceErrorBoundary
           key={attempt}
           fallback={

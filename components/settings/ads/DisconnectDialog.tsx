@@ -1,38 +1,18 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
 import { useMutation } from "convex/react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { WorkDialog } from "@/components/tasks/WorkDialog";
-import { toast } from "@/components/ui/sonner";
+import { SettingsDialog } from "@/components/settings/SettingsDialog";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { cn } from "@/lib/utils";
 import { refusalWord } from "./adsWords";
-import { problemText } from "./StepFrame";
 
-/**
- * "Disconnect the ads?", with what stops, stays and is removed. It stands on <WorkDialog> and not on
- * <SettingsDialog>, which shows the server's own sentence for a refusal.
- */
+/** "Disconnect the ads?", with what stops, stays and is removed. */
 export function DisconnectDialog({ orgId, onClose }: Readonly<{ orgId: Id<"organizations">; onClose: () => void }>) {
   const { t } = useLanguage();
   const disconnect = useMutation(api.ads.metaConnection.disconnect);
-  const [refused, setRefused] = useState<string | null>(null);
-  const reason = useRef<HTMLParagraphElement>(null);
-  // Saving switched the buttons off, and the keyboard with them: it goes on from the reason.
-  useEffect(() => {
-    if (refused) reason.current?.focus();
-  }, [refused]);
-  async function submit(): Promise<boolean> {
-    setRefused(null);
-    try {
-      await disconnect({ orgId });
-      toast.success(t("SetAdsDisconnected"));
-      return true;
-    } catch (error) {
-      setRefused(t(refusalWord(error, "SetAdsDisconnectUnknown")));
-      return false;
-    }
+  async function save() {
+    await disconnect({ orgId });
+    return t("SetAdsDisconnected");
   }
   const effects = [
     [t("SetAdsStops"), t("SetAdsStopsWhat")],
@@ -40,7 +20,7 @@ export function DisconnectDialog({ orgId, onClose }: Readonly<{ orgId: Id<"organ
     [t("SetAdsRemoved"), t("SetAdsToken")],
   ] as const;
   return (
-    <WorkDialog
+    <SettingsDialog
       title={t("SetAdsDisconnectAsk")}
       about={
         <dl className="divide-y">
@@ -54,14 +34,9 @@ export function DisconnectDialog({ orgId, onClose }: Readonly<{ orgId: Id<"organ
       }
       note={t("SetAdsDisconnectNote")}
       ok={t("SetAdsDisconnectOk")}
-      onSubmit={submit}
+      onSave={save}
       onClose={onClose}
-    >
-      {refused && (
-        <p ref={reason} role="alert" tabIndex={-1} className={cn(problemText, "sm:col-span-full")}>
-          {refused}
-        </p>
-      )}
-    </WorkDialog>
+      sayRefusal={(error) => t(refusalWord(error, "SetAdsDisconnectUnknown"))}
+    />
   );
 }

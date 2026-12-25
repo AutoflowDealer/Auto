@@ -42,6 +42,9 @@ export function AccountRow({ account, all, connection, now }: Readonly<{
   const read = account.lastSpendSyncAt === null ? null : interpolate(t("SetAdsRead"), { day: words.day(account.lastSpendSyncAt, now) });
   const unseen = connection === "healthy" && account.status === "lost";
   const trouble = troubleOf(connection, account.status);
+  const state: Readonly<{ tone: StatusTone; text: string }> = trouble
+    ? { tone: trouble.tone, text: t(trouble.word) }
+    : { tone: read ? "good" : "quiet", text: read ?? t("SetAdsNotRead") };
   return (
     <li className="border-b py-4 [overflow-wrap:anywhere]">
       <p className="text-[1.0625rem] font-bold">
@@ -51,8 +54,7 @@ export function AccountRow({ account, all, connection, now }: Readonly<{
         {words.currency(account.currency)}
         {sharesName(account, all) && <> · {withValues(t("SetAdsNumber"), { id: account.accountId })}</>}
       </p>
-      {trouble && <Status tone={trouble.tone} text={t(trouble.word)} />}
-      {!trouble && <Status tone={read ? "good" : "quiet"} text={read ?? t("SetAdsNotRead")} />}
+      <Status {...state} />
       {trouble && read && <p className={quietLine}>{read}</p>}
       {unseen && <p className={quietLine}>{t("SetAdsUnseenNote")}</p>}
     </li>

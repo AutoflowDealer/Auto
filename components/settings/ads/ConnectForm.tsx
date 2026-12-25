@@ -78,54 +78,49 @@ export function ConnectForm({ orgId, onBack, onConnected }: Readonly<{
     }
   }
 
-  const where = (
-    <section key="where" aria-labelledby={`${id}-where`}>
-      <SectionHead id={`${id}-where`} title={t("SetAdsWhere")} />
-      <TokenSteps />
-    </section>
-  );
-  const paste = (
-    <div key="paste">
-      <label htmlFor={id} className="mb-1.5 block font-bold">
-        {t("SetAdsPaste")}
-      </label>
-      <input
-        ref={field}
-        id={id}
-        type="password"
-        autoComplete="off"
-        spellCheck={false}
-        dir="ltr"
-        required
-        readOnly={busy}
-        aria-invalid={problem !== null}
-        aria-describedby={cn(problem && `${id}-problem`, `${id}-hint`)}
-        className="min-h-12 w-full min-w-0 rounded-xl border border-input bg-(--show-page) px-3.5 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--show-accent-text) aria-invalid:border-(--show-accent-text) dark:[color-scheme:dark]"
-      />
-      {problem && (
-        <p id={`${id}-problem`} role="alert" className={cn(problemText, "mt-1 text-[0.9375rem]")}>
-          {problem.words}
-        </p>
-      )}
-      <p id={`${id}-hint`} className="mt-1 text-[0.9375rem] text-muted-foreground">
-        {t("SetAdsPasteHint")}
-      </p>
-    </div>
-  );
   return (
-    <StepFrame onBack={onBack}>
+    <StepFrame title={t("SetAdsConnect")} onBack={onBack}>
       <PageHead title={t("SetAdsConnect")} note={t("SetAdsConnectNote")} />
       <form noValidate onSubmit={submit} className="space-y-6">
-        {refused
-          ? [
-              paste,
-              <ClosedRows key="where-closed">
-                <ClosedRow title={t("SetAdsWhere")} summary={t("SetAdsSixSteps")}>
-                  <TokenSteps />
-                </ClosedRow>
-              </ClosedRows>,
-            ]
-          : [where, paste]}
+        {!refused && (
+          <section aria-labelledby={`${id}-where`}>
+            <SectionHead id={`${id}-where`} title={t("SetAdsWhere")} />
+            <TokenSteps />
+          </section>
+        )}
+        <div>
+          <label htmlFor={id} className="mb-1.5 block font-bold">
+            {t("SetAdsPaste")}
+          </label>
+          <input
+            ref={field}
+            id={id}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            dir="ltr"
+            required
+            readOnly={busy}
+            aria-invalid={problem !== null}
+            aria-describedby={cn(problem && `${id}-problem`, `${id}-hint`)}
+            className="min-h-12 w-full min-w-0 rounded-xl border border-input bg-(--show-page) px-3.5 py-2 font-medium focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--show-accent-text) aria-invalid:border-(--show-accent-text) dark:[color-scheme:dark]"
+          />
+          {problem && (
+            <p id={`${id}-problem`} role="alert" className={cn(problemText, "mt-1 text-[0.9375rem]")}>
+              {problem.words}
+            </p>
+          )}
+          <p id={`${id}-hint`} className="mt-1 text-[0.9375rem] text-muted-foreground">
+            {t("SetAdsPasteHint")}
+          </p>
+        </div>
+        {refused && (
+          <ClosedRows>
+            <ClosedRow title={t("SetAdsWhere")} summary={t("SetAdsSixSteps")}>
+              <TokenSteps />
+            </ClosedRow>
+          </ClosedRows>
+        )}
         <SaveBar note={t("SetAdsCheckNote")} ok={busy ? t("SetAdsChecking") : t("SetAdsCheck")} busy={busy} />
         <p role="status" className="sr-only">
           {busy && t("SetAdsChecking")}

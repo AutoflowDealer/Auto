@@ -1,19 +1,18 @@
 import type { ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
-import { PageFrame } from "@/components/page-kit/PageFrame";
 import { mainButton } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { SettingsFrame } from "@/components/settings/SettingsFrame";
 import { cn } from "@/lib/utils";
 
-/**
- * A step of the ads page: SettingsFrame's look, but its way back leads to the ads page and not to
- * Settings. `data-settings-frame` hides the layout's own way back (see BackToSettings).
- */
-export function StepFrame({ onBack, children }: Readonly<{ onBack: () => void; children: ReactNode }>) {
+/** A step of the ads page: a settings frame whose way back leads to the ads page and not to Settings. */
+export function StepFrame({ title, onBack, children }: Readonly<{ title: string; onBack: () => void; children: ReactNode }>) {
   const { t } = useLanguage();
   return (
-    <div data-settings-frame className="contents">
-      <PageFrame className="max-w-[760px] pb-10">
+    <SettingsFrame
+      title={title}
+      failed={t("SetAdsFailed")}
+      back={
         <button
           type="button"
           onClick={onBack}
@@ -22,9 +21,10 @@ export function StepFrame({ onBack, children }: Readonly<{ onBack: () => void; c
           <ArrowLeft className="size-4 shrink-0 rtl:rotate-180" aria-hidden />
           {t("SetAdsTitle")}
         </button>
-        <div className="space-y-6">{children}</div>
-      </PageFrame>
-    </div>
+      }
+    >
+      {children}
+    </SettingsFrame>
   );
 }
 

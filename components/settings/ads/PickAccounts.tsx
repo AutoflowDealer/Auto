@@ -2,7 +2,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useMutation } from "convex/react";
 import { Toggle } from "@/components/notifications/Toggle";
-import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
 import { PageHead } from "@/components/page-kit/PageFrame";
 import { mainButton, panel } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
@@ -24,11 +23,9 @@ type Leave = Readonly<{ orgId: Id<"organizations">; onBack: () => void; onConnec
 export function PickAccounts(props: Leave) {
   const { t } = useLanguage();
   return (
-    <StepFrame onBack={props.onBack}>
+    <StepFrame title={t("SetAdsPick")} onBack={props.onBack}>
       <PageHead title={t("SetAdsPick")} note={t("SetAdsPickNote")} />
-      <LoadBoundary failed={t("SetAdsFailed")}>
-        <Choices {...props} />
-      </LoadBoundary>
+      <Choices {...props} />
     </StepFrame>
   );
 }
