@@ -12,6 +12,7 @@
  */
 
 import { parseCreativeSignals, type CreativeSignals } from "./metaAdOwnership";
+import { parseDailySpend, type DailySpend, type SpendWindow } from "./metaSpendData";
 
 export const META_ADS_GRAPH_VERSION = "v25.0";
 const GRAPH_ORIGIN = "https://graph.facebook.com";
@@ -283,4 +284,37 @@ export async function enumerateAccountAds(
     limit: String(PAGE_LIMIT),
   });
   return await readAllPages(url, token, parseAd, { maxPages: META_ADS_MAX_AD_PAGES, deadline, adsRead: true, canRead });
+}
+
+export async function readAdsAccountTimeZone(token: string, accountId: string, currency: string): Promise<GraphResult<string>> {
+  if (!/^\d+$/.test(accountId)) return { kind: "failed", reasonCode: "malformed" };
+  const result = await getJson(graphUrl(`/act_${accountId}`, { fields: "account_id,currency,timezone_name" }), token, true);
+  if (result.kind !== "ok") return result;
+  const account = result.value as { account_id?: unknown; currency?: unknown; timezone_name?: unknown };
+  if (account?.account_id !== accountId || account.currency !== currency ||
+      typeof account.timezone_name !== "string" || !account.timezone_name) return malformedResponse(true, "body");
+  return { kind: "ok", value: account.timezone_name };
+}
+
+export async function readVerifiedAdSpend(
+  token: string,
+  scope: { accountId: string; currency: string; adIds: readonly string[]; window: SpendWindow },
+  deadline: number,
+  canRead: () => Promise<boolean>
+): Promise<GraphResult<DailySpend[]>> {
+  const { accountId, adIds, window } = scope;
+  if (!/^\d+$/.test(accountId) || adIds.length === 0 || adIds.length > 20 ||
+      !adIds.every((id) => /^\d+$/.test(id))) return { kind: "failed", reasonCode: "malformed" };
+  const url = graphUrl(`/act_${accountId}/insights`, {
+    fields: "account_id,account_currency,ad_id,campaign_id,campaign_name,date_start,date_stop,spend",
+    level: "ad",
+    time_range: JSON.stringify(window),
+    time_increment: "1",
+    limit: "200",
+    filtering: JSON.stringify([{ field: "ad.id", operator: "IN", value: adIds }]),
+  });
+  const allowed = new Set(adIds);
+  return await readAllPages(url, token, (row) => parseDailySpend(row, scope, allowed), {
+    maxPages: 10, deadline, canRead, adsRead: true,
+  });
 }

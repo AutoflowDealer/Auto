@@ -23,6 +23,20 @@ export interface CreativeSignals {
 
 export type AdOwnership = "ours" | "not_ours" | "unknown";
 
+/** If Meta lists one ad with conflicting identities, exclude it from owned results. */
+export function classifyById(
+  ads: readonly { adId: string; signals: CreativeSignals | null }[],
+  identity: ConfirmedIdentity
+): Map<string, AdOwnership> {
+  const byId = new Map<string, AdOwnership>();
+  for (const { adId, signals } of ads) {
+    const next = classifyAd(signals, identity);
+    const seen = byId.get(adId);
+    byId.set(adId, seen === undefined || seen === next ? next : "unknown");
+  }
+  return byId;
+}
+
 const DIGITS = /^[0-9]{1,32}$/;
 // `effective_object_story_id` is `<owner>_<post>`.
 const STORY_ID = /^([0-9]{1,32})_[0-9]{1,32}$/;
