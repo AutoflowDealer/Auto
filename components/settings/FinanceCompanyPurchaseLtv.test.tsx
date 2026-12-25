@@ -12,6 +12,8 @@
  * during render took the entire deal cockpit down with a Convex stack trace —
  * found by rendering the real screen against a company created through this very
  * form.
+ *
+ * SCRUM-1207: asked of the form that replaced the old dialog.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -36,9 +38,7 @@ vi.mock("convex/react", () => ({
 vi.mock("@/convex/_generated/api", () => ({
   api: {
     finance: { createCompany: "finance:createCompany", updateCompany: "finance:updateCompany" },
-    orgCustomerStatuses: { list: "orgCustomerStatuses:list" },
-    // The dialog now reads the org currency to scale fee-template amounts;
-    // the shared `useQuery` mock answers `[]`, which resolves to the JOD default.
+    // The form reads the org currency; the shared `useQuery` mock answers `[]`, which resolves to JOD.
     orgSettings: { get: "orgSettings:get" },
   },
 }));
@@ -51,11 +51,8 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({ t: (key: string) => key, locale: "en", isRtl: false }),
 }));
 
-vi.mock("@/components/ui/sonner", () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
-}));
-
-import { FinanceCompanyDialog } from "./FinanceCompanyDialog";
+import type { Company } from "./finance/companyTerms";
+import { AddCompanyDialog, TermsDialog } from "./finance/TermsDialog";
 
 afterEach(() => {
   cleanup();
@@ -63,47 +60,45 @@ afterEach(() => {
   mutations.update.mockClear();
 });
 
+const shared = { orgId: "org_1" as never, companies: [], kinds: [], currency: "JOD", onClose: () => {} };
+
+function write(label: RegExp, value: string) {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+}
+
 /** `useMutation` is mocked by reference name, so the two are distinguishable. */
-function renderDialog() {
-  return render(<FinanceCompanyDialog open onOpenChange={() => {}} />);
+async function createWith(share?: string) {
+  render(<AddCompanyDialog {...shared} />);
+  write(/^FinCoName/, "National Finance");
+  write(/^FinCoRate/, "0");
+  write(/^FinCoTerm/, "72");
+  write(/^FinCoGrace/, "0");
+  fireEvent.click(screen.getByLabelText("FinCoWhoEveryone"));
+  if (share) write(/^FinCoShare/, share);
+  fireEvent.click(screen.getByRole("button", { name: "FinCoAdd" }));
+  await waitFor(() => expect(mutations.create).toHaveBeenCalled());
+  return mutations.create.mock.calls[0][0];
 }
 
 describe("the dealer-side purchase LTV", () => {
   test("is offered by the form and sent on create", async () => {
-    renderDialog();
-
-    // The existing fields have no label association at all (this form predates
-    // that convention), so the name is reached positionally. The new field is
-    // reached BY ITS LABEL, which is the point: it was added with one.
-    fireEvent.change(document.querySelectorAll("input")[0], {
-      target: { value: "National Finance" },
-    });
-    fireEvent.change(screen.getByLabelText("DefaultDealerLtv"), { target: { value: "90" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(mutations.create).toHaveBeenCalled());
-    expect(mutations.create.mock.calls[0][0]).toMatchObject({ defaultLtvPercent: 90 });
+    expect(await createWith("90")).toMatchObject({ defaultLtvPercent: 90 });
   });
 
   test("cannot be silently cleared by emptying the field", async () => {
-    render(
-      <FinanceCompanyDialog
-        open
-        onOpenChange={() => {}}
-        company={{
-          _id: "company_1" as never,
-          name: "National Finance",
-          profitRate: 0,
-          maxTermMonths: 72,
-          gracePeriodMonths: 0,
-          defaultLtvPercent: 90,
-          isActive: true,
-        }}
-      />
-    );
+    const company = {
+      _id: "company_1",
+      name: "National Finance",
+      profitRate: 0,
+      maxTermMonths: 72,
+      gracePeriodMonths: 0,
+      defaultLtvPercent: 90,
+      isActive: true,
+    } as unknown as Company;
+    render(<TermsDialog {...shared} company={company} />);
 
-    fireEvent.change(screen.getByLabelText("DefaultDealerLtv"), { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    write(/^FinCoShare/, "");
+    fireEvent.click(screen.getByRole("button", { name: "FinCoTermsOk" }));
 
     // `updateCompany` treats an omitted dealer rule as "leave it alone", so a
     // blank submission closed the dialog on a success toast while the old rate
@@ -111,19 +106,13 @@ describe("the dealer-side purchase LTV", () => {
     // operator believed they had removed.
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
     expect(mutations.update).not.toHaveBeenCalled();
-    expect(screen.getByText("DefaultDealerLtvCannotClear")).toBeTruthy();
+    expect(screen.getByText("FinCoCannotClear")).toBeTruthy();
   });
 
   test("is omitted rather than sent as zero when left blank", async () => {
-    renderDialog();
-
-    fireEvent.change(document.querySelectorAll("input")[0], { target: { value: "No LTV Co" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(mutations.create).toHaveBeenCalled());
     // Zero is not "unset": `resolveAppliedLtv` refuses anything at or below it,
     // so a defaulted 0 would be an always-invalid rate stored on every company
     // whose rate nobody knows.
-    expect(mutations.create.mock.calls[0][0].defaultLtvPercent).toBeUndefined();
+    expect((await createWith()).defaultLtvPercent).toBeUndefined();
   });
 });

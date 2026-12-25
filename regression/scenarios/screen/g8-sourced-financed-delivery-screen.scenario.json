@@ -100,6 +100,6 @@
     "app/**/customers/**",
     "app/**/settings/finance/**",
     "components/customers/**",
-    "components/settings/FinanceCompanyDialog.tsx"
+    "components/settings/finance/TermsDialog.tsx"
   ]
 }

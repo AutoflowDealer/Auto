@@ -13,9 +13,11 @@
  * - PR unified deal execution fees under `financeCompanies.adminFees`.
  *
  * New invariant:
- * - The company dialog does NOT render the duplicate `fee-templates-section`.
- * - The dialog configures `adminFees` ("Execution Fees") as the single fee authority.
+ * - The company form does NOT render the duplicate `fee-templates-section`.
+ * - The form configures `adminFees` ("Execution fee") as the single fee authority.
  * - Submissions carry `adminFees` and do not submit `feeTemplates`.
+ *
+ * SCRUM-1207: asked of the form that replaced the old dialog.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -31,17 +33,14 @@ const mutations = vi.hoisted(() => ({
   }),
 }));
 
-const orgSettings = vi.hoisted(() => ({ current: { currency: "JOD" } as { currency: string } | null | undefined }));
-
 vi.mock("convex/react", () => ({
   useMutation: (reference: string) => (reference.includes("update") ? mutations.update : mutations.create),
-  useQuery: (reference: string) => (reference.includes("orgSettings") ? orgSettings.current : []),
+  useQuery: () => ({ currency: "JOD" }),
 }));
 
 vi.mock("@/convex/_generated/api", () => ({
   api: {
     finance: { createCompany: "finance:createCompany", updateCompany: "finance:updateCompany" },
-    orgCustomerStatuses: { list: "orgCustomerStatuses:list" },
     orgSettings: { get: "orgSettings:get" },
   },
 }));
@@ -54,100 +53,58 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({ t: (key: string) => key, locale: "en", isRtl: false }),
 }));
 
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
-vi.mock("@/components/ui/sonner", () => ({ toast }));
-
-import { FinanceCompanyDialog } from "./FinanceCompanyDialog";
+import type { Company } from "./finance/companyTerms";
+import { AddCompanyDialog, TermsDialog } from "./finance/TermsDialog";
 
 afterEach(() => {
   cleanup();
   mutations.create.mockClear();
   mutations.update.mockClear();
-  toast.success.mockClear();
-  toast.error.mockClear();
-  orgSettings.current = { currency: "JOD" };
 });
 
-function renderEdit(adminFees?: number) {
-  return render(
-    <FinanceCompanyDialog
-      open
-      onOpenChange={() => {}}
-      company={{
-        _id: "company_1" as never,
-        name: "National Finance",
-        profitRate: 4.5,
-        maxTermMonths: 72,
-        gracePeriodMonths: 0,
-        adminFees,
-        defaultLtvPercent: 90,
-        isActive: true,
-      }}
-    />
-  );
-}
+const shared = { orgId: "org_1" as never, companies: [], kinds: [], currency: "JOD", onClose: () => {} };
+const stored = (more: object) =>
+  ({
+    _id: "company_1",
+    name: "National Finance",
+    profitRate: 4.5,
+    maxTermMonths: 72,
+    gracePeriodMonths: 0,
+    defaultLtvPercent: 90,
+    isActive: true,
+    ...more,
+  }) as unknown as Company;
 
-function renderCreate() {
-  return render(<FinanceCompanyDialog open onOpenChange={() => {}} />);
-}
+const renderEdit = (adminFees?: number) => render(<TermsDialog {...shared} company={stored({ adminFees })} />);
+const field = (label: RegExp) => screen.getByLabelText(label) as HTMLInputElement;
+const feeField = () => field(/^FinCoFee/);
+const write = (input: HTMLInputElement, value: string) => fireEvent.change(input, { target: { value } });
+const save = () => fireEvent.click(screen.getByRole("button", { name: "FinCoTermsOk" }));
 
-function save() {
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-}
-
-describe("fee templates retirement in FinanceCompanyDialog", () => {
+describe("fee templates retirement in the finance company form", () => {
   test("does NOT render fee-templates-section or fee template controls", () => {
     renderEdit(700);
     expect(screen.queryByTestId("fee-templates-section")).toBeNull();
     expect(screen.queryByText("FeeTemplateType")).toBeNull();
   });
 
-  test("renders Execution Fees (adminFees) as the single configured fee field", () => {
+  test("renders the execution fee (adminFees) as the single configured fee field", () => {
     renderEdit(700);
-    const adminFeesInput = screen.getByLabelText("ExecutionFees") as HTMLInputElement;
-    expect(adminFeesInput).toBeTruthy();
-    expect(adminFeesInput.value).toBe("700");
+    // `getBy` refuses two of them.
+    expect(feeField().value).toBe("700");
   });
 
   test("keeps the revision from the opened form snapshot when the reactive company prop advances", async () => {
-    const initialCompany = {
-      _id: "company_1" as never,
-      name: "National Finance",
-      profitRate: 4.5,
-      maxTermMonths: 72,
-      gracePeriodMonths: 0,
-      adminFees: 700,
-      defaultLtvPercent: 90,
-      isActive: true,
-      editRevision: 3,
-    };
-    const view = render(
-      <FinanceCompanyDialog open onOpenChange={() => {}} company={initialCompany} />
-    );
-
-    fireEvent.change(screen.getByLabelText("Company Name"), {
-      target: { value: "My stale local edit" },
-    });
+    const view = render(<TermsDialog {...shared} company={stored({ adminFees: 700, editRevision: 3 })} />);
+    write(field(/^FinCoName/), "My stale local edit");
 
     // Simulate Convex pushing another editor's committed version while this
     // dialog remains open. The form intentionally stays untouched, therefore
     // its CAS token must stay untouched too.
     view.rerender(
-      <FinanceCompanyDialog
-        open
-        onOpenChange={() => {}}
-        company={{
-          ...initialCompany,
-          name: "Other editor's committed name",
-          adminFees: 900,
-          editRevision: 4,
-        }}
-      />
+      <TermsDialog {...shared} company={stored({ name: "Other editor's committed name", adminFees: 900, editRevision: 4 })} />
     );
-
-    expect((screen.getByLabelText("Company Name") as HTMLInputElement).value)
-      .toBe("My stale local edit");
-
+    expect(field(/^FinCoName/).value).toBe("My stale local edit");
     save();
 
     await waitFor(() => expect(mutations.update).toHaveBeenCalled());
@@ -159,7 +116,7 @@ describe("fee templates retirement in FinanceCompanyDialog", () => {
 
   test("saving edit sends adminFees and omits feeTemplates", async () => {
     renderEdit(700);
-    fireEvent.change(screen.getByLabelText("ExecutionFees"), { target: { value: "750" } });
+    write(feeField(), "750");
     save();
 
     await waitFor(() => expect(mutations.update).toHaveBeenCalled());
@@ -171,7 +128,7 @@ describe("fee templates retirement in FinanceCompanyDialog", () => {
 
   test("saving edit with unset adminFees preserves adminFees as undefined", async () => {
     renderEdit(undefined);
-    fireEvent.change(screen.getByLabelText("Company Name"), { target: { value: "Updated Name" } });
+    write(field(/^FinCoName/), "Updated Name");
     save();
 
     await waitFor(() => expect(mutations.update).toHaveBeenCalled());
@@ -183,19 +140,22 @@ describe("fee templates retirement in FinanceCompanyDialog", () => {
 
   test("saving edit with explicit 0 sends adminFees as 0", async () => {
     renderEdit(undefined);
-    fireEvent.change(screen.getByLabelText("ExecutionFees"), { target: { value: "0" } });
+    write(feeField(), "0");
     save();
 
     await waitFor(() => expect(mutations.update).toHaveBeenCalled());
-    const payload = mutations.update.mock.calls[0][0];
-    expect(payload.adminFees).toBe(0);
+    expect(mutations.update.mock.calls[0][0].adminFees).toBe(0);
   });
 
   test("saving new company sends adminFees and omits feeTemplates", async () => {
-    renderCreate();
-    fireEvent.change(screen.getByLabelText("Company Name"), { target: { value: "New Finance Co" } });
-    fireEvent.change(screen.getByLabelText("ExecutionFees"), { target: { value: "600" } });
-    save();
+    render(<AddCompanyDialog {...shared} />);
+    write(field(/^FinCoName/), "New Finance Co");
+    write(field(/^FinCoRate/), "4.5");
+    write(field(/^FinCoTerm/), "72");
+    write(field(/^FinCoGrace/), "0");
+    write(feeField(), "600");
+    fireEvent.click(screen.getByLabelText("FinCoWhoEveryone"));
+    fireEvent.click(screen.getByRole("button", { name: "FinCoAdd" }));
 
     await waitFor(() => expect(mutations.create).toHaveBeenCalled());
     const payload = mutations.create.mock.calls[0][0];
@@ -204,13 +164,12 @@ describe("fee templates retirement in FinanceCompanyDialog", () => {
     expect(payload.feeTemplates).toBeUndefined();
   });
 
-  test("clearing an existing adminFees value is rejected with error toast and does not submit", async () => {
+  test("clearing an existing adminFees value is refused on the form and does not submit", async () => {
     renderEdit(700);
-    fireEvent.change(screen.getByLabelText("ExecutionFees"), { target: { value: "" } });
-    expect(screen.getByText("ExecutionFeesCannotClear")).toBeTruthy();
+    write(feeField(), "");
     save();
 
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("ExecutionFeesCannotClear"));
+    expect((await screen.findByRole("alert")).textContent).toBe("FinCoCannotClear");
     expect(mutations.update).not.toHaveBeenCalled();
   });
 });

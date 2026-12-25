@@ -127,106 +127,103 @@ export async function hideFloatingButtons(page: Page): Promise<void> {
 }
 
 /**
- * A finance company that buys at a known rate, and a customer status it
- * accepts.
- *
- * Both are prerequisites for the wizard to offer CONFIGURED financing at all —
- * without an accepted status it can only produce an "Others" quote, which is a
- * different financing mode with no dealer-side economics. Created if absent so
- * the specs are self-contained on a fresh deployment, reused if present so they
- * do not accumulate a company per run.
+ * The kind of customer work every fixture company accepts, on the lead sources page. The page has two
+ * lists, so it is looked for in its own one: a lead source may have the same name.
  */
-export async function ensureFinanceCompany(page: Page, company: FinanceCompanyFixture = ZERO_FEE_COMPANY): Promise<void> {
+async function ensureKindOfWork(page: Page): Promise<void> {
+  await gotoOrgRoute(page, "settings/lead-sources");
+  await dismissOverlays(page);
+  const section = page.getByRole("region", { name: "What work the customer does" });
+  // `count()` does not wait: the question is only asked of a loaded list, or a second "Employee" is made.
+  const add = section.getByRole("button", { name: "Add a kind of work" });
+  await expect(add).toBeVisible();
+  await hideFloatingButtons(page);
+  const kind = section.getByRole("listitem").filter({ has: page.getByText(CUSTOMER_STATUS, { exact: true }) }).first();
+  if (await existsWithin(kind)) {
+    // Hidden, no quote could choose it.
+    if (await kind.getByText("Hidden", { exact: true }).isVisible()) {
+      await kind.locator("summary").click();
+      await kind.getByRole("button", { name: "Show again" }).click();
+    }
+  } else {
+    await add.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox").fill(CUSTOMER_STATUS);
+    await dialog.getByRole("button", { name: "Add a kind of work" }).click();
+    await expect(dialog).not.toBeVisible();
+  }
+  await expect(kind.getByText("Shown", { exact: true })).toBeVisible();
+}
+
+/** The row of a finance company on the settings page, which must be open. */
+export const financeCompanyRow = (page: Page, name: string) =>
+  page.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) }).first();
+
+/** Opens the settings page of the finance companies and waits for its list. */
+export async function openFinanceCompanies(page: Page): Promise<void> {
   await gotoOrgRoute(page, "settings/finance");
   await dismissOverlays(page);
-
-  /**
-   * Wait for the page before counting anything on it.
-   *
-   * `count()` does not wait. Asking "does this status exist yet" while the
-   * screen was still mounting answered zero, and the run created a SECOND
-   * "Employee" — which then made every later `getByLabel("Employee")`
-   * ambiguous under strict mode. The bug was in the question, not the answer:
-   * an existence check has to be asked of a loaded page.
-   */
-  const addStatus = page.getByRole("button", { name: "Add Status" });
-  await expect(addStatus).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add a company" }).first()).toBeVisible();
   await hideFloatingButtons(page);
+}
 
-  const statusExists = await existsWithin(
-    page.getByText(CUSTOMER_STATUS, { exact: true }),
-  );
-  if (!statusExists) {
-    await addStatus.click();
-    await page.getByPlaceholder("Status label...").fill(CUSTOMER_STATUS);
-    await page.getByRole("button", { name: "Add New" }).click();
-    await expect(page.getByText(CUSTOMER_STATUS, { exact: true }).first()).toBeVisible();
-  }
+/** Adds a company that takes no yearly profit, on the open finance companies page. */
+export async function addFinanceCompany(
+  page: Page,
+  company: FinanceCompanyFixture & { ltvPercent: string },
+): Promise<void> {
+  await page.getByRole("button", { name: "Add a company" }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel(/^Name of the company/).fill(company.name);
+  await dialog.getByLabel(/^Its profit a year/).fill("0");
+  await dialog.getByLabel(/^Longest term/).fill("72");
+  await dialog.getByLabel(/^Months before the first instalment/).fill("0");
+  // Unset means "not configured", not zero, and the wizard refuses to quote such a company.
+  await dialog.getByLabel(/^Execution fee/).fill(company.adminFees);
+  // The field SCRUM-68 turns on: without a purchase LTV the quotation cannot be calculated.
+  await dialog.getByLabel(/^Share of the approved amount/).fill(company.ltvPercent);
+  await dialog.getByLabel(/^Most it lends/).fill("100");
+  // SCRUM-428: the quotation solver declines while this rule is unanswered.
+  await dialog.getByLabel(/first payment count toward/).selectOption("yes");
+  await dialog.getByText("Only some", { exact: true }).click();
+  // `.first()`: a deployment someone experiments on can carry two of the same name.
+  await dialog.getByRole("checkbox", { name: CUSTOMER_STATUS }).first().check();
+  await dialog.getByRole("button", { name: "Add a company" }).click();
+  await expect(dialog).not.toBeVisible();
+  await expect(financeCompanyRow(page, company.name)).toBeVisible();
+}
 
-  const existingCompanyRow = page.getByRole("row").filter({ hasText: company.name }).first();
-  if (await existsWithin(existingCompanyRow)) {
-    await existingCompanyRow.getByRole("button").first().click();
-    const dialog = page.getByRole("dialog");
-    const adminFees = dialog.locator("#admin-fees");
-    const offsetRule = dialog.locator("#first-payment-offset-rule");
-    await expect(adminFees).toBeVisible();
-    // A company left by an earlier run may predate either field (SCRUM-428):
-    // without the offset rule every quote below stays uncalculated, and the
-    // quotation check expects price + company.adminFees, so a blank or stale
-    // fee is rewritten. The dialog shows `String(adminFees)`, so equal fees
-    // compare equal as strings.
-    const needsFees = (await adminFees.inputValue()) !== company.adminFees;
-    const needsRule = (await offsetRule.inputValue()) !== "yes";
-    if (needsFees) await adminFees.fill(company.adminFees);
-    if (needsRule) await offsetRule.selectOption("yes");
-    if (needsFees || needsRule) {
-      await adminFees.press("Enter");
-      await expect(dialog).not.toBeVisible();
-    } else {
-      await page.keyboard.press("Escape");
-      await expect(dialog).not.toBeVisible();
-    }
+/**
+ * A finance company that buys at a known rate, and a kind of customer work it accepts.
+ *
+ * Both are prerequisites for the wizard to offer CONFIGURED financing at all — without an accepted
+ * kind it can only produce an "Others" quote, which is a different financing mode with no
+ * dealer-side economics. Created if absent so the specs are self-contained on a fresh deployment,
+ * reused if present so they do not accumulate a company per run.
+ */
+export async function ensureFinanceCompany(page: Page, company: FinanceCompanyFixture = ZERO_FEE_COMPANY): Promise<void> {
+  await ensureKindOfWork(page);
+  await openFinanceCompanies(page);
+  const row = financeCompanyRow(page, company.name);
+  if (!(await existsWithin(row))) {
+    await addFinanceCompany(page, { ...company, ltvPercent: PURCHASE_LTV });
     return;
   }
 
-  await page.getByRole("button", { name: "Add Company" }).click();
+  await row.locator("summary").click();
+  await row.getByRole("button", { name: "Change the terms" }).click();
   const dialog = page.getByRole("dialog");
-  // Positional, not by label: this dialog's <Label>s carry no `htmlFor` and its
-  // <Input>s no `id`, so nothing associates them and `getByLabel` finds
-  // nothing — which is also why a screen reader announces these fields as
-  // unlabelled. Pre-existing and outside this change's diff; recorded as
-  // follow-up rather than fixed here. The two fields below are the exceptions,
-  // and are addressed by the ids they actually have.
-  await dialog.locator("form input").first().fill(company.name);
-  // The field SCRUM-68 turns on: with no purchase LTV the quotation calculator
-  // cannot run and the funding split cannot be worked out.
-  await dialog.locator("#default-ltv-percent").fill(PURCHASE_LTV);
-  // Execution fees are authoritative financing economics. Undefined means
-  // "not configured", not zero, and the wizard now correctly refuses to quote
-  // such a company. Make the E2E lender explicitly zero-fee so the fixture
-  // exercises the configured-finance path without inventing hidden costs.
-  await dialog.locator("#admin-fees").fill(company.adminFees);
-  // SCRUM-428: the quotation solver declines while this rule is unconfirmed,
-  // and the "AutoFlow calculation" assertion below depends on it.
-  await dialog.locator("#first-payment-offset-rule").selectOption("yes");
-  // `.first()`: a deployment someone has been experimenting on can carry more
-  // than one status of the same name, and this only needs the company to accept
-  // the one the wizard will offer.
-  await dialog.getByLabel(CUSTOMER_STATUS).first().check();
-  /**
-   * Submitted from the form, not by clicking Save.
-   *
-   * At this project's 1280×720 viewport the Add Company dialog is taller than
-   * the screen and does not scroll: Save sits below the fold and cannot be
-   * reached at all. A real defect for anyone on a 720px-high laptop — recorded
-   * as follow-up, since it is outside this change's diff — and the reason this
-   * uses the keyboard path a form already supports rather than pretending the
-   * button is clickable.
-   */
-  await dialog.locator("#default-ltv-percent").press("Enter");
-
+  const adminFees = dialog.getByLabel(/^Execution fee/);
+  const offsetRule = dialog.getByLabel(/first payment count toward/);
+  await expect(adminFees).toBeVisible();
+  // A company left by an earlier run may predate either field (SCRUM-428): without the offset rule
+  // every quote below stays uncalculated, and the quotation check expects price + company.adminFees.
+  // The dialog shows `String(adminFees)`, so equal fees compare equal as strings. Saving an
+  // unchanged form sends nothing and closes it.
+  if ((await adminFees.inputValue()) !== company.adminFees) await adminFees.fill(company.adminFees);
+  if ((await offsetRule.inputValue()) !== "yes") await offsetRule.selectOption("yes");
+  await dialog.getByRole("button", { name: "Save the terms" }).click();
   await expect(dialog).not.toBeVisible();
-  await expect(page.getByText(company.name, { exact: true }).first()).toBeVisible();
 }
 
 /**
