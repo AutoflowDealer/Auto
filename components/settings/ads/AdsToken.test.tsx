@@ -8,7 +8,7 @@ import { ConvexError } from "convex/values";
 import AdsSettingsPage from "@/app/(dashboard)/[orgId]/settings/ads/page";
 import { META_ADS_MESSAGES } from "@/convex/ads/metaConnectionErrors";
 import { META_ADS_NOT_AVAILABLE } from "@/convex/ads/metaPilot";
-import { check, connection, en, heading, OFF, paste, PASTED, press, server, shown, toast, tokenField } from "@/test-utils/adsSettingsPage";
+import { connection, en, finish, heading, OFF, paste, PASTED, press, server, shown, toast, tokenField } from "@/test-utils/adsSettingsPage";
 
 vi.mock("convex/react", async () => (await import("@/test-utils/adsSettingsPage")).convexReact);
 vi.mock("@/components/ui/sonner", async () => ({ toast: (await import("@/test-utils/adsSettingsPage")).toast }));
@@ -28,6 +28,8 @@ function openForm() {
   press(en.SetAdsConnect);
   return page;
 }
+/** All that was logged. An error counts with its message, which JSON would leave out. */
+const textOf = (logged: { mock: { calls: unknown[][] } }) => logged.mock.calls.flat().map(String).join("\n");
 const refuse = (message: string) => {
   server.answer = async () => { throw new ConvexError(message); };
 };
@@ -65,7 +67,7 @@ test("the token goes to the server alone, with exactly the two keys, and is clea
   const field = tokenField();
   paste();
   expect(document.documentElement.outerHTML).not.toContain(PASTED);
-  await check();
+  await finish(en.SetAdsCheck);
 
   expect(server.sent).toEqual([["ads/metaConnection:connect", { orgId: "org-a", token: PASTED }]]);
   expect(field.value).toBe("");
@@ -73,7 +75,7 @@ test("the token goes to the server alone, with exactly the two keys, and is clea
   const kept = [
     document.documentElement.outerHTML, window.location.href, JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }),
     document.cookie, JSON.stringify(window.history.state), JSON.stringify([toast.success.mock.calls, toast.error.mock.calls]),
-    JSON.stringify(logged.map((level) => level.mock.calls)), JSON.stringify(server.asked),
+    ...logged.map(textOf), JSON.stringify(server.asked),
   ];
   for (const place of kept) expect(place ?? "").not.toContain(PASTED);
 });
@@ -95,7 +97,7 @@ test.each([
   openForm();
   const field = tokenField();
   paste();
-  await check();
+  await finish(en.SetAdsCheck);
 
   const alert = screen.getByRole("alert");
   expect(alert.textContent).toBe(words);
@@ -108,14 +110,17 @@ test.each([
   // The steps step aside for the field, and stay within reach.
   expect(shown(en.SetAdsStep1)).toBe(false);
   expect(shown(en.SetAdsSixSteps)).toBe(true);
-  expect(JSON.stringify([logged.mock.calls, toast.error.mock.calls])).not.toContain(PASTED);
+  expect(textOf(logged)).not.toContain(said);
+  expect(toast.error).not.toHaveBeenCalled();
 });
 
 test("a failure that is not a refusal shows the general sentence and nothing of what came", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
   server.answer = async () => { throw new Error(`[CONVEX A(ads)] Uncaught TypeError: ${PASTED}`); };
   openForm();
   paste();
-  await check();
+  await finish(en.SetAdsCheck);
+  expect(textOf(logged)).not.toContain(PASTED);
   expect(screen.getByRole("alert").textContent).toBe(en.SetAdsUnknown);
   expect(document.documentElement.outerHTML).not.toContain(PASTED);
   expect(tokenField().value).toBe("");

@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
 import { vi } from "vitest";
 import { dictionaries, type TranslationKey } from "@/lib/i18n/dictionaries";
@@ -110,10 +110,9 @@ export const tokenField = () => screen.getByLabelText<HTMLInputElement>(en.SetAd
 export function paste(token = PASTED) {
   fireEvent.change(tokenField(), { target: { value: token } });
 }
-/** Presses the form's button and waits for the server's answer to reach the page. */
-export async function check() {
-  press(en.SetAdsCheck);
-  await waitFor(() => {
-    if (screen.queryByRole("button", { name: en.SetAdsChecking })) throw new Error("still checking");
+/** Presses a button, and lets the server's answer and everything the page does with it finish. */
+export const finish = (name: string) =>
+  act(async () => {
+    press(name);
+    await new Promise((done) => setTimeout(done));
   });
-}

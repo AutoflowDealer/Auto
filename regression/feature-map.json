@@ -1538,6 +1538,58 @@
       ]
     },
     {
+      "id": "settings-ads",
+      "route": "/[orgId]/settings/ads",
+      "pageFile": "app/(dashboard)/[orgId]/settings/ads/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/settings/ads/page.tsx",
+        "app/(dashboard)/[orgId]/settings/layout.tsx",
+        "components/settings/ads/**",
+        "convex/ads/metaConnection.ts",
+        "convex/ads/metaConnectionErrors.ts",
+        "convex/memberships.ts",
+        "convex/organizations.ts"
+      ],
+      "entryPoints": [],
+      "access": {
+        "ownerOnly": true,
+        "allowed": [
+          "OWNER"
+        ],
+        "denied": [
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ]
+      },
+      "primaryTask": "Connect the dealership's Meta ads with a read-only token and pick its ad accounts",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": false,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "components/settings/ads/AdsSettings.test.tsx",
+          "testName": "connected: each account with its currency, and no figure or time before its spending was read"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/settings/ads/AdsToken.test.tsx",
+          "testName": "the token goes to the server alone, with exactly the two keys, and is cleared on success"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser test opens this screen: it has no door in Settings yet"
+        }
+      ]
+    },
+    {
       "id": "settings-feedback",
       "route": "/[orgId]/settings/feedback",
       "pageFile": "app/(dashboard)/[orgId]/settings/feedback/page.tsx",

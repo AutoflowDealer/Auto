@@ -3,12 +3,12 @@
  * dialog and English words; only the server is replaced. The token has its own file: AdsToken.test.tsx.
  */
 import { beforeEach, expect, test, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import AdsSettingsPage from "@/app/(dashboard)/[orgId]/settings/ads/page";
 import { META_ADS_MESSAGES } from "@/convex/ads/metaConnectionErrors";
 import { META_ADS_NOT_AVAILABLE } from "@/convex/ads/metaPilot";
-import { ar, chosen, connection, en, heading, MAIN, OFF, OTHER, press, SECOND, server, shown, toast } from "@/test-utils/adsSettingsPage";
+import { ar, chosen, connection, en, finish, heading, MAIN, OFF, OTHER, press, SECOND, server, shown, toast } from "@/test-utils/adsSettingsPage";
 
 vi.mock("convex/react", async () => (await import("@/test-utils/adsSettingsPage")).convexReact);
 vi.mock("@/components/ui/sonner", async () => ({ toast: (await import("@/test-utils/adsSettingsPage")).toast }));
@@ -177,8 +177,8 @@ test("the first pick starts with nothing chosen, and saves the ids with the gene
   fireEvent.click(accountSwitch(SECOND.name));
   fireEvent.click(accountSwitch(OTHER.name));
   fireEvent.click(accountSwitch(OTHER.name));
-  press(en.SetAdsPickSave);
-  await waitFor(() => expect(heading()).toBe(en.SetAdsTitle));
+  await finish(en.SetAdsPickSave);
+  expect(heading()).toBe(en.SetAdsTitle);
   expect(server.sent).toEqual([["ads/metaConnection:selectAccounts", { orgId: "org-a", generation: 7, accountIds: [SECOND.accountId] }]]);
   expect(toast.success).toHaveBeenCalledWith(en.SetAdsPickSaved);
 });
@@ -207,15 +207,14 @@ test("a list that changed meanwhile: the owner looks again at the new one before
   page.rerender(<AdsSettingsPage />);
   expect(isOn(SECOND.name)).toBe("true");
   server.answer = async () => { throw new ConvexError(META_ADS_MESSAGES.badSelection); };
-  press(en.SetAdsPickSave);
-  expect((await screen.findByRole("alert")).textContent).toBe(en.SetAdsPickMoved);
+  await finish(en.SetAdsPickSave);
+  expect(screen.getByRole("alert").textContent).toBe(en.SetAdsPickMoved);
   expect(document.activeElement).toBe(screen.getByRole("alert"));
   expect(screen.queryByRole("switch", { name: `\u2068${SECOND.name}\u2069` })).toBeNull();
   expect([isOn(MAIN.name), isOn(OTHER.name)]).toEqual(["true", "false"]);
 
   server.answer = async () => ({ selected: 1 });
-  press(en.SetAdsPickSave);
-  await waitFor(() => expect(server.sent).toHaveLength(2));
+  await finish(en.SetAdsPickSave);
   expect(server.sent.map(([, args]) => args.generation)).toEqual([4, 5]);
   expect(server.sent[1][1].accountIds).toEqual([MAIN.accountId]);
 });
@@ -228,8 +227,8 @@ test.each([
   press(en.SetAdsChange);
   fireEvent.click(accountSwitch(OTHER.name));
   server.answer = async () => { throw new ConvexError(said); };
-  press(en.SetAdsPickSave);
-  expect((await screen.findByRole("alert")).textContent).toBe(words);
+  await finish(en.SetAdsPickSave);
+  expect(screen.getByRole("alert").textContent).toBe(words);
   expect(isOn(OTHER.name)).toBe("true");
 });
 
@@ -294,8 +293,8 @@ test("disconnecting asks first, says what stops and what stays, and then it is d
     server.connection = OFF;
     return { disconnected: true };
   };
-  fireEvent.click(dialog.getByRole("button", { name: en.SetAdsDisconnectOk }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await finish(en.SetAdsDisconnectOk);
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(server.sent).toEqual([["ads/metaConnection:disconnect", { orgId: "org-a" }]]);
   expect(toast.success).toHaveBeenCalledWith(en.SetAdsDisconnected);
   expect(shown(en.SetAdsOffTitle)).toBe(true);
@@ -305,8 +304,8 @@ test("a disconnect that failed says we do not know, never the raw words, and the
   render(<AdsSettingsPage />);
   press(en.SetAdsDisconnect);
   server.answer = async () => { throw new ConvexError("Something raw"); };
-  press(en.SetAdsDisconnectOk);
-  expect((await screen.findByRole("alert")).textContent).toBe(en.SetAdsDisconnectUnknown);
+  await finish(en.SetAdsDisconnectOk);
+  expect(screen.getByRole("alert").textContent).toBe(en.SetAdsDisconnectUnknown);
   expect(screen.getByRole("dialog")).toBeTruthy();
   expect(shown("Something raw")).toBe(false);
 });
