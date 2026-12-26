@@ -390,7 +390,7 @@ describe("the address", () => {
     push({ ...site, primaryDomain: { ...FREE, _id: "d9", domain: "other.autoflowdealer.com" } });
     fireEvent.change(dialog().getByRole("textbox", { name: "Site name" }), { target: { value: "new-name" } });
     press("Change the address", dialog());
-    expect((await dialog().findByRole("alert")).textContent).toMatch(/other\.autoflowdealer\.com/);
+    expect((await dialog().findByRole("alert")).textContent).toContain("other.autoflowdealer.com");
     expect(server.sent).toEqual([]);
   });
 
@@ -404,7 +404,7 @@ describe("the address", () => {
     server.rows[STATUS] = { ...site, primaryDomain: { ...FREE, _id: "d9", domain: "other.autoflowdealer.com" } };
     await act(async () => answer());
     expect(sentTo(SAVE)).toEqual([]);
-    expect(dialog().getByRole("alert").textContent).toMatch(/other\.autoflowdealer\.com/);
+    expect(dialog().getByRole("alert").textContent).toContain("other.autoflowdealer.com");
   });
 
   test("a site with its own domain keeps it when something else is saved", async () => {
