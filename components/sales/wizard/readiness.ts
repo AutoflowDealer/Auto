@@ -131,7 +131,7 @@ function companyBlocker(draft: SaleDraft, facts: LiveFacts): Blocker | null {
   if (!company?.isActive) return missing("COMPANY_UNAVAILABLE");
   const statuses = draft.customerStatuses ?? [];
   if (statuses.length === 0) return missing("STATUS_MISSING");
-  if (matchingCustomerEligibilityStatusIds(statuses, company.acceptedStatuses?.map(String)).length === 0)
+  if (matchingCustomerEligibilityStatusIds(statuses, company.acceptedStatuses?.map((id) => String(id))).length === 0)
     return missing("STATUS_REFUSED");
   if (company.adminFees === undefined) return missing("FEES_MISSING");
   const { termMonths } = draft;

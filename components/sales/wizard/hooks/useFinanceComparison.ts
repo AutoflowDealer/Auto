@@ -68,7 +68,7 @@ export function useFinanceComparison({
       // A company with no accepted statuses configured accepts them all.
       .filter(
         (company: Doc<"financeCompanies">) =>
-          matchingCustomerEligibilityStatusIds(customerStatuses, company.acceptedStatuses?.map(String)).length > 0
+          matchingCustomerEligibilityStatusIds(customerStatuses, company.acceptedStatuses?.map((id) => String(id))).length > 0
       )
       // Never show a calculation for a term that the quote boundary would reject.
       .filter((company: Doc<"financeCompanies">) =>
