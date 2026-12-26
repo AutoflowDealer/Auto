@@ -189,6 +189,7 @@ export const handleIncomingInstagramEvent = internalMutation({
           && (!(settings?.instagramLeadFromDmsRequiresMobile ?? false) || Boolean(sharedMobileNumber));
 
     const label = kind === "dm" ? "Instagram DM" : "Instagram Comment";
+    const touch = kind === "dm" ? firstMetaTouch(orgId, args.adId, "instagram") : undefined;
     let leadId: Id<"leads"> | undefined;
     if (leadCreationEnabled) {
       const existingLeads = await ctx.db
@@ -206,7 +207,7 @@ export const handleIncomingInstagramEvent = internalMutation({
           assignedUserId,
           vehicleId,
           source: label,
-          adAttribution: kind === "dm" ? firstMetaTouch(orgId, args.adId, "instagram") : undefined,
+          adAttribution: touch,
           stage: "NEW",
           notes: text ? `First ${label}: "${text.slice(0, 200)}"` : `Lead created from ${label}`,
         });
@@ -337,13 +338,12 @@ export const handleIncomingInstagramEvent = internalMutation({
         }
       }
     }
-
     const autoReplySource = smartReplySource ? ("smart" as const) : ("canned" as const);
     const autoReplyChannel = smartReplyVisibility === "dm" ? "dm" : kind;
-
     const eventId = await ctx.db.insert("instagramEvents", {
       orgId,
       externalId,
+      adReferral: touch && { adId: touch.adId, at: touch.capturedAt },
       kind,
       senderInstagramId,
       senderUsername,
@@ -357,7 +357,6 @@ export const handleIncomingInstagramEvent = internalMutation({
       pendingAutoReply: shouldAutoReply ? true : undefined,
       pendingAutoReplyChannel: shouldAutoReply ? autoReplyChannel : undefined,
     });
-
     await scheduleLeadShadow(ctx, args, { platform: "instagram", eventId });
 
     return {
