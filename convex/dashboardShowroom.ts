@@ -12,20 +12,17 @@
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { vehicleCreatedAt } from "./aggregates";
 import { LEAD_STAGES } from "./constants";
 import { pendingDepositResolution } from "./domains/deal";
 import { toThousandths } from "./utils/dashboardExpenseSummary";
 import { financierDisplay } from "./utils/financierDisplay";
 import { ACTIVE_LEADS_CAP } from "./utils/leadStageHelpers";
-import { calendarDateInTimeZone, getOrgTimeZone, startOfCalendarDateInZone } from "./utils/orgBusinessDay";
+import { calendarDateInTimeZone, getOrgTimeZone, resolveOrgTimeZone, startOfCalendarDateInZone } from "./utils/orgBusinessDay";
 import { PERMISSIONS } from "./utils/permissions";
 import { createOrgUserReader, requireTenantAuth } from "./utils/tenancy";
-import { AGED_STOCK_DAYS } from "./utils/vehicleAgingRead";
+import { AGED_STOCK_DAYS, daysInStockReader } from "./utils/vehicleAgingRead";
 import { applicationReason, type DealReason } from "../lib/deals/applicationReason";
 import { daysSinceLeadActivity, isStaleLead } from "../lib/leads/staleLead";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const SOLD_CARS_PER_MONTH_CAP = 200;
 /**
@@ -345,6 +342,7 @@ export const agingStock = query({
     availableCount: v.number(),
     cars: v.array(v.object({ vehicleId: v.id("vehicles"), ...vehicleFields, ageDays: v.number() })),
     agedCount: v.number(),
+    thresholdDateUtc: nullableNumber,
     askingTotal: nullableNumber,
     pricedCount: v.number(),
     currency: v.string(),
@@ -358,22 +356,29 @@ export const agingStock = query({
       .take(AVAILABLE_VEHICLES_CAP + 1);
     const complete = read.length <= AVAILABLE_VEHICLES_CAP;
     const available = read.slice(0, AVAILABLE_VEHICLES_CAP).filter((vehicle) => !vehicle.isDeleted);
-    const now = Date.now();
-    // Same timestamp and floored days as the ageing histogram (utils/vehicleAgingRead.ts).
-    const listed = available
-      .map((vehicle) => ({
-        vehicle,
-        ageDays: Math.max(0, Math.floor((now - vehicleCreatedAt(vehicle)) / DAY_MS)),
-      }))
-      .filter(({ ageDays }) => ageDays + AGING_LOOKAHEAD_DAYS >= AGED_STOCK_DAYS)
-      .sort((a, b) => b.ageDays - a.ageDays);
-
-    // The schema requires a number, so "no asking price" is stored as zero or less.
-    const prices = listed.map(({ vehicle }) => vehicle.sellingPrice).filter((price) => price > 0);
     const settings = await ctx.db
       .query("orgSettings")
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
       .unique();
+    const timeZone = resolveOrgTimeZone(settings?.timezone);
+    const stockOf = daysInStockReader(timeZone);
+    const listed = available
+      .flatMap((vehicle) => {
+        const stock = stockOf(vehicle);
+        if (!stock || stock.days + AGING_LOOKAHEAD_DAYS < AGED_STOCK_DAYS) return [];
+        return [{ vehicle, ageDays: stock.days }];
+      })
+      .sort((a, b) => b.ageDays - a.ageDays);
+
+    // A date for display, not an instant. Calendar days can be 23 or 25 hours long.
+    const youngest = listed.at(-1)?.ageDays;
+    const { year, month, day } = calendarDateInTimeZone(timeZone, Date.now());
+    const thresholdDateUtc = complete && youngest !== undefined && youngest < AGED_STOCK_DAYS
+      ? Date.UTC(year, month - 1, day + AGED_STOCK_DAYS - youngest)
+      : null;
+
+    // The schema requires a number, so "no asking price" is stored as zero or less.
+    const prices = listed.map(({ vehicle }) => vehicle.sellingPrice).filter((price) => price > 0);
 
     return {
       availableCount: available.length,
@@ -385,6 +390,7 @@ export const agingStock = query({
         ageDays,
       })),
       agedCount: listed.filter(({ ageDays }) => ageDays >= AGED_STOCK_DAYS).length,
+      thresholdDateUtc,
       askingTotal: complete && prices.length === listed.length ? exactTotal(prices) : null,
       pricedCount: prices.length,
       currency: settings?.currency ?? "JOD",
