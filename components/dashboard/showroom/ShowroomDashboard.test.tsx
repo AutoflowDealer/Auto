@@ -485,28 +485,6 @@ function answerPaymentsAgain(last: unknown) {
 const paymentsDropped = () => state.dropped.filter((name) => name === "dashboard:todayForRole");
 const minutes = (count: number) => act(() => { vi.advanceTimersByTime(count * 60_000); });
 
-test("the next quiet lead refreshes only the lead count between hourly dashboard reads", () => {
-  const keys = new Set<number>();
-  state.answers["dashboardShowroom:quietLeads"] = ({ refreshKey }: { refreshKey: number }) => {
-    keys.add(refreshKey);
-    return keys.size === 1
-      ? { ...noQuietLeads, nextQuietAt: NOW + 120_000 }
-      : { ...noQuietLeads, quietCount: 1, longestQuietDays: 7 };
-  };
-  show(withPermissions("view:sales", "view:leads", "view:vehicles"));
-  minutes(1);
-  expect(keys.size).toBe(1);
-  minutes(1);
-  expect(keys.size).toBe(2);
-  expect(hrefOf("Open list")).toBe("/org/leads?scope=quiet");
-  minutes(1);
-  expect(keys.size).toBe(2);
-  for (const name of ["dashboardShowroom:soldCars", "dashboardShowroom:agingStock"]) {
-    const asked = state.asked.filter((call) => call.name === name).map((call) => JSON.stringify(call.args));
-    expect(new Set(asked).size).toBe(1);
-  }
-});
-
 test.each([
   ["nothing owed", payments(0, 0, 0), "Nothing needs you right now."],
   ["late payments", payments(3, 0, 0), "3 payments are late"],

@@ -48,7 +48,7 @@ function open(name: Name, access: Partial<typeof nothing>) {
   const seen: string[] = [];
   const view = renderHook(
     ({ org, key }) => {
-      const read = useShowroomReads(org as Id<"organizations">, { ...nothing, ...access }, { refreshKey: key, paymentsKey: key, now: 0 })[name];
+      const read = useShowroomReads(org as Id<"organizations">, { ...nothing, ...access }, { refreshKey: key, paymentsKey: key, now: Date.now() })[name];
       if (seen.at(-1) !== read.state) seen.push(read.state);
       return read;
     },
@@ -181,6 +181,34 @@ test("payments that failed twice stay unverified through Try again and the next 
 
 const SOLD = "dashboardShowroom:soldCars org";
 const yesterday = { day: 22 }, today = { day: 23 };
+test("only the lead count refreshes at the next quiet boundary and stays visible until the answer arrives", () => {
+  const minute = 9 * 60 + 2;
+  const nextQuietAt = minute * 60_000;
+  const query = "dashboardShowroom:quietLeads org";
+  const stock = "dashboardShowroom:agingStock org";
+  const before = { quietCount: 0, nextQuietAt };
+  const after = { quietCount: 1 };
+  server.answers[`${query} ${NINE}`] = [before];
+  server.answers[`${SOLD} ${NINE}`] = [today];
+  server.answers[`${stock} ${NINE}`] = [{}];
+  vi.setSystemTime(nextQuietAt - 60_000);
+  const page = open("leads", { leads: true, sales: true, vehicles: true });
+  expect(page.data()).toBe(before);
+  expect(asks(`${query} ${minute}`)).toBe(0);
+
+  vi.setSystemTime(nextQuietAt);
+  page.rerender({ org: "org", key: NINE });
+  expect(asks(`${query} ${minute}`)).toBe(1);
+  expect(page.data()).toBe(before);
+  page.answer(`${query} ${minute}`, after);
+  expect(page.data()).toBe(after);
+  expect(server.open.has(`${query} ${NINE}`)).toBe(false);
+  expect(page.seen).toEqual(["ready"]);
+  for (const name of [stock, SOLD]) {
+    expect(server.asked.filter((request) => request.startsWith(name))).toEqual([`${name} ${NINE}`]);
+  }
+});
+
 function overMidnight(...answers: unknown[]) {
   server.answers[`${SOLD} ${NINE}`] = [yesterday];
   server.answers[`dashboardShowroom:quietLeads org ${NINE}`] = [{}];
