@@ -269,6 +269,57 @@ test("newer decisions are said to be on their way also above a first page that l
   expect(history.current.newer).toBe(false);
 });
 
+test("a first-page retry announces an incoming decision while its gap is loading", async () => {
+  server.instead.set(undefined, pastPage([row(90), row(80)], { olderThan: 80, unreadKinds: ["REFUND"] }));
+  const history = open();
+  await settle();
+  await older(history);
+
+  server.instead.delete(undefined);
+  arrival(100);
+  retry(history, "unread");
+  await letGoTurn();
+  await arrive();
+
+  expect(ids(history)).not.toContain("at100");
+  expect(history.current.newer).toBe(true);
+});
+
+test("an unseen decision tied at the visible boundary is announced", async () => {
+  const history = open();
+  await settle();
+  act(() => history.current.older());
+  const tied = decided("PROFIT", "at80-first", 80);
+  server.instead.set(undefined, pastPage([row(90), tied, row(80)], { olderThan: 80 }));
+  const newest = [...server.held.values()].find(({ args }) => args.before === undefined)!;
+  await act(async () => {
+    newest.answer = answerTo(newest.args);
+    newest.tell.forEach((tell) => tell());
+  });
+
+  expect(ids(history)).not.toContain("at80-first");
+  expect(history.current.newer).toBe(true);
+});
+
+test("two page retries each keep their subscription released until their own delay elapses", async () => {
+  const history = open();
+  await settle();
+  server.instead.set(80, new Error("PRIVATE"));
+  await older(history);
+  server.instead.set(undefined, pastPage([row(90), row(80)], { olderThan: 80, unreadKinds: ["REFUND"] }));
+  await settle();
+
+  retry(history, "unread");
+  await act(async () => { await vi.advanceTimersByTimeAsync(25); });
+  retry(history, "failed");
+  expect([...server.held.values()].map(({ args }) => args.before)).toEqual([]);
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(25); });
+  expect([...server.held.values()].map(({ args }) => args.before)).toEqual([undefined]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(25); });
+  expect([...server.held.values()].map(({ args }) => args.before)).toEqual([undefined, 80]);
+});
+
 test("neither a retry nor older ones are said to be newer, together or alone", async () => {
   const history = open();
   await settle();

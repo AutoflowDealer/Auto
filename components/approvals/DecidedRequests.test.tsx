@@ -294,6 +294,33 @@ test("an older page gives no focus to a person who had none", async () => {
   expect(document.activeElement).toBe(document.body);
 });
 
+test("focus stays in history if a refresh removes the pending older page", async () => {
+  const { button } = await askOlder();
+  push(DECIDED, byPage(pastPage([SPORTAGE])));
+
+  expect(button.isConnected).toBe(false);
+  expect(document.activeElement).toBe(history().getByRole("list"));
+});
+
+test("recovering a gap keeps the same expanded decision and focused summary", async () => {
+  const first = pastPage([SPORTAGE, SARA], { olderThan: TODAY, unreadKinds: ["REFUND"] });
+  mock.answers.set(DECIDED, byPage(first));
+  show();
+  await openHistory();
+  fireEvent.click(olderButton()!);
+  push(DECIDED, byPage(first, new Error("PRIVATE_DETAIL")));
+
+  const summary = history().getByText(/Sara/).closest("summary")!;
+  fireEvent.click(summary);
+  await waitFor(() => expect(summary.closest("details")?.open).toBe(true));
+  summary.focus();
+  push(DECIDED, byPage(first, pastPage([SARA])));
+
+  expect(history().getByText(/Sara/, { selector: "summary bdi" }).closest("summary")).toBe(summary);
+  expect(summary.closest("details")?.open).toBe(true);
+  expect(document.activeElement).toBe(summary);
+});
+
 const LACKING: [string, DecidedPage | Error, string][] = [
   ["failed", new Error("PRIVATE_DETAIL"), "These decisions could not be loaded."],
   ["lacks a kind", pastPage([SPORTAGE], { unreadKinds: ["REFUND"] }), "Money back to a customer"],
@@ -321,7 +348,7 @@ test.each(LACKING)("a page that %s keeps all it says while it is asked again, an
   expect(button.isConnected).toBe(false);
   expect(text()).not.toContain(words);
   expect(document.activeElement).not.toBe(document.body);
-  expect(document.activeElement?.textContent).toMatch(/Kia Sportage.*Sara/);
+  expect(document.activeElement).toBe(history().getByText(/Kia Sportage/).closest("li"));
 });
 
 const BOTH: [string, string][] = [

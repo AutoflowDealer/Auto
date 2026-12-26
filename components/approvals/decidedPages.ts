@@ -104,11 +104,18 @@ export function contentsOf(pages: readonly Asked[]): Shown[] {
  * Whether a page of the screen now has a decision that the screen does not show. One that is only older than all
  * that is shown does not count.
  */
-export function hasNewer(live: readonly Asked[], shown: readonly Asked[]): boolean {
-  const known = new Set(shown.flatMap(({ answer }) => rowsOf(answer)).map((item) => `${rowOf(item)}:${item.decidedAt}`));
+export function hasNewer(live: readonly Asked[], shown: readonly Asked[], retried: ReadonlySet<Ask>): boolean {
+  const visibleRows = shown.flatMap(({ answer }) => rowsOf(answer));
+  const known = new Set(visibleRows.map((item) => `${rowOf(item)}:${item.decidedAt}`));
   const reach = reachOf(shown);
+  // A retry can fill an old gap. Only its decisions at or above the newest visible instant are news.
+  const newest = visibleRows.reduce((at, item) => Math.max(at, item.decidedAt), -Infinity);
   return live
     .filter(({ ask }) => shown.some((page) => page.ask === ask))
-    .flatMap(({ answer }) => rowsOf(answer))
-    .some((item) => item.decidedAt > reach && !known.has(`${rowOf(item)}:${item.decidedAt}`));
+    .some(({ ask, answer }) =>
+      rowsOf(answer).some((item) =>
+        item.decidedAt >= (retried.has(ask) ? Math.max(reach, newest) : reach) &&
+        !known.has(`${rowOf(item)}:${item.decidedAt}`),
+      ),
+    );
 }

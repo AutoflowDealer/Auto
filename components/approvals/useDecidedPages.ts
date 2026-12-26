@@ -19,22 +19,17 @@ export type HistoryPage = Shown & Readonly<{ key: string; asking: boolean; retry
  * once, so that every other page keeps its place. The contract check follows a request map only when its list is
  * built in the same file and its keys are places; so when a page is put in, those under it are asked once more.
  */
-function listed(asks: readonly Ask[], letGo: Ask | null): Ask[] {
-  const out: Ask[] = [];
-  for (const [index, ask] of asks.entries()) {
-    const asked = ask === letGo ? (asks[index - 1] ?? asks[index + 1]) : ask;
-    if (asked) out.push(asked);
-  }
-  return out;
+function listed(asks: readonly Ask[], letGo: ReadonlySet<Ask>): readonly Ask[] {
+  const active = asks.find((ask) => !letGo.has(ask));
+  return active ? asks.map((ask) => letGo.has(ask) ? active : ask) : [];
 }
 
 /** The decided requests, newest first, in pages that each start where the page above ends. */
 export function useDecidedPages(orgId: OrgId) {
   const [asks, setAsks] = useState(FIRST);
-  const [letGo, setLetGo] = useState<Ask | null>(null);
+  const [letGo, setLetGo] = useState<ReadonlySet<Ask>>(() => new Set());
   const [kept, setKept] = useState<readonly Asked[]>([]);
-  /** The names of the pages that the person asked for, the last one last, until all is shown. */
-  const [wanted, setWanted] = useState<readonly string[]>([]);
+  const [retried, setRetried] = useState<ReadonlySet<Ask>>(() => new Set());
   const pages = useMemo(() => listed(asks, letGo), [asks, letGo]);
   const queries = useMemo(
     (): RequestForQueries =>
@@ -44,7 +39,7 @@ export function useDecidedPages(orgId: OrgId) {
     [orgId, pages],
   );
   const results: Record<string, Answer> = useQueries(queries);
-  const live = asks.map((ask, index): Asked => ({ ask, answer: ask === letGo ? undefined : results[`page${index}`] }));
+  const live = asks.map((ask, index): Asked => ({ ask, answer: letGo.has(ask) ? undefined : results[`page${index}`] }));
 
   // Settled while rendering, as each answer decides what is asked next. What was on the screen stays there until
   // every page of the new list has answered; a page that failed has answered too, and says so in its place.
@@ -52,7 +47,7 @@ export function useDecidedPages(orgId: OrgId) {
   if (next !== asks) setAsks(next);
   const settled = next === asks && live.every(({ answer }) => answer !== undefined);
   if (settled && !samePages(kept, live)) setKept(live);
-  if (settled && wanted.length > 0) setWanted([]);
+  if (settled && retried.size > 0) setRetried(new Set());
   const shown = settled ? live : kept;
 
   const failure = live.find(({ answer }) => answer instanceof Error)?.answer;
@@ -61,11 +56,14 @@ export function useDecidedPages(orgId: OrgId) {
     if (message !== undefined) reportWidgetError("approvals-history", new Error(message));
   }, [message]);
 
-  const want = (ask: Ask) => setWanted((now) => [...now, keyOfPage(ask)]);
   const askAgain = (ask: Ask) => {
-    want(ask);
-    setLetGo(ask);
-    setTimeout(() => setLetGo((now) => (now === ask ? null : now)), LET_GO_MS);
+    setRetried((now) => new Set(now).add(ask));
+    setLetGo((now) => new Set(now).add(ask));
+    setTimeout(() => setLetGo((now) => {
+      const remaining = new Set(now);
+      remaining.delete(ask);
+      return remaining;
+    }), LET_GO_MS);
   };
   const contents = contentsOf(shown);
   const answerNow = (ask: Ask) => live.find((page) => page.ask === ask)?.answer;
@@ -82,15 +80,13 @@ export function useDecidedPages(orgId: OrgId) {
     end: leftAfter(last),
     /** The name of the first page, or of the one that `older` asked for, until it is shown. */
     loading: shown.length === 0 || reading ? keyOfPage(asks[asks.length - 1]) : null,
-    /** Newer decisions came, and are shown once the pages under them are read. A page asked again says so itself. */
-    newer: !settled && hasNewer(live.filter(({ ask }) => !wanted.includes(keyOfPage(ask))), shown),
-    /** The name of the page that the person asked for last, until it is shown. */
-    wanted: wanted.at(-1) ?? null,
+    /** Newer decisions came, and are shown once the pages under them are read. */
+    newer: !settled && hasNewer(live, shown, retried),
     /** Reads one page more, from where the last one on the screen ends. */
     older: () => {
       if (typeof end !== "number") return;
-      want({ before: end });
       setAsks((now) => (startOf(now[now.length - 1]) > end ? [...now, { before: end }] : now));
+      return keyOfPage({ before: end });
     },
   };
 }

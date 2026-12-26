@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { counted, dayAndMonth, weekday } from "@/components/dashboard/showroom/wording";
 import { ClosedRow } from "@/components/page-kit/ClosedRow";
@@ -65,13 +65,14 @@ function Head({ say, item }: Readonly<{ say: Say; item: Decided }>) {
 }
 
 /** One answered request. Its figures open under it; nothing here can be answered again. */
-function Entry({ page, item }: Readonly<{ page: Page; item: Decided }>) {
+function Entry({ page, item, pageKey }: Readonly<{ page: Page; item: Decided; pageKey?: string }>) {
   const [open, setOpen] = useState(false);
   const head = <Head say={page.say} item={item} />;
   const more = Boolean(item.reason?.trim() || item.withheld) || factsOf(page.say, item, ALL_THERE.data).length > 0;
-  if (!more) return <li className="flex border-b px-1 py-3 pe-9">{head}</li>;
+  const focusTarget = { "data-history-page": pageKey, tabIndex: pageKey === undefined ? undefined : -1 };
+  if (!more) return <li {...focusTarget} className="flex border-b px-1 py-3 pe-9">{head}</li>;
   return (
-    <li className="border-b">
+    <li {...focusTarget} className="border-b">
       <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)} className="group/request">
         <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 rounded-lg px-1 py-3 focus-visible:outline-2 focus-visible:outline-(--show-accent-text) [&::-webkit-details-marker]:hidden">
           {head}
@@ -90,67 +91,36 @@ function Entry({ page, item }: Readonly<{ page: Page; item: Decided }>) {
   );
 }
 
-/** One page's answers under their days. `under` is the day that the list above already ended with. */
-function Days({ page, items, under }: Readonly<{ page: Page; items: readonly Decided[]; under?: string }>) {
-  const { say, now } = page;
-  const days: { name: string; items: Decided[] }[] = [];
-  for (const item of items) {
-    const name = dayNamed(say, item.decidedAt, now);
-    const last = days.at(-1);
-    if (last?.name === name) last.items.push(item);
-    else days.push({ name, items: [item] });
-  }
-  return days.map(({ name, items: answers }) => (
-    <div key={name}>
-      {name !== under && <h3 className="border-b pb-2 pt-3 text-muted-foreground">{name}</h3>}
-      <ul>
-        {answers.map((item) => (
-          <Entry key={rowOf(item)} page={page} item={item} />
-        ))}
-      </ul>
-    </div>
-  ));
-}
-
 /**
  * What a page lacks, and the way to ask it again. Both stay while the answer is on its way; the button then says so,
  * and does nothing more.
  */
-function Notice({ say, part }: Readonly<{ say: Say; part: HistoryPage }>) {
-  const { lacks, asking, retry } = part;
+function Notice({ say, part, onRetry, onBlur }: Readonly<{
+  say: Say;
+  part: HistoryPage;
+  onRetry: (event: MouseEvent<HTMLButtonElement>, part: HistoryPage) => void;
+  onBlur: (event: FocusEvent<HTMLButtonElement>) => void;
+}>) {
+  const { lacks, asking } = part;
   if (lacks === "nothing") return null;
   const failed = lacks === "everything";
   return (
-    <div role={failed ? "alert" : "status"} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
-      <p className="min-w-0 font-bold text-(--show-amber-text)">
-        {failed ? say.t("ApvPastFailed") : withValues(say.t("ApvPastUnread"), { kinds: kindsNamed(say, lacks) })}
-      </p>
-      <button type="button" aria-disabled={asking} onClick={asking ? undefined : retry} className={quietWhileAsking}>
-        {say.t(asking ? "ApvPastLoading" : "WorkRetry")}
-      </button>
-    </div>
-  );
-}
-
-/**
- * One page's place in the list. The button that asked for the page can be gone when the answer comes; focus is then
- * lost, and goes to the page that came, of several to the one asked for last. Focus that the person moved elsewhere stays there, and one who had none
- * gets none.
- */
-function Place({ asking, children }: Readonly<{ asking: boolean; children: ReactNode }>) {
-  const place = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!asking) return;
-    const here = place.current;
-    const hadFocus = document.activeElement !== document.body;
-    return () => {
-      if (hadFocus && document.activeElement === document.body) here?.focus({ preventScroll: true });
-    };
-  }, [asking]);
-  return (
-    <div ref={place} tabIndex={-1} className="outline-none">
-      {children}
-    </div>
+    <li data-history-page={part.key} tabIndex={-1}>
+      <div role={failed ? "alert" : "status"} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
+        <p className="min-w-0 font-bold text-(--show-amber-text)">
+          {failed ? say.t("ApvPastFailed") : withValues(say.t("ApvPastUnread"), { kinds: kindsNamed(say, lacks) })}
+        </p>
+        <button
+          type="button"
+          aria-disabled={asking}
+          onClick={asking ? undefined : (event) => onRetry(event, part)}
+          onBlur={onBlur}
+          className={quietWhileAsking}
+        >
+          {say.t(asking ? "ApvPastLoading" : "WorkRetry")}
+        </button>
+      </div>
+    </li>
   );
 }
 
@@ -217,31 +187,65 @@ function saidOf({ pages, end, loading }: Pages, pressed: boolean): { key: string
 function History({ page, receipts }: Readonly<{ page: Page; receipts: Receipts }>) {
   const { say, now, orgId } = page;
   const { t } = say;
-  const { pages, end, loading, newer, wanted, older } = useDecidedPages(orgId);
+  const { pages, end, loading, newer, older } = useDecidedPages(orgId);
   const [pressed, setPressed] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
+  const focusRequest = useRef<{ trigger: HTMLButtonElement; pageKey: string } | null>(null);
+  useLayoutEffect(() => {
+    const request = focusRequest.current;
+    if (!request || request.trigger.isConnected) return;
+    focusRequest.current = null;
+    if (document.activeElement !== document.body) return;
+    const target = list.current?.querySelector<HTMLElement>(`[data-history-page="${request.pageKey}"]`);
+    (target ?? list.current)?.focus({ preventScroll: true });
+  });
+  function rememberFocus(event: MouseEvent<HTMLButtonElement>, pageKey: string | undefined) {
+    const trigger = event.currentTarget;
+    focusRequest.current = pageKey !== undefined && document.activeElement === trigger ? { trigger, pageKey } : null;
+  }
+  function cancelFocusOnMove(event: FocusEvent<HTMLButtonElement>) {
+    if (event.relatedTarget && focusRequest.current?.trigger === event.currentTarget) focusRequest.current = null;
+  }
+  function retry(event: MouseEvent<HTMLButtonElement>, part: HistoryPage) {
+    rememberFocus(event, part.key);
+    part.retry();
+  }
   // A deal can be confirmed again under the same id, and then it was asked for again, later: both times the server's.
   const askedAt = new Map(pages.flatMap(({ items }) => items.map((item) => [rowOf(item), item.askedAt] as const)));
   const yours = receipts.filter(({ item }) => (askedAt.get(rowOf(item)) ?? -Infinity) < item.askedAt);
-  const lastDays = pages.map(({ items }) => (items.length > 0 ? dayNamed(say, items[items.length - 1].decidedAt, now) : undefined));
   const said = saidOf({ pages, end, loading }, pressed);
   // What this person decided just now stands above, so beside it the list does not say that there is nothing.
   const words = said === null || (said.key === "ApvPastNone" && yours.length > 0) ? "" : t(said.key);
-  const places = pages.map((part, index) => (
-    <Place key={part.key} asking={part.asking && (wanted ?? part.key) === part.key}>
-      <Days page={page} items={part.items} under={lastDays.slice(0, index).findLast(Boolean)} />
-      <Notice say={say} part={part} />
-    </Place>
-  ));
-  // In the same list, so that the page that comes takes the place of its own bars.
-  if (loading !== null)
-    places.push(
-      <Place key={loading} asking={wanted === loading}>
-        <Skeleton />
-      </Place>,
-    );
-  const showOlder = () => {
+  // Every decision keeps the same list parent and key when a page is filled or removed.
+  const entries: ReactNode[] = [];
+  let lastDay: string | undefined;
+  for (const part of pages) {
+    for (const [index, item] of part.items.entries()) {
+      const day = dayNamed(say, item.decidedAt, now);
+      if (day !== lastDay) {
+        entries.push(
+          <li key={`day:${day}`} role="presentation">
+            <h3 className="border-b pb-2 pt-3 text-muted-foreground">{day}</h3>
+          </li>,
+        );
+        lastDay = day;
+      }
+      entries.push(
+        <Entry
+          key={rowOf(item)}
+          page={page}
+          item={item}
+          pageKey={index === 0 && part.lacks === "nothing" ? part.key : undefined}
+        />,
+      );
+    }
+    if (part.lacks !== "nothing") {
+      entries.push(<Notice key={part.key} say={say} part={part} onRetry={retry} onBlur={cancelFocusOnMove} />);
+    }
+  }
+  const showOlder = (event: MouseEvent<HTMLButtonElement>) => {
     setPressed(true);
-    older();
+    rememberFocus(event, older());
   };
   return (
     <>
@@ -249,13 +253,22 @@ function History({ page, receipts }: Readonly<{ page: Page; receipts: Receipts }
       <p role="status" className={newer ? "py-2 text-muted-foreground" : "sr-only"}>
         {newer && t("ApvPastNewer")}
       </p>
-      <div>{places}</div>
+      <ul ref={list} tabIndex={-1} aria-label={t("ApvPast")}>
+        {entries}
+        {loading !== null && <li aria-hidden><Skeleton /></li>}
+      </ul>
       <p role="status" className={cn((words === "" || said?.heard) && "sr-only")}>
         {words}
       </p>
       {end === "more" && (
         // It stays where it is while an older page is on its way, so that focus is not lost.
-        <button type="button" aria-disabled={loading !== null} onClick={loading === null ? showOlder : undefined} className={quietWhileAsking}>
+        <button
+          type="button"
+          aria-disabled={loading !== null}
+          onClick={loading === null ? showOlder : undefined}
+          onBlur={cancelFocusOnMove}
+          className={quietWhileAsking}
+        >
           {t("ApvPastOlder")}
         </button>
       )}
