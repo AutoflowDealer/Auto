@@ -65,6 +65,7 @@ export const server = {
   connection: undefined as Connection | Error | undefined,
   spend: undefined as unknown,
   adFollowUp: undefined as unknown,
+  campaignLeads: undefined as unknown,
   asked: [] as Call[],
   sent: [] as Call[],
   answer: async (): Promise<unknown> => null,
@@ -82,6 +83,7 @@ export const server = {
     server.connection = connection();
     server.spend = undefined;
     server.adFollowUp = undefined;
+    server.campaignLeads = undefined;
     server.asked = [];
     server.sent = [];
     server.answer = async () => null;
@@ -93,6 +95,7 @@ function read(reference: never, args: Record<string, unknown>) {
   server.asked.push([name, args]);
   if (name === "ads/metaSpend:dashboardSpend") return server.spend;
   if (name === "ads/campaignLeadReads:followUpQueue") return server.adFollowUp;
+  if (name === "ads/campaignLeadReads:listCampaignLeads") return server.campaignLeads;
   return name === "memberships:getMyMembership" ? server.membership : server.connection;
 }
 const change = (reference: never) => (args: Record<string, unknown>) => {
