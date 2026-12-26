@@ -26,6 +26,7 @@ type Defect =
   | "expense"
   | "payroll-draft"
   | "payroll-planned"
+  | "payroll-planned-deduction"
   | "payroll-approved"
   | "payroll-native-approved"
   | "management"
@@ -149,7 +150,7 @@ async function execute(defect?: Defect) {
       if (name === "payroll:createRun") payrollRuns.push(result);
       if (name === "payroll:setAdvancePlan") plannedOrgs.add(args.orgId);
       if (name === "payroll:approveRun") approvedRuns.add(args.runId);
-      if (name === "payroll:payRun") paidRuns.add(args.runId);
+      if (name === "payroll:payRun" && (result as Row)?.status === "PAID") paidRuns.add(args.runId);
       if (name === "memberships:updateRole")
         roleUpdatesByOrg.set(args.orgId, (roleUpdatesByOrg.get(args.orgId) ?? 0) + 1);
       if (defect === "native-role-overgrant" && name === "memberships:getMyMembership" &&
@@ -281,12 +282,13 @@ async function execute(defect?: Defect) {
         const primaryRun = args.runId === payrollRuns[0];
         if (
           (defect === "payroll-draft" && primaryRun && !planned) ||
-          (defect === "payroll-planned" && primaryRun && planned && !approved) ||
+          ((defect === "payroll-planned" || defect === "payroll-planned-deduction") && primaryRun && planned && !approved) ||
           (defect === "payroll-approved" && primaryRun && approved) ||
           (defect === "payroll-native-approved" && args.runId === payrollRuns[1] && approved)
         ) {
           const value = structuredClone(result) as Row[];
-          value[0].netMinor = 20003;
+          if (defect === "payroll-planned-deduction") value[0].advanceDeductionMinor = 30002;
+          else value[0].netMinor = 20003;
           return value;
         }
       }
@@ -336,6 +338,7 @@ test("opening composite fixes Date while scheduler callbacks remain real", async
 test.each([
   ["payroll-draft", "native payroll netMinor before instruction", 0, "UNPROVEN"],
   ["payroll-planned", "native payroll planned netMinor", 0, "UNPROVEN"],
+  ["payroll-planned-deduction", "native payroll planned deduction", 0, "UNPROVEN"],
   ["payroll-approved", "native payroll netMinor", 1, "UNPROVEN"],
   ["payroll-native-approved", "native payroll netMinor", 2, "PASS"],
 ] as const)("stops %s corruption before paying the affected run", async (defect, label, approvals, containment) => {
@@ -344,7 +347,7 @@ test.each([
     { id: "S858-OPENING", status: "FAIL", detail: `Opening assertion refused: ${label}` },
     { id: "S858-CONTAINMENT", status: containment },
   ]);
-  expect(calls.filter(name => name === "payroll:setAdvancePlan")).toHaveLength(defect === "payroll-planned" ? 1 : approvals);
+  expect(calls.filter(name => name === "payroll:setAdvancePlan")).toHaveLength(defect.startsWith("payroll-planned") ? 1 : approvals);
   expect(calls.filter(name => name === "payroll:approveRun")).toHaveLength(approvals);
   // Only the successful first run and its refused replay can precede a native-use fault.
   expect(calls.filter(name => name === "payroll:payRun")).toHaveLength(approvals === 2 ? 2 : 0);

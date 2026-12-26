@@ -703,7 +703,8 @@ async function settleOpening(must, fixture) {
     equal(payslips[0][String(field)], amount, `native payroll ${field}`);
   const beforePayRows = await journals(must, orgId), beforePay = beforePayRows.length;
   const payout = { orgId, runId, method: "CASH", approvalRevision: 1 };
-  await must("mutation", "payroll:payRun", payout);
+  const paid = await must("mutation", "payroll:payRun", payout);
+  equal(paid?.status, "PAID", "native payroll settled before replay");
   await refuses(
     () => must("mutation", "payroll:payRun", payout),
     "Only an approved payroll run can be paid.",
