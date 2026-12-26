@@ -1602,6 +1602,7 @@
       "pageFile": "app/(dashboard)/[orgId]/ads/campaigns/[campaignId]/leads/page.tsx",
       "sources": [
         "app/(dashboard)/[orgId]/ads/campaigns/[campaignId]/leads/page.tsx",
+        "components/ads/AdsLeadPagination.tsx",
         "convex/ads/campaignLeadReads.ts",
         "convex/memberships.ts",
         "convex/organizations.ts"

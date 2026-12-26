@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import { en, server } from "@/test-utils/adsSettingsPage";
@@ -18,7 +18,7 @@ test("shows an authorized campaign lead and the tracked dates", () => {
   server.reset();
   Object.assign(server.membership ?? {}, { permissions: [PERMISSIONS.VIEW_ADS_PERFORMANCE, PERMISSIONS.VIEW_LEADS] });
   server.campaignLeads = { name: "Bloom Campaign", since: "2026-12-20", until: "2026-12-24", count: 1,
-    page: 0, lastPage: 0, leads: [{ leadId: "lead-a", name: "Fixture Customer" }] };
+    page: 0, lastPage: 1, leads: [{ leadId: "lead-a", name: "Fixture Customer" }] };
 
   render(<CampaignLeadsPage />);
 
@@ -26,6 +26,8 @@ test("shows an authorized campaign lead and the tracked dates", () => {
   expect(screen.getByText("2026-12-20 – 2026-12-24")).not.toBeNull();
   expect(screen.getByRole("link", { name: "Fixture Customer" }).getAttribute("href")).toBe("/org-a/leads/lead-a");
   expect(server.asked).toContainEqual(["ads/campaignLeadReads:listCampaignLeads", { orgId: "org-a", campaignId: "campaign-a", page: 0 }]);
+  fireEvent.click(screen.getByRole("button", { name: en.AdsNextPage }));
+  expect(server.asked).toContainEqual(["ads/campaignLeadReads:listCampaignLeads", { orgId: "org-a", campaignId: "campaign-a", page: 1 }]);
 });
 
 test("does not query a direct campaign URL without both permissions", () => {

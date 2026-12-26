@@ -10,6 +10,7 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
+import { AdsLeadPagination } from "./AdsLeadPagination";
 
 export function AdFollowUpList({ orgId, canRecord }: Readonly<{ orgId: Id<"organizations">; canRecord: boolean }>) {
   const { t } = useLanguage();
@@ -44,16 +45,7 @@ export function AdFollowUpList({ orgId, canRecord }: Readonly<{ orgId: Id<"organ
           ))}
         </ul>
       )}
-      {result && result.lastPage > 0 && (
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={outlineButton} disabled={result.page === 0} onClick={() => setPage(result.page - 1)}>
-            {t("AdsPreviousPage")}
-          </button>
-          <button type="button" className={outlineButton} disabled={result.page >= result.lastPage} onClick={() => setPage(result.page + 1)}>
-            {t("AdsNextPage")}
-          </button>
-        </div>
-      )}
+      {result && <AdsLeadPagination page={result.page} lastPage={result.lastPage} onPageChange={setPage} />}
     </section>
   );
 }

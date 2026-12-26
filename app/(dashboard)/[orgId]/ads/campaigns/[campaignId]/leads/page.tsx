@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useQuery } from "convex/react";
+import { AdsLeadPagination } from "@/components/ads/AdsLeadPagination";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { DashboardPanel } from "@/components/dashboard/showroom/ReadFailure";
 import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
@@ -70,16 +71,7 @@ function CampaignLeads({ orgId, campaignId }: Readonly<{
           </ul>
         </>
       )}
-      {result.lastPage > 0 && (
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={outlineButton} disabled={result.page === 0} onClick={() => setPage(result.page - 1)}>
-            {t("AdsPreviousPage")}
-          </button>
-          <button type="button" className={outlineButton} disabled={result.page >= result.lastPage} onClick={() => setPage(result.page + 1)}>
-            {t("AdsNextPage")}
-          </button>
-        </div>
-      )}
+      <AdsLeadPagination page={result.page} lastPage={result.lastPage} onPageChange={setPage} />
     </section>
   );
 }
