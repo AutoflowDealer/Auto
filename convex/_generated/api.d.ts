@@ -814,6 +814,7 @@ import type * as utils_vehicleTextMatch from "../utils/vehicleTextMatch.js";
 import type * as utils_vehicleUpdate from "../utils/vehicleUpdate.js";
 import type * as utils_vin from "../utils/vin.js";
 import type * as utils_webhookLog from "../utils/webhookLog.js";
+import type * as utils_websites_templateAccess from "../utils/websites/templateAccess.js";
 import type * as validations_customers from "../validations/customers.js";
 import type * as validations_expenses from "../validations/expenses.js";
 import type * as validations_sales from "../validations/sales.js";
@@ -1647,6 +1648,7 @@ declare const fullApi: ApiFromModules<{
   "utils/vehicleUpdate": typeof utils_vehicleUpdate;
   "utils/vin": typeof utils_vin;
   "utils/webhookLog": typeof utils_webhookLog;
+  "utils/websites/templateAccess": typeof utils_websites_templateAccess;
   "validations/customers": typeof validations_customers;
   "validations/expenses": typeof validations_expenses;
   "validations/sales": typeof validations_sales;

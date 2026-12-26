@@ -120,6 +120,21 @@ describe("vehicleEdits.requestUpdate", () => {
 });
 
 describe("vehicleEdits.resolve", () => {
+  it.each(["APPROVED", "REJECTED"] as const)("website condition changes only on approval (%s)", async (status) => {
+    const { t, orgId, vehicleId, asSalesperson, asManager } = await setup();
+    await t.run(ctx => ctx.db.patch(vehicleId, { websiteCondition: "used" }));
+    const requestId = await asSalesperson.mutation(api.vehicleEdits.requestUpdate, {
+      orgId, vehicleId, payload: { websiteCondition: "new" },
+    });
+    const pending = await asManager.query(api.vehicleEdits.listPending, { orgId });
+    expect(pending.find(row => row._id === requestId)).toMatchObject({
+      payload: { websiteCondition: "new" }, vehicle: { websiteCondition: "used" },
+    });
+    await asManager.mutation(api.vehicleEdits.resolve, { orgId, requestId, status });
+    await expect(asManager.mutation(api.vehicleEdits.resolve, { orgId, requestId, status })).rejects.toThrow("already resolved");
+    expect((await t.run(ctx => ctx.db.get(vehicleId)))?.websiteCondition).toBe(status === "APPROVED" ? "new" : "used");
+  });
+
   it("approving an UPDATE applies the payload to the vehicle", async () => {
     const { t, orgId, vehicleId, managerId, asSalesperson, asManager } = await setup();
 

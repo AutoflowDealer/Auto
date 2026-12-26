@@ -326,3 +326,11 @@ test("a request keeps the currency it was asked in", () => {
   expect(page()).toContain("15,400 USD");
   expect(page()).not.toContain("JOD");
 });
+
+test("website condition shows the old and requested value", () => {
+  mock.answers.set(EDITS, [{ _id: "e1", payload: { websiteCondition: "new" }, vehicle: { websiteCondition: "used" } }]);
+  show([edit]);
+  press("Approve the change");
+  expect(dialog().getByText("Website vehicle condition")).toBeTruthy();
+  expect(dialog().getByText(/Used.*becomes.*New/)).toBeTruthy();
+});

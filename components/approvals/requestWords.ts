@@ -1,6 +1,6 @@
 import { dayAndMonth, type Wording } from "@/components/dashboard/showroom/wording";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { translateVehicleStatus } from "@/lib/i18n/statusLabels";
+import { translateVehicleStatus, translateWebsiteCondition } from "@/lib/i18n/statusLabels";
 import { formatMoneyDisplay } from "@/lib/moneyDisplay";
 import type { Decided, Kind, Read, Request } from "./approvalItems";
 import type { Rest } from "./useApprovalReads";
@@ -189,7 +189,7 @@ export function factsOf(say: Say, item: Told, rest: Rest): Fact[] {
   return facts;
 }
 
-const PLAIN_FIELDS = ["make", "model", "year", "trim", "vin", "mileage", "color", "fuelType", "transmission", "notes"];
+const PLAIN_FIELDS = ["websiteCondition", "make", "model", "year", "trim", "vin", "mileage", "color", "fuelType", "transmission", "notes"];
 const MONEY_FIELDS = ["sellingPrice", "purchasePrice", "sourceCost", "minimumProfit"];
 const isBlank = (value: unknown) => value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
 
@@ -201,6 +201,7 @@ export function changesOf(say: Say, { payload, vehicle }: NonNullable<Rest["edit
   const { t } = say;
   const before = (vehicle ?? {}) as Record<string, unknown>;
   const word = (field: string, value: unknown) => {
+    if (field === "websiteCondition") return translateWebsiteCondition(value, t);
     if (isBlank(value)) return t("ApvChangeEmpty");
     if (field === "status") return translateVehicleStatus(String(value), t);
     return MONEY_FIELDS.includes(field) ? money(say, item, Number(value)) : String(value);
@@ -215,7 +216,7 @@ export function changesOf(say: Say, { payload, vehicle }: NonNullable<Rest["edit
     } else if (field === "imageIds") facts.push([t("ApvField_imageIds"), t("ApvChangeChanged")]);
     else if (named) {
       const values = { before: word(field, before[field]), after: word(field, value) };
-      const text = t(isBlank(before[field]) ? "ApvChangeSet" : "ApvChangeTo");
+      const text = t(field !== "websiteCondition" && isBlank(before[field]) ? "ApvChangeSet" : "ApvChangeTo");
       facts.push([t(`ApvField_${field}`), plain({ text, values })]);
     } else others = true;
   }

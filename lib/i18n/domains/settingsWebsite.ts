@@ -141,9 +141,22 @@ const settingsWebsiteMessages = defineBilingualMessages({
   SiteFormsNote: ["A form you switch off stays on the page, but what is sent from it is refused.", "النموذج اللي بتطفيه بيضل بالصفحة، بس اللي بينبعت منه بينرفض."],
   SiteForm_contact: ["A general question", "سؤال عام"],
   SiteForm_vehicle_inquiry: ["A question about a car", "سؤال عن سيارة"],
+  SiteBloomContactLinks: ["Showroom contact details", "بيانات التواصل مع المعرض"],
+  SiteShow_phoneLinks: ["Show phone links", "عرض روابط الاتصال"],
+  SiteShow_whatsappLinks: ["Show WhatsApp links", "عرض روابط واتساب"],
+  SiteShow_showroomAddress: ["Show showroom addresses", "عرض عناوين المعرض"],
+  SiteBloomContactNote: ["WhatsApp links use your dealership number even when phone links are hidden. Hide both to keep the number private.", "تستخدم روابط واتساب رقم المعرض حتى عند إخفاء روابط الاتصال. أخفِ الخيارين لإبقاء الرقم خاصاً."],
+  SiteShow_available: ["Available cars", "السيارات المتاحة"],
+  SiteShow_logo: ["Show logo", "عرض الشعار"],
+  SiteShow_branches: ["Show branches", "عرض الفروع"],
+  SiteShow_calculator: ["Finance calculator", "حاسبة التمويل"],
   SiteForm_financing: ["Finance", "تمويل"],
+  SiteForm_test_drive: ["Test drive", "تجربة قيادة"],
+  SiteForm_trade_in: ["Trade-in", "استبدال سيارة"],
 
   // The look
+  SiteChooseAnother: ["Choose another design", "اختر تصميماً آخر"],
+  SiteUnavailableNote: ["The published site is unavailable. Check the address and design, then publish again.", "الموقع المنشور غير متاح. راجع العنوان والتصميم ثم أعد النشر."],
   SiteDesign: ["Design", "التصميم"],
   SiteFirstLanguage: ["Which language opens first?", "بأي لغة بيفتح؟"],
   SiteArabic: ["Arabic", "العربي"],
@@ -247,6 +260,7 @@ const settingsWebsiteMessages = defineBilingualMessages({
   SiteDesign_kinetic_luxury: ["Kinetic Luxury", "كاينيتك الفاخر"],
   SiteDesign_kinetic_ev: ["Kinetic Modern EV", "كاينيتك للكهربائية"],
   SiteDesign_kinetic_sales: ["Kinetic Sales", "كاينيتك للمبيعات"],
+  SiteDesign_bloom_showroom: ["Bloom Showroom", "معرض بلوم"],
 });
 
 export const settingsWebsiteEn = settingsWebsiteMessages.en;

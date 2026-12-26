@@ -93,6 +93,7 @@ const vehicleLotMessages = defineBilingualMessages({
   LotChanges: ["Would change: {fields}", "رح يتغيّر: {fields}"],
   LotAlsoChanges: ["Would also change: {fields}", "ورح يتغيّر كمان: {fields}"],
   LotFieldPrice: ["price {price}", "السعر {price}"],
+  LotFieldWebsiteCondition: ["website condition from {before} to {after}", "حالة السيارة في الموقع من {before} إلى {after}"],
   LotFieldStatus: ["status {status}", "الحالة {status}"],
   LotFieldNotes: ["notes", "الملاحظات"],
   LotFieldPhotos: ["photos", "الصور"],

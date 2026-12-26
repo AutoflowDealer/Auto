@@ -154,6 +154,7 @@ export async function insertDirectVehicle(
     inspectionStatus: args.inspectionStatus,
     accidentDisclosed: args.accidentDisclosed,
     ownerCount: args.ownerCount,
+    websiteCondition: args.websiteCondition,
     dealerGuarantee: args.dealerGuarantee,
     createdAt: Date.now(),
     addedBy: user._id,
@@ -375,6 +376,7 @@ export function vehicleCreateFingerprint(submitted: CreateVehicleInput) {
     bankAccountId: submitted.bankAccountId ?? null,
     sourcedSupplierId: submitted.sourcedSupplierId ?? null,
     purchaseSupplierId: submitted.purchaseSupplierId ?? null,
+    ...(submitted.websiteCondition === undefined ? {} : { websiteCondition: submitted.websiteCondition }),
   });
   return {
     fingerprint,
