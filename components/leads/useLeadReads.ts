@@ -81,8 +81,9 @@ export function useListReads(orgId: OrgId, now: number) {
   // Time alone doesn't invalidate Convex queries. Refresh only when a lead crosses the threshold.
   const next = dataOf(quiet)?.nextQuietAt;
   const minute = Math.floor(now / 60_000);
-  if (next !== undefined && next <= now && refreshKey !== minute) setRefreshKey(minute);
-  return { waiting: read<WaitingLeads>("waiting"), quiet };
+  const expired = next !== undefined && next <= now;
+  if (expired && refreshKey !== minute) setRefreshKey(minute);
+  return { waiting: read<WaitingLeads>("waiting"), quiet: expired ? LOADING : quiet };
 }
 
 export type LeadHistory = FunctionReturnType<typeof api.leadActivities.listForLead>;

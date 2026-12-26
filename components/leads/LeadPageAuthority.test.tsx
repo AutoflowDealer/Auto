@@ -173,6 +173,11 @@ test("a delayed quiet refresh and retry keep an open draft mounted", () => {
     expect(note()).toHaveProperty("value", "Wants a red one");
     expect(document.body.textContent).not.toContain("Nothing is needed now");
 
+    // A server clock slightly behind this tab can still answer with the expired count.
+    state.cachedQuiet.set(key, { activeCount: 1, quietCount: 0, nextQuietAt: boundary, complete: true });
+    view.rerender(page());
+    expect(document.body.textContent).not.toContain("Nothing is needed now");
+    expect(note()).toHaveProperty("value", "Wants a red one");
     state.cachedQuiet.set(key, new Error("Delayed quiet count"));
     view.rerender(page());
     expect(note()).toHaveProperty("value", "Wants a red one");
@@ -228,6 +233,27 @@ test.each([
   expect(top().textContent).toContain(words);
   expect(screen.queryByText(/nobody is waiting/)).toBeNull();
   expect(screen.getAllByRole("link", { name: /Anas/ }).length).toBeGreaterThan(0);
+});
+
+test("the Waiting filter withholds its total through an incomplete chat read and retry", () => {
+  vi.useFakeTimers();
+  try {
+    state.leads = [lead("Anas")];
+    state.waiting = { complete: true, leads: [waits("Anas", 2)] };
+    const view = render(page());
+    press(/^Waiting/);
+    state.waiting = new Error("no chats");
+    view.rerender(page());
+    expect(document.body.textContent).not.toContain("Nobody matches.");
+    press("Try again");
+    expect(document.body.textContent).toContain("Loading the leads");
+    expect(document.body.textContent).not.toContain("Nobody matches.");
+    state.waiting = { complete: true, leads: [] };
+    act(() => vi.advanceTimersByTime(50));
+    expect(document.body.textContent).toContain("Nobody matches.");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("with everything read and nothing to do, the page is calm", () => {
