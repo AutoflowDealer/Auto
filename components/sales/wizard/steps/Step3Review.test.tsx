@@ -122,6 +122,15 @@ afterEach(() => {
 });
 
 describe("Step3Review — committed deal terms (SCRUM-609 F-03)", () => {
+  test("each correction returns to its step without generating a quote", () => {
+    renderReview(3_000);
+    for (const name of ["WizReviewCar", "WizReviewPayment", "WizReviewCustomer"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+    }
+    expect(onStep.mock.calls).toEqual([[1], [2], [3]]);
+    expect(stubs.saveQuote).not.toHaveBeenCalled();
+  });
+
   test("shows the sale price and the down payment of a financed quote", () => {
     renderReview(3_000);
 

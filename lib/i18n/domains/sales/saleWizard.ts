@@ -2,6 +2,17 @@ import { defineBilingualMessages } from "../../defineBilingualMessages";
 
 /** The new sale wizard's pages (SCRUM-1255): a question for a title, four steps, one main button. */
 export const saleWizardMessages = defineBilingualMessages({
+  WizManualTerms: ["Company not listed? Enter its terms", "الشركة مش بالقائمة؟ عبّي شروطها بإيدك"],
+  WizLowestFirst: ["Lowest monthly payment first", "أقل قسط بالشهر بالأول"],
+  WizOffers: ["Finance offers", "عروض التمويل"],
+  WizOfferDetails: ["Details and documents", "التفاصيل والأوراق"],
+  WizQuoteActions: ["Quote and deposit", "عرض السعر والعربون"],
+  WizFinanceNext: ["If the customer agrees, start the finance application", "إذا وافق العميل، ابدأ طلب التمويل"],
+  WizCashNext: ["Review the payments before you submit the sale", "راجع الدفعات قبل ما تسجّل البيع"],
+  WizOpenNext: ["Continue in the deal", "كمّل بالصفقة"],
+  WizReviewCustomer: ["Change customer", "غيّر العميل"],
+  WizReviewCar: ["Change car or price", "غيّر السيارة أو السعر"],
+  WizReviewPayment: ["Change payment", "غيّر طريقة الدفع"],
   WizSteps: ["Steps of the sale", "خطوات البيع"],
   WizStepCar: ["Car and price", "السيارة والسعر"],
   WizStepPayment: ["How they pay", "طريقة الدفع"],

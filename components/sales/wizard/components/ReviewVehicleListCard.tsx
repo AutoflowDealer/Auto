@@ -18,23 +18,23 @@ export default function ReviewVehicleListCard({ vehicles, className }: ReviewVeh
   const total = vehicles.reduce((sum, { unitPrice }) => sum + unitPrice, 0);
 
   return (
-    <div className={cn("rounded-xl border bg-muted/20 p-4 space-y-3", className)}>
-      <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+    <div className={cn("min-w-0 space-y-2 [overflow-wrap:anywhere]", className)}>
+      <div className="flex items-center gap-2 text-sm font-bold text-muted-foreground">
         <Car className="w-3.5 h-3.5" />
-        {t("Vehicle" as any)} ({vehicles.length})
+        {t("Vehicle")} ({vehicles.length})
       </div>
 
       <div className="space-y-2">
         {vehicles.map(({ vehicle, unitPrice }) => (
-          <div key={vehicle._id} className="flex items-center justify-between gap-2 text-sm">
+          <div key={vehicle._id} className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
-              <p className="font-medium truncate">
+              <p className="font-bold">
                 {vehicle.year} {vehicle.make} {vehicle.model}
                 {vehicle.trim ? ` ${vehicle.trim}` : ""}
               </p>
               <p className="text-xs text-muted-foreground">{vehicle.vin}</p>
             </div>
-            <span className="font-semibold shrink-0">
+            <span className="font-semibold tabular-nums">
               {money.format(unitPrice)}
             </span>
           </div>
@@ -42,7 +42,7 @@ export default function ReviewVehicleListCard({ vehicles, className }: ReviewVeh
       </div>
 
       <div className="flex items-baseline justify-between gap-2 border-t pt-2">
-        <span className="text-xs text-muted-foreground">{t("TotalVehiclesCount" as any) ?? "Total"}</span>
+        <span className="text-xs text-muted-foreground">{t("TotalVehiclesCount") ?? "Total"}</span>
         <span className="text-lg font-bold">
           {money.format(total)}
         </span>

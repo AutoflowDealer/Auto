@@ -34,7 +34,7 @@ const stubs = vi.hoisted(() => ({
     currency: string; scale: number; totalMinor: number; receivedMinor: number; remainingMinor: number;
   } | null,
   /** `quotes:get`; the default carries no vehicle, so no cash deal can be offered. */
-  quote: { _id: "quote_1", items: [] } as Record<string, unknown>,
+  quote: { _id: "quote_1", vehicleId: "vehicle_1", items: [] } as Record<string, unknown>,
   /** `memberships:getMyMembership`; null is a caller with no permissions (the default). */
   permissions: null as string[] | null,
   /** Every `applications:createFromQuote` call, and what it does: resolve APP, reject, or wait on `release`. */
@@ -143,7 +143,7 @@ afterEach(() => {
   stubs.depositCount = 0;
   stubs.receiptStatus = "HELD";
   stubs.cashBalance = null;
-  stubs.quote = { _id: QUOTE, items: [] };
+  stubs.quote = { _id: QUOTE, vehicleId: "vehicle_1", items: [] };
   stubs.permissions = null;
   stubs.createCalls = [];
   stubs.createError = null;
@@ -308,6 +308,13 @@ describe("Step4QuoteSuccess — a single-car cash quote opens a cash deal (SCRUM
         selectedVehicle={OWNED} selectedResult={null} onClose={() => {}} {...props} />,
     );
   }
+  test("SellDirect opens the saved cash quote without needing draft values", () => {
+    renderStep({ wizardData: {} as typeof wizardData, selectedResult: { totalFinancedAmount: 3000 } });
+    expect(screen.getByRole("heading", { name: "WizCashNext" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "DownloadPDFQuote" })).toBeTruthy();
+    expect(screen.queryByText("WizFinanceNext")).toBeNull();
+  });
+
   const openButton = () => screen.queryByRole("button", { name: stubs.dictionary?.OpenCashDeal ?? "OpenCashDeal" });
 
   test.each(["en", "ar"] as const)("offers Open cash deal beside the standalone completion (%s)", async (locale) => {

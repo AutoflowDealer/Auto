@@ -90,6 +90,14 @@ const STATES: Record<string, State> = {
   pay: { props: linked(LINK), then: () => press("WizContinue") },
   "pay-several": { props: { resumeDraft: stored(TWO_CARS, { paymentType: "CASH", currentStep: 1 }) } },
   finance: { props: { resumeDraft: stored(FINANCED) }, then: () => press("WizStepPayment") },
+  "finance-manual": {
+    props: { resumeDraft: stored(FINANCED) },
+    then: () => {
+      press("WizStepPayment");
+      fireEvent.click(screen.getByText(words("WizManualTerms")));
+      expect(screen.getByLabelText(words("ExecutionFees"))).toBeTruthy();
+    },
+  },
   "finance-low": {
     props: { resumeDraft: stored(FINANCED) },
     before: () => answer("approvals:profitApprovalStatus", verdict("REQUIRED")),
@@ -98,6 +106,7 @@ const STATES: Record<string, State> = {
   "customer-new": { props: { resumeDraft: stored(FINANCED, { selectedCustomerId: null }) }, then: () => press("CreateNewCustomerBtn") },
   "customer-chosen": { props: { resumeDraft: stored(FINANCED) }, then: () => press("WizStepCustomer") },
   review: { props: { resumeDraft: stored(FINANCED) } },
+  "review-cash": { props: { resumeDraft: stored(CAR, { paymentType: "CASH" }) } },
   ready: {
     props: { resumeDraft: stored(CAR, { paymentType: "CASH" }) },
     before: () => {
@@ -109,6 +118,11 @@ const STATES: Record<string, State> = {
       answer("users:getMe", null);
       saleServer.mutations["quotes:saveQuote"] = () => Promise.resolve("quote_1");
     },
+    then: async () => { await act(async () => press("GenerateQuote")); },
+  },
+  "ready-finance": {
+    props: { resumeDraft: stored(FINANCED) },
+    before: () => STATES.ready!.before?.(),
     then: async () => { await act(async () => press("GenerateQuote")); },
   },
 };
