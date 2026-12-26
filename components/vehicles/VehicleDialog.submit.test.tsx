@@ -9,6 +9,11 @@ vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
     useQuery: () => ({ locked: false }),
+    useConvex: () => ({
+      query: async (ref: Parameters<typeof getFunctionName>[0]) => getFunctionName(ref)==="vehicleAssist:catalog"
+        ? [{market:"CN",trim:"Test",standard:[12],optional:[],facts:[],listed:[]}]
+        : [{code:12,name:"Sunroof",existing:false,blocked:false}],
+    }),
     useMutation: (reference: Parameters<typeof getFunctionName>[0]) => {
       const name = getFunctionName(reference);
       if (!mutations.has(name)) mutations.set(name, vi.fn(async () => undefined));
@@ -91,6 +96,32 @@ describe("SCRUM-939 vehicle wizard confirmation", () => {
     } else {
       expect(toast.success).toHaveBeenLastCalledWith("CreationRequestSubmitted");
     }
+  });
+
+  test("VIN corrections keep selected equipment on the approval path",async()=>{
+    render(<VehicleDialog open onOpenChange={() => undefined} canCreate />);
+    fillCreate();
+    fireEvent.click(screen.getByRole("button",{name:/Read a licence/}));
+    fireEvent.click(screen.getByRole("button",{name:/Confirm and search/}));
+    const selector=await screen.findByLabelText(/Choose the matching market/);
+    fireEvent.change(selector,{target:{value:"0"}});
+    fireEvent.click(screen.getByRole("checkbox",{name:/Sunroof/}));
+    fireEvent.change(screen.getByPlaceholderText("17-character VIN"),{target:{value:"VALAD123"}});
+    await continueTo("VehicleWizardDetails");
+    await continueTo("VehicleWizardAcquisitionCost");
+    await continueTo("Photos");
+    await continueTo("VehicleWizardAvailability");
+    const submit = screen.getByRole("button",{name:"SubmitForApproval"});
+    const send = mutations.get("vehicleEdits:requestCreate")!;
+    send.mockRejectedValueOnce(new Error("Response lost"));
+    await act(async () => { fireEvent.click(submit); });
+    await waitFor(()=>expect(send).toHaveBeenCalledTimes(1));
+    fireEvent.click(submit);
+    await waitFor(()=>expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[0][0].idempotencyKey).toEqual(expect.any(String));
+    expect(send.mock.calls[1][0].idempotencyKey).toBe(send.mock.calls[0][0].idempotencyKey);
+    expect(mutations.get("vehicleEdits:requestCreate")?.mock.calls[0][0].intake).toMatchObject([{code:12,value:"Yes"}]);
+    expect(mutations.get("vehicles:create")).not.toHaveBeenCalled();
   });
 
   test("edit mode still saves through its submit button", async () => {

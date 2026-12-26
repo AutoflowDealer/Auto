@@ -96,6 +96,9 @@ The human-readable number a dealership gives each deal. It is unique within that
 **Vehicle**:
 A car the dealership offers for sale, whether it owns it or holds it on consignment.
 
+**Vehicle field proposal**:
+A request to add a dealership field for a specific vehicle detail. The manager reviews the field and its first value together with the vehicle.
+
 **Stock vehicle**:
 A vehicle the dealership owns.
 _Avoid_: owned stock, inventory car

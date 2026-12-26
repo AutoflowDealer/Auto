@@ -2,7 +2,10 @@ import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import type { MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
-import { requireTenantAuth } from "./utils/tenancy";
+import { internal } from "./_generated/api";
+import { prepareFields, applyFields, choice } from "./carIntake/proposals";
+import { runWithIdempotency } from "./utils/idempotency";
+import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { assertNoHeldSupplierConcession } from "./utils/supplierConcession";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
 import {
@@ -156,6 +159,8 @@ function assertValidOwnerCount(ownerCount: number | undefined) {
 
 export const requestCreate = mutation({
   args: {
+    idempotencyKey: v.optional(v.string()),
+    intake: v.optional(v.array(choice)),
     orgId: v.id("organizations"),
     payload: v.object({
       vin: v.optional(v.string()),
@@ -215,25 +220,32 @@ export const requestCreate = mutation({
       await validateRequestedAcquisitionBank(ctx, args.orgId, payload);
     }
 
-    const requestId = await ctx.db.insert("vehicleEdits", {
-      orgId: args.orgId,
-      requestedBy: user._id,
-      type: "CREATE",
-      payload,
-      status: "PENDING",
-      createdAt: Date.now(),
+    if (args.intake && !args.idempotencyKey) throw new ConvexError("Please reopen the vehicle form.");
+    // The request only records intent. Financial entries are created on approval.
+    // Store a digest so the replay record never duplicates registration details.
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([args.payload, args.intake])));
+    return runWithIdempotency(ctx, {
+      orgId: args.orgId, actorId: user._id, operation: "vehicleEdits.requestCreate",
+      economic: false, idempotencyKey: args.idempotencyKey,
+      fingerprint: Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join(""),
+    }, async () => {
+      const requestId = await ctx.db.insert("vehicleEdits", {
+        orgId: args.orgId,
+        requestedBy: user._id,
+        type: "CREATE",
+        ...(args.intake ? { intake: await prepareFields(ctx, args.orgId, args.intake) } : {}),
+        payload,
+        status: "PENDING",
+        createdAt: Date.now(),
+      });
+      const actorName = await getActorName(ctx);
+      await notifyManagers(
+        ctx, args.orgId, "vehicle.create_requested",
+        { actorName, vehicleLabel: `${payload.year} ${payload.make} ${payload.model}` },
+        toApprove(args.orgId, requestId)
+      );
+      return requestId;
     });
-
-    const actorName = await getActorName(ctx);
-    await notifyManagers(
-      ctx,
-      args.orgId,
-      "vehicle.create_requested",
-      { actorName, vehicleLabel: `${payload.year} ${payload.make} ${payload.model}` },
-      toApprove(args.orgId, requestId)
-    );
-
-    return requestId;
   },
 });
 
@@ -466,12 +478,8 @@ export const resolve = mutation({
     ownership: v.optional(ownershipDecisionValidator),
   },
   handler: async (ctx, args) => {
-    const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.EDIT_VEHICLES]);
-
-    const request = await ctx.db.get(args.requestId);
-    if (!request || request.orgId !== args.orgId) {
-      throw new ConvexError("Request not found.");
-    }
+    const { user, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.EDIT_VEHICLES]);
+    const request = await requireOwnedRow(ctx, args.orgId, "vehicleEdits", args.requestId, "Request not found.");
 
     if (request.status !== "PENDING") {
       throw new ConvexError("Request is already resolved.");
@@ -545,6 +553,9 @@ export const resolve = mutation({
           ...vehicleFields
         } = payload;
 
+        if (request.intake && !(await ctx.runQuery(internal.subscriptions.canAddVehicle, { orgId: args.orgId })).allowed) {
+          throw new ConvexError("Vehicle limit reached.");
+        }
         const vehicleId = await ctx.db.insert("vehicles", {
           ...(vehicleFields as any),
           // Mirrors vehicles.create: an owned car never carries consignment fields
@@ -559,6 +570,7 @@ export const resolve = mutation({
           updatedAt: Date.now(),
         });
 
+        if (request.intake) await applyFields(ctx, args.orgId, vehicleId, request.intake, role);
         await postVehicleAcquisitionIfOwned(ctx, {
           orgId: args.orgId,
           vehicleId,

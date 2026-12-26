@@ -135,6 +135,10 @@ export function getAuthConfigEnv() {
   return result.data;
 }
 
+export function vehiclePhotoPilotOrgs() {
+  return process.env.VEHICLE_PHOTO_PILOT_ORG_IDS ?? "";
+}
+
 export function getValidatedEnv() {
   const result = backendEnvSchema.safeParse({
     CLERK_JWT_ISSUER_DOMAIN: process.env.CLERK_JWT_ISSUER_DOMAIN,

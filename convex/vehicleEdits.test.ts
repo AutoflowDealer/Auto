@@ -73,10 +73,77 @@ async function setup() {
     vehicleId,
     salespersonId,
     managerId,
+    managerRoleId,
     asSalesperson: t.withIdentity({ subject: "edit_sales" }),
     asManager: t.withIdentity({ subject: "edit_mgr" }),
   };
 }
+
+describe("Vehicle equipment approval", () => {
+  const payload = {make:"Example",model:"Sample",year:2022,color:"Silver",mileage:0,
+    fuelType:"Electric",transmission:"Automatic",sellingPrice:13000,status:"AVAILABLE",sourceType:"STOCK" as const};
+  const sunroof={code:12,value:"Yes"};
+  const field={entityType:"vehicle" as const,fieldName:"Sunroof",fieldKey:"sunroof",fieldType:"text" as const,
+    isActive:true,isRequired:false,order:1};
+  it("keeps photo processing off outside the pilot while allowing catalog lookup",async()=>{
+    const {orgId,asSalesperson}=await setup();
+    expect(await asSalesperson.query(api.vehicleAssist.photoAvailable,{orgId})).toBe(false);
+    expect(await asSalesperson.action(api.vehicleAssist.identify,{orgId,jpeg:"/9j/"+"A".repeat(128),carPhotoConfirmed:true})).toBeNull();
+    const versions=await asSalesperson.query(api.vehicleAssist.catalog,{orgId,make:"Changan",model:"e-star",year:2022,confirmed:true});
+    expect(versions.length).toBeGreaterThan(1);
+  });
+  it("replays a lost response once and rejects a changed approval under the same key", async () => {
+    const {t, orgId, asSalesperson, asManager} = await setup();
+    const submit = {orgId, payload, intake:[sunroof], idempotencyKey:"review-retry-1"};
+    const requestId = await asSalesperson.mutation(api.vehicleEdits.requestCreate, submit);
+    expect(await asSalesperson.mutation(api.vehicleEdits.requestCreate, submit)).toBe(requestId);
+    expect(await t.run(ctx => ctx.db.query("vehicleEdits").collect())).toHaveLength(1);
+    await expect(asSalesperson.mutation(api.vehicleEdits.requestCreate, {
+      ...submit, intake:[{code:43,value:"4"}],
+    })).rejects.toThrow("different request content");
+    await asManager.mutation(api.vehicleEdits.resolve, {orgId,requestId,status:"REJECTED"});
+    expect(await asSalesperson.mutation(api.vehicleEdits.requestCreate, submit)).toBe(requestId);
+    expect(await asManager.query(api.vehicleEdits.listPending,{orgId})).toHaveLength(0);
+    expect(await asSalesperson.mutation(api.vehicleEdits.requestCreate, {
+      ...submit,idempotencyKey:"review-new-2",
+    })).not.toBe(requestId);
+  });
+  it("approves one vehicle and its existing and new fields in one decision",{timeout:20000},async()=>{
+    const {t,orgId,asManager,asSalesperson,managerRoleId}=await setup();
+    const fieldId=await t.run(ctx=>ctx.db.insert("orgCustomFields",{...field,orgId}));
+    const targets=await asSalesperson.query(api.vehicleAssist.targets,{orgId});
+    expect(targets[12]).toMatchObject({fieldId,existing:true,blocked:false});
+    const requestId=await asSalesperson.mutation(api.vehicleEdits.requestCreate,{orgId,payload,idempotencyKey:"review-approval",
+      intake:[{...sunroof,fieldId},{code:45,value:"42.1"}]});
+    const resolve=()=>asManager.mutation(api.vehicleEdits.resolve,{orgId,requestId,status:"APPROVED"});
+    await expect(resolve()).rejects.toThrow("Manager approval is required.");
+    expect(await t.run(ctx=>ctx.db.query("vehicles").collect())).toHaveLength(1);
+    expect((await t.run(ctx=>ctx.db.get(requestId)))?.status).toBe("PENDING");
+    await t.run(ctx=>ctx.db.patch(managerRoleId,{permissions:["view:vehicles","edit:vehicles","create:vehicles","manage:users"]}));
+    await resolve();
+    const values=await t.run(ctx=>ctx.db.query("orgCustomFieldValues").collect());
+    expect(values).toHaveLength(2);
+    expect(values.find(v=>v.fieldId===fieldId)?.value).toBe("Yes");
+    expect(new Set(values.map(v=>v.entityId)).size).toBe(1);
+    expect(await t.run(ctx=>ctx.db.query("orgCustomFields").collect())).toHaveLength(2);
+    await expect(resolve()).rejects.toThrow();
+  });
+  it("rejects foreign IDs, duplicate and malformed values and stale new-field approvals",async()=>{
+    const {t,orgId,asManager,asSalesperson,managerRoleId}=await setup();
+    const other=await t.run(ctx=>ctx.db.insert("organizations",{name:"Other",createdAt:Date.now()}));
+    const fieldId=await t.run(ctx=>ctx.db.insert("orgCustomFields",{...field,orgId:other}));
+    for(const intake of [[{...sunroof,fieldId}],[sunroof,sunroof],[{code:43,value:"free text"}]]){
+      await expect(asSalesperson.mutation(api.vehicleEdits.requestCreate,{orgId,payload,intake,idempotencyKey:"invalid"})).rejects.toThrow();
+    }
+    const requestId=await asSalesperson.mutation(api.vehicleEdits.requestCreate,{orgId,payload,intake:[sunroof],idempotencyKey:"stale"});
+    await t.run(ctx=>ctx.db.patch(managerRoleId,{permissions:["view:vehicles","edit:vehicles","create:vehicles","manage:users"]}));
+    await t.run(ctx=>ctx.db.insert("orgCustomFields",{...field,orgId}));
+    await expect(asManager.mutation(api.vehicleEdits.resolve,{orgId,requestId,status:"APPROVED"})).rejects.toThrow("review the vehicle fields");
+    await asManager.mutation(api.vehicleEdits.resolve,{orgId,requestId,status:"REJECTED"});
+    expect(await t.run(ctx=>ctx.db.query("orgCustomFieldValues").collect())).toHaveLength(0);
+    expect(await t.run(ctx=>ctx.db.query("vehicles").collect())).toHaveLength(1);
+  });
+});
 
 describe("vehicleEdits.requestUpdate", () => {
   it("stores only the fields that actually changed", async () => {
