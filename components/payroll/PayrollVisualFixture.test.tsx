@@ -171,20 +171,104 @@ test("another future installment does not prevent server reapproval of a changed
   const unchanged = { advanceId: "first", amount: 30, date };
   const removed = { advanceId: "second", amount: 40, date };
   state.payroll = {
-    t: translate, code: "JOD", activeOrgId: "org", locale:"en", canManage:true,
-    members: [], compensation: [], payMethods: {run:"CASH"}, payBankIds: {}, payment:null,
-    uncertainRun:null, openRun:"run", payRunHandler,
-    runs:[{_id:"run", currency:"JOD",status:"APPROVED",periodYear:2099, periodMonth:12,
-      approvalRevision:4,totalGross:600,totalNet:530}],
-    runItems:[{_id:"slip",runId:"run",userId:"staff",userName:"Sam",currency:"JOD",
-      reviewGross:600,reviewNet:530,net:530,gross:600,baseSalary:600,commission:0,
-      advanceDeduction:70,deductions:[unchanged,removed]}],
-    advances:[{_id:"first",date,installments:[unchanged]},{_id:"second",date,installments:[]}],
+    t: translate,
+    code: "JOD",
+    activeOrgId: "org",
+    locale: "en",
+    canManage: true,
+    members: [],
+    compensation: [],
+    payMethods: { run: "CASH" },
+    payBankIds: {},
+    payments: {},
+    uncertainRun: null,
+    openRun: "run",
+    payRunHandler,
+    runs: [
+      {
+        _id: "run",
+        currency: "JOD",
+        status: "APPROVED",
+        periodYear: 2099,
+        periodMonth: 12,
+        approvalRevision: 4,
+        totalGross: 600,
+        totalNet: 530,
+      },
+    ],
+    runItems: [
+      {
+        _id: "slip",
+        runId: "run",
+        userId: "staff",
+        userName: "Sam",
+        currency: "JOD",
+        reviewGross: 600,
+        reviewNet: 530,
+        net: 530,
+        gross: 600,
+        baseSalary: 600,
+        commission: 0,
+        advanceDeduction: 70,
+        deductions: [unchanged, removed],
+      },
+    ],
+    advances: undefined,
   };
-  render(<PayrollPage/>);
+  render(<PayrollPage />);
   expect(screen.getByText(dictionaries.en.PayEarly)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", {name:/Record payment/}));
+  fireEvent.click(screen.getByRole("button", { name: /Record payment/ }));
+  expect(screen.getByText("second")).toBeTruthy();
   expect(payRunHandler).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", {name:dictionaries.en.PayRecord}));
-  expect(payRunHandler).toHaveBeenCalledWith("run",4);
+  fireEvent.click(
+    screen.getByRole("button", { name: dictionaries.en.PayRecord }),
+  );
+  expect(payRunHandler).toHaveBeenCalledWith("run", 4);
 });
+
+test.each([
+  ["DRAFT", true],
+  ["APPROVED", true],
+  ["DRAFT", false],
+] as const)(
+  "failed details only allow a manager to cancel a draft (%s, manage=%s)",
+  async (status, canManage) => {
+    state.mode = "error";
+    state.locale = "en";
+    const cancel = vi.fn().mockResolvedValue(true);
+    state.payroll = {
+      t: translate,
+      canManage,
+      activeOrgId: "org",
+      code: "JOD",
+      locale: "en",
+      runs: [
+        {
+          _id: "run",
+          periodYear: 2026,
+          periodMonth: 12,
+          status,
+          currency: "JOD",
+        },
+      ],
+      openRun: "run",
+      members: [],
+      compensation: [],
+      advances: [],
+      cancel,
+      setOpenRun: vi.fn(),
+    };
+    render(<PayrollPage />);
+    const button = () =>
+      screen.queryByRole("button", { name: dictionaries.en.PayCancel });
+    expect(screen.getByRole("dialog").textContent).toContain(
+      dictionaries.en.PayError,
+    );
+    if (canManage && status === "DRAFT") {
+      fireEvent.click(button()!);
+      expect(cancel).not.toHaveBeenCalled();
+      fireEvent.click(button()!);
+      expect(cancel).toHaveBeenCalledWith("run");
+    } else expect(button()).toBeNull();
+  },
+);

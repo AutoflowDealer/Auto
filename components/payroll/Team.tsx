@@ -161,12 +161,13 @@ export function Repayment({
   a: Advance;
   close: () => void;
 }) {
+  const [openedDay] = useState(todayText);
   const { t } = p,
     id = a._id,
     method = p.recoverMethods[id] ?? "CASH",
     retry = p.uncertainRecoveries.has(id),
     raw = p.recoverAmounts[id] ?? "",
-    day = p.recoverDates[id] ?? todayText();
+    day = p.recoverDates[id] ?? openedDay;
   const otherCurrency =
     a.currency !== p.code && recoveryUsesBank(method) && !retry;
   const payment: Payment = {
@@ -255,7 +256,7 @@ export function Repayment({
           day > todayText()
         }
         onConfirm={async () => {
-          if (await p.doRecover(id)) close();
+          if (await p.doRecover(id, day)) close();
         }}
       >
         <strong>{a.userName}</strong>

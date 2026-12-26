@@ -11,7 +11,11 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useCurrency } from "@/hooks/useCurrency";
 import { toast } from "@/components/ui/sonner";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
-import { getLocalizedErrorMessage, isConvexError } from "@/lib/errors";
+import {
+  getCodedErrorMessage,
+  getLocalizedErrorMessage,
+  isConvexError,
+} from "@/lib/errors";
 export const METHODS = ["CASH", "BANK_TRANSFER", "CHEQUE", "CARD"] as const;
 export type PayrollMethod = (typeof METHODS)[number];
 export const recoveryUsesBank = (method: PayrollMethod) =>
@@ -98,15 +102,17 @@ export function usePayroll() {
     {},
   );
   const [payBankIds, setPayBankIds] = useState<Record<string, string>>({});
-  const [payment, setPayment] = useState<{
+  type Snapshot = {
     runId: Id<"payrollRuns">;
     approvalRevision?: number;
     method: PayrollMethod;
     bankId: string;
     bankName: string;
     sending: boolean;
-  } | null>(null);
-  const uncertainRun = payment && !payment.sending ? payment.runId : null;
+  };
+  const [payments, setPayments] = useState<Record<string, Snapshot>>({});
+  const uncertainRun =
+    Object.values(payments).find((p) => !p.sending)?.runId ?? null;
   const [runYear, setRunYear] = useState(String(new Date().getUTCFullYear()));
   const [runMonth, setRunMonth] = useState(
     String(new Date().getUTCMonth() + 1),
@@ -124,13 +130,19 @@ export function usePayroll() {
 
   // Clear a frozen payment only when the server reports a changed status.
   // Missing or loading rows are not evidence that the retry has resolved.
-  const pending = uncertainRun && runs?.find((run) => run._id === uncertainRun);
-  if (
-    pending &&
-    (pending.status !== "APPROVED" ||
-      pending.approvalRevision !== payment?.approvalRevision)
-  ) {
-    setPayment(null);
+  const resolved = runs?.filter((run) => {
+    const pending = payments[run._id];
+    return (
+      pending &&
+      !pending.sending &&
+      (run.status !== "APPROVED" ||
+        run.approvalRevision !== pending.approvalRevision)
+    );
+  });
+  if (resolved?.length) {
+    const next = { ...payments };
+    for (const run of resolved) delete next[run._id];
+    setPayments(next);
   }
 
   async function saveSalary(userId: string) {
@@ -220,7 +232,7 @@ export function usePayroll() {
     }
   }
 
-  async function doRecover(advanceId: string) {
+  async function doRecover(advanceId: string, when: string) {
     if (!activeOrgId || recoveringIds.has(advanceId)) return;
     const raw = (recoverAmounts[advanceId] ?? "").trim();
     const source = advances?.find((a) => a._id === advanceId);
@@ -229,7 +241,6 @@ export function usePayroll() {
       toast.error(t("InvalidRepaymentAmount"));
       return;
     }
-    const when = recoverDates[advanceId] ?? todayText();
     if (!when) {
       toast.error(t("PayChooseDay"));
       return;
@@ -313,7 +324,10 @@ export function usePayroll() {
             bankId,
         }));
       }
-      toast.error(getLocalizedErrorMessage(e, t));
+      toast.error(
+        getCodedErrorMessage(e, t) ??
+          t(isConvexError(e) ? "PayCheckRepayment" : "PayUncertain"),
+      );
     } finally {
       setRecoveringIds((s) => {
         const n = new Set(s);
@@ -337,6 +351,7 @@ export function usePayroll() {
     runId: Id<"payrollRuns">,
     approvalRevision?: number,
   ) {
+    const payment = payments[runId];
     if (
       !activeOrgId ||
       payment?.sending ||
@@ -347,7 +362,7 @@ export function usePayroll() {
       return;
     const method = payment?.method ?? payMethods[runId] ?? "BANK_TRANSFER";
     const bankId = payment?.bankId ?? payBankIds[runId] ?? "";
-    if (method !== "CASH" && uncertainRun !== runId && !bankIsOffered(bankId)) {
+    if (method !== "CASH" && !payment && !bankIsOffered(bankId)) {
       toast.error(t("DirectPaymentBankRequired"));
       return;
     }
@@ -359,7 +374,15 @@ export function usePayroll() {
       bankName:
         payrollBanks?.banks.find((bank) => bank._id === bankId)?.name ?? bankId,
     };
-    setPayment({ ...snapshot, sending: true });
+    function updatePayment(value?: Snapshot) {
+      setPayments((current) => {
+        const next = { ...current };
+        if (value) next[runId] = value;
+        else delete next[runId];
+        return next;
+      });
+    }
+    updatePayment({ ...snapshot, sending: true });
     try {
       const res = await payRun({
         orgId: activeOrgId,
@@ -369,7 +392,7 @@ export function usePayroll() {
         bankAccountId:
           method === "CASH" ? undefined : (bankId as Id<"bankAccounts">),
       });
-      setPayment(null);
+      updatePayment();
       // Payment recomputes from live state; if a payslip drifted from the
       // approved amount the run is sent back for re-approval instead of paying.
       if (res?.status === "NEEDS_REAPPROVAL") {
@@ -379,11 +402,14 @@ export function usePayroll() {
       }
     } catch (e) {
       if (isConvexError(e)) {
-        setPayment(null);
+        updatePayment();
       } else {
-        setPayment({ ...snapshot, sending: false });
+        updatePayment({ ...snapshot, sending: false });
       }
-      toast.error(getLocalizedErrorMessage(e, t));
+      toast.error(
+        getCodedErrorMessage(e, t) ??
+          t(isConvexError(e) ? "PayCheckPayment" : "PayRunUnknown"),
+      );
     }
   }
 
@@ -438,8 +464,7 @@ export function usePayroll() {
     payBankIds,
     setPayBankIds,
     uncertainRun,
-    payment,
-    uncertainRunBankName: payment?.bankName ?? null,
+    payments,
     runYear,
     setRunYear,
     runMonth,

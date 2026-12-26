@@ -53,6 +53,10 @@ export const payrollEn = {
   PayChanged: "This advance changed. Reopen it before saving.",
   PayInvalidSalary: "Enter zero or a positive salary.",
   PayUnapplied: "Earlier deductions still open",
+  PayCheckRepayment:
+    "Review the date, payment method and remaining balance. Reduce scheduled deductions first if the amount is reserved.",
+  PayCheckPayment:
+    "Review the approved amounts, scheduled dates, payment source and accounting period before retrying.",
   PayNext: "Next deduction",
   PayEarly:
     "Payment must wait until the scheduled dates. To pay earlier, change the schedule and review again.",
@@ -73,6 +77,7 @@ export const payrollEn = {
   PayNoMatches: "No advances match this filter.",
   PayForAdvance: "Advance issued",
   PayMore: "Show earlier payments",
+  PayRunUnknown: "Check this payroll run’s status before retrying the same payment.",
   PayUncertain: "Check the repayment history before trying again.",
   PayTeamNow: "Your team",
   PayChooseDay: "Choose a valid date and amount.",
@@ -263,6 +268,10 @@ export const payrollAr = {
   PayChanged: "تغيّرت السلفة. افتحها من جديد قبل الحفظ.",
   PayInvalidSalary: "أدخل راتبًا يساوي صفرًا أو أكثر.",
   PayUnapplied: "خصومات سابقة لم تنفّذ",
+  PayCheckRepayment:
+    "راجع التاريخ وطريقة السداد والرصيد المتبقي. خفّض الخصومات المجدولة أولًا إذا كان المبلغ محجوزًا لها.",
+  PayCheckPayment:
+    "راجع المبالغ المعتمدة وتواريخ الخصم ومصدر الدفع والفترة المحاسبية قبل المحاولة مجددًا.",
   PayNext: "الخصم التالي",
   PayEarly:
     "لا يمكن الدفع قبل مواعيد الخصم. للدفع مبكرًا عدّل الجدول وراجع الرواتب مجددًا.",
@@ -282,6 +291,7 @@ export const payrollAr = {
   PayNoMatches: "لا توجد سلف مطابقة.",
   PayForAdvance: "سلفة بتاريخ",
   PayMore: "عرض الدفعات السابقة",
+  PayRunUnknown: "تحقّق من حالة دورة الرواتب قبل إعادة محاولة الدفع نفسه.",
   PayUncertain: "تحقّق من سجل السداد قبل إعادة المحاولة.",
   PayTeamNow: "فريق العمل",
   PayChooseDay: "اختر تاريخًا ومبلغًا صالحين.",

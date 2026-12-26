@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HeldCommissionsSection } from "@/components/payroll/HeldCommissionsPanel";
 import { usePayroll } from "@/components/payroll/usePayroll";
-import { Modal, payrollPrimary } from "@/components/payroll/PayrollUI";
+import { Confirm, Modal, period, payrollPrimary } from "@/components/payroll/PayrollUI";
 import { RunOverview } from "@/components/payroll/RunOverview";
 import { RunReview, CreateRun } from "@/components/payroll/RunReview";
 import { Advances } from "@/components/payroll/Advances";
@@ -56,6 +56,7 @@ function PayrollContent() {
   const [tab, setTab] = useState("PayRuns"),
     [modal, setModal] = useState("");
   const close = () => setModal("");
+  const selected = p.runs?.find(run => run._id === p.openRun);
   const today = new Date();
   const currentOpen = p.runs?.some(
     (run) =>
@@ -176,6 +177,14 @@ function PayrollContent() {
       {p.openRun && (
         <MoneySurfaceErrorBoundary key={p.openRun} fallback={
           <Modal title={t("PayDetail")} description={t("PayError")} close={() => p.setOpenRun(null)}>
+            {canManage && selected?.status === "DRAFT" && (
+              <Confirm action={t("PayCancel")} danger onConfirm={async () => {
+                if (await p.cancel(selected._id)) p.setOpenRun(null);
+              }}>
+                <strong>{period(p, selected)}</strong>
+                <p>{t("PayConfirmCancel")}</p>
+              </Confirm>
+            )}
             <Button onClick={() => p.setOpenRun(null)}>{t("Close")}</Button>
           </Modal>
         }>

@@ -77,17 +77,17 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
   const p = { ...payroll, code: r.currency ?? payroll.code };
   const { t } = p,
     id = r._id;
-  const frozen = p.payment?.runId === id ? p.payment : null;
+  const frozen = p.payments?.[id];
   const method = frozen?.method ?? p.payMethods[id] ?? "BANK_TRANSFER",
-    retry = p.uncertainRun === id;
+    retry = !!frozen && !frozen.sending;
   const payment: Payment = {
     p,
     id: "payroll-paying-bank-" + id,
     method,
     bankId: frozen?.bankId ?? p.payBankIds[id] ?? "",
-    locked: !!p.payment,
+    locked: !!frozen,
     retry,
-    frozen: retry ? p.uncertainRunBankName : null,
+    frozen: retry ? frozen.bankName : null,
     showBank: method !== "CASH",
     chooseBank: (v) => p.setPayBankIds((m) => ({ ...m, [id]: v })),
     chooseMethod: (v) => {
@@ -230,7 +230,7 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
               </>
             }
             disabled={
-              (!!p.payment && !retry) ||
+              (!!frozen && !retry) ||
               !validSource ||
               !p.runItems?.length ||
               p.runItems.some((i) => i.runId !== id) ||
@@ -279,12 +279,11 @@ function DeductionLines({
             className="mt-1 grid gap-0.5 whitespace-normal text-xs font-normal text-muted-foreground"
             key={row.advanceId}
           >
-            {source && (
-              <span>
-                {p.t("PayForAdvance")} · {dayLabel(source.date, p.locale)} ·{" "}
-                {source._id.slice(-6)}
-              </span>
-            )}
+            <span>
+              {p.t("PayForAdvance")} ·{" "}
+              {source && <>{dayLabel(source.date, p.locale)} · </>}
+              <bdi>{row.advanceId.slice(-6)}</bdi>
+            </span>
             <span>
               {p.t("PayScheduledDay")} · {dayLabel(row.date, p.locale)} ·{" "}
               <Money
@@ -328,6 +327,16 @@ export function RunReview({
         <Button onClick={close}>{t("Close")}</Button>
       </Modal>
     );
+  if (
+    !p.runItems &&
+    (saved.status === "DRAFT" || saved.status === "NEEDS_REAPPROVAL")
+  ) {
+    return (
+      <Modal close={close} title={period(p, saved)} description={t("Loading")}>
+        <State text={t("Loading")} />
+      </Modal>
+    );
+  }
   const preview = p.runItems?.[0];
   const r =
     preview && preview.runId === saved._id
