@@ -1,6 +1,5 @@
 import { expect, test, vi } from "vitest";
 import { PREMIUM_THEME_COMPONENTS } from "@/app/dealer-site/[[...slug]]/themes/theme-registry";
-import { WEBSITE_TEMPLATE_OPTIONS as mobile } from "../../../apps/mobile/src/features/workspace/modules/websiteTemplateOptions";
 import { settingsWebsiteAr, settingsWebsiteEn } from "@/lib/i18n/domains/settingsWebsite";
 import { WEBSITE_TEMPLATE_OPTIONS as web } from "@/lib/website/websiteTemplates";
 import { designKey, websiteFormsFor } from "./siteFacts";
@@ -32,17 +31,13 @@ test("draft links keep query and fragment while public and external URLs stay un
   expect(dealerHref("/inventory/sample", null)).toBe("/inventory/sample");
 });
 
-test("every signature template has a renderer and both pickers have the same unique IDs and tiers", () => {
+test("every signature template has a renderer and the web picker has unique IDs and known tiers", () => {
   expect(new Set(web.map(({ id }) => id)).size).toBe(web.length);
-  expect(mobile.map(({ id, tier }) => ({ id, tier }))).toEqual(web.map(({ id, tier }) => ({ id, tier })));
   expect(Object.keys(PREMIUM_THEME_COMPONENTS).sort()).toEqual(web.filter(t => t.tier === "signature").map(t => t.id).sort());
   expect(web.filter(t => t.tier === "standard").map(t => t.id)).toEqual(["modern-showroom", "classic-inventory", "premium-minimal"]);
 });
 
 test.each(web)("$id has names and request controls in both languages", ({ id, forms }) => {
-  const option = mobile.find(entry => entry.id === id);
-  expect(option?.labelAr).toMatch(/[\u0600-\u06ff]/);
-  expect(option?.labelEn).toMatch(/[a-z]/i);
   expect(websiteFormsFor(id)).toEqual(forms);
   for (const key of [designKey(id), ...forms.map(form => "SiteForm_" + form)]) {
     const labels: Record<string, string>[] = [settingsWebsiteAr, settingsWebsiteEn];

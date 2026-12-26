@@ -5,8 +5,7 @@ import { RouteLoadingState } from "../../../components/RouteState";
 import { GuidedStepFlow, type GuidedStep } from "../../../components/GuidedStepFlow";
 import { api, type MobileWebsiteLanguage } from "../../../convexApi";
 import { useLocale } from "../../../providers/LocaleProvider";
-import { type SelectableOption, type WebsiteColorPreset, WEBSITE_COLOR_PRESETS, HERO_TITLE_PRESETS, HERO_SUBTITLE_PRESETS, compactNumber, maybeText, useGenericError, PrimaryButton, FormField, SelectField, RecordCard, MetricCard, getOptionLabel, websiteTemplateLabel, websiteTemplateOptions, heroPresetOptions, websiteAddressPreview, websiteEnabledCount, SummaryRow, SummaryPanel, WizardActions, ModuleScroll, LockedFeature } from "./moduleShared";
-import { controlLabel, routingControls, websiteControls, type RoutingEdits } from "./websiteControls";
+import { type SelectableOption, type WebsiteColorPreset, WEBSITE_TEMPLATE_OPTIONS, WEBSITE_COLOR_PRESETS, HERO_TITLE_PRESETS, HERO_SUBTITLE_PRESETS, compactNumber, maybeText, useGenericError, PrimaryButton, FormField, SelectField, RecordCard, MetricCard, getOptionLabel, websiteTemplateLabel, websiteTemplateOptions, heroPresetOptions, websiteAddressPreview, websiteEnabledCount, DetailPill, SummaryRow, SummaryPanel, WizardActions, ModuleScroll, LockedFeature } from "./moduleShared";
 import { useStyles } from "./moduleStyles";
 
 export function WebsiteModule({ orgId }: { orgId: string }) {
@@ -36,10 +35,9 @@ export function WebsiteModule({ orgId }: { orgId: string }) {
     slogan: "",
     activeFinanceCompanyId: "none",
   });
-  const [toggles, setToggles] = useState<Record<string, boolean>>({});
-  const [edits, setEdits] = useState<RoutingEdits>({});
-  const { visibleSections, visibleRouting, sections, routing } = websiteControls(form.templateId, status, toggles, edits);
-  const templateOptions = websiteTemplateOptions(locale, status);
+  const [sections, setSections] = useState<Array<{ sectionKey: string; enabled: boolean }>>([]);
+  const [routing, setRouting] = useState<Array<{ formType: string; createTask: boolean; notifyByEmail: boolean; notifyByWhatsApp: boolean }>>([]);
+  const templateOptions = websiteTemplateOptions(locale);
   const financeCompanyOptions: SelectableOption[] = [
     { label: locale === "ar" ? "بدون شركة تمويل" : "No finance company", value: "none" },
     ...(companies ?? [])
@@ -50,7 +48,7 @@ export function WebsiteModule({ orgId }: { orgId: string }) {
         value: company._id,
       })),
   ];
-  const enabledSectionCount = websiteEnabledCount(visibleSections);
+  const enabledSectionCount = websiteEnabledCount(sections);
   const websiteSteps: GuidedStep[] = [
     {
       title: locale === "ar" ? "العنوان واللغة" : "Address and language",
@@ -92,8 +90,13 @@ export function WebsiteModule({ orgId }: { orgId: string }) {
         activeFinanceCompanyId: settings.activeFinanceCompanyId ?? "none",
       });
     }
-    setToggles({});
-    setEdits({});
+    setSections(status.sections.map((section) => ({ sectionKey: section.sectionKey, enabled: section.enabled })));
+    setRouting(status.routing.map((route) => ({
+      formType: route.formType,
+      createTask: route.createTask,
+      notifyByEmail: route.notifyByEmail,
+      notifyByWhatsApp: route.notifyByWhatsApp,
+    })));
   }, [status]);
 
   function applyWebsitePalette(palette: WebsiteColorPreset) {
@@ -180,8 +183,8 @@ export function WebsiteModule({ orgId }: { orgId: string }) {
           title={locale === "ar" ? "موقع المعرض جاهز للبناء" : "Your dealer website is ready to build"}
           subtitle={locale === "ar" ? "ابدأ إعدادا موجها بدل تعبئة كل شيء يدويا." : "Start a guided setup instead of manually entering every field."}
         >
-          <SummaryRow label={locale === "ar" ? "القوالب" : "Templates"} value={`${templateOptions.length}`} />
-          <SummaryRow label={locale === "ar" ? "النماذج" : "Forms"} value={String(visibleRouting.length)} />
+          <SummaryRow label={locale === "ar" ? "القوالب" : "Templates"} value={`${WEBSITE_TEMPLATE_OPTIONS.length}`} />
+          <SummaryRow label={locale === "ar" ? "النماذج" : "Forms"} value="6" />
           <SummaryRow label={locale === "ar" ? "اللغات" : "Languages"} value="EN / AR" />
         </SummaryPanel>
         <PrimaryButton disabled={saving} label={locale === "ar" ? "بدء الإعداد" : "Start setup"} onPress={ensureSetup} />
@@ -204,8 +207,8 @@ export function WebsiteModule({ orgId }: { orgId: string }) {
         <Text style={styles.recordMeta}>{locale === "ar" ? "النطاقات" : "Domains"}: {websiteStatus.domains.length}</Text>
       </RecordCard>
       <View style={styles.metricGrid}>
-        <MetricCard title={locale === "ar" ? "الأقسام" : "Sections"} value={`${enabledSectionCount}/${visibleSections.length}`} caption={locale === "ar" ? "ظاهرة" : "visible"} />
-        <MetricCard title={locale === "ar" ? "النماذج" : "Forms"} value={compactNumber(visibleRouting.length, locale)} caption={locale === "ar" ? "موجهة" : "routed"} />
+        <MetricCard title={locale === "ar" ? "الأقسام" : "Sections"} value={`${enabledSectionCount}/${sections.length}`} caption={locale === "ar" ? "ظاهرة" : "visible"} />
+        <MetricCard title={locale === "ar" ? "النماذج" : "Forms"} value={compactNumber(routing.length, locale)} caption={locale === "ar" ? "موجهة" : "routed"} />
         <MetricCard title={locale === "ar" ? "القالب" : "Template"} value={selectedTemplateLabel} caption={locale === "ar" ? "مختار" : "selected"} />
         <MetricCard title={locale === "ar" ? "اللغة" : "Language"} value={form.supportArabic === "true" ? "EN/AR" : form.defaultLanguage.toUpperCase()} caption={locale === "ar" ? "عام" : "public"} />
       </View>
@@ -271,18 +274,18 @@ export function WebsiteModule({ orgId }: { orgId: string }) {
           <>
             <View style={styles.metricGrid}>
               <MetricCard title={locale === "ar" ? "مفعل" : "Enabled"} value={compactNumber(enabledSectionCount, locale)} caption={locale === "ar" ? "عام" : "public"} />
-              <MetricCard title={locale === "ar" ? "مخفي" : "Hidden"} value={compactNumber(visibleSections.length - enabledSectionCount, locale)} caption={locale === "ar" ? "خاص" : "private"} />
+              <MetricCard title={locale === "ar" ? "مخفي" : "Hidden"} value={compactNumber(sections.length - enabledSectionCount, locale)} caption={locale === "ar" ? "خاص" : "private"} />
             </View>
-            {visibleSections.map((section) => (
+            {sections.map((section) => (
               <RecordCard key={section.sectionKey}>
                 <View style={styles.recordHeader}>
-                  <Text style={styles.recordTitle}>{controlLabel(section.sectionKey, locale)}</Text>
-                  <Text style={styles.statusPill}>{section.enabled ? (locale === "ar" ? "مفعّل" : "On") : (locale === "ar" ? "معطّل" : "Off")}</Text>
+                  <Text style={styles.recordTitle}>{section.sectionKey}</Text>
+                  <Text style={styles.statusPill}>{section.enabled ? "ON" : "OFF"}</Text>
                 </View>
                 <PrimaryButton
                   label={section.enabled ? (locale === "ar" ? "إخفاء" : "Hide") : (locale === "ar" ? "إظهار" : "Show")}
                   tone="muted"
-                  onPress={() => setToggles(prev => ({ ...prev, [section.sectionKey]: !section.enabled }))}
+                  onPress={() => setSections((prev) => prev.map((item) => item.sectionKey === section.sectionKey ? { ...item, enabled: !item.enabled } : item))}
                 />
               </RecordCard>
             ))}
@@ -290,18 +293,20 @@ export function WebsiteModule({ orgId }: { orgId: string }) {
         ) : null}
         {websiteStep === 3 ? (
           <>
-            {visibleRouting.map((route) => (
+            {routing.map((route) => (
               <RecordCard key={route.formType}>
                 <View style={styles.recordHeader}>
-                  <Text style={styles.recordTitle}>{controlLabel(route.labelKey, locale)}</Text>
-                  <Text style={styles.statusPill}>{route.createTask ? (locale === "ar" ? "مهمة" : "Task") : (locale === "ar" ? "عميل محتمل" : "Lead")}</Text>
+                  <Text style={styles.recordTitle}>{route.formType}</Text>
+                  <Text style={styles.statusPill}>{route.createTask ? "TASK" : "LEAD"}</Text>
+                </View>
+                <View style={styles.detailPillRow}>
+                  <DetailPill label={route.notifyByEmail ? "Email on" : "Email off"} tone={route.notifyByEmail ? "success" : "neutral"} />
+                  <DetailPill label={route.notifyByWhatsApp ? "WhatsApp on" : "WhatsApp off"} tone={route.notifyByWhatsApp ? "success" : "neutral"} />
                 </View>
                 <View style={styles.cardActions}>
-                  {routingControls(route, locale).map(({ key, label }) => (
-                    <PrimaryButton key={key} label={label} tone="muted" onPress={() => setEdits(prev => ({
-                      ...prev, [route.formType]: { ...prev[route.formType], [key]: !route[key] },
-                    }))} />
-                  ))}
+                  <PrimaryButton label={route.createTask ? (locale === "ar" ? "مهمة: نعم" : "Task: yes") : (locale === "ar" ? "مهمة: لا" : "Task: no")} tone="muted" onPress={() => setRouting((prev) => prev.map((item) => item.formType === route.formType ? { ...item, createTask: !item.createTask } : item))} />
+                  <PrimaryButton label={route.notifyByEmail ? "Email: yes" : "Email: no"} tone="muted" onPress={() => setRouting((prev) => prev.map((item) => item.formType === route.formType ? { ...item, notifyByEmail: !item.notifyByEmail } : item))} />
+                  <PrimaryButton label={route.notifyByWhatsApp ? "WhatsApp: yes" : "WhatsApp: no"} tone="muted" onPress={() => setRouting((prev) => prev.map((item) => item.formType === route.formType ? { ...item, notifyByWhatsApp: !item.notifyByWhatsApp } : item))} />
                 </View>
               </RecordCard>
             ))}
@@ -316,7 +321,7 @@ export function WebsiteModule({ orgId }: { orgId: string }) {
               <SummaryRow label={locale === "ar" ? "الرابط" : "Address"} value={selectedAddress} />
               <SummaryRow label={locale === "ar" ? "القالب" : "Template"} value={selectedTemplateLabel} />
               <SummaryRow label={locale === "ar" ? "الألوان" : "Colors"} value={`${form.primaryColor} / ${form.secondaryColor}`} />
-              <SummaryRow label={locale === "ar" ? "الأقسام" : "Sections"} value={`${enabledSectionCount}/${visibleSections.length}`} />
+              <SummaryRow label={locale === "ar" ? "الأقسام" : "Sections"} value={`${enabledSectionCount}/${sections.length}`} />
               <SummaryRow label={locale === "ar" ? "شركة التمويل" : "Finance company"} value={activeFinanceLabel} />
             </SummaryPanel>
             <View style={styles.cardActions}>

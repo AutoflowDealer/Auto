@@ -7,31 +7,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { ConvexError } from "convex/values";
 import { server } from "./website/mockWebsiteServer";
 import WebsitePage from "@/app/(dashboard)/[orgId]/settings/website/page";
-import { PERMISSIONS } from "@/lib/permissions";
-import { PLANS } from "@/convex/utils/subscriptionFeatures";
 import { WEBSITE_TEMPLATE_OPTIONS } from "@/lib/website/websiteTemplates";
+import { FREE, OWN, site, section, route, withSettings, setupWebsiteServer } from "./website/websiteTestFixtures";
+import { PLANS } from "@/convex/utils/subscriptionFeatures";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 
 const STATUS = "websites:getStatus";
 const SAVE = "websites:saveDraft";
 const PUBLISH = "websites:publish";
-const FREE = { _id: "d1", domain: "example.autoflowdealer.com", type: "platform_subdomain", status: "active", isPrimary: true, publishedSnapshotId: "n1" };
-const OWN = { _id: "d2", domain: "mymotors.com", type: "purchased_custom_domain", status: "active", isPrimary: true, publishedSnapshotId: "n1" };
-const settings = {
-  _id: "w1", orgId: "org-a", enabled: true, status: "active", templateId: "modern-showroom", defaultLanguage: "ar", supportedLanguages: ["en", "ar"],
-  primaryColor: "#0f172a", secondaryColor: "#f97316", heroTitle: "Inspected cars", heroSubtitle: "In Amman", publishedSnapshotId: "n1",
-  publishedAt: new Date(2026, 11, 20, 10).getTime(), updatedAt: new Date(2026, 11, 20, 10).getTime(),
-};
-const section = (sectionKey: string, enabled: boolean, configJson?: unknown) => ({ _id: sectionKey, sectionKey, enabled, configJson });
-const route = (formType: string, createTask: boolean) => ({ _id: formType, formType, createTask, notifyByEmail: true, notifyByWhatsApp: false });
-const site = {
-  settings,
-  primaryDomain: FREE,
-  domains: [FREE],
-  sections: [section("vehicle.price", true, { from: "import" }), section("vehicle.photos", true), section("forms.contact", true)],
-  routing: [route("contact", false), route("vehicle_inquiry", false), route("financing", false)],
-};
-
 function push(value: unknown) {
   act(() => {
     server.rows[STATUS] = value;
@@ -39,22 +22,9 @@ function push(value: unknown) {
     server.listeners.forEach((listener) => listener());
   });
 }
-const withSettings = (change: object) => ({ ...site, settings: { ...settings, ...change } });
 
 beforeEach(() => {
-  server.sent = [];
-  server.read = [];
-  server.answers = {
-    "websites:checkSubdomain": async () => ({ available: true, error: null, domain: "new-name.autoflowdealer.com", previewUrl: null }),
-  };
-  server.rows = {
-    [STATUS]: site,
-    "subscriptions:getMySubscription": { plan: "enterprise", status: "active", planDetails: PLANS.enterprise },
-    "memberships:getMyMembership": { permissions: [PERMISSIONS.WEBSITE_ANALYTICS_VIEW], isSystemOwnerRole: true },
-    "siteVisitors:getOrgVisitorOverview": { newVisitors7d: 0, pageViews7d: 0, topTrafficSources: [], topPages: [] },
-    "finance:listCompanies": [{ _id: "c1", name: "First Finance", isActive: true }, { _id: "c2", name: "Old Finance", isActive: false }],
-    "orgSettings:get": { generatedLeadAutoAssignmentEnabled: false },
-  };
+  setupWebsiteServer();
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -173,6 +143,36 @@ describe("a save holds only what the owner changed", () => {
     expect(toggle("Show WhatsApp links").getAttribute("aria-checked")).toBe("true");
     expect(toggle("Show showroom addresses").getAttribute("aria-checked")).toBe("true");
     expect(screen.queryByRole("switch", { name: "Finance" })).toBeNull();
+  });
+
+  test("Bloom switches match the public defaults and save just the changed settings", async () => {
+    server.rows[STATUS] = { ...withSettings({ templateId: "bloom-showroom" }), canUseBloom: true };
+    open(SHOW);
+    for (const label of ["Available cars", "Show logo", "Show phone links", "Show WhatsApp links", "Show showroom addresses"]) {
+      expect(toggle(label).getAttribute("aria-checked")).toBe("true");
+    }
+    expect(toggle("Show branches").getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle("Show branches"));
+    press("Save and continue");
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    expect(given(server.sent[0][1])).toEqual({ orgId: "org-a", sections: [{ sectionKey: "dealership.branches", enabled: true }] });
+  });
+
+  test("Bloom revocation hides the live link and allows choosing the first design", async () => {
+    server.rows[STATUS] = { ...withSettings({ templateId: "bloom-showroom" }), canUseBloom: false, publicationUnavailable: true };
+    render(<WebsitePage />);
+    expect(screen.queryByRole("link", { name: /Open the site/ })).toBeNull();
+    expect(screen.getByText(/The published site is unavailable/)).toBeTruthy();
+    press(LOOK);
+    const design = screen.getByRole<HTMLSelectElement>("combobox", { name: "Design" });
+    expect(design.value).toBe("");
+    expect(design.options[0].text).toBe("Choose another design");
+    const templateId = design.options[1].value;
+    fireEvent.change(design, { target: { value: templateId } });
+    press("Save and continue");
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    expect(given(server.sent[0][1])).toEqual({ orgId: "org-a", templateId });
+    expect(screen.queryByRole("link", { name: /Open the site/ })).toBeNull();
   });
 
   test("Bloom Showroom appears only when the server grants this dealership access", () => {
@@ -423,6 +423,13 @@ describe("the address", () => {
     press("Save and continue");
     await waitFor(() => expect(sentTo(SAVE)).toHaveLength(1));
     expect(given(sentTo(SAVE)[0])).toEqual({ orgId: "org-a", secondaryColor: "#445566" });
+  });
+
+  test("an older published address stays linked outside the domain list", () => {
+    server.rows[STATUS] = { ...site, primaryDomain: OWN, domains: [], publishedAddress: FREE.domain };
+    render(<WebsitePage />);
+    expect(screen.getByText(/does not open until you publish/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Open the site/ }).getAttribute("href")).toBe("https://" + FREE.domain);
   });
 
   test("a new address that is not published yet is not called the live one", () => {

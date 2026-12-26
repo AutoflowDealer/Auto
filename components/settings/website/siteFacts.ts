@@ -40,6 +40,9 @@ export const SWITCHES = {
   phoneLinks: "dealership.phone",
   whatsappLinks: "dealership.whatsapp",
   showroomAddress: "dealership.address",
+  logo: "dealership.logo",
+  branches: "dealership.branches",
+  available: "inventory.availableVehicles",
   test_drive: "forms.testDrive",
   trade_in: "forms.tradeIn",
 } as const;
@@ -83,7 +86,7 @@ export const storedLook = ({ settings }: Site): Look => ({
 export function storedSwitches({ sections }: Site): Switches {
   const stored = (name: SwitchName): Switch => {
     const row = sections.find(({ sectionKey }) => sectionKey === SWITCHES[name]);
-    if (!row) return { enabled: SWITCHES[name].startsWith("dealership.") ||
+    if (!row) return { enabled: name === "available" || (SWITCHES[name].startsWith("dealership.") && name !== "branches") ||
       (isForm(name) && name !== "test_drive" && name !== "trade_in") };
     return { enabled: row.enabled, configJson: "configJson" in row ? row.configJson : undefined };
   };
@@ -117,13 +120,14 @@ export const hidesEveryCar = (shown: Switches) => ({
   photos: shown.noPhotos.enabled && !shown.photos.enabled,
 });
 
-export function whereItStands({ settings, primaryDomain, domains }: Site) {
-  const live = settings.status === "active" && settings.enabled && settings.publishedSnapshotId !== undefined;
+export function whereItStands({ settings, primaryDomain, domains, publicationUnavailable }: Site) {
+  const live = !publicationUnavailable && settings.status === "active" && settings.enabled && settings.publishedSnapshotId !== undefined;
   const isServed = (domain: { publishedSnapshotId?: unknown }) => live && domain.publishedSnapshotId === settings.publishedSnapshotId;
   const served = primaryDomain && isServed(primaryDomain) ? primaryDomain : domains.find(isServed);
   const address = primaryDomain?.domain ?? null;
   return {
     live,
+    publicationUnavailable,
     /** Published once, and not now. */
     down: !live && settings.publishedAt !== undefined,
     /** The main address, where it is published or will be. */

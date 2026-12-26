@@ -50,10 +50,10 @@ export function ShowPart({ site, onGo }: Readonly<{ site: SiteEdits; onGo: (part
           </>
         }
       >
-        <ul>{rows(bloom ? [...CARS, "calculator"] : CARS)}</ul>
+        <ul>{rows(bloom ? ["available", ...CARS, "calculator"] : CARS)}</ul>
       </PartGroup>
       {bloom && <PartGroup title={t("SiteBloomContactLinks")} note={<p>{t("SiteBloomContactNote")}</p>}>
-        <ul>{rows(["phoneLinks", "whatsappLinks", "showroomAddress"])}</ul>
+        <ul>{rows(["logo", "branches", "phoneLinks", "whatsappLinks", "showroomAddress"])}</ul>
       </PartGroup>}
       <PartGroup title={t("SiteDetails")}>
         <ul>{rows(details)}</ul>

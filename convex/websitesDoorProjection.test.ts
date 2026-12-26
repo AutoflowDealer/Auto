@@ -283,9 +283,17 @@ test("Bloom is exclusive across selection, direct writes, previews, publishing a
   await expect(cell.as.query(api.websites.preview, args)).rejects.toThrow("Template unavailable");
   await expect(cell.as.mutation(api.websites.publish, args)).rejects.toThrow("Template unavailable");
   expect(await cell.t.query(api.websites.resolveDomain, { host: HOST })).toBeNull();
+  const unavailable = async () => (await cell.as.query(api.websites.getStatus, args)).publicationUnavailable;
+  expect(await unavailable()).toBe(true);
   await cell.as.mutation(api.websites.saveDraft, { ...args, templateId: "modern-showroom" });
+  expect(await unavailable()).toBe(true);
   await cell.as.mutation(api.websites.publish, args);
   expect(await cell.t.query(api.websites.resolveDomain, { host: HOST })).toBeTruthy();
+  expect(await unavailable()).toBe(false);
+  vi.stubEnv("BLOOM_SHOWROOM_ORG_ID", cell.orgId);
+  await cell.as.mutation(api.websites.saveDraft, draft);
+  vi.stubEnv("BLOOM_SHOWROOM_ORG_ID", "");
+  expect(await unavailable()).toBe(false);
 });
 
 test("Bloom draft and published responses protect hidden prices and preserve explicit local condition", async () => {
@@ -343,5 +351,70 @@ test("Dealer sites redact hidden finance prices on preview and publish, preservi
     expect(frozen.vehicles.find(({ id }) => id === vehicleId)).toMatchObject({price: expectedPrice, financePrice: 7000});
     const published = await cell.t.query(api.websites.resolveDomain, { host: HOST }) as Projection | null;
     expect(published?.vehicles.find(({ id }) => id === vehicleId)).toMatchObject({ price: expectedPrice, financePrice: expectedPrice });
+  }
+});
+
+test("Bloom visibility applies to preview and published pages without changing marketplace inputs", async () => {
+  const cell = await owner();
+  const orgId = cell.orgId;
+  vi.stubEnv("BLOOM_SHOWROOM_ORG_ID", orgId);
+  await addVehicle(cell, "BLOOMVISIBLE");
+  await cell.t.run(ctx => ctx.db.insert("branches", { orgId, name: "West", isActive: true, address: "West St", phone: "1234" }));
+  const settingsId = await ownSettingsId(cell);
+  await cell.t.run(ctx => ctx.db.patch(settingsId, { logoUrl: "https://example.org/logo.png" }));
+  for (const visible of [false, true]) {
+    await cell.as.mutation(api.websites.saveDraft, {
+      orgId, templateId: BLOOM_WEBSITE_TEMPLATE_ID,
+      sections: [
+        ...["dealership.logo", "dealership.phone", "dealership.address", "inventory.availableVehicles"]
+          .map(sectionKey => ({ sectionKey, enabled: visible })),
+        { sectionKey: "dealership.whatsapp", enabled: !visible },
+        { sectionKey: "dealership.branches", enabled: true },
+      ],
+    });
+    const raw = await projectionOf(cell, "publish");
+    expect(raw.vehicles).toHaveLength(1);
+    expect(raw.profile.branches).toMatchObject([{ name: "West", address: "West St", phone: "1234" }]);
+    const pages = [await projectionOf(cell, "preview"), await cell.t.query(api.websites.resolveDomain, { host: HOST })];
+    for (const page of pages) {
+      expect(page?.vehicles).toHaveLength(visible ? 1 : 0);
+      expect(page?.profile).toMatchObject({
+        phone: visible ? "+962799999999" : null, phones: visible ? ["+962799999999"] : [],
+        whatsappNumber: visible ? null : "+962799999999",
+        address: visible ? "Amman" : null, logoUrl: visible ? "https://example.org/logo.png" : null,
+        branches: [{ name: "West", address: visible ? "West St" : null, phone: visible ? "1234" : null, phones: visible ? ["1234"] : [] }],
+      });
+    }
+  }
+  await cell.as.mutation(api.websites.saveDraft, { orgId, sections: [{ sectionKey: "dealership.branches", enabled: false }] });
+  expect((await projectionOf(cell, "preview")).profile.branches).toEqual([]);
+  await projectionOf(cell, "publish");
+  expect((await cell.t.query(api.websites.resolveDomain, { host: HOST }))?.profile.branches).toEqual([]);
+});
+
+test.each(["trade_in", "test_drive"])("Bloom %s suppresses amendments to open leads only in the same window", async formType => {
+  const cell = await owner();
+  vi.stubEnv("BLOOM_SHOWROOM_ORG_ID", cell.orgId);
+  const drive = formType === "test_drive";
+  const vehicleId = drive ? await addVehicle(cell, "DRIVE1") : undefined;
+  await cell.as.mutation(api.websites.saveDraft, {
+    orgId: cell.orgId, templateId: BLOOM_WEBSITE_TEMPLATE_ID,
+    sections: [{ sectionKey: drive ? "forms.testDrive" : "forms.tradeIn", enabled: true }],
+  });
+  await cell.as.mutation(api.websites.publish, { orgId: cell.orgId });
+  const first = { formType, phone: "+962791110000", email: undefined, vehicleId, message: drive ? "2027-01-01" : "Kia" };
+  const next = { ...first, message: drive ? "2027-01-12" : "Nissan" };
+  const { leadId } = await submitLead(cell, first);
+  expect(await submitLead(cell, next)).toMatchObject({ leadId, duplicate: true });
+  expect((await submitLead(cell, { ...next, phone: "+962791110001" })).leadId).not.toBe(leadId);
+  if (drive) expect((await submitLead(cell, { ...next, vehicleId: await addVehicle(cell, "DRIVE2") })).leadId).not.toBe(leadId);
+  await cell.t.run(ctx => ctx.db.patch(leadId, { stage: "LOST" }));
+  const reopened = await submitLead(cell, next);
+  expect(reopened.leadId).not.toBe(leadId);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 25 * 3600_000);
+  try {
+    expect((await submitLead(cell, next)).leadId).not.toBe(reopened.leadId);
+  } finally {
+    clock.mockRestore();
   }
 });

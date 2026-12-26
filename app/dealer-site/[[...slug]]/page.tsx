@@ -368,13 +368,7 @@ export default function DealerSitePage() {
       toast.error(missingContactMethodMessage(lang));
       return;
     }
-    if (!host) {
-      console.error("Dealer website lead submission attempted without a resolved host.");
-      toast.error(formUnavailableMessage(lang));
-      return;
-    }
-    if (!turnstileSiteKey) {
-      console.error("NEXT_PUBLIC_TURNSTILE_SITE_KEY is not configured for dealer website lead forms.");
+    if (!host || !turnstileSiteKey) {
       toast.error(formUnavailableMessage(lang));
       return;
     }
@@ -382,13 +376,13 @@ export default function DealerSitePage() {
     const token = new FormData(formElement).get("cf-turnstile-response");
     const turnstileToken = typeof token === "string" ? token : "";
     if (!turnstileToken) {
-      toast.error("Please complete the verification challenge.");
+      toast.error(isArabic ? "أكمل التحقق أولاً." : "Please complete the verification challenge.");
       return;
     }
     setIsSubmitting(true);
     try {
       const submittedVehicleId = options.vehicleId ?? selectedVehicleId;
-      await submitLead({
+      const result = await submitLead({
         host, formType,
         vehicleId: submittedVehicleId,
         firstName: form.firstName,
@@ -400,12 +394,17 @@ export default function DealerSitePage() {
         turnstileToken,
         clientFingerprint: publicLeadFingerprint(),
       });
+      if (result?.duplicate) {
+        toast.error(isArabic
+          ? "سبق استلام طلب مشابه. لم تُرسل التفاصيل الجديدة. تواصل مع المعرض لتعديل طلبك."
+          : "A similar request was already received. Your new details were not sent. Contact the dealership to update your request.");
+        return;
+      }
       toast.success(t.requestSent);
       setForm({ firstName: "", lastName: "", email: "", phone: "", whatsapp: "", message: "" });
       setSelectedVehicleId(undefined);
       setFormSuccess(formType);
     } catch (error) {
-      console.error("Website lead submission failed", error);
       toast.error(publicSubmissionErrorMessage(error, lang));
     } finally {
       resetTurnstile(formElement);

@@ -266,6 +266,10 @@ export const approvalMessages = defineBilingualMessages({
   ApvField_purchasePrice: ["Purchase price", "سعر الشراء"],
   ApvField_sourceCost: ["Supplier's cost", "كلفة المورّد"],
   ApvField_minimumProfit: ["Lowest profit", "أقل ربح"],
+  ApvField_websiteCondition: ["Website vehicle condition", "حالة السيارة في الموقع"],
+  WebsiteConditionNew: ["New", "جديدة"],
+  WebsiteConditionUsed: ["Used", "مستعملة"],
+  WebsiteConditionUnspecified: ["Unspecified", "غير محددة"],
   ApvField_status: ["Status", "الحالة"],
   ApvField_imageIds: ["Photos", "الصور"],
 
