@@ -10,7 +10,7 @@ import { BloomDetail, BloomFinance, BloomLeadForm } from "./bloom-showroom-detai
 import "./bloom-showroom.css";
 
 import { BloomHome } from "./bloom-showroom-home";
-import { CONDITIONS, conditionName, matchesFilters, readFilters, sortedVehicles, VehicleCard, type Filters, type Localize, type Payment, type SiteHref } from "./bloom-showroom-inventory";
+import { availableFilters, CONDITIONS, conditionName, matchesFilters, readFilters, sortedVehicles, VehicleCard, type Filters, type Localize, type SiteHref } from "./bloom-showroom-inventory";
 
 export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
   const copy: Localize = (ar, en) => props.isArabic ? ar : en;
@@ -18,7 +18,7 @@ export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
   const router = useRouter();
   const filterKey = search.toString();
   const [draft, setDraft] = useState<{ key: string; values: Filters }>();
-  const filters = draft?.key === filterKey ? draft.values : readFilters(new URLSearchParams(filterKey));
+  const requested = draft?.key === filterKey ? draft.values : readFilters(new URLSearchParams(filterKey));
   const [saved, setSaved] = useState<string[]>([]);
   const { site, page, t } = props;
   const inventory = props.vehicles ?? [];
@@ -33,13 +33,11 @@ export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
   const whatsapp = site.sections?.["dealership.whatsapp"] !== false ? international : "";
   const publishedPrice = site.sections?.["vehicle.price"] === true;
   const financeEnabled = site.sections?.["finance.calculator"] === true;
-  const payment: Payment = financeEnabled ? filters.payment : "cash";
   const home = page === "home";
   const makeOptions = [...new Set(inventory.map(vehicle => vehicle.make).filter(Boolean))];
   const fuelOptions = [...new Set(inventory.flatMap(vehicle => vehicle.fuelType ? [vehicle.fuelType] : []))];
-  const budgetAllowed = publishedPrice && payment === filters.payment;
-  const effectiveFilters = budgetAllowed ? filters : { ...filters, payment, budget: 0 };
-  const candidates = inventory.filter(vehicle => matchesFilters(vehicle, effectiveFilters, site.financeCompany));
+  const filters = availableFilters(requested, makeOptions, fuelOptions, publishedPrice, financeEnabled);
+  const candidates = inventory.filter(vehicle => matchesFilters(vehicle, filters, site.financeCompany));
   const results = sortedVehicles(candidates.filter(vehicle => !filters.condition || vehicle.websiteCondition === filters.condition), filters.sort);
   const featured = (props.featuredVehicles?.length ? props.featuredVehicles : inventory).slice(0, 5);
   const heroVehicle = featured.find(vehicle => vehicle.imageUrls?.[0]);
@@ -72,7 +70,7 @@ export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
   const changeFilters = (next: Partial<Filters>) => setDraft({ key: filterKey, values: { ...filters, ...next } });
   const searchInventory = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    router.push(href("/inventory", effectiveFilters));
+    router.push(href("/inventory", filters));
   };
 
   const conditionControls = <div className="chips condition" role="group" aria-label={copy("حالة السيارة", "Vehicle condition")}>
@@ -90,7 +88,7 @@ export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
     </select>
   </label>;
 
-  const card = (vehicle: PublicVehicle) => <VehicleCard key={vehicle.id} vehicle={vehicle} copy={copy} href={path => href(path, home ? undefined : effectiveFilters)}
+  const card = (vehicle: PublicVehicle) => <VehicleCard key={vehicle.id} vehicle={vehicle} copy={copy} href={path => href(path, home ? undefined : filters)}
     props={props} saved={saved.includes(vehicle.id)} onSave={() => setSaved(current => current.includes(vehicle.id)
       ? current.filter(id => id !== vehicle.id) : [...current, vehicle.id])} />;
 
@@ -132,7 +130,7 @@ export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
       </div><div className="chips" role="group" aria-label={copy("الفلاتر", "Filters")}>
         {fuelOptions.map(fuel => <button key={fuel} type="button" className="chip" aria-pressed={filters.fuel === fuel}
           onClick={() => changeFilters({ fuel: filters.fuel === fuel ? "" : fuel })}>{fuel}</button>)}
-        {effectiveFilters.budget > 0 && <button type="button" className="chip" aria-pressed="true" onClick={() => changeFilters({ budget: 0 })}>
+        {filters.budget > 0 && <button type="button" className="chip" aria-pressed="true" onClick={() => changeFilters({ budget: 0 })}>
           {copy("حتى", "Up to")} <bdi>{props.formatPrice(filters.budget)}</bdi> {filters.payment === "monthly" && copy("شهرياً", "a month")} ×
         </button>}
       </div></div>
@@ -154,7 +152,7 @@ export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
       <button type="button" className="icon" id="menuBtn" aria-controls="menu" aria-expanded={props.mobileNavOpen} aria-label={copy("القائمة", "Menu")}
         onClick={() => props.setMobileNavOpen(!props.mobileNavOpen)}><Menu className="i" /></button>
     </div><div id="menu" hidden={!props.mobileNavOpen}>{nav}</div></header>
-    {home ? <BloomHome {...{ props, copy, payment, effectiveFilters, heroVehicle, publishedPrice, financeEnabled, searchInventory, conditionControls, filters, changeFilters, makeField, fuelOptions, results, makeOptions, href, featured, card, tradeEnabled, renderShowroom }} />
+    {home ? <BloomHome {...{ props, copy, heroVehicle, publishedPrice, financeEnabled, searchInventory, conditionControls, filters, changeFilters, makeField, fuelOptions, results, makeOptions, href, featured, card, tradeEnabled, renderShowroom }} />
       : page === "inventory" ? detail ? <BloomDetail key={detail.id} props={props} copy={copy} vehicle={detail} contact={contact}
         listHref={href("/inventory", filters)} financeHref={href("/finance")} driveEnabled={driveEnabled}
         related={inventory.filter(vehicle => vehicle.id !== detail.id).slice(0, 3).map(card)} /> : renderList()

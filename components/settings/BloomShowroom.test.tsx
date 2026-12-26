@@ -33,7 +33,11 @@ vi.mock("@/app/dealer-site/[[...slug]]/themes/bloom-showroom-verification", () =
   BloomVerification: () => <input type="hidden" name="cf-turnstile-response" value="fixture" />,
 }));
 
+const originalStock = fixture.data.vehicles;
+
 afterEach(() => {
+  fixture.data.vehicles = originalStock;
+  fixture.data.sections["vehicle.price"] = true;
   cleanup();
   fixture.path = [];
   fixture.search = "previewOrgId=dealer";
@@ -60,6 +64,52 @@ test("counts include unclassified stock only under All and follow brand and sear
   expect(screen.getByRole("button", { name: "Used (0)" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "New (1)" }));
   expect(screen.getByRole("article").textContent).toContain("EV5");
+});
+
+test("home drops unavailable choices and hidden prices before counting and navigating", () => {
+  fixture.search = "previewOrgId=dealer&make=BMW&fuel=Diesel&sort=price&budget=1000";
+  fixture.data.sections["vehicle.price"] = false;
+  render(<DealerSitePage />);
+  expect(screen.getByRole("button", { name: "All (3)" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Show cars (3)" }));
+  expect(fixture.push).toHaveBeenCalledWith("/dealer-site/inventory?previewOrgId=dealer");
+});
+
+test("live stock changes keep the visible controls, counts, results and links in sync", () => {
+  fixture.path = ["inventory"];
+  fixture.search = "previewOrgId=dealer&sort=price";
+  const { rerender } = render(<DealerSitePage />);
+  const brand = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Brand" });
+  fireEvent.change(brand(), { target: { value: "Kia" } });
+  fireEvent.click(screen.getByRole("button", { name: "Gasoline" }));
+  expect(screen.getByRole("article").textContent).toContain("Rio");
+
+  fixture.data.vehicles = originalStock.slice(2);
+  fixture.data.sections["vehicle.price"] = false;
+  rerender(<DealerSitePage />);
+  expect(brand().value).toBe("");
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Sort by" }).value).toBe("");
+  expect(screen.getByRole("button", { name: "All (1)" })).toBeTruthy();
+  const article = screen.getByRole("article");
+  expect(article.textContent).toContain("Camry");
+  expect(within(article).getByRole("link").getAttribute("href")).toBe("/dealer-site/inventory/c?previewOrgId=dealer");
+
+  fireEvent.click(screen.getByRole("button", { name: "New (0)" }));
+  fixture.data.vehicles = [];
+  rerender(<DealerSitePage />);
+  expect(screen.getByRole("button", { name: "All (0)" })).toBeTruthy();
+  fixture.data.vehicles = originalStock;
+  rerender(<DealerSitePage />);
+  expect(screen.getByRole("button", { name: "All (3)" })).toBeTruthy();
+  expect(screen.getByRole("article").textContent).toContain("EV5");
+});
+
+test("detail return links keep valid selections and omit stale choices", () => {
+  fixture.path = ["inventory", "c"];
+  fixture.search = "previewOrgId=dealer&make=BMW&fuel=Diesel&sort=bogus&q=Camry";
+  render(<DealerSitePage />);
+  expect(screen.getByRole("link", { name: "All cars" }).getAttribute("href"))
+    .toBe("/dealer-site/inventory?previewOrgId=dealer&q=Camry");
 });
 
 test("gallery arrow keys move focus and activation and mobile links close their menu", () => {
