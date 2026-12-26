@@ -70,6 +70,11 @@ export const customerPipelineTables = {
     // SCRUM-1171: the first Meta ad that brought this lead in, captured automatically.
     // First touch only; a writer never overwrites an existing value (ADR ad credit).
     adAttribution: v.optional(adAttributionValidator),
+    adFollowUp: v.optional(v.object({
+      customerId: v.id("customers"),
+      attemptedAt: v.optional(v.number()),
+      contactedAt: v.optional(v.number()),
+    })),
     stage: v.union(
       v.literal("NEW"),
       v.literal("CONTACTED"),
