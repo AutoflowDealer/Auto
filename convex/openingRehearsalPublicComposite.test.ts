@@ -333,6 +333,8 @@ test("registered opening cloud callbacks execute all native public handlers and 
       detail: expect.objectContaining({
         allocations: 12,
         closedSnapshotCompared: true,
+        payrollContract: "DEALER_INSTRUCTION",
+        nativeUse: expect.objectContaining({ payrollContract: "DEALER_INSTRUCTION" }),
       }),
     }),
     expect.objectContaining({
