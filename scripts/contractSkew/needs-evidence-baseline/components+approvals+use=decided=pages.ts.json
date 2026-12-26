@@ -5,7 +5,7 @@
     {
       "surface": "web",
       "file": "components/approvals/useDecidedPages.ts",
-      "callSiteId": "components/approvals/useDecidedPages.ts:37:61",
+      "callSiteId": "components/approvals/useDecidedPages.ts:41:61",
       "functionId": "approvalFeed:decided",
       "contractPath": "orgId",
       "kind": "TYPE_UNKNOWN",
@@ -15,7 +15,7 @@
       "rationale": "Every page of the history asks for the organization of the page, typed Id<\"organizations\"> and handed to the hook as orgId. The arguments also take the cursor from the page list, which goes through a local copy that the checker reads as any, so the whole object stays unproven here. The cursor is undefined on the first page and, on the others, an olderThan number that the server gave. The backend checks both and who may read this organization (convex/approvalFeed.ts:155). The UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 second review 2026-12-25, after the pages keep their rows (Claude Code implementer session, source review; not live-spec evidence, not an owner attestation, not an independent review seat); SCRUM-1207 retained the same subscription argument contract while separating retry delays; evidence-blobs [[\"components/approvals/useDecidedPages.ts\",\"66318490826d8a0182261b8c475fa686d0d8cfb7\"],[\"convex/approvalFeed.ts\",\"b4bc8929d0bd9db2223ebce9e961b05ac8bdd5a1\"]]"
+      "renewal": "SCRUM-1207 second review 2026-12-25, after the pages keep their rows (Claude Code implementer session, source review; not live-spec evidence, not an owner attestation, not an independent review seat); SCRUM-1207 retained the same subscription argument contract while separating retry delays; SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. evidence-blobs [[\"components/approvals/useDecidedPages.ts\",\"9fcc853e209e2578a3cc4cf3ed706f9069c55047\"],[\"convex/approvalFeed.ts\",\"b4bc8929d0bd9db2223ebce9e961b05ac8bdd5a1\"]]"
     }
   ]
 }

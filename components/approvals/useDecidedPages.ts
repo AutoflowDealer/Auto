@@ -21,7 +21,11 @@ export type HistoryPage = Shown & Readonly<{ key: string; asking: boolean; retry
  */
 function listed(asks: readonly Ask[], letGo: ReadonlySet<Ask>): readonly Ask[] {
   const active = asks.find((ask) => !letGo.has(ask));
-  return active ? asks.map((ask) => letGo.has(ask) ? active : ask) : [];
+  const pages: Ask[] = [];
+  if (active) {
+    for (const ask of asks) pages.push(letGo.has(ask) ? active : ask);
+  }
+  return pages;
 }
 
 /** The decided requests, newest first, in pages that each start where the page above ends. */
