@@ -10,6 +10,13 @@ vi.mock("./rateLimit", () => ({
 
 const modules = import.meta.glob("./**/*.*s");
 
+test("registrar searches still remove paths without changing exact website routing", () => {
+  expect(validateCustomDomain(" www.Dealer.Example/inventory/details ")).toEqual({ ok: true, domain: "dealer.example" });
+  expect(validateCustomDomain("https://cars.example/inventory")).toEqual({ ok: true, domain: "cars.example" });
+  expect(validateCustomDomain("https://sites.autoflowdealer.com/page").ok).toBe(false);
+  expect(normalizedWebsiteHost("www.dealer.example")).toBe("www.dealer.example");
+});
+
 test("platform services and the dealer fallback cannot become free dealer addresses", () => {
   for (const slug of ["sites", " SiTeS ", "convex", "convex-site", "clerk", "accounts", "clkmail"]) {
     expect(validateSubdomainSlug(slug), slug).toEqual({ ok: false, error: "This subdomain is reserved." });

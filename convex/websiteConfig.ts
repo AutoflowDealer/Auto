@@ -132,7 +132,8 @@ export function normalizedWebsiteHost(host: string): string {
 
 export function normalizedCustomDomain(domain: string): string {
   // Registrar searches keep the existing bare-domain convention.
-  return normalizedWebsiteHost(domain).replace(/^www\./, "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  const address = normalizedWebsiteHost(domain).replace(/^www\./, "").replace(/^https?:\/\//, "");
+  return address.split("/", 1)[0] ?? "";
 }
 
 export function platformDomainForSlug(slug: string): string {
