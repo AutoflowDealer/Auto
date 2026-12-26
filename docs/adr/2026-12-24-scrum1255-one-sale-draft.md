@@ -52,3 +52,26 @@ line only to those who could see it before.
 ## Not decided here
 
 The lowest allowed price on cash sales is a separate change with its own server rule.
+
+## Amendment for Part C1 — web step order
+
+The web wizard asks for the cars and prices, payment, customer, and review in that order. A cash-only dealership skips
+the payment question. A dealership with only instalments goes directly to the finance terms. The recipient name belongs
+with the customer information.
+
+The existing sale draft reducer is the precedent for keeping one answer per car. The web wizard applies the same principle
+to navigation. `readiness` derives the first unfinished step and the reason for it from the current draft and current
+read results. Continue, resume, and Generate use that result. A car or approval result for a different car or price
+cannot open a step. A negative first payment has its own message, and zero is allowed when the other terms allow it.
+The existing server mutations still enforce their own rules and permissions.
+
+Web progress is derived when a draft is opened. The stored shape is shared with the mobile wizard, so the stored
+step stays at 1 or 2 and remains at 1 for several cars. A financed draft without a company reopens at the payment
+question. A draft spanning several cars also reopens at that question, even though the compatible stored payment type
+is cash. A cash draft carries no financing terms.
+
+Evidence for review: `readiness.test.ts` covers stale and unreadable facts, negative first payment, and old draft resume.
+`saleDraft.test.ts` and `CarStep.sourcing.test.tsx` cover the price and sourcing transitions. `quotePayload.test.ts`
+covers the amount and payment mode sent for quote creation. The signed-in browser checks exercise the sale entry paths.
+
+[React guidance on consolidating related updates in a reducer](https://react.dev/learn/extracting-state-logic-into-a-reducer)
