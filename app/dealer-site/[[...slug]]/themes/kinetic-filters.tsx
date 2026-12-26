@@ -20,7 +20,7 @@ export function filterKineticInventory<T extends SearchableVehicle>(
 ) {
   const query = search.trim().toLowerCase();
   const makes = Array.from(new Set(vehicles.map(v => v.make))).sort((a, b) => a.localeCompare(b));
-  const ceiling = Math.max(0, ...vehicles.map(v => v.price ?? 0));
+  const ceiling = Math.ceil(Math.max(0, ...vehicles.map(v => v.price ?? 0)));
   const selectedMake = makes.includes(make) ? make : "all";
   const priceLimit = maxPrice != null && maxPrice < ceiling ? maxPrice : null;
   const results = vehicles.filter(v => {

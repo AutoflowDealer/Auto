@@ -7,7 +7,7 @@ import { mileageText } from "./vehicle-copy";
 import { KineticFilters, filterKineticInventory } from "./kinetic-filters";
 import Link from "../dealer-link";
 import type { PublicSite, PublicVehicle, ThemeProps } from "./theme-props";
-import { DEFAULT_FINANCE_TERMS, KineticBrand, KineticVehicleImage, estimateMonthlyInstallment, telLink, useKineticStrings, vehicleTitle, waLink } from "./kinetic-shared";
+import { kineticTermRange, KineticBrand, KineticVehicleImage, estimateMonthlyInstallment, telLink, useKineticStrings, vehicleTitle, waLink } from "./kinetic-shared";
 
 function KineticFooter({ props }: { props: ThemeProps }) {
   const { site, t, lang } = props;
@@ -375,8 +375,8 @@ function KineticFinanceMiniCalculator({
 }) {
   const [downPercent, setDownPercent] = useState(20);
   const [termMonths, setTermMonths] = useState(60);
-  const maxMonths = financeCompany?.maxTermMonths ?? DEFAULT_FINANCE_TERMS.maxTermMonths;
-  const clampedTermMonths = Math.min(termMonths, maxMonths);
+  const termRange = kineticTermRange(financeCompany, termMonths);
+  const clampedTermMonths = termRange.value;
 
   const downAmount = Math.round(startingPrice * (downPercent / 100));
   const estimate = estimateMonthlyInstallment({
@@ -404,8 +404,10 @@ function KineticFinanceMiniCalculator({
         <div>
           <label className="text-xs text-on-primary-container font-semibold uppercase tracking-wider">{k.termSuffix} ({clampedTermMonths} {k.monthsUnit})</label>
           <div className="mt-1 flex items-center justify-between gap-3">
-            <span className="font-bold whitespace-nowrap">{Math.round(clampedTermMonths / 12)} {k.yearsUnit}</span>
-            <input className="w-1/2 accent-secondary" aria-label={k.termSuffix} max={maxMonths} min={12} step={12} type="range" value={clampedTermMonths} onChange={(e) => setTermMonths(Number(e.target.value))} />
+            <span className="font-bold whitespace-nowrap">{clampedTermMonths % 12 === 0
+                ? `${clampedTermMonths / 12} ${k.yearsUnit}`
+                : `${clampedTermMonths} ${k.monthsUnit}`}</span>
+            <input className="w-1/2 accent-secondary" aria-label={k.termSuffix} type="range" {...termRange} aria-valuetext={`${clampedTermMonths} ${k.monthsUnit}`} onChange={(e) => setTermMonths(Number(e.target.value))} />
           </div>
         </div>
         <div className="pt-4 border-t border-white/10 flex items-center justify-between">

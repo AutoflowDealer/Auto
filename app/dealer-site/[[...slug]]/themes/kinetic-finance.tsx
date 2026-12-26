@@ -6,10 +6,10 @@ import { RequestAlternative } from "./request-alternative";
 import Link from "../dealer-link";
 import type { ThemeProps } from "./theme-props";
 import { TurnstileWidget } from "../turnstile-widget";
-import { DEFAULT_FINANCE_TERMS, KineticBrand, estimateMonthlyInstallment, useKineticStrings, waLink } from "./kinetic-shared";
+import { kineticTermRange, KineticBrand, estimateMonthlyInstallment, useKineticStrings, waLink } from "./kinetic-shared";
 
 function sliderGradient(value: number, min: number, max: number) {
-  const pct = ((value - min) / (max - min)) * 100;
+  const pct = max > min ? ((value - min) / (max - min)) * 100 : 100;
   return `linear-gradient(to right, #ba0035 ${pct}%, #d9e3f6 ${pct}%)`;
 }
 
@@ -25,8 +25,8 @@ export function KineticFinanceCalculator(props: ThemeProps) {
   const [months, setMonths] = useState(60);
 
   const financeCompany = site.financeCompany;
-  const maxMonths = financeCompany?.maxTermMonths ?? DEFAULT_FINANCE_TERMS.maxTermMonths;
-  const clampedMonths = Math.min(months, maxMonths);
+  const termRange = kineticTermRange(financeCompany, months);
+  const clampedMonths = termRange.value;
 
   const downAmount = price * (downPercent / 100);
   const estimate = estimateMonthlyInstallment({
@@ -67,7 +67,7 @@ export function KineticFinanceCalculator(props: ThemeProps) {
                 <input
                   className="w-full h-2 rounded-lg cursor-pointer appearance-none"
                   style={{ background: sliderGradient(price, 5000, 150000) }}
-                  max={150000} min={5000} step={500} type="range" value={price}
+                  aria-label={k.vehiclePriceLabel} max={150000} min={5000} step={500} type="range" value={price}
                   onChange={(e) => setPrice(Number(e.target.value))}
                 />
                 <div className="flex justify-between mt-2 font-label-caps text-[10px] text-outline">
@@ -83,7 +83,7 @@ export function KineticFinanceCalculator(props: ThemeProps) {
                 <input
                   className="w-full h-2 rounded-lg cursor-pointer appearance-none"
                   style={{ background: sliderGradient(downPercent, 10, 80) }}
-                  max={80} min={10} step={5} type="range" value={downPercent}
+                  aria-label={k.downPaymentPercentLabel} max={80} min={10} step={5} type="range" value={downPercent}
                   onChange={(e) => setDownPercent(Number(e.target.value))}
                 />
                 <div className="flex justify-between mt-2 font-label-caps text-[10px] text-outline">
@@ -98,13 +98,13 @@ export function KineticFinanceCalculator(props: ThemeProps) {
                 </div>
                 <input
                   className="w-full h-2 rounded-lg cursor-pointer appearance-none"
-                  style={{ background: sliderGradient(clampedMonths, 12, maxMonths) }}
-                  max={maxMonths} min={12} step={12} type="range" value={clampedMonths}
+                  style={{ background: sliderGradient(clampedMonths, termRange.min, termRange.max) }}
+                  aria-label={k.paymentPeriodLabel} type="range" {...termRange} aria-valuetext={`${clampedMonths} ${k.monthsUnit}`}
                   onChange={(e) => setMonths(Number(e.target.value))}
                 />
                 <div className="flex justify-between mt-2 font-label-caps text-[10px] text-outline">
-                  <span>12 {k.monthsUnit}</span>
-                  <span>{maxMonths} {k.monthsUnit}</span>
+                  <span>{termRange.min} {k.monthsUnit}</span>
+                  <span>{termRange.max} {k.monthsUnit}</span>
                 </div>
               </div>
             </div>

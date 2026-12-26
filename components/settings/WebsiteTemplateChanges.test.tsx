@@ -44,6 +44,49 @@ test.each(["modern-showroom", "classic-inventory", "premium-minimal"])("%s drops
   }
 });
 
+function loadKineticFinance(maxTermMonths: number, gracePeriodMonths = 0) {
+  load("kinetic-sales", ["Kia"]);
+  site.response.sections = { "vehicle.price": true, "finance.calculator": true };
+  site.response.vehicles = [{ id: "Kia", slug: "Kia", make: "Kia", model: "Sedan", year: 2026,
+    status: "AVAILABLE", price: 23000.75, mileage: 0, imageUrls: [] }];
+  site.response.financeCompany = { name: "Sample", profitRate: 4.5, maxTermMonths, gracePeriodMonths,
+    insuranceRate: 0, adminFees: 0, commission: 0, includesCommissionInDebt: false };
+}
+
+test("the Kinetic price slider reaches all stock with fractional prices", () => {
+  site.slug = ["inventory"];
+  loadKineticFinance(54);
+  render(<DealerSitePage />);
+  const slider = screen.getByRole<HTMLInputElement>("slider");
+  expect(slider.valueAsNumber).toBe(23001);
+  expect(screen.getByRole("heading", { name: "2026 Kia Sedan" })).toBeTruthy();
+  fireEvent.change(slider, { target: { value: "23000" } });
+  expect(screen.queryByText(/Kia Sedan/)).toBeNull();
+  fireEvent.change(slider, { target: { value: "23001" } });
+  expect(screen.getByRole("heading", { name: "2026 Kia Sedan" })).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Clear filters" }).disabled).toBe(true);
+});
+
+test.each(["finance", "detail"])("Kinetic %s term matches allowed months on lender changes", route => {
+  site.slug = route === "detail" ? ["inventory", "Kia"] : ["finance"];
+  loadKineticFinance(54);
+  const { rerender } = render(<DealerSitePage />);
+  const term = () => screen.getByRole<HTMLInputElement>("slider", { name: /Term|Payment Period/ });
+  expect(term().max).toBe("54");
+  expect(term().step).toBe("1");
+  expect(term().valueAsNumber).toBe(54);
+  fireEvent.change(term(), { target: { value: "15" } });
+  loadKineticFinance(54, 18);
+  rerender(<DealerSitePage />);
+  expect(term().min).toBe("19");
+  expect(term().valueAsNumber).toBe(19);
+  loadKineticFinance(9);
+  rerender(<DealerSitePage />);
+  expect(term().min).toBe("9");
+  expect(term().valueAsNumber).toBe(9);
+  expect(term().disabled).toBe(true);
+});
+
 test("empty subtitles stay empty and a headline can match the dealer name", () => {
   expect(heroDescription("", "Placeholder")).toBe("");
   load("modern-showroom", []);

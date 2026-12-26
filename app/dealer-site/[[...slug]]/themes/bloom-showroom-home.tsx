@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Battery, ClipboardCheck, Plug, Search, ShieldCheck } from "lucide-react";
 import type { PublicVehicle, ThemeProps } from "./theme-props";
 import { BloomFinance, BloomLeadForm } from "./bloom-showroom-details";
-import { MAX_CASH_BUDGET, MAX_MONTHLY_BUDGET, readFilters, type Filters, type Localize, type SiteHref } from "./bloom-showroom-inventory";
+import { HOME_BUDGET, readFilters, type Filters, type Localize, type SiteHref } from "./bloom-showroom-inventory";
 
 export function BloomHome({ props, copy, heroVehicle, publishedPrice, financeEnabled, searchInventory, conditionControls, filters, changeFilters, makeField, fuelOptions, results, makeOptions, href, featured, card, tradeEnabled, renderShowroom }: {
   props: ThemeProps; copy: Localize;
@@ -16,8 +16,8 @@ export function BloomHome({ props, copy, heroVehicle, publishedPrice, financeEna
 }) {
   const { site: { profile }, t } = props;
   const { payment } = filters;
-  const maximum = payment === "cash" ? MAX_CASH_BUDGET : MAX_MONTHLY_BUDGET;
-  const budget = filters.budget > 0 ? Math.min(filters.budget, maximum) : maximum;
+  const range = HOME_BUDGET[payment];
+  const budgetLabel = filters.budget ? props.formatPrice(filters.budget) : copy("أي ميزانية", "Any budget");
   return <main>
     <section className={heroVehicle ? "hero" : "hero no-photo"}>
       {heroVehicle && <div className="pic"><img src={heroVehicle.imageUrls[0]} alt={[heroVehicle.make, heroVehicle.model].join(" ")} fetchPriority="high" /></div>}
@@ -30,9 +30,9 @@ export function BloomHome({ props, copy, heroVehicle, publishedPrice, financeEna
       {publishedPrice && <>{financeEnabled && <div className="seg" role="group" aria-label={copy("طريقة الدفع", "Payment type")}>
         <button type="button" aria-pressed={filters.payment === "cash"} onClick={() => changeFilters({ payment: "cash", budget: 0 })}>{copy("كاش", "Cash")}</button>
         <button type="button" aria-pressed={filters.payment === "monthly"} onClick={() => changeFilters({ payment: "monthly", budget: 0 })}>{copy("شهرياً", "Monthly")}</button>
-      </div>}<label className="fld bud"><span>{copy("الميزانية", "Budget")} <bdi>{filters.budget ? props.formatPrice(budget) : copy("أي ميزانية", "Any budget")}</bdi></span>
-        <input type="range" min={payment === "cash" ? 1000 : 50} max={maximum} step={payment === "cash" ? 500 : 10}
-          value={budget} onChange={event => changeFilters({ payment, budget: event.currentTarget.valueAsNumber === maximum ? 0 : event.currentTarget.valueAsNumber })} />
+      </div>}<label className="fld bud"><span>{copy("الميزانية", "Budget")} <bdi>{budgetLabel}</bdi></span>
+        <input type="range" {...range} aria-valuetext={budgetLabel} value={filters.budget || range.max}
+          onChange={event => changeFilters({ payment, budget: event.currentTarget.valueAsNumber })} />
       </label></>}
       {makeField}
       <label className="fld"><span>{copy("الوقود", "Fuel")}</span><select value={filters.fuel}

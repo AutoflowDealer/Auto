@@ -39,6 +39,7 @@ const originalStock = fixture.data.vehicles;
 afterEach(() => {
   fixture.data.vehicles = originalStock;
   fixture.data.sections["vehicle.price"] = true;
+  fixture.data.sections["finance.calculator"] = false;
   cleanup();
   fixture.path = [];
   fixture.search = "previewOrgId=dealer";
@@ -111,6 +112,42 @@ test("detail return links keep valid selections and omit stale choices", () => {
   render(<DealerSitePage />);
   expect(screen.getByRole("link", { name: "All cars" }).getAttribute("href"))
     .toBe("/dealer-site/inventory?previewOrgId=dealer&q=Camry");
+});
+
+test.each([
+  ["cash", 8249, 8000, "&budget=8000"],
+  ["cash", 8250, 8500, "&budget=8500"],
+  ["cash", 499999, 400000, ""],
+  ["monthly", 12, 50, "&payment=monthly&budget=50"],
+  ["monthly", 555, 560, "&payment=monthly&budget=560"],
+  ["monthly", 5000, 5000, "&payment=monthly"],
+] as const)("home uses the visible %s range for a budget of %i", (payment, requested, shown, expected) => {
+  fixture.data.sections["finance.calculator"] = true;
+  fixture.search = `previewOrgId=dealer&budget=${requested}&payment=${payment}&q=unseen`;
+  render(<DealerSitePage />);
+  const slider = screen.getByRole<HTMLInputElement>("slider", { name: /Budget/ });
+  expect(slider.valueAsNumber).toBe(shown);
+  expect(slider.getAttribute("aria-valuetext")).toBe(slider.closest("label")?.querySelector("bdi")?.textContent);
+  if (!expected.includes("budget=")) expect(slider.getAttribute("aria-valuetext")).toBe("Any budget");
+  fireEvent.click(screen.getByRole("button", { name: /Show cars/ }));
+  expect(fixture.push).toHaveBeenCalledWith("/dealer-site/inventory?previewOrgId=dealer" + expected);
+});
+
+test("home counts use the rounded amount but an inventory bookmark keeps its precise budget", () => {
+  fixture.data.vehicles = originalStock.map(car => car.slug === "b" && car.price != null ? { ...car, price: 8100 } : car);
+  fixture.search = "previewOrgId=dealer&budget=8249";
+  render(<DealerSitePage />);
+  expect(screen.getByRole("button", { name: "All (0)" })).toBeTruthy();
+  cleanup();
+  fixture.path = ["inventory"];
+  render(<DealerSitePage />);
+  const link = within(screen.getByRole("article")).getByRole("link");
+  expect(link.getAttribute("href")).toBe("/dealer-site/inventory/b?previewOrgId=dealer&budget=8249");
+  cleanup();
+  fixture.path = ["inventory", "b"];
+  render(<DealerSitePage />);
+  expect(screen.getByRole("link", { name: "All cars" }).getAttribute("href"))
+    .toBe("/dealer-site/inventory?previewOrgId=dealer&budget=8249");
 });
 
 test("gallery arrow keys move focus and activation and mobile links close their menu", () => {
