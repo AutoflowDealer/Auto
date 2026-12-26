@@ -111,6 +111,12 @@ test.each(["en", "ar"] as const)(
     expect(screen.getByRole("alert").textContent).toBe(d.PayExactAmount);
     expect(state.save).not.toHaveBeenCalled();
 
+    // Still within the safe integer range in fils, but rounded by major-unit formatting.
+    fireEvent.change(input, { target: { value: "8999999999999.029" } });
+    fireEvent.click(save());
+    expect(screen.queryByText(d.PayCheck)).toBeNull();
+    expect(state.save).not.toHaveBeenCalled();
+
     fireEvent.change(input, { target: { value: "25.123" } });
     fireEvent.click(save());
     expect(screen.getByText(/25\.123/)).toBeTruthy();

@@ -1,4 +1,5 @@
 import { moneyDisplayLabel } from "@/lib/moneyDisplay";
+import { exactAmount } from "./exactAmount";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +21,7 @@ import { recoveryUsesBank, type Payroll, type Advance } from "./usePayroll";
 
 export function IssueAdvance({ p, close }: { p: Payroll; close: () => void }) {
   const { t } = p;
+  const invalidAmount = !!p.advAmount && !exactAmount(p.advAmount, p.code);
   const issueDate = Date.parse(p.advDate);
   const balances = p.advances?.filter(
     (a) => a.userId === p.advUser && a.status === "OUTSTANDING",
@@ -93,11 +95,13 @@ export function IssueAdvance({ p, close }: { p: Payroll; close: () => void }) {
           type="number"
           min="0"
           dir={p.locale === "ar" ? "rtl" : "ltr"}
+          aria-invalid={invalidAmount}
           value={p.advAmount}
           disabled={payment.locked}
           onChange={(e) => p.setAdvAmount(e.target.value)}
         />
       </label>
+      {invalidAmount && <p role="alert">{t("PayExactAmount")}</p>}
       <label className="grid gap-1 text-sm font-medium">
         {t("PayIssueDay")}
         <span className="block text-xs font-normal text-muted-foreground">
@@ -134,7 +138,8 @@ export function IssueAdvance({ p, close }: { p: Payroll; close: () => void }) {
           !p.advUser ||
           !p.advDate ||
           p.advDate > todayText() ||
-          !(Number(p.advAmount) > 0)
+          invalidAmount ||
+          !p.advAmount
         }
         onConfirm={async () => {
           if (await p.submitAdvance(issueDate)) close();
@@ -169,6 +174,7 @@ export function Repayment({
     retry = p.uncertainRecoveries.has(id),
     raw = p.recoverAmounts[id] ?? "",
     day = p.recoverDates[id] ?? openedDay;
+  const invalidAmount = !!raw && !exactAmount(raw, a.currency);
   const paidAt = repaymentTime(day, a.date);
   const otherCurrency =
     a.currency !== p.code && recoveryUsesBank(method) && !retry;
@@ -210,6 +216,7 @@ export function Repayment({
           min="0"
           step="any"
           required
+          aria-invalid={invalidAmount}
           value={raw}
           disabled={payment.locked}
           onChange={(e) =>
@@ -246,13 +253,15 @@ export function Repayment({
         />
       </label>
       <PaymentFields {...payment} />
+      {invalidAmount && <p role="alert">{t("PayExactAmount")}</p>}
       {otherCurrency && <p role="alert">{t("PayOtherCurrency")}</p>}
       <Confirm
         action={t("MarkRecovered")}
         disabled={
           otherCurrency ||
           p.recoveringIds.has(id) ||
-          !(Number(raw) > 0) ||
+          invalidAmount ||
+          !raw ||
           !day ||
           day < dayText(a.date) ||
           day > todayText()
