@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { WEBSITE_TEMPLATE_OPTIONS } from "@/lib/website/websiteTemplates";
-import { websiteControls, controlLabel } from "../../../apps/mobile/src/features/workspace/modules/websiteControls";
+import { websiteControls, controlLabel, routingControls } from "../../../apps/mobile/src/features/workspace/modules/websiteControls";
 import { SWITCHES } from "./siteFacts";
 
 const saved = {
@@ -31,6 +31,7 @@ test("switching templates only saves visible edits and preserves section configu
   expect(bloom.routing).toEqual([{ formType: "trade_in", createTask: false, notifyByEmail: true, notifyByWhatsApp: false }]);
   const regular = websiteControls("prestige", saved, flags, changes);
   expect(regular.sections.map(row => row.sectionKey)).toEqual(["forms.contact", "forms.vehicleInquiry"]);
+  expect(routingControls(regular.routing[0], "ar").map(item => item.label)).toEqual(["مهمة · نعم", "البريد الإلكتروني · نعم", "واتساب · لا"]);
   expect(regular.routing).toEqual([{ ...saved.routing[0], createTask: true }]);
   expect(websiteControls("future", undefined, {}, {}).visibleRouting).toEqual([]);
 });

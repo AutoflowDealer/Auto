@@ -75,3 +75,15 @@ export function websiteControls(
     ({ formType, createTask, notifyByEmail, notifyByWhatsApp }));
   return { visibleSections, visibleRouting, sections, routing };
 }
+
+export function routingControls(rule: Rule, locale: string) {
+  const ar = locale === "ar";
+  const fields = [
+    ["createTask", ar ? "مهمة" : "Task"],
+    ["notifyByEmail", ar ? "البريد الإلكتروني" : "Email"],
+    ["notifyByWhatsApp", ar ? "واتساب" : "WhatsApp"],
+  ] as const;
+  const on = ar ? "نعم" : "Yes";
+  const off = ar ? "لا" : "No";
+  return fields.map(([key, title]) => ({ key, label: title + " · " + (rule[key] ? on : off) }));
+}

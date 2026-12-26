@@ -5,8 +5,8 @@ import { RouteLoadingState } from "../../../components/RouteState";
 import { GuidedStepFlow, type GuidedStep } from "../../../components/GuidedStepFlow";
 import { api, type MobileWebsiteLanguage } from "../../../convexApi";
 import { useLocale } from "../../../providers/LocaleProvider";
-import { type SelectableOption, type WebsiteColorPreset, WEBSITE_COLOR_PRESETS, HERO_TITLE_PRESETS, HERO_SUBTITLE_PRESETS, compactNumber, maybeText, useGenericError, PrimaryButton, FormField, SelectField, RecordCard, MetricCard, getOptionLabel, websiteTemplateLabel, websiteTemplateOptions, heroPresetOptions, websiteAddressPreview, websiteEnabledCount, DetailPill, SummaryRow, SummaryPanel, WizardActions, ModuleScroll, LockedFeature } from "./moduleShared";
-import { controlLabel, websiteControls, type RoutingEdits } from "./websiteControls";
+import { type SelectableOption, type WebsiteColorPreset, WEBSITE_COLOR_PRESETS, HERO_TITLE_PRESETS, HERO_SUBTITLE_PRESETS, compactNumber, maybeText, useGenericError, PrimaryButton, FormField, SelectField, RecordCard, MetricCard, getOptionLabel, websiteTemplateLabel, websiteTemplateOptions, heroPresetOptions, websiteAddressPreview, websiteEnabledCount, SummaryRow, SummaryPanel, WizardActions, ModuleScroll, LockedFeature } from "./moduleShared";
+import { controlLabel, routingControls, websiteControls, type RoutingEdits } from "./websiteControls";
 import { useStyles } from "./moduleStyles";
 
 export function WebsiteModule({ orgId }: { orgId: string }) {
@@ -181,7 +181,7 @@ export function WebsiteModule({ orgId }: { orgId: string }) {
           subtitle={locale === "ar" ? "ابدأ إعدادا موجها بدل تعبئة كل شيء يدويا." : "Start a guided setup instead of manually entering every field."}
         >
           <SummaryRow label={locale === "ar" ? "القوالب" : "Templates"} value={`${templateOptions.length}`} />
-          <SummaryRow label={locale === "ar" ? "النماذج" : "Forms"} value="6" />
+          <SummaryRow label={locale === "ar" ? "النماذج" : "Forms"} value={String(visibleRouting.length)} />
           <SummaryRow label={locale === "ar" ? "اللغات" : "Languages"} value="EN / AR" />
         </SummaryPanel>
         <PrimaryButton disabled={saving} label={locale === "ar" ? "بدء الإعداد" : "Start setup"} onPress={ensureSetup} />
@@ -296,14 +296,12 @@ export function WebsiteModule({ orgId }: { orgId: string }) {
                   <Text style={styles.recordTitle}>{controlLabel(route.labelKey, locale)}</Text>
                   <Text style={styles.statusPill}>{route.createTask ? (locale === "ar" ? "مهمة" : "Task") : (locale === "ar" ? "عميل محتمل" : "Lead")}</Text>
                 </View>
-                <View style={styles.detailPillRow}>
-                  <DetailPill label={route.notifyByEmail ? (locale === "ar" ? "البريد مفعّل" : "Email on") : (locale === "ar" ? "البريد معطّل" : "Email off")} tone={route.notifyByEmail ? "success" : "neutral"} />
-                  <DetailPill label={route.notifyByWhatsApp ? (locale === "ar" ? "واتساب مفعّل" : "WhatsApp on") : (locale === "ar" ? "واتساب معطّل" : "WhatsApp off")} tone={route.notifyByWhatsApp ? "success" : "neutral"} />
-                </View>
                 <View style={styles.cardActions}>
-                  <PrimaryButton label={route.createTask ? (locale === "ar" ? "مهمة: نعم" : "Task: yes") : (locale === "ar" ? "مهمة: لا" : "Task: no")} tone="muted" onPress={() => setEdits(prev => ({ ...prev, [route.formType]: { ...prev[route.formType], createTask: !route.createTask } }))} />
-                  <PrimaryButton label={route.notifyByEmail ? (locale === "ar" ? "البريد نعم" : "Email yes") : (locale === "ar" ? "البريد لا" : "Email no")} tone="muted" onPress={() => setEdits(prev => ({ ...prev, [route.formType]: { ...prev[route.formType], notifyByEmail: !route.notifyByEmail } }))} />
-                  <PrimaryButton label={route.notifyByWhatsApp ? (locale === "ar" ? "واتساب نعم" : "WhatsApp yes") : (locale === "ar" ? "واتساب لا" : "WhatsApp no")} tone="muted" onPress={() => setEdits(prev => ({ ...prev, [route.formType]: { ...prev[route.formType], notifyByWhatsApp: !route.notifyByWhatsApp } }))} />
+                  {routingControls(route, locale).map(({ key, label }) => (
+                    <PrimaryButton key={key} label={label} tone="muted" onPress={() => setEdits(prev => ({
+                      ...prev, [route.formType]: { ...prev[route.formType], [key]: !route[key] },
+                    }))} />
+                  ))}
                 </View>
               </RecordCard>
             ))}
