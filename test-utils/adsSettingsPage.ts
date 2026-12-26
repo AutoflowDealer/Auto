@@ -64,6 +64,7 @@ export const server = {
   membership: undefined as { isSystemOwnerRole: boolean } | undefined,
   connection: undefined as Connection | Error | undefined,
   spend: undefined as unknown,
+  adFollowUp: undefined as unknown,
   asked: [] as Call[],
   sent: [] as Call[],
   answer: async (): Promise<unknown> => null,
@@ -80,6 +81,7 @@ export const server = {
     server.membership = { isSystemOwnerRole: true };
     server.connection = connection();
     server.spend = undefined;
+    server.adFollowUp = undefined;
     server.asked = [];
     server.sent = [];
     server.answer = async () => null;
@@ -90,6 +92,7 @@ function read(reference: never, args: Record<string, unknown>) {
   const name = getFunctionName(reference);
   server.asked.push([name, args]);
   if (name === "ads/metaSpend:dashboardSpend") return server.spend;
+  if (name === "ads/campaignLeadReads:followUpQueue") return server.adFollowUp;
   return name === "memberships:getMyMembership" ? server.membership : server.connection;
 }
 const change = (reference: never) => (args: Record<string, unknown>) => {
