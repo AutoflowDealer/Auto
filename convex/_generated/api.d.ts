@@ -119,6 +119,7 @@ import type * as adminOrgs from "../adminOrgs.js";
 import type * as adminSupportAgents from "../adminSupportAgents.js";
 import type * as adminSystem from "../adminSystem.js";
 import type * as adminUsers from "../adminUsers.js";
+import type * as ads_campaignLeadReads from "../ads/campaignLeadReads.js";
 import type * as ads_metaAdOwnership from "../ads/metaAdOwnership.js";
 import type * as ads_metaAdsCrypto from "../ads/metaAdsCrypto.js";
 import type * as ads_metaConnection from "../ads/metaConnection.js";
@@ -950,6 +951,7 @@ declare const fullApi: ApiFromModules<{
   adminSupportAgents: typeof adminSupportAgents;
   adminSystem: typeof adminSystem;
   adminUsers: typeof adminUsers;
+  "ads/campaignLeadReads": typeof ads_campaignLeadReads;
   "ads/metaAdOwnership": typeof ads_metaAdOwnership;
   "ads/metaAdsCrypto": typeof ads_metaAdsCrypto;
   "ads/metaConnection": typeof ads_metaConnection;

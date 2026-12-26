@@ -42,7 +42,7 @@ export const syncAccount = internalAction({
       if (!scope) return false;
       const { metaAccountId, currency } = scope.account;
       const attempt = { ...args, generation: scope.generation, identityVersion: scope.identityVersion,
-        selectionVersion: scope.selectionVersion, startedAt, currency };
+        selectionVersion: scope.selectionVersion, startedAt, currency, ownershipRevision: scope.ownershipRevision };
       const deadline = startedAt + 8 * 60_000;
       const canRead = () => ctx.runQuery(internal.ads.metaSpendInternal.canReadSpend, attempt);
       const fail = async (reason: string) => await ctx.runMutation(internal.ads.metaSpendInternal.publishSpend, {
@@ -67,7 +67,8 @@ export const syncAccount = internalAction({
       }
       const classified = classifyById(ads.value, scope.identity);
       const owned = [...classified].filter(([, owner]) => owner === "ours").map(([adId]) => adId);
-      if (owned.length === 0 && [...classified.values()].includes("unknown")) return await fail("ownership_unavailable");
+      const ownedAdsComplete = ![...classified.values()].includes("unknown");
+      if (owned.length === 0 && !ownedAdsComplete) return await fail("ownership_unavailable");
       const rows: DailySpend[] = [];
       for (let offset = 0; offset < owned.length; offset += 20) {
         const response = await readVerifiedAdSpend(opened.token, {
@@ -91,6 +92,7 @@ export const syncAccount = internalAction({
       return await ctx.runMutation(internal.ads.metaSpendInternal.publishSpend, {
         ...attempt, result: { kind: "ok", window, days, timeZone, trackingSince: nextDay,
           mappingComplete: resolved.length === owned.length,
+          ownedAdIds: owned, ownedAdsComplete,
           links: resolved.map(([adId, metaCampaignId]) => ({ adId, metaCampaignId })) },
       });
     } catch (error) {

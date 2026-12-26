@@ -114,6 +114,7 @@ describe("what is read and counted", () => {
       unknownCount: 2,
       unknownAdIds: ["9201", "9202"],
       checkedAt: NOW,
+      revision: 1,
       generation: 1,
       identityVersion: 1,
     });

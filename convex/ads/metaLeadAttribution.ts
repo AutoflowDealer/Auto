@@ -35,7 +35,7 @@ async function qualified(ctx: QueryCtx, lead: Doc<"leads">, budget: LeadReadBudg
   return activities.length > MAX_LEAD_ACTIVITIES ? null : false;
 }
 
-export async function readCampaignLeadCohort(ctx: QueryCtx, account: Doc<"metaAdAccounts">, budget: LeadReadBudget) {
+export async function readTrackedCampaignLeads(ctx: QueryCtx, account: Doc<"metaAdAccounts">, budget: LeadReadBudget) {
   const { spendWindow: window, spendAttribution: attribution } = account;
   if (!window || !attribution?.mappingComplete) return null;
   const since = window.since > attribution.trackingSince ? window.since : attribution.trackingSince;
@@ -50,11 +50,21 @@ export async function readCampaignLeadCohort(ctx: QueryCtx, account: Doc<"metaAd
   budget.remaining += MAX_COHORT_LEADS + 1 - leads.length;
   if (leads.length > MAX_COHORT_LEADS) return null;
   const byAd = new Map(attribution.ads.map(({ adId, campaignId }) => [adId, campaignId]));
+  return {
+    since,
+    leads: leads.flatMap((lead) => {
+      if (lead.isDeleted) return [];
+      const campaignId = byAd.get(lead.adAttribution?.adId ?? "");
+      return campaignId ? [{ lead, campaignId }] : [];
+    }),
+  };
+}
+
+export async function readCampaignLeadCohort(ctx: QueryCtx, account: Doc<"metaAdAccounts">, budget: LeadReadBudget) {
+  const cohort = await readTrackedCampaignLeads(ctx, account, budget);
+  if (!cohort) return null;
   const counts = new Map<Id<"adCampaigns">, { leads: number; qualified: number }>();
-  for (const lead of leads) {
-    if (lead.isDeleted) continue;
-    const campaignId = byAd.get(lead.adAttribution?.adId ?? "");
-    if (!campaignId) continue;
+  for (const { lead, campaignId } of cohort.leads) {
     const tally = counts.get(campaignId) ?? { leads: 0, qualified: 0 };
     tally.leads++;
     const reached = await qualified(ctx, lead, budget);
@@ -62,5 +72,5 @@ export async function readCampaignLeadCohort(ctx: QueryCtx, account: Doc<"metaAd
     if (reached) tally.qualified++;
     counts.set(campaignId, tally);
   }
-  return { since, counts };
+  return { since: cohort.since, counts };
 }
