@@ -120,6 +120,23 @@ function paidEntry(orgId: any, payload: Record<string, unknown>) {
 }
 
 describe("payrollPaidBlockedReason fails closed", () => {
+  test("blocks a sealed payroll deduction without the promised recovery row", async () => {
+    const t = convexTestWithComponents(schema, import.meta.glob("./../**/*.*s"));
+    const { orgId, userId, ownItemId } = await seed(t, "missing-recovery");
+    const reason = await t.run(async ctx => {
+      const date = Date.UTC(2026, 0, 1);
+      const advanceId = await ctx.db.insert("employeeAdvances", {
+        orgId, userId, amountMinor: 5000, recoveredMinor: 5000, currency: "JOD",
+        date, createdBy: userId, createdAt: date, updatedAt: date, status: "RECOVERED",
+      });
+      await ctx.db.patch(ownItemId, {
+        advanceDeductionMinor: 5000, advanceAllocations: [{ advanceId, date, amountMinor: 5000 }],
+      });
+      return payrollPostingBlockedReason(ctx, paidEntry(orgId, { itemId: ownItemId, advanceRecoveredMinor: 5000 }));
+    });
+    expect(reason).toContain("approved advance deductions");
+  });
+
   test("blocks a commission settlement whose payslip reference does not resolve", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./../**/*.*s"));
     const { orgId } = await seed(t, "unresolvable");

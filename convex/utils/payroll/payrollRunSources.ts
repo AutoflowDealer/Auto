@@ -1,5 +1,5 @@
 import type { Doc, Id } from "../../_generated/dataModel";
-import type { MutationCtx } from "../../_generated/server";
+import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { toMinorUnits } from "../money";
 import { isCommissionOwed } from "../commission";
 import { saleHasActiveDealUnwind } from "../dealUnwindGuard";
@@ -16,7 +16,7 @@ import { assertSameCurrency } from "../payrollRunGuards";
  * fabricate wages. All amounts must already be in the run currency.
  */
 export async function resolveSalariesForPeriod(
-  ctx: MutationCtx,
+  ctx: QueryCtx,
   orgId: Id<"organizations">,
   periodEndMs: number,
   currency: string,
@@ -79,10 +79,7 @@ export async function collectUnpaidCommissions(
     if (!isCommissionOwed(s)) continue;
     if (!activeMemberIds.has(s.salespersonId)) continue;
     if (s.saleDate > periodEndMs) continue; // earned after this period
-    // SCRUM-693 D1: a deal being unwound is not swept into a run.
-    if (await saleHasActiveDealUnwind(ctx, orgId, s._id)) continue;
-    // SCRUM-968: a balance sale's commission is held until its customer invoice is settled.
-    if (await commissionHeldForUnsettledBalance(ctx, s)) continue;
+    if (await commissionOnHold(ctx, s)) continue;
     const entry = byUser.get(s.salespersonId) ?? { minor: 0, saleIds: [] };
     entry.minor += toMinorUnits(s.commissionAmount, currency);
     entry.saleIds.push(s._id);
@@ -98,7 +95,7 @@ export async function collectUnpaidCommissions(
  * three cannot disagree about what a payslip carries.
  */
 export async function isDealLineOwed(
-  ctx: MutationCtx,
+  ctx: QueryCtx,
   orgId: Id<"organizations">,
   line: Doc<"dealCommissionLines">,
   currency: string
@@ -140,4 +137,9 @@ export async function collectUnpaidCommissionLines(
     }
   }
   return byUser;
+}
+
+/** Sweep, review and payment must agree even when a deal starts unwinding mid-run. */
+export async function commissionOnHold(ctx: QueryCtx, sale: Doc<"sales">) {
+  return await saleHasActiveDealUnwind(ctx, sale.orgId, sale._id) || await commissionHeldForUnsettledBalance(ctx, sale);
 }

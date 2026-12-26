@@ -162,6 +162,7 @@ export const CLASSIFICATION: Record<string, { bucket: Bucket; mechanism: string 
   "payroll.createRun": { bucket: "NON_ECONOMIC", mechanism: "reaches a money-bearing table only through the over-inclusive patch heuristic; no posting call is reachable from its own body" },
   "payroll.payRun": { bucket: "STATE_GUARDED", mechanism: "hookPayrollPaid keys on `payroll_paid_${itemId}` — pre-existing payroll item" },
   "payroll.recordAdvance": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
+  "payroll.setAdvancePlan": { bucket: "STATE_GUARDED", mechanism: "replaces future instructions only when the advance revision and recovered balance match, then increments the revision. Only payRun posts money." },
   "payroll.recoverAdvance": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },
   "prepaidExpenses.approveCorrectionRequest": { bucket: "STATE_GUARDED", mechanism: "refuses unless request.status === PENDING" },
   "prepaidExpenses.correctSchedule": { bucket: "IDENTITY_GUARDED", mechanism: "runWithIdempotency with economic: true — caller-supplied identity, fingerprinted" },

@@ -1,9 +1,10 @@
+import { planTotal } from "./advancePlan";
 import { ConvexError } from "convex/values";
 import type { Id } from "../../_generated/dataModel";
 import type { MutationCtx } from "../../_generated/server";
 import { requireOwnedRow, requireTenantAuth } from "../tenancy";
 import { PERMISSIONS } from "../permissions";
-import { assertFiniteNumber, toMinorUnits } from "../money";
+import { assertFiniteNumber, assertMajorAmountRepresentable, toMinorUnits } from "../money";
 import { assertValidAccountingDate } from "../accountingDate";
 import { SCRUM1083_CLOSE_INSTANT } from "../scrum1083CloseEntryPayload";
 import { normalizePaymentMethod, type PaymentMethod } from "../paymentMethods";
@@ -12,7 +13,7 @@ import { AppErrorCode, throwAppError } from "../errors";
 import { requireActiveBankInCurrency } from "../bankAccountGuards";
 import { openingAdvanceBasis } from "../openingAdvanceBasis";
 import { hookEmployeeAdvanceRecovered, isPostableNow } from "../../accounting/workflowHooks";
-import { assertAdvanceIssuancePosted } from "./advanceBalances";
+import { requireAdvanceSource } from "../payrollSourceLedger";
 import { assertNotSelfBeneficiary } from "./selfBeneficiary";
 
 export async function recoverAdvanceHandler(
@@ -175,6 +176,9 @@ export async function recoverAdvanceHandler(
         // economic decision reads its own state rather than inheriting a value
         // captured before the boundary was entered — which is what stops a
         // later edit from quietly reintroducing the original defect.
+        // Completed legacy keys used the rounded minor-unit fingerprint.
+        // Apply exact precision to new commands only, after resolving a matching replay.
+        if (args.amount !== undefined) assertMajorAmountRepresentable(args.amount, advance.currency, "Repayment amount", 0);
         const current = await ctx.db.get(args.advanceId);
         if (!current || current.isDeleted || current.orgId !== args.orgId) {
           throw new ConvexError("Advance not found.");
@@ -195,6 +199,10 @@ export async function recoverAdvanceHandler(
           throw new ConvexError("Repayment amount exceeds the outstanding balance.");
         }
 
+        if (planTotal(current.repaymentPlan ?? []) > outstandingMinor - recoverMinor) {
+          throw new ConvexError("Reduce the scheduled payroll deductions before recording this repayment.");
+        }
+
         // An inbound CHEQUE is held in CHEQUES_IN_HAND until clearance; it
         // has not entered a physical bank yet.
         if (method === "BANK_TRANSFER" || method === "CARD") {
@@ -207,12 +215,10 @@ export async function recoverAdvanceHandler(
           throwAppError(AppErrorCode.PAYROLL_BANK_NOT_APPLICABLE, "A cash or held-cheque repayment cannot name a bank account.");
         }
 
-        // Don't credit Employee Advances before the issuance that debited it has
-        // actually posted — otherwise the asset goes negative (issuance queued in
-        // a closed period, recovery posts now). Only enforced when the recovery
-        // would post now; if it too would queue, it drains after the issuance.
-        if (openingBasis.kind === "ORDINARY" && await isPostableNow(ctx, args.orgId, recoveryDate)) {
-          await assertAdvanceIssuancePosted(ctx, args.orgId, args.advanceId);
+        // A queued repayment may follow a pending issuance. An immediate one needs a posted debit.
+        if (openingBasis.kind === "ORDINARY") {
+          const posted = await isPostableNow(ctx, args.orgId, recoveryDate);
+          await requireAdvanceSource(ctx, args.orgId, args.advanceId, !posted);
         }
 
         const newRecovered = current.recoveredMinor + recoverMinor;

@@ -457,7 +457,7 @@ async function prepareOpening(ctx, currentPrepaid = false) {
   };
 }
 /** @typedef {Awaited<ReturnType<typeof prepareOpening>>} Opening */
-/** @typedef {Opening & {sources:Row[],prepaidId:string,supportsPlans:boolean}} ProvenOpening */
+/** @typedef {Opening & {sources:Row[],prepaidId:string}} ProvenOpening */
 /** @param {unknown} value @returns {number} */
 function minor(value) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
@@ -523,6 +523,7 @@ async function proveNativeSourceReaders(must, fixture) {
   const advances = rows(await must("query", "payroll:listAdvances", { orgId }));
   equal(advances.length, 1, "one native opening advance");
   equal(advances[0].amountMinor, 30001, "opening advance amount");
+  equal(advances[0].installments, [], "opening advance has no scheduled deductions");
   const partners = row(
     await must("query", "partnerEquity:list", { orgId, paginationOpts }),
   );
@@ -560,7 +561,6 @@ async function proveNativeSourceReaders(must, fixture) {
   equal(commissions.length, 1, "one distinct opening commission");
   equal(commissions[0].remainingMinor, 50003, "opening commission owing");
   equal(commissions[0].sourceStatus, "AVAILABLE", "commission source proven");
-  return "installments" in advances[0];
 }
 /** @param {Must} must @param {Opening} fixture */
 async function proveOpeningSources(must, fixture) {
@@ -577,7 +577,7 @@ async function proveOpeningSources(must, fixture) {
   equal(readback.journalStatus, "POSTED", "opening journal posted");
   assertOpeningAllocationRows(sources, allocations);
   await proveNoFakeBusinessRows(must, orgId);
-  const supportsPlans = await proveNativeSourceReaders(must, fixture);
+  await proveNativeSourceReaders(must, fixture);
   const journal = row(
     await must("query", "accountingLedger:getJournalEntry", {
       orgId,
@@ -615,7 +615,7 @@ async function proveOpeningSources(must, fixture) {
     (value) => value._id === prepaidSource?.documentId,
   );
   if (!prepaid) throw new Error("Opening prepaid source unavailable");
-  return { ...fixture, sources, prepaidId: id(prepaid._id), supportsPlans };
+  return { ...fixture, sources, prepaidId: id(prepaid._id) };
 }
 /** @param {Must} must @param {ProvenOpening} fixture */
 async function settleOpening(must, fixture) {
@@ -676,33 +676,30 @@ async function settleOpening(must, fixture) {
   const slips = async () => rows(await must("query", "payroll:listRunItems", { orgId, runId }));
   const draft = await slips();
   equal(draft.length, 1, "one draft payslip");
-  // The trusted main fixture must exercise both sides of the SCRUM-1207 transition.
-  const planned = "reviewKey" in draft[0];
-  equal(planned, fixture.supportsPlans, "consistent advance and payroll contracts");
-  if (planned) {
-    equal(draft[0].advanceDeductionMinor, 0, "no payroll deduction without an instruction");
-    equal(draft[0].netMinor, 50003, "native payroll netMinor before instruction");
-    await must("mutation", "payroll:setAdvancePlan", {
-      orgId, advanceId: sourceFor("advance"), expectedRevision: 0, expectedRecoveredMinor: 0,
-      installments: [{ date: Date.UTC(year, month, 1), amount: 30.001 }],
-    });
-  }
-  const review = planned ? { reviewed: (await slips()).map(slip => id(slip.reviewKey)) } : {};
-  await must("mutation", "payroll:approveRun", { orgId, runId, ...review });
+  id(draft[0].reviewKey);
+  equal(draft[0].advanceDeductionMinor, 0, "no payroll deduction without an instruction");
+  equal(draft[0].netMinor, 50003, "native payroll netMinor before instruction");
+  await must("mutation", "payroll:setAdvancePlan", {
+    orgId, advanceId: sourceFor("advance"), expectedRevision: 0, expectedRecoveredMinor: 0,
+    installments: [{ date: Date.UTC(year, month, 1), amount: 30.001 }],
+  });
+  const planned = await slips();
+  equal(planned.length, 1, "one planned payslip");
+  equal(planned[0].advanceDeductionMinor, 30001, "native payroll planned deduction");
+  equal(planned[0].netMinor, 20002, "native payroll planned netMinor");
+  await must("mutation", "payroll:approveRun", { orgId, runId, reviewed: [id(planned[0].reviewKey)] });
   const payslips = await slips();
   equal(payslips.length, 1, "one actual employee payslip");
-  for (const [field, amount] of [
-    ["grossMinor", 50003],
-    ["netMinor", 20002],
-    ["advanceDeductionMinor", 30001],
-    ["openingCommissionMinor", 50003],
-    ["commissionMinor", 0],
-    ["baseSalaryMinor", 0],
-  ])
-    equal(payslips[0][String(field)], amount, `native payroll ${field}`);
+  const expectedPay = {
+    grossMinor: 50003, netMinor: 20002, advanceDeductionMinor: 30001,
+    openingCommissionMinor: 50003, commissionMinor: 0, baseSalaryMinor: 0,
+  };
+  for (const [field, amount] of Object.entries(expectedPay))
+    equal(payslips[0][field], amount, `native payroll ${field}`);
   const beforePayRows = await journals(must, orgId), beforePay = beforePayRows.length;
-  const payout = { orgId, runId, method: "CASH", ...(planned ? { approvalRevision: 1 } : {}) };
-  await must("mutation", "payroll:payRun", payout);
+  const payout = { orgId, runId, method: "CASH", approvalRevision: 1 };
+  const paid = await must("mutation", "payroll:payRun", payout);
+  equal(row(paid).status, "PAID", "native payroll settled before replay");
   await refuses(
     () => must("mutation", "payroll:payRun", payout),
     "Only an approved payroll run can be paid.",
@@ -775,7 +772,7 @@ async function settleOpening(must, fixture) {
     openingDebitsMinor: 1924016,
     openingCreditsMinor: 1924016,
     closedSnapshotCompared: true,
-    payrollContract: planned ? "DEALER_INSTRUCTION" : "LEGACY",
+    payrollContract: "DEALER_INSTRUCTION",
     nativeSettlements: ["CLAIM", "OTHER_PAYABLE", "PAYROLL"],
     scope:
       "synthetic disposable organization; public API and native ledger readers",

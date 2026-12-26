@@ -10,6 +10,7 @@ import { isScrum1083Event } from "../../utils/scrum1083CloseEntryPayload";
 import { refuseNovemberCloseReversal } from "../scrum1083CloseEntry";
 import { isEstarRetiredEvent } from "../../utils/scrum1082EstarPayload";
 import { refuseEstarRetiredReversal } from "../scrum1082EstarEvent";
+import { assertNoPlannedAdvanceReversal } from "../../utils/payrollSourceLedger";
 import { assertNotNovemberCloseOccurrence } from "../scrum1083CloseOccurrence";
 import { enqueuePendingReversal, cancelPendingPostByKey } from "../outboxIngress";
 
@@ -132,6 +133,7 @@ export async function reverseEventIfPosted(
     if (isEstarRetiredEvent(originalEvent.eventType)) refuseEstarRetiredReversal();
     // SCRUM-1083: nor the payroll and advance events the close wrote through the ordinary hooks (engine refuses them too).
     await assertNotNovemberCloseOccurrence(ctx, originalEvent);
+    await assertNoPlannedAdvanceReversal(ctx, originalEvent);
     const period = await getOpenPeriodForDate(ctx, args.orgId, args.reversalDate);
     if (period) {
       await reverseAccountingEvent(ctx, {

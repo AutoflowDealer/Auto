@@ -136,10 +136,11 @@ test("native advance issuance, cash repayment and payroll deduction retain suppo
   expect((await readers(seed)).advances).toMatchObject({ status: "AVAILABLE", isReconciled: true,
     byCurrency: { JOD: { glBalanceMinor: 120_000, subledgerBalanceMinor: 120_000 } } });
   await owner.mutation(api.payroll.setCompensation, { orgId, userId: employeeId, monthlySalary: 40 });
+  await owner.mutation(api.payroll.setAdvancePlan, { orgId, advanceId: advance._id, expectedRevision: 0, expectedRecoveredMinor: 5000, installments: [{ date: Date.UTC(year, 0, 15), amount: 40 }] });
   clock.mockReturnValue(Date.UTC(year, 5, 15));
   const runId = await owner.mutation(api.payroll.createRun, { orgId, periodYear: year, periodMonth: 1 });
-  await owner.mutation(api.payroll.approveRun, { orgId, runId });
-  await owner.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" });
+  await owner.mutation(api.payroll.approveRun, { orgId, runId, reviewed: (await owner.query(api.payroll.listRunItems, { orgId, runId })).map(i => i.reviewKey) });
+  await owner.mutation(api.payroll.payRun, { orgId, runId, approvalRevision: 1, method: "CASH" });
   await settleScheduledOnly(seed.t, orgId);
   const before = await ledger(seed);
   expect((await readers(seed)).advances).toMatchObject({ status: "AVAILABLE", isReconciled: true,
