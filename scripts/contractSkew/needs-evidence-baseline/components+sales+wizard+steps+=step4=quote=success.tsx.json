@@ -5,7 +5,7 @@
     {
       "surface": "web",
       "file": "components/sales/wizard/steps/Step4QuoteSuccess.tsx",
-      "callSiteId": "components/sales/wizard/steps/Step4QuoteSuccess.tsx:136:24",
+      "callSiteId": "components/sales/wizard/steps/Step4QuoteSuccess.tsx:137:24",
       "functionId": "applications:createFromQuote",
       "contractPath": "confirmedCalculatedQuotationMinor",
       "kind": "TYPE_UNKNOWN",
@@ -20,7 +20,7 @@
     {
       "surface": "web",
       "file": "components/sales/wizard/steps/Step4QuoteSuccess.tsx",
-      "callSiteId": "components/sales/wizard/steps/Step4QuoteSuccess.tsx:227:25",
+      "callSiteId": "components/sales/wizard/steps/Step4QuoteSuccess.tsx:228:25",
       "functionId": "sales:completeFromQuote",
       "contractPath": "idempotencyKey",
       "kind": "TYPE_UNKNOWN",
