@@ -94,6 +94,10 @@ export function Step3Review({
         .filter(Boolean) as Array<{ vehicle: Doc<"vehicles">; unitPrice: number }>)
     : undefined;
 
+  const carsReady = selectedVehicles
+    ? selectedVehicles.length === wizardData.vehicleItems.length
+    : !!selectedVehicle;
+
   const isManualFinance = wizardData.selectedCompanyId === OTHER_COMPANY_ID;
 
   const selectedCompany = financeCompanies?.find(
@@ -209,8 +213,9 @@ export function Step3Review({
 
   const recipientName = wizardData.recipientName?.trim() ?? "";
 
+  const blocked = isSubmitting || !!unfinished || !carsReady || downPaymentCoversPrice;
   const handleGenerate = async () => {
-    if (isSubmitting || unfinished || !activeOrgId || !selectedResult || downPaymentCoversPrice) return;
+    if (blocked || !activeOrgId || !selectedResult) return;
 
     try {
       await submission.run("QUOTE", async () => {
@@ -281,7 +286,13 @@ export function Step3Review({
 
       <div className="divide-y border-y [overflow-wrap:anywhere]">
         <div className="space-y-2 py-4">
-          {selectedVehicles ? (
+          {!carsReady ? (
+            !unfinished?.blocker && (
+              orgVehicles === undefined
+                ? <p role="status">{t("WizChecking")}</p>
+                : <p role="alert" className="text-(--show-amber-text)">{t("WizReviewCarsMissing")}</p>
+            )
+          ) : selectedVehicles ? (
             <ReviewVehicleListCard vehicles={selectedVehicles} />
           ) : (
             selectedVehicle && (
@@ -368,7 +379,7 @@ export function Step3Review({
         backDisabled={isSubmitting}
         onNext={handleGenerate}
         next={t(isSubmitting ? "GeneratingQuote" : "GenerateQuote")}
-        disabled={isSubmitting || !!unfinished || !selectedResult || downPaymentCoversPrice}
+        disabled={blocked || !activeOrgId || !selectedResult}
         note={unfinished?.blocker?.kind === "pending" ? t("WizChecking") : null}
       />
     </div>

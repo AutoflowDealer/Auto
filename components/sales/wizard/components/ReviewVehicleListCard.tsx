@@ -15,7 +15,6 @@ interface ReviewVehicleListCardProps {
 export default function ReviewVehicleListCard({ vehicles, className }: ReviewVehicleListCardProps) {
   const { t } = useLanguage();
   const money = useMoneyDisplay();
-  const total = vehicles.reduce((sum, { unitPrice }) => sum + unitPrice, 0);
 
   return (
     <div className={cn("min-w-0 space-y-2 [overflow-wrap:anywhere]", className)}>
@@ -39,13 +38,6 @@ export default function ReviewVehicleListCard({ vehicles, className }: ReviewVeh
             </span>
           </div>
         ))}
-      </div>
-
-      <div className="flex items-baseline justify-between gap-2 border-t pt-2">
-        <span className="text-xs text-muted-foreground">{t("TotalVehiclesCount") ?? "Total"}</span>
-        <span className="text-lg font-bold">
-          {money.format(total)}
-        </span>
       </div>
     </div>
   );

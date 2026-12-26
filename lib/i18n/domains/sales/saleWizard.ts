@@ -11,6 +11,7 @@ export const saleWizardMessages = defineBilingualMessages({
   WizCashNext: ["Review the payments before you submit the sale", "راجع الدفعات قبل ما تسجّل البيع"],
   WizOpenNext: ["Continue in the deal", "كمّل بالصفقة"],
   WizReviewCustomer: ["Change customer", "غيّر العميل"],
+  WizReviewCarsMissing: ["A car on this quote is unavailable. Check the cars and prices.", "في سيارة بالعرض مش متاحة. راجع السيارات والأسعار."],
   WizReviewCar: ["Change car or price", "غيّر السيارة أو السعر"],
   WizReviewPayment: ["Change payment", "غيّر طريقة الدفع"],
   WizSteps: ["Steps of the sale", "خطوات البيع"],
