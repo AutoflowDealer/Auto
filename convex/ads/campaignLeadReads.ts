@@ -13,8 +13,7 @@ import { findConnection, isCheckableOrg, orgAccounts } from "./metaConnectionInt
 import { rethrowFixed } from "./metaConnectionErrors";
 import { readTrackedCampaignLeads } from "./metaLeadAttribution";
 import { requireMetaAdsPilotOrg } from "./metaPilot";
-import { isCurrentSpendFence } from "./metaSpendData";
-import { readyAccount } from "./metaSpendInternal";
+import { currentSnapshot } from "./metaSpendInternal";
 
 const leadAccess = [PERMISSIONS.VIEW_ADS_PERFORMANCE, PERMISSIONS.VIEW_LEADS];
 const MAX_FOLLOW_UP_READS = 40;
@@ -23,22 +22,6 @@ const outcome = v.union(v.literal("no_answer"), v.literal("contacted"));
 const unavailable = "Ad lead details are unavailable.";
 const leadSummary = { conversation: v.union(v.null(), v.object(conversationFields)), leadId: v.id("leads"), name: v.union(v.string(), v.null()) };
 const pageFields = { page: v.number(), lastPage: v.number() };
-
-function currentSnapshot(connection: Doc<"metaAdConnections"> | null, account: Doc<"metaAdAccounts">) {
-  const window = account.spendWindow;
-  const attribution = account.spendAttribution;
-  const verifiedAt = account.ownershipCheck?.checkedAt;
-  const syncedAt = account.lastSpendSyncAt;
-  const failure = account.spendFailure;
-  const verifiedWithSnapshot = attribution?.ownershipRevision === undefined
-    ? verifiedAt !== undefined && syncedAt !== undefined && syncedAt > verifiedAt
-    : attribution.ownershipRevision === (account.ownershipCheck?.revision ?? 0);
-  if (connection?.status !== "healthy" || !readyAccount(account, connection) || !window || !attribution ||
-      !isCurrentSpendFence(connection, account, window) || window.currency !== account.currency ||
-      !verifiedWithSnapshot ||
-      (failure?.reason === "ownership_unavailable" && isCurrentSpendFence(connection, account, failure))) return null;
-  return { window, attribution };
-}
 
 async function describeLead(ctx: QueryCtx, lead: Doc<"leads">, inbox: boolean) {
   const customer = await ctx.db.get(lead.customerId);
