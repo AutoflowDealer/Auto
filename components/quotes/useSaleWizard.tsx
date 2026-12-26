@@ -75,7 +75,8 @@ export function useSaleWizard(orgId: Id<"organizations">, access: Pick<QuoteAcce
   const customerLoading = !!customerId && access.customers && customer === undefined;
 
   // Only a new sale takes the customer the address names; a resumed one never does.
-  const linkedCustomerId = access.customers ? customerId ?? undefined : undefined;
+  const linkedCustomer = customer instanceof Error ? null : customer;
+  const linkedCustomerId = linkedCustomer?._id;
 
   function seed(): Seed | undefined {
     if (!leadId && !customerId && !vehicleId && !likeId) return undefined;
@@ -119,9 +120,9 @@ export function useSaleWizard(orgId: Id<"organizations">, access: Pick<QuoteAcce
     wizard,
     draft,
     types,
-    prefill: prefillOf({ leadId, customerId, vehicleId, likeId }, customer instanceof Error ? null : customer, likeCar, likeLoading || customerLoading),
-    /** A new sale waits only for the car it copies, as its form reads that once. */
-    blocked: likeLoading,
+    prefill: prefillOf({ leadId, customerId, vehicleId, likeId }, linkedCustomer, likeCar, likeLoading || customerLoading),
+    /** A new sale reads its initial values once. */
+    blocked: likeLoading || customerLoading,
     start: () => start(null),
     resume: (saved: Draft) =>
       setOpened({

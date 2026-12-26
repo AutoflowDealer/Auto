@@ -298,11 +298,6 @@ export function Step4QuoteSuccess({
   );
   const firstConsignedVehicleId = quoteVehicleIds.find((id) => consignedLines[id]);
 
-  // An INSTALLMENT quote on a consigned car may now settle direct-to-supplier:
-  // the finance company's side of that settlement is recorded on the finance
-  // application, and the postings that assumed the money arrived here are
-  // skipped. The section still never rewrites the operator's choice.
-
   const orgBranding = {
     name: orgSettings?.dealershipName,
     legalName: orgSettings?.legalCompanyName,
@@ -323,7 +318,6 @@ export function Step4QuoteSuccess({
       markQuoteShared({ orgId: activeOrgId, quoteId, status: "SHARED" }).catch(() => {});
     }
   };
-
 
   return (
     <>

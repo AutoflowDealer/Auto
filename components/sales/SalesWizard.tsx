@@ -9,6 +9,7 @@ import { useOrg } from "@/components/providers/OrgProvider";
 import { CustomerRecordRead } from "@/components/sales/wizard/components/CustomerRecordRead";
 import { StepFooter, WizardFrame } from "@/components/sales/wizard/components/WizardFrame";
 import { draftWords } from "@/components/sales/wizard/draftWords";
+import { useDraftCleanup, type DraftRevision, type HeldRevision } from "@/components/sales/wizard/hooks/useDraftCleanup";
 import { useSaleFacts } from "@/components/sales/wizard/hooks/useSaleFacts";
 import {
   effectivePayment,
@@ -27,6 +28,7 @@ import { CustomerStep } from "@/components/sales/wizard/steps/CustomerStep";
 import { FinanceStep, PaymentChoice } from "@/components/sales/wizard/steps/PaymentStep";
 import { Step3Review } from "@/components/sales/wizard/steps/Step3Review";
 import { Step4QuoteSuccess } from "@/components/sales/wizard/steps/Step4QuoteSuccess";
+import { useQuoteCompletionLock } from "@/components/sales/wizard/steps/quoteCompletionLock";
 import type { PaymentType, WizardData, WizardLaunchSeed } from "@/components/sales/wizard/types";
 import { BoardSkeleton } from "@/components/tasks/TaskBoard";
 import { toast } from "@/components/ui/sonner";
@@ -46,39 +48,8 @@ export interface WizardDraft {
 }
 
 type Seed = Partial<WizardData> & WizardLaunchSeed;
-type DraftRevision = { id: Id<"wizardDrafts">; savedAt: number };
-type HeldRevision = Promise<DraftRevision | undefined>;
 
 const AUTOSAVE_DELAY_MS = 1500;
-
-function useDraftCleanup(orgId: Id<"organizations"> | null | undefined) {
-  const clearDraft = useMutation(api.wizardDrafts.clearDraft);
-  const busy = useRef(false);
-  const [state, setState] = useState<"idle" | "clearing" | "failed" | "cleared" | "changed">("idle");
-
-  async function discard(revision: DraftRevision | HeldRevision) {
-    if (busy.current) return "busy";
-    if (!orgId) {
-      setState("failed");
-      return "failed";
-    }
-    busy.current = true;
-    setState("clearing");
-    try {
-      const expected = await revision;
-      const result = expected ? await clearDraft({ orgId, expected }) : "cleared";
-      setState(result === "changed" ? "changed" : "cleared");
-      return result === "changed" ? "changed" : "cleared";
-    } catch {
-      setState("failed");
-      return "failed";
-    } finally {
-      busy.current = false;
-    }
-  }
-
-  return { state, discard };
-}
 
 /** A sale that was not saved before: empty, from a link, or from an approved request. */
 function newSale(payment: PaymentType | null, seed: Seed | undefined, customerId: string | undefined): SaleState {
@@ -259,7 +230,8 @@ function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLin
   /** Back from the finance page returns to the question, with the answer kept. */
   const [asking, setAsking] = useState(false);
   const [ready, setReady] = useState<ReadyQuote | null>(null);
-  const [submitting, setSubmitting] = useState(false);
+  const submission = useQuoteCompletionLock<"QUOTE">();
+  const submitting = submission.busy !== null;
   const [pendingSources, setPendingSources] = useState(0);
   const working = submitting || pendingSources > 0;
   const savedRevision = useRef<HeldRevision>(Promise.resolve(openedRevision));
@@ -482,7 +454,7 @@ function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLin
           unfinished={unfinishedStep ? { step: unfinishedStep, blocker: progress.blockers[unfinishedStep] } : null}
           onStep={go}
           onBack={() => go(3)}
-          onSubmitting={setSubmitting}
+          submission={submission}
           onSuccess={finish}
         />
       )}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Id, Doc } from "@/convex/_generated/dataModel";
@@ -25,6 +25,7 @@ import  ReviewVehicleListCard  from "../components/ReviewVehicleListCard";
 import  ReviewCustomerCard  from "../components/ReviewCustomerCard";
 import  ReviewFinanceSummary, { documentDisplayName }  from "../components/ReviewFinanceSummary";
 import { buildWizardQuotePayload } from "../quotePayload";
+import type { QuoteCompletionLock } from "./quoteCompletionLock";
 
 export function Step3Review({
   paymentType,
@@ -33,7 +34,7 @@ export function Step3Review({
   unfinished,
   onStep,
   onBack,
-  onSubmitting,
+  submission,
   onSuccess,
 }: {
   paymentType: "CASH" | "INSTALLMENT";
@@ -43,7 +44,7 @@ export function Step3Review({
   unfinished: { step: 1 | 2 | 3; blocker: Blocker | null } | null;
   onStep: (step: WizardStep) => void;
   onBack: () => void;
-  onSubmitting?: (pending: boolean) => void;
+  submission: QuoteCompletionLock<"QUOTE">;
   onSuccess: (data: {
     quoteId: Id<"quotes">;
     selectedVehicle?: Doc<"vehicles">;
@@ -55,8 +56,7 @@ export function Step3Review({
   const { activeOrgId } = useOrg();
   const { t, isRtl } = useLanguage();
   const saveQuote = useMutation(api.quotes.saveQuote);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const pending = useRef(false);
+  const isSubmitting = submission.busy !== null;
 
   // SCRUM-689: resolve the quoted car(s) from the org's whole live stock rather
   // than per-status lists, so a held, sold or sourced car still reviews and
@@ -208,56 +208,50 @@ export function Step3Review({
   const recipientName = wizardData.recipientName?.trim() ?? "";
 
   const handleGenerate = async () => {
-    if (pending.current || unfinished || !activeOrgId || !selectedResult || downPaymentCoversPrice) return;
-
-    pending.current = true;
-    setIsSubmitting(true);
-    onSubmitting?.(true);
+    if (isSubmitting || unfinished || !activeOrgId || !selectedResult || downPaymentCoversPrice) return;
 
     try {
-      const quotePayload = buildWizardQuotePayload({
-        orgId: activeOrgId,
-        customerId: selectedCustomer._id,
-        paymentType,
-        wizardData,
-        selectedResult,
-        recipientName,
-        manualProviderName: t("OtherFinanceOption" as any),
-      });
+      await submission.run("QUOTE", async () => {
+        const quotePayload = buildWizardQuotePayload({
+          orgId: activeOrgId,
+          customerId: selectedCustomer._id,
+          paymentType,
+          wizardData,
+          selectedResult,
+          recipientName,
+          manualProviderName: t("OtherFinanceOption" as any),
+        });
 
-      const quoteId = await saveQuote({
-        ...quotePayload,
-        orgId: quotePayload.orgId as Id<"organizations">,
-        vehicleId: quotePayload.vehicleId as Id<"vehicles">,
-        vehicleItems: quotePayload.vehicleItems as
-          | Array<{ vehicleId: Id<"vehicles">; unitPrice: number }>
-          | undefined,
-        customerId: quotePayload.customerId as Id<"customers">,
-        leadId: quotePayload.leadId as Id<"leads"> | undefined,
-        companyId: quotePayload.companyId as Id<"financeCompanies"> | undefined,
-        customerEligibilityStatusIds: quotePayload.customerEligibilityStatusIds as
-          | Id<"orgCustomerStatuses">[]
-          | undefined,
-      });
+        const quoteId = await saveQuote({
+          ...quotePayload,
+          orgId: quotePayload.orgId as Id<"organizations">,
+          vehicleId: quotePayload.vehicleId as Id<"vehicles">,
+          vehicleItems: quotePayload.vehicleItems as
+            | Array<{ vehicleId: Id<"vehicles">; unitPrice: number }>
+            | undefined,
+          customerId: quotePayload.customerId as Id<"customers">,
+          leadId: quotePayload.leadId as Id<"leads"> | undefined,
+          companyId: quotePayload.companyId as Id<"financeCompanies"> | undefined,
+          customerEligibilityStatusIds: quotePayload.customerEligibilityStatusIds as
+            | Id<"orgCustomerStatuses">[]
+            | undefined,
+        });
 
-      toast.success(t("QuoteSavedSuccess"));
-      onSuccess({
-        quoteId: quoteId as Id<"quotes">,
-        selectedVehicle,
-        selectedVehicles,
-        selectedCompany,
-        selectedResult: {
-          ...selectedResult,
-          recipientName: recipientName || `${selectedCustomer.firstName} ${selectedCustomer.lastName}`,
-        },
+        toast.success(t("QuoteSavedSuccess"));
+        onSuccess({
+          quoteId: quoteId as Id<"quotes">,
+          selectedVehicle,
+          selectedVehicles,
+          selectedCompany,
+          selectedResult: {
+            ...selectedResult,
+            recipientName: recipientName || `${selectedCustomer.firstName} ${selectedCustomer.lastName}`,
+          },
+        });
       });
     } catch (error) {
       console.error(error);
       toast.error(getLocalizedErrorMessage(error, t));
-    } finally {
-      pending.current = false;
-      setIsSubmitting(false);
-      onSubmitting?.(false);
     }
   };
 

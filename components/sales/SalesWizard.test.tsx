@@ -145,6 +145,25 @@ describe("the four steps", () => {
     expect(screen.getByText("ready quote_1 CASH Nour")).toBeTruthy();
   });
 
+  test("a recovered Review cannot submit again while its first quote is pending", async () => {
+    let complete: (id: string) => void = () => undefined;
+    saleServer.mutations["quotes:saveQuote"] = () => new Promise((resolve) => { complete = resolve; });
+    const props = { resumeDraft: stored(FINANCED) };
+    const view = open(props);
+    press("Generate Quote");
+    const valuations = saleServer.answers["finance:listValuations"];
+    saleServer.answers["finance:listValuations"] = () => { throw new Error("synthetic read refusal"); };
+    view.rerender(wizard(props));
+    expect(screen.getByRole("alert").textContent).toBe("Financing options could not be loaded.");
+    saleServer.answers["finance:listValuations"] = valuations;
+    view.rerender(wizard(props));
+    fireEvent.click(button(/Generate Quote|Generating/));
+    expect(saleServer.to("quotes:saveQuote")).toHaveLength(1);
+    expect(button(/^Generating/).disabled).toBe(true);
+    await act(async () => complete("quote_1"));
+    expect(screen.getByText("ready quote_1 INSTALLMENT Nour")).toBeTruthy();
+  });
+
   test("a cash sale: car, cash, customer, review, ready", async () => {
     saleServer.mutations["quotes:saveQuote"] = async () => "quote_1";
     open();

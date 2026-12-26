@@ -77,7 +77,6 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
 vi.mock("@/components/ui/sonner", () => ({
   toast: { success: (text: string) => state.said.push(text), error: (text: string) => state.said.push(text) },
 }));
-// Other screens, opened from here with what this page gives them.
 vi.mock("@/components/sales/SalesWizard", () => ({
   SalesWizard: (props: Record<string, unknown>) => {
     state.wizard = props;
@@ -446,16 +445,14 @@ describe("a new sale", () => {
     expect(state.wizard).toMatchObject({ initialDraft: { sourceLikeVehicle: { make: "Kia", model: "Rio", year: 2020 } } });
   });
 
-  test.each([
-    ["customerId=c1", "customers:get"],
-    ["sourceLikeVehicleId=v9", "vehicles:get"],
-  ])("a refused prefill read for %s leaves the new sale available", (search, query) => {
-    state.search = search;
-    state.answers[query] = new Error("synthetic prefill refusal");
-    render(<SalesHomePage />);
-    press("New sale");
-    expect(state.wizard).toMatchObject({ paymentType: null, initialDraft: { sourceLikeVehicle: undefined } });
-  });
+  test.each([["customerId=c1", "customers:get"], ["sourceLikeVehicleId=v9", "vehicles:get"]])(
+    "a refused prefill read for %s leaves the new sale available", (search, query) => {
+      state.search = search;
+      state.answers[query] = new Error("synthetic prefill refusal");
+      render(<SalesHomePage />);
+      press("New sale");
+      expect(state.wizard).toMatchObject({ paymentType: null, initialCustomerId: undefined });
+    });
 
   test("a plain start carries nothing over", () => {
     render(<SalesHomePage />);
@@ -471,9 +468,7 @@ describe("a new sale", () => {
     }];
     render(<SalesHomePage />);
     press("Carry on with it: 2020 Kia Rio");
-    expect(state.wizard).toMatchObject({ paymentType: "CASH", initialDraft: { vehicleId: "v1" } });
-    expect((state.wizard as Record<string, unknown>).initialCustomer).toBeUndefined();
-    expect((state.wizard as Record<string, unknown>).initialCustomerId).toBeUndefined();
+    expect(state.wizard).toMatchObject({ paymentType: "CASH", initialDraft: { vehicleId: "v1" }, initialCustomerId: undefined });
   });
 
   test("the unfinished one goes on where it stopped, and is deleted only after a question", async () => {
@@ -481,7 +476,6 @@ describe("a new sale", () => {
       _id: "d1", paymentType: "INSTALLMENT", currentStep: 2, wizardData: { vehicleId: "v1" }, savedAt: NOW - DAY,
     };
     render(<SalesHomePage />);
-    // What it holds, not the step it was left on. Finance with no company was never chosen (D5).
     expect(screen.getByText("One car · Payment not chosen · No customer yet")).toBeTruthy();
     press("Delete the draft");
     expect(state.sent).toEqual([]);

@@ -71,6 +71,7 @@ vi.mock("../components/ReviewVehicleListCard", () => ({ default: () => null }));
 vi.mock("../components/ReviewCustomerCard", () => ({ default: () => null }));
 
 import { Step3Review } from "./Step3Review";
+import { useQuoteCompletionLock } from "./quoteCompletionLock";
 import { OTHER_COMPANY_ID } from "../types";
 import { fromStored, toStored } from "../saleDraft";
 
@@ -79,6 +80,11 @@ const customer = { _id: "customer_1", firstName: "QA", lastName: "TEST" } as unk
 const onStep = vi.fn();
 type Unfinished = ComponentProps<typeof Step3Review>["unfinished"];
 
+function ReviewWithLock(props: Omit<ComponentProps<typeof Step3Review>, "submission">) {
+  const submission = useQuoteCompletionLock<"QUOTE">();
+  return <Step3Review {...props} submission={submission} />;
+}
+
 function renderReview(
   downPayment: number,
   selectedCompanyId: string = COMPANY,
@@ -86,7 +92,7 @@ function renderReview(
   unfinished: Unfinished = null
 ) {
   return render(
-    <Step3Review
+    <ReviewWithLock
       paymentType="INSTALLMENT"
       wizardData={{
         vehicleId: VEHICLE,
