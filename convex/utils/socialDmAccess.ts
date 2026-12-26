@@ -1,4 +1,5 @@
 import { v, type Infer } from "convex/values";
+import { internal } from "../_generated/api";
 import { recordDmContact } from "./leadActivity";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
@@ -11,6 +12,21 @@ const dmTarget = v.object({
   customerId: v.id("customers"),
   leadId: v.optional(v.id("leads")),
 });
+
+/** Keep the existing routing choice. Freeze what the referral or sole open lead proved at receipt. */
+export async function socialLeadAtIntake(ctx: MutationCtx, orgId: Id<"organizations">, customerId: Id<"customers">, adId?: string) {
+  const active = () => ctx.db.query("leads")
+    .withIndex("by_org_customer", q => q.eq("orgId", orgId).eq("customerId", customerId))
+    .filter(q => q.and(q.neq(q.field("isDeleted"), true), q.neq(q.field("stage"), "WON"), q.neq(q.field("stage"), "LOST")));
+  const [first, second] = await active().take(2);
+  if (!first) return { leadId: undefined, certain: true };
+  if (!adId) return { leadId: first._id, certain: !second };
+  if (first.adAttribution?.adId !== adId) return { leadId: first._id, certain: false };
+  const sibling = second && await active().filter(q => q.and(
+    q.neq(q.field("_id"), first._id), q.eq(q.field("adAttribution.adId"), adId)
+  )).first();
+  return { leadId: first._id, certain: !sibling };
+}
 
 export const manualReplyFields = {
   manualReplyText: v.string(),
@@ -36,6 +52,15 @@ export async function saveDeliveredReply(
   const event = await requireOwnedRow(ctx, target.orgId, table, eventId);
   await ctx.db.patch(eventId, { ...stamp, dmContactChecked: true });
   if (target.leadId && event.customerId === target.customerId && event.leadId === target.leadId) {
+    const remaining = await ctx.meta.getTransactionMetrics();
+    // The receipt may have rebuilt a long conversation. Leave capacity for the lead,
+    // customer and aggregate writes, or schedule only the bookkeeping, never the send.
+    if (remaining.bytesRead.remaining < 6 * 1024 * 1024 || remaining.bytesWritten.remaining < 2 * 1024 * 1024) {
+      await ctx.scheduler.runAfter(0, internal.leadReplies.finishDmContact, {
+        eventId, leadId: target.leadId, customerId: target.customerId, at: stamp.manualRepliedAt,
+      });
+      return;
+    }
     await recordDmContact(ctx, { ...event, ...stamp });
   }
 }

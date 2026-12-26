@@ -15,6 +15,8 @@ const socialEventReplyFields = {
   autoReplyRetryCount: v.optional(v.number()),
   manualReplyText: v.optional(v.string()),
   manualRepliedAt: v.optional(v.number()),
+  // Missing on legacy events. Null means the original conversation did not identify one lead.
+  dmContactLeadId: v.optional(v.union(v.id("leads"), v.null())),
   dmContactChecked: v.optional(v.boolean()),
   manualRepliedByUserId: v.optional(v.id("users")),
   manualReplyAiDraftId: v.optional(v.id("aiDrafts")),

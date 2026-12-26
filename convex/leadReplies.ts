@@ -121,6 +121,22 @@ export const waiting = query({
   },
 });
 
+/** A newer reply or changed link supersedes the delayed work. Tenancy comes from the stored event. */
+export const finishDmContact = internalMutation({
+  args: {
+    eventId: v.union(v.id("facebookEvents"), v.id("instagramEvents")),
+    leadId: v.id("leads"), customerId: v.id("customers"), at: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const event = await ctx.db.get(args.eventId);
+    if (event?.manualRepliedAt === args.at && event.leadId === args.leadId && event.customerId === args.customerId) {
+      await recordDmContact(ctx, event);
+    }
+    return null;
+  },
+});
+
 /** SCRUM-1289. Only pre-deploy human DM stamps need replay. Leave the conversation history intact. */
 export const backfillContactPage = internalMutation({
   args: { platform: v.union(v.literal("facebook"), v.literal("instagram")), cursor: v.union(v.null(), v.string()) },
@@ -130,7 +146,7 @@ export const backfillContactPage = internalMutation({
   handler: async (ctx, { platform, cursor }) => {
     const table = platform === "instagram" ? "instagramEvents" : "facebookEvents";
     // Each decision removes its event from the index range. Restart from the front even after
-    // interruption. Keep space for the next event, lead, customer, sibling check and trigger reads.
+    // interruption. Keep space for the next event, lead, customer and trigger reads.
     if (cursor !== null && !/^\d{1,9}$/.test(cursor)) throw new Error("Invalid repair page.");
     const pending = () => ctx.db.query(table).withIndex("by_kind_manual_reply", q =>
       q.eq("kind", "dm").eq("dmContactChecked", undefined).gt("manualRepliedAt", 0)

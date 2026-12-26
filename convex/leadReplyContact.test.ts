@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { adsModules } from "../test-utils/metaAdsFixtures";
 import { connectedAdsOrg } from "../test-utils/metaOwnershipFixtures";
 import { readSocialConversationSyncCount, resetSocialConversationSyncCount } from "./aggregates";
+import { saveDeliveredReply } from "./utils/socialDmAccess";
 import { internal } from "./_generated/api";
 
 const modules = adsModules(import.meta.glob("./**/*.*s"));
@@ -121,6 +122,10 @@ test.each(["instagram", "facebook"] as const)("%s inbound default cannot credit 
   }));
   const first = await lead("9001");
   const second = await lead("9002");
+  const moved = await t.run(ctx => ctx.db.insert("customers", { orgId, firstName: "Moved", lastName: "Buyer" }));
+  const beforeReply = async (adId?: string) => {
+    if (!adId) await t.run(ctx => ctx.db.patch(second, { customerId: moved }));
+  };
   const dmTarget = { orgId, customerId, leadId: first };
   const reply = { manualReplyText: "Thanks", manualRepliedByUserId: actor, dmTarget };
   for (const adId of ["9002", undefined, "9001"]) {
@@ -131,17 +136,56 @@ test.each(["instagram", "facebook"] as const)("%s inbound default cannot credit 
         { ...args, senderInstagramId: "buyer" });
       expect(event?.leadId).toBe(first);
       if (!event) throw new Error("Missing Instagram DM");
+      await beforeReply(adId);
       await t.mutation(internal.instagramEngagement.saveManualReply, { ...reply, instagramEventId: event.eventId });
     } else {
       const event = await t.mutation(internal.facebookEngagement.handleIncomingFacebookEvent,
         { ...args, senderFacebookId: "buyer" });
       expect(event?.leadId).toBe(first);
       if (!event) throw new Error("Missing Messenger DM");
+      await beforeReply(adId);
       await t.mutation(internal.facebookEngagement.saveManualReply, { ...reply, facebookEventId: event.eventId });
     }
     expect((await t.run(ctx => ctx.db.get(first)))?.lastDmContact?.at).toBe(adId === "9001" ? Date.now() : undefined);
     expect((await t.run(ctx => ctx.db.get(second)))?.lastDmContact).toBeUndefined();
+    await t.run(ctx => ctx.db.patch(second, { customerId }));
   }
+});
+
+test("a new sole lead qualifies, a historical default without evidence stays open", async () => {
+  const { t, orgId, actor } = await setup();
+  const inbound = await t.mutation(internal.facebookEngagement.handleIncomingFacebookEvent,
+    { orgId, senderFacebookId: "solo", kind: "dm", externalId: "new-solo", text: "Available?" });
+  if (!inbound?.leadId || !inbound.customerId) throw new Error("Expected an automatically created lead");
+  const { customerId, leadId } = inbound;
+  await t.run(ctx => ctx.db.insert("facebookEvents", { orgId, customerId, leadId, senderFacebookId: "solo",
+    kind: "dm", externalId: "legacy", manualRepliedAt: Date.now(), manualRepliedByUserId: actor }));
+  expect(await repair(t, "facebook")).toBe(0);
+  await t.mutation(internal.facebookEngagement.saveManualReply, { facebookEventId: inbound.eventId,
+    manualRepliedByUserId: actor, manualReplyText: "Yes", dmTarget: { orgId, customerId, leadId } });
+  expect((await t.run(ctx => ctx.db.get(leadId)))?.lastDmContact).toEqual({ customerId, at: Date.now() });
+});
+
+test("a near-limit send commits its receipt and finishes lead credit without another provider call", async () => {
+  vi.useFakeTimers();
+  const { t, orgId, customerId, leadId, eventId } = await historySetup();
+  const actor = await t.run(async ctx => (await ctx.db.query("users").take(5)).find(user => user.clerkId === "ads_owner"));
+  if (!actor) throw new Error("Missing actor");
+  await t.run(ctx => ctx.db.patch(eventId, { leadId, dmContactLeadId: leadId }));
+  const at = Date.now();
+  const usage = await t.run(async ctx => {
+    const metrics = await ctx.meta.getTransactionMetrics();
+    const nearLimit = { ...ctx, meta: { ...ctx.meta, getTransactionMetrics: async () => ({
+      ...metrics, bytesRead: { used: 15_000_000, remaining: 1_000_000 },
+    }) } };
+    await saveDeliveredReply(nearLimit, "instagramEvents", eventId, {
+      manualReplyText: "Yes", manualRepliedByUserId: actor._id, dmTarget: { orgId, customerId, leadId },
+    }, null);
+    return { at: (await ctx.db.get(eventId))?.manualRepliedAt, projected: !!(await ctx.db.get(leadId))?.lastDmContact };
+  });
+  expect(usage).toEqual({ at, projected: false });
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect((await t.run(ctx => ctx.db.get(leadId)))?.lastDmContact).toEqual({ customerId, at });
 });
 
 test("history repair stops before large linked rows exhaust the transaction and resumes without losing rows", async () => {
@@ -150,8 +194,9 @@ test("history repair stops before large linked rows exhaust the transaction and 
   for (let n = 0; n < 20; n++) {
     await t.runUnwrapped(async ctx => {
       const customerId = await ctx.db.insert("customers", { orgId, firstName: "Buyer", lastName: String(n) });
-      const leadId = await ctx.db.insert("leads", { orgId, customerId, stage: "NEW", source: "ad", notes });
-      await ctx.db.insert("facebookEvents", { orgId, customerId, leadId, senderFacebookId: String(n), externalId: String(n),
+      const leadId = await ctx.db.insert("leads", { orgId, customerId, stage: "NEW", source: "ad", notes,
+        adAttribution: { source: "messenger", adId: "9001", capturedAt: Date.now() } });
+      await ctx.db.insert("facebookEvents", { orgId, customerId, leadId, senderFacebookId: String(n), externalId: String(n), adReferral: { adId: "9001", at: Date.now() },
         kind: "dm", manualRepliedAt: Date.now(), manualRepliedByUserId: actor });
     });
   }
