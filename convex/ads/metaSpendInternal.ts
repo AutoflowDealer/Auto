@@ -9,7 +9,8 @@ import { campaignDayValidator, MAX_SPEND_ROWS, spendWindowValidator, type SpendW
 
 const fenceFields = { generation: v.number(), identityVersion: v.number() };
 const targetFields = { orgId: v.id("organizations"), accountId: v.id("metaAdAccounts") };
-const attemptFields = { ...fenceFields, selectionVersion: v.number(), startedAt: v.number(), currency: v.string() };
+const attemptFields = { ...fenceFields, selectionVersion: v.number(), startedAt: v.number(), currency: v.string(),
+  ownershipRevision: v.optional(v.number()) };
 type SpendAttempt = {
   orgId: Id<"organizations">;
   accountId: Id<"metaAdAccounts">;
@@ -18,9 +19,10 @@ type SpendAttempt = {
   selectionVersion: number;
   startedAt: number;
   currency: string;
+  ownershipRevision?: number;
 };
 
-function readyAccount(account: Doc<"metaAdAccounts">, connection: Doc<"metaAdConnections">): boolean {
+export function readyAccount(account: Doc<"metaAdAccounts">, connection: Doc<"metaAdConnections">): boolean {
   return account.status === "healthy" && account.reasonCode !== "deselected" &&
     account.ownershipCheck !== undefined && isCurrent(connection, account.ownershipCheck) &&
     !(account.ownershipFailure && isCurrent(connection, account.ownershipFailure));
@@ -47,6 +49,7 @@ export const readSpendStart = internalQuery({
         !connection.identityPageId || !readyAccount(account, connection)) return null;
     return { sealed, account: { metaAccountId: account.metaAccountId, currency: account.currency },
       generation: connection.generation, identityVersion: connection.identityVersion, selectionVersion: account.selectionVersion ?? 0,
+      ownershipRevision: account.ownershipCheck?.revision ?? 0,
       identity: { pageId: connection.identityPageId, instagramId: connection.identityInstagramId } };
   },
 });
@@ -55,6 +58,7 @@ async function isCurrentAttempt(ctx: QueryCtx, attempt: SpendAttempt, account: D
   const row = await findConnection(ctx, attempt.orgId);
   return row?.status === "healthy" && isCurrent(row, attempt) && await isCheckableOrg(ctx, attempt.orgId) &&
     readyAccount(account, row) && account.currency === attempt.currency &&
+    (account.ownershipCheck?.revision ?? 0) === (attempt.ownershipRevision ?? 0) &&
     (account.selectionVersion ?? 0) === attempt.selectionVersion &&
     (account.lastSpendAttemptStartedAt ?? 0) < attempt.startedAt;
 }
@@ -93,6 +97,7 @@ export const publishSpend = internalMutation({
     result: v.union(v.object({ kind: v.literal("failed"), reason: v.string() }),
       v.object({ kind: v.literal("ok"), window: spendWindowValidator, days: v.array(campaignDayValidator),
         timeZone: v.string(), trackingSince: v.string(), mappingComplete: v.boolean(),
+        ownedAdIds: v.optional(v.array(v.string())), ownedAdsComplete: v.optional(v.boolean()),
         links: v.array(v.object({ adId: v.string(), metaCampaignId: v.string() })) })),
   },
   handler: async (ctx, args) => {
@@ -144,7 +149,8 @@ export const publishSpend = internalMutation({
       lastSpendSyncAt: now,
       lastSpendAttemptStartedAt: args.startedAt,
       spendWindow: { ...fence, ...result.window, currency: args.currency },
-      spendAttribution: { timeZone: result.timeZone, trackingSince, mappingComplete: result.mappingComplete, ads },
+      spendAttribution: { timeZone: result.timeZone, trackingSince, mappingComplete: result.mappingComplete, ads,
+        ownedAdIds: result.ownedAdIds, ownedAdsComplete: result.ownedAdsComplete, ownershipRevision: args.ownershipRevision },
       spendFailure: undefined,
     });
     return true;

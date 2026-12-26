@@ -109,7 +109,8 @@ export const recordOwnership = internalMutation({
       await ctx.db.patch(account._id, { ownershipFailure: { reasonCode: outcome.reasonCode, at: now, ...fence } });
     } else {
       const { kind: _kind, ...counts } = outcome;
-      await ctx.db.patch(account._id, { ownershipCheck: { ...counts, checkedAt: now, ...fence }, ownershipFailure: undefined });
+      const revision = (account.ownershipCheck?.revision ?? 0) + 1;
+      await ctx.db.patch(account._id, { ownershipCheck: { ...counts, checkedAt: now, revision, ...fence }, ownershipFailure: undefined });
     }
     return { applied: true };
   },

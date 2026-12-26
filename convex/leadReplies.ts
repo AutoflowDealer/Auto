@@ -1,8 +1,7 @@
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { LEAD_STAGES } from "./constants";
-import { ACTIVE_LEADS_CAP } from "./utils/leadStageHelpers";
+import { readOpenLeads } from "./utils/leadStageHelpers";
 import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { inTurn, readBoundedStream } from "./utils/transactionReadHeadroom";
@@ -45,26 +44,6 @@ async function customerChats(ctx: QueryCtx, orgId: Id<"organizations">, customer
   };
 }
 
-const OPEN_STAGES = LEAD_STAGES.filter((stage) => stage !== "WON" && stage !== "LOST");
-
-/** The dashboard's open leads, read under the same headroom budget as the messages. */
-async function openLeads(ctx: QueryCtx, orgId: Id<"organizations">) {
-  const rows: Doc<"leads">[] = [];
-  let complete = true;
-  await inTurn(OPEN_STAGES, async (stage) => {
-    if (!complete) return;
-    const remaining = ACTIVE_LEADS_CAP - rows.length;
-    const read = await readBoundedStream(
-      ctx,
-      ctx.db.query("leads").withIndex("by_org_stage", (q) => q.eq("orgId", orgId).eq("stage", stage)),
-      remaining
-    );
-    rows.push(...read.docs.slice(0, remaining));
-    complete = !read.outOfHeadroom && read.docs.length <= remaining;
-  });
-  return { rows: rows.filter((lead) => !lead.isDeleted), complete };
-}
-
 const lastWorked =(lead: Doc<"leads">) => lead.updatedAt ?? lead._creationTime;
 
 /**
@@ -93,7 +72,7 @@ export const waiting = query({
   handler: async (ctx, args) => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_LEADS]);
 
-    const open = await openLeads(ctx, args.orgId);
+    const open = await readOpenLeads(ctx, args.orgId);
     const customerIds = [
       ...new Set([...open.rows].sort((a, b) => lastWorked(b) - lastWorked(a)).map((lead) => lead.customerId)),
     ];
