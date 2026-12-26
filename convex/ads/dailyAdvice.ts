@@ -2,11 +2,8 @@ import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import { internalAction } from "../_generated/server";
 import { internalMutation } from "../functions";
-import { writeAdExplanations } from "../domains/ai/anthropicAdapter";
-import { openSealedKey } from "../domains/ai/draftLifecycle";
-import { readSealedProviderKey, type SealedProviderKey } from "../domains/ai/keyStore";
+import { writeDailyAdvice, readSealedProviderKey, type SealedProviderKey } from "../domains/ai";
 import { sinkEgress } from "../utils/egressSink";
-import { getValidatedEnv } from "../utils/env";
 import { explain, writingInstructions, writingRequest } from "./adExplanation";
 import { dailyPicks, type Signal } from "./adSignals";
 import { adviceClock, today } from "./adviceState";
@@ -20,7 +17,7 @@ const scope = { orgId: v.id("organizations") };
 // Reserve in a single mutation before external I/O. A worker that crashes leaves useful rule
 // evidence behind. One retry after the lease expires, never a call per dashboard view.
 export const claim = internalMutation({
-  args: scope,
+  args: { orgId: v.id("organizations") },
   handler: async (ctx, { orgId }): Promise<Job | null> => {
     const connection = await findConnection(ctx, orgId);
     if (connection?.status !== "healthy" || connection.identityVersion === undefined) return null;
@@ -49,7 +46,7 @@ export const claim = internalMutation({
 });
 
 export const finish = internalMutation({
-  args: { ...scope, startedAt: v.number(), text: v.string() },
+  args: { orgId: v.id("organizations"), startedAt: v.number(), text: v.string() },
   handler: async (ctx, { orgId, startedAt, text }): Promise<boolean> => {
     const connection = await findConnection(ctx, orgId);
     if (connection?.status !== "healthy") return false;
@@ -63,12 +60,6 @@ export const finish = internalMutation({
   },
 });
 
-async function writeDailyAdvice(job: Job) {
-  const apiKey = await openSealedKey(job.sealed, getValidatedEnv().AI_KEY_ENCRYPTION_KEY);
-  const { schema, user } = writingRequest(job.items);
-  return await writeAdExplanations({ apiKey, system: writingInstructions, user }, schema);
-}
-
 export const generate = internalAction({
   args: scope,
   handler: async (ctx, args): Promise<string> => {
@@ -76,7 +67,8 @@ export const generate = internalAction({
       if (sinkEgress("ai", "ads.dailyAdvice.generate")) return "preview";
       const job: Job | null = await ctx.runMutation(internal.ads.dailyAdvice.claim, args);
       if (!job) return "skipped";
-      const result = await writeDailyAdvice(job);
+      const { user, schema } = writingRequest(job.items);
+      const result = await writeDailyAdvice(job.sealed, writingInstructions, user, schema);
       if (!result.ok) return "rules_only";
       const saved: boolean = await ctx.runMutation(internal.ads.dailyAdvice.finish,
         { ...args, startedAt: job.startedAt, text: result.text });

@@ -1,6 +1,6 @@
 import type { Doc } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { isAiDraftEnabledForOrg, isBeingDeleted } from "../domains/ai/settings";
+import { isAiDraftEnabledForOrg, isBeingDeleted } from "../domains/ai";
 import { resolveOrgTimeZone } from "../utils/orgBusinessDay";
 import { isMetaAdsPilotOrg } from "./metaPilot";
 import type { Signal } from "./adSignals";
