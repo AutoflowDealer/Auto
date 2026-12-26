@@ -131,6 +131,32 @@ test.each(["ar", "en"])("the standard inventory sorts makes for %s and removes d
   expect(choices).toEqual(language === "ar" ? ["أودي", "بي إم", "Audi", "Toyota"] : ["Audi", "Toyota", "أودي", "بي إم"]);
 });
 
+function renderedWords(root: Element) {
+  const elements = [root, ...root.querySelectorAll("*")];
+  return elements.flatMap(element => Array.from(element.childNodes))
+    .filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.textContent).join(" ");
+}
+
+function checkAvailability(page: Document, path: string, kinetic: boolean, ar: boolean) {
+  const labels = [
+    { slug: "sold", status: "SOLD", label: ar ? "مباعة" : "Sold" },
+    { slug: "stock", status: "AVAILABLE", label: ar ? "متوفرة" : "Available" },
+  ];
+  for (const { slug, status, label } of labels) {
+    if (path === "inventory") {
+      const selector = 'a[href^="/dealer-site/inventory/' + slug + '?"]';
+      const card = page.querySelector(selector);
+      const badge = kinetic ? card?.querySelector("span.bg-secondary") : card?.closest("article")?.querySelector(".wf-status");
+      expect(badge?.textContent, slug).toBe(label);
+      if (!kinetic) expect(page.querySelector('option[value="' + status + '"]')?.textContent).toBe(label);
+    } else if (path === "inventory/" + slug) {
+      const badge = kinetic ? page.querySelector("h1")?.parentElement?.querySelector("span")
+        : page.querySelector(".wf-detail-info .wf-status--static");
+      expect(badge?.textContent, path).toBe(label);
+    }
+  }
+}
+
 const inventoryThemes = web.filter(({id}) => ![
   "modern-showroom", "classic-inventory", "premium-minimal", "prestige", "velocity", "avant", "bloom-showroom",
 ].includes(id));
@@ -153,7 +179,7 @@ test.each(inventoryThemes)("$id keeps availability localized and never advertise
       const markup = renderToStaticMarkup(createElement(DealerSitePage));
       const page = new DOMParser().parseFromString(markup, "text/html");
       for (const element of page.querySelectorAll("style, script")) element.remove();
-      const visible = page.body.textContent ?? "";
+      const visible = renderedWords(page.body);
       expect(visible.match(/\b(?:SOLD|AVAILABLE)\b/), path).toBeNull();
       if (path === "inventory" && !id.startsWith("kinetic-")) {
         const soldCard = Array.from(page.querySelectorAll("article"))
@@ -162,8 +188,7 @@ test.each(inventoryThemes)("$id keeps availability localized and never advertise
         expect(soldCard).not.toContain("wf-card-solar-ribbon");
         expect(soldCard).not.toMatch(/متاح الآن|Available now|تمويل متاح|Finance available/i);
       }
-      if (path !== "inventory/stock") expect(visible.includes(ar ? "مباعة" : "Sold")).toBe(true);
-      if (path !== "inventory/sold") expect(visible.includes(ar ? "متوفرة" : "Available")).toBe(true);
+      checkAvailability(page, path, id.startsWith("kinetic-"), ar);
       if (path === "inventory/sold") expect(visible).not.toMatch(/is available now|متوفرة الآن/);
       if (id.startsWith("kinetic-") && path !== "inventory") {
         expect(visible.includes(ar ? "حاسبة التمويل" : "Finance Calculator")).toBe(false);
