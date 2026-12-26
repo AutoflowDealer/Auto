@@ -1,7 +1,7 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { BLOOM_WEBSITE_TEMPLATE_ID } from "@/lib/website/websiteTemplates";
+import { BLOOM_WEBSITE_TEMPLATE_ID, WEBSITE_TEMPLATE_OPTIONS } from "@/lib/website/websiteTemplates";
 import { WEBSITE_PLATFORM_DOMAIN } from "@/convex/websiteConfig";
 import { getErrorMessage } from "@/lib/errors";
 
@@ -47,7 +47,7 @@ export const FORMS = ["contact", "vehicle_inquiry", "financing", "test_drive", "
 export type FormName = (typeof FORMS)[number];
 export const isBloom = (templateId: string) => templateId === BLOOM_WEBSITE_TEMPLATE_ID;
 export const websiteFormsFor = (templateId: string): readonly FormName[] =>
-  isBloom(templateId) ? ["contact", "test_drive", "trade_in"] : ["contact", "vehicle_inquiry", "financing"];
+  WEBSITE_TEMPLATE_OPTIONS.find(({ id }) => id === templateId)?.forms ?? WEBSITE_TEMPLATE_OPTIONS[0].forms;
 const isForm = (name: SwitchName): name is FormName => FORMS.some((form) => form === name);
 export const switchLabel = (name: SwitchName) => (isForm(name) ? `SiteForm_${name}` : `SiteShow_${name}`);
 

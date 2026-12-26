@@ -8,6 +8,7 @@ import { ConvexError } from "convex/values";
 import WebsitePage from "@/app/(dashboard)/[orgId]/settings/website/page";
 import { PERMISSIONS } from "@/lib/permissions";
 import { PLANS } from "@/convex/utils/subscriptionFeatures";
+import { WEBSITE_TEMPLATE_OPTIONS } from "@/lib/website/websiteTemplates";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 
 const server = vi.hoisted(() => ({
@@ -174,6 +175,40 @@ describe("a save holds only what the owner changed", () => {
       orgId: "org-a",
       routing: [{ formType: "vehicle_inquiry", createTask: true, notifyByEmail: true, notifyByWhatsApp: false }],
     });
+  });
+
+  test.each(WEBSITE_TEMPLATE_OPTIONS)("saves $id alone and reads it back after remount", async ({ id }) => {
+    server.rows[STATUS] = { ...withSettings({ templateId: id === "modern-showroom" ? "prestige" : "modern-showroom" }), canUseBloom: true };
+    open(LOOK);
+    const design = () => screen.getByRole("combobox", { name: "Design" }) as HTMLSelectElement;
+    fireEvent.change(design(), { target: { value: id } });
+    press("Save and continue");
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    expect(server.sent[0][0]).toBe(SAVE);
+    expect(given(server.sent[0][1])).toEqual({ orgId: "org-a", templateId: id });
+    cleanup();
+    server.rows[STATUS] = { ...withSettings({ templateId: id }), canUseBloom: true };
+    open(LOOK);
+    expect(design().value).toBe(id);
+  });
+
+  test.each(["kinetic-luxury", "kinetic-ev", "kinetic-sales"])("%s offers only forms the template can send", (templateId) => {
+    server.rows[STATUS] = withSettings({ templateId });
+    open(SHOW);
+    expect(screen.queryByRole("switch", { name: "A question about a car" })).toBeNull();
+    expect(toggle("A general question")).toBeTruthy();
+    expect(toggle("Finance")).toBeTruthy();
+  });
+
+  test("Bloom describes the published price and form behavior and offers its own request controls", () => {
+    server.rows[STATUS] = { ...withSettings({ templateId: "bloom-showroom" }), canUseBloom: true };
+    open(SHOW);
+    expect(screen.getByText(dictionaries.en.SiteBloomPriceNote)).toBeTruthy();
+    expect(screen.getByText(dictionaries.en.SiteBloomFormsNote)).toBeTruthy();
+    expect(toggle("Test drive")).toBeTruthy();
+    expect(toggle("Trade-in")).toBeTruthy();
+    expect(toggle("Finance calculator")).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Finance" })).toBeNull();
   });
 
   test("Bloom Showroom appears only when the server grants this dealership access", () => {

@@ -1,4 +1,9 @@
-import type { WebsiteTemplateOption } from "./moduleShared";
+export type WebsiteTemplateOption = {
+  id: string;
+  labelEn: string;
+  labelAr: string;
+  tier: "standard" | "signature";
+};
 
 // Older deployments and loading responses omit this capability.
 export function canShowBloom(status?: object | null): boolean {

@@ -21,6 +21,7 @@ export function ShowPart({ site, onGo }: Readonly<{ site: SiteEdits; onGo: (part
     if (name === "sold") return t("SiteSoldNote");
     if (name === "chassis") return t("SiteChassisNote");
     if (name !== "price") return undefined;
+    if (bloom) return t("SiteBloomPriceNote");
     return isKinetic(site.look.values.templateId) ? `${t("SitePriceNote")} ${t("SitePriceCalculator")}` : t("SitePriceNote");
   }
   const rows = (names: readonly SwitchName[]) =>
@@ -54,8 +55,8 @@ export function ShowPart({ site, onGo }: Readonly<{ site: SiteEdits; onGo: (part
       <PartGroup title={t("SiteDetails")}>
         <ul>{rows(details)}</ul>
       </PartGroup>
-      <PartGroup title={t("SiteForms")} note={<p>{t("SiteFormsNote")}</p>}>
-        <ul>{rows(bloom ? websiteFormsFor(site.look.values.templateId) : ["vehicle_inquiry", "contact", "financing"])}</ul>
+      <PartGroup title={t("SiteForms")} note={<p>{t(bloom ? "SiteBloomFormsNote" : "SiteFormsNote")}</p>}>
+        <ul>{rows(websiteFormsFor(site.look.values.templateId))}</ul>
       </PartGroup>
     </PartFrame>
   );

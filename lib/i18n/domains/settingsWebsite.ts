@@ -120,6 +120,8 @@ const settingsWebsiteMessages = defineBilingualMessages({
   SiteCarsNote: ["The site takes your newest 100 cars on sale.", "الموقع بياخد أحدث 100 سيارة معروضة للبيع عندك."],
   SiteNetworkAtOnce: ["The dealer network's car search follows these choices as soon as you save.", "بحث السيارات بشبكة المعارض بيمشي على هالاختيارات أول ما تحفظ."],
   SiteShow_price: ["Prices", "الأسعار"],
+  SiteBloomPriceNote: ["Turn prices off to hide car prices and monthly estimates on Bloom after publishing.", "إذا طفيت الأسعار، بعد النشر بيختفي سعر السيارة وتقدير القسط الشهري على موقع بلوم."],
+  SiteBloomFormsNote: ["After publishing, visitors only see the forms you leave on.", "بعد النشر، زوار موقعك بيشوفوا بس النماذج اللي خليتها شغالة."],
   SitePriceNote: ["When off, the car says “Contact for price”. That does not make the price secret: the page's data still holds it.", "إذا طفيتها، بيطلع «تواصل لمعرفة السعر». هاد ما بيخلي السعر سر: بيضل موجود ببيانات الصفحة."],
   SitePriceCalculator: ["This design's instalment calculator also shows figures worked out from the price.", "وحاسبة الأقساط بهالتصميم بتعرض أرقام محسوبة من السعر."],
   SiteShow_photos: ["Photos", "الصور"],

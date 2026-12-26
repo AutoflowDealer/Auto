@@ -45,12 +45,7 @@ export type FinancePreviewInput = {
   vehiclePrice: number;
 };
 
-export type WebsiteTemplateOption = {
-  id: string;
-  labelEn: string;
-  labelAr: string;
-  tier: "standard" | "signature";
-};
+export type { WebsiteTemplateOption } from "./websiteTemplateOptions";
 
 export type WebsiteColorPreset = {
   labelEn: string;
