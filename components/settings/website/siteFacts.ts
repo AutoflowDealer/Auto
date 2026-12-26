@@ -1,6 +1,7 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { BLOOM_WEBSITE_TEMPLATE_ID } from "@/lib/website/websiteTemplates";
 import { WEBSITE_PLATFORM_DOMAIN } from "@/convex/websiteConfig";
 import { getErrorMessage } from "@/lib/errors";
 
@@ -35,12 +36,18 @@ export const SWITCHES = {
   contact: "forms.contact",
   vehicle_inquiry: "forms.vehicleInquiry",
   financing: "forms.financing",
+  calculator: "finance.calculator",
+  test_drive: "forms.testDrive",
+  trade_in: "forms.tradeIn",
 } as const;
 export type SwitchName = keyof typeof SWITCHES;
 
 /** The forms the designs send. */
-export const FORMS = ["contact", "vehicle_inquiry", "financing"] as const satisfies readonly SwitchName[];
+export const FORMS = ["contact", "vehicle_inquiry", "financing", "test_drive", "trade_in"] as const satisfies readonly SwitchName[];
 export type FormName = (typeof FORMS)[number];
+export const isBloom = (templateId: string) => templateId === BLOOM_WEBSITE_TEMPLATE_ID;
+export const websiteFormsFor = (templateId: string): readonly FormName[] =>
+  isBloom(templateId) ? ["contact", "test_drive", "trade_in"] : ["contact", "vehicle_inquiry", "financing"];
 const isForm = (name: SwitchName): name is FormName => FORMS.some((form) => form === name);
 export const switchLabel = (name: SwitchName) => (isForm(name) ? `SiteForm_${name}` : `SiteShow_${name}`);
 
@@ -73,7 +80,7 @@ export const storedLook = ({ settings }: Site): Look => ({
 export function storedSwitches({ sections }: Site): Switches {
   const stored = (name: SwitchName): Switch => {
     const row = sections.find(({ sectionKey }) => sectionKey === SWITCHES[name]);
-    if (!row) return { enabled: isForm(name) };
+    if (!row) return { enabled: isForm(name) && name !== "test_drive" && name !== "trade_in" };
     return { enabled: row.enabled, configJson: "configJson" in row ? row.configJson : undefined };
   };
   return Object.fromEntries((Object.keys(SWITCHES) as SwitchName[]).map((name) => [name, stored(name)])) as Switches;
@@ -88,7 +95,7 @@ export function storedRules({ routing }: Site): Rules {
       notifyByWhatsApp: row?.notifyByWhatsApp ?? false,
     };
   };
-  return { contact: stored("contact"), vehicle_inquiry: stored("vehicle_inquiry"), financing: stored("financing") };
+  return { contact: stored("contact"), vehicle_inquiry: stored("vehicle_inquiry"), financing: stored("financing"), test_drive: stored("test_drive"), trade_in: stored("trade_in") };
 }
 
 /** What the designs paint with while no colour is stored (app/dealer-site/[[...slug]]/page.tsx). */

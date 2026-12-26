@@ -1,3 +1,4 @@
+import { BLOOM_WEBSITE_TEMPLATE_ID } from "../lib/website/websiteTemplates";
 import { Doc, Id } from "./_generated/dataModel";
 import { MutationCtx, QueryCtx } from "./_generated/server";
 
@@ -144,6 +145,7 @@ export async function projectedVehicleRows(
         exteriorColor: enabledSections["vehicle.exteriorColor"] ? vehicleRow.color : null,
         price: enabledSections["vehicle.price"] ? vehicleRow.sellingPrice : null,
         financePrice: vehicleRow.sellingPrice,
+        websiteCondition: vehicleRow.websiteCondition === "unspecified" ? null : (vehicleRow.websiteCondition ?? null),
         vin: includeVinChassis ? vehicleRow.vin : null,
         status: vehicleRow.status,
         listedAt: vehicleRow.createdAt ?? vehicleRow._creationTime,
@@ -194,5 +196,17 @@ export async function websitePublicProjection(
       financingDisclaimer: "Finance estimates are illustrative and do not represent final approval or a binding offer.",
       dataDeletion: "Use the contact form to request deletion of personal data submitted through this website.",
     },
+  };
+}
+
+/** Snapshot consumers inside the backend, including Marketplace matching, retain their finance inputs. */
+export function publicDealerWebsiteResponse<T extends {
+  settings?: { templateId?: string };
+  vehicles?: Array<{ price?: number | null; financePrice?: number | null }>;
+}>(site: T): T {
+  if (site.settings?.templateId !== BLOOM_WEBSITE_TEMPLATE_ID || !site.vehicles) return site;
+  return {
+    ...site,
+    vehicles: site.vehicles.map(vehicle => vehicle.price == null ? { ...vehicle, financePrice: null } : vehicle),
   };
 }

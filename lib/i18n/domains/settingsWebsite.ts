@@ -141,7 +141,10 @@ const settingsWebsiteMessages = defineBilingualMessages({
   SiteFormsNote: ["A form you switch off stays on the page, but what is sent from it is refused.", "النموذج اللي بتطفيه بيضل بالصفحة، بس اللي بينبعت منه بينرفض."],
   SiteForm_contact: ["A general question", "سؤال عام"],
   SiteForm_vehicle_inquiry: ["A question about a car", "سؤال عن سيارة"],
+  SiteShow_calculator: ["Finance calculator", "حاسبة التمويل"],
   SiteForm_financing: ["Finance", "تمويل"],
+  SiteForm_test_drive: ["Test drive", "تجربة قيادة"],
+  SiteForm_trade_in: ["Trade-in", "استبدال سيارة"],
 
   // The look
   SiteDesign: ["Design", "التصميم"],
@@ -247,6 +250,7 @@ const settingsWebsiteMessages = defineBilingualMessages({
   SiteDesign_kinetic_luxury: ["Kinetic Luxury", "كاينيتك الفاخر"],
   SiteDesign_kinetic_ev: ["Kinetic Modern EV", "كاينيتك للكهربائية"],
   SiteDesign_kinetic_sales: ["Kinetic Sales", "كاينيتك للمبيعات"],
+  SiteDesign_bloom_showroom: ["Bloom Showroom", "معرض بلوم"],
 });
 
 export const settingsWebsiteEn = settingsWebsiteMessages.en;

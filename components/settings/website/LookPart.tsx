@@ -14,7 +14,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { WEBSITE_TEMPLATE_OPTIONS } from "@/lib/website/websiteTemplates";
 import { PartFrame } from "./PartFrame";
-import { designKey, FIRST_COLOURS, isKinetic, showsBadge, type Part } from "./siteFacts";
+import { designKey, FIRST_COLOURS, isBloom, isKinetic, showsBadge, type Part } from "./siteFacts";
 import type { SiteEdits } from "./useSite";
 
 export function LookPart({ orgId, site, onGo }: Readonly<{
@@ -60,7 +60,7 @@ export function LookPart({ orgId, site, onGo }: Readonly<{
           value={values.secondaryColor ?? FIRST_COLOURS.secondaryColor}
           onChange={(colour) => change("secondaryColor", colour)}
         />
-        {isKinetic(values.templateId) && <Hint className="-mt-2 sm:col-span-full">{t("SiteColoursUnused")}</Hint>}
+        {(isKinetic(values.templateId) || isBloom(values.templateId)) && <Hint className="-mt-2 sm:col-span-full">{t("SiteColoursUnused")}</Hint>}
         <EditText
           label={t("SiteHeadline")}
           value={values.heroTitle}

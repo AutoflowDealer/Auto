@@ -9,7 +9,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
 import { PartFrame, PartGroup } from "./PartFrame";
-import { FORMS, switchLabel, type FormName, type Part } from "./siteFacts";
+import { websiteFormsFor, switchLabel, type FormName, type Part } from "./siteFacts";
 import type { SiteEdits } from "./useSite";
 
 type Props = Readonly<{ orgId: Id<"organizations">; site: SiteEdits }>;
@@ -30,13 +30,14 @@ export function RequestsPart({ orgId, site, onGo }: Props & Readonly<{ onGo: (pa
 function Rules({ orgId, site }: Props) {
   const { t } = useLanguage();
   const orgSettings = useQuery(api.orgSettings.get, { orgId });
+  const forms = websiteFormsFor(site.look.values.templateId);
   if (orgSettings === undefined)
     return (
       <div className="space-y-6">
         <p role="status" className="sr-only">
           {t("SiteLoading")}
         </p>
-        {FORMS.map((form) => (
+        {forms.map((form) => (
           <div key={form} aria-hidden className={cn(skeletonBar, "h-5 w-3/5")} />
         ))}
       </div>
@@ -45,7 +46,7 @@ function Rules({ orgId, site }: Props) {
   const chosen = (form: FormName) => site.site.routing.some((row) => row.formType === form && "routeToUserId" in row && row.routeToUserId);
   return (
     <>
-      {FORMS.map((form) => (
+      {forms.map((form) => (
         <FormRules key={form} site={site} form={form} who={chosen(form) ? "chosen" : inTurn ? "turn" : "nobody"} />
       ))}
       {!inTurn && (

@@ -50,7 +50,7 @@ afterEach(() => {
   else process.env.DOMAIN_REGISTRAR_MODE = ORIGINAL_REGISTRAR_MODE;
 });
 
-type Vehicle = { id: string; vin: string | null; trim: string | null; mileage: number | null; price: number | null; transmission: string | null; fuelType: string | null; exteriorColor: string | null };
+type Vehicle = { websiteCondition?: string | null; financePrice?: number | null; id: string; vin: string | null; trim: string | null; mileage: number | null; price: number | null; transmission: string | null; fuelType: string | null; exteriorColor: string | null };
 type Projection = {
   settings: { domain: string | null };
   sections: Record<string, boolean>;
@@ -259,5 +259,32 @@ describe("three-field indexes: a row whose orgId disagrees with its settings lin
       const { leadId } = await submitLead(cell, { host: HOST });
       expect((await cell.t.run((ctx) => ctx.db.get(leadId)))?.branchId, `${age} rival`).toBeUndefined();
     }
+  });
+});
+
+test("Bloom draft and published responses protect hidden prices and preserve explicit local condition", async () => {
+  const cell = await owner();
+  const vehicleId = await addVehicle(cell, "BLOOMNEW", { websiteCondition: "new" });
+  const legacyId = await addVehicle(cell, "BLOOMLEGACY");
+  await cell.as.mutation(api.websites.saveDraft, {
+    orgId: cell.orgId,
+    templateId: "bloom-showroom",
+    sections: [{ sectionKey: "vehicle.price", enabled: false }],
+  });
+
+  const draft = await projectionOf(cell, "preview");
+  expect(draft.vehicles.find(({ id }) => id === vehicleId)).toMatchObject({
+    price: null,
+    financePrice: null,
+    websiteCondition: "new",
+  });
+  expect(draft.vehicles.find(({ id }) => id === legacyId)).toMatchObject({ websiteCondition: null });
+  const snapshot = await projectionOf(cell, "publish");
+  expect(snapshot.vehicles.find(({ id }) => id === vehicleId)).toMatchObject({ price: null, financePrice: 7000 });
+  const published = await cell.t.query(api.websites.resolveDomain, { host: HOST }) as Projection | null;
+  expect(published?.vehicles.find(({ id }) => id === vehicleId)).toMatchObject({
+    price: null,
+    financePrice: null,
+    websiteCondition: "new",
   });
 });

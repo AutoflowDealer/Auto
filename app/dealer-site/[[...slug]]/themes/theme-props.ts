@@ -16,6 +16,11 @@ export type PublicVehicle = {
   exteriorColor: string | null;
   price: number | null;
   financePrice: number | null;
+  websiteCondition?: "new" | "used" | null;
+  inspectionStatus?: "NONE" | "SELF_REPORTED" | "PARTNER_VERIFIED";
+  accidentDisclosed?: boolean | null;
+  ownerCount?: number | null;
+  dealerGuarantee?: boolean | null;
   status: string;
   imageUrls: string[];
 };
@@ -76,9 +81,11 @@ export type FormState = {
 
 export type SubmitLeadOptions = {
   vehicleId?: Id<"vehicles">;
+  message?: string;
 };
 
 export type PublicSite = {
+  sections?: Record<string, boolean>;
   settings: {
     status?: string;
     defaultLanguage?: string;

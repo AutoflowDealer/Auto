@@ -109,6 +109,7 @@ type VehicleEditPayload = {
   inspectionStatus?: "NONE" | "SELF_REPORTED";
   accidentDisclosed?: boolean;
   ownerCount?: number;
+  websiteCondition?: "new" | "used" | "unspecified";
   dealerGuarantee?: boolean;
 };
 

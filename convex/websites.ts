@@ -16,7 +16,7 @@ import {
   validateCustomDomain,
   validateSubdomainSlug,
 } from "./websiteConfig";
-import { websitePublicProjection, websiteSectionMap } from "./websiteProjection";
+import { publicDealerWebsiteResponse, websitePublicProjection, websiteSectionMap } from "./websiteProjection";
 import { PERMISSIONS } from "./utils/permissions";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { writeAuditLog } from "./utils/auditLog";
@@ -999,7 +999,7 @@ export const preview = query({
     await requireFeature(ctx, args.orgId, "websiteBuilder");
     const settings = await requireWebsiteSettings(ctx, args.orgId);
     const projection = await websitePublicProjection(ctx, args.orgId, settings);
-    return { ...projection, previewedBy: user._id };
+    return { ...publicDealerWebsiteResponse(projection), previewedBy: user._id };
   },
 });
 
@@ -1019,7 +1019,7 @@ export const resolveDomain = query({
     const snapshot = await activePublishedSnapshot(ctx, domain, settings);
     if (!snapshot) return null;
     return {
-      ...snapshot.snapshotJson,
+      ...publicDealerWebsiteResponse(snapshot.snapshotJson),
       publishedSnapshot: {
         id: snapshot._id,
         domain: snapshot.domain,

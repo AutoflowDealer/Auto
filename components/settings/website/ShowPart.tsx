@@ -3,18 +3,19 @@ import { Toggle } from "@/components/notifications/Toggle";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { Warning } from "@/components/settings/EditParts";
 import { PartFrame, PartGroup } from "./PartFrame";
-import { hidesEveryCar, isKinetic, switchLabel, type Part, type SwitchName } from "./siteFacts";
+import { hidesEveryCar, isBloom, isKinetic, switchLabel, websiteFormsFor, type Part, type SwitchName } from "./siteFacts";
 import type { SiteEdits } from "./useSite";
 
 const CARS = ["price", "photos", "sold", "noPhotos", "noPrice"] as const;
 const DETAILS = ["trim", "mileage", "gearbox", "fuel", "colour"] as const;
-const FORM_SWITCHES = ["vehicle_inquiry", "contact", "financing"] as const;
+
 
 /** Which cars, which of their details, and which requests. Only switches that some code reads are here. */
 export function ShowPart({ site, onGo }: Readonly<{ site: SiteEdits; onGo: (part: Part | null) => void }>) {
   const { t } = useLanguage();
   const { values, changed, change } = site.switches;
   const none = hidesEveryCar(values);
+  const bloom = isBloom(site.look.values.templateId);
 
   function noteFor(name: SwitchName): string | undefined {
     if (name === "sold") return t("SiteSoldNote");
@@ -48,13 +49,13 @@ export function ShowPart({ site, onGo }: Readonly<{ site: SiteEdits; onGo: (part
           </>
         }
       >
-        <ul>{rows(CARS)}</ul>
+        <ul>{rows(bloom ? [...CARS, "calculator"] : CARS)}</ul>
       </PartGroup>
       <PartGroup title={t("SiteDetails")}>
         <ul>{rows(details)}</ul>
       </PartGroup>
       <PartGroup title={t("SiteForms")} note={<p>{t("SiteFormsNote")}</p>}>
-        <ul>{rows(FORM_SWITCHES)}</ul>
+        <ul>{rows(bloom ? websiteFormsFor(site.look.values.templateId) : ["vehicle_inquiry", "contact", "financing"])}</ul>
       </PartGroup>
     </PartFrame>
   );

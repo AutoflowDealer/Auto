@@ -14,30 +14,10 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/sonner";
 import { Id } from "@/convex/_generated/dataModel";
-import { PrestigeTheme } from "./themes/prestige-theme";
-import { VelocityTheme } from "./themes/velocity-theme";
-import { AvantTheme } from "./themes/avant-theme";
-import {
-  AtlasRallyTheme,
-  CarbonTrackTheme,
-  CinemaNoirTheme,
-  ConciergeEditorialTheme,
-  DesertGrandTourerTheme,
-  GlassHorizonTheme,
-  LucentStudioTheme,
-  NeonGridTheme,
-  ObsidianAtelierTheme,
-  PearlMajlisTheme,
-  PixelShowroomTheme,
-  PrismMotionTheme,
-  SolarisBayTheme,
-  TorqueLabTheme,
-  VelocityCommandTheme,
-} from "./themes/showcase-themes";
-import { KineticLuxuryTheme, KineticModernEvTheme, KineticSalesTheme } from "./themes/kinetic-themes";
+import { PREMIUM_THEME_COMPONENTS } from "./themes/theme-registry";
 import { TurnstileWidget } from "./turnstile-widget";
 import { DEFAULT_WEBSITE_TEMPLATE_ID } from "@/lib/website/websiteTemplates";
-import type { PublicVehicle } from "./themes/theme-props";
+import type { PublicVehicle, SubmitLeadOptions } from "./themes/theme-props";
 import { useSiteVisitorTracking } from "@/hooks/useSiteVisitorTracking";
 
 type PublicBranch = {
@@ -151,10 +131,6 @@ type TurnstileWindow = Window & {
   turnstile?: { reset: (container?: HTMLElement | string) => void };
 };
 
-type SubmitLeadOptions = {
-  vehicleId?: Id<"vehicles">;
-};
-
 type StoredHeadLink = {
   rel: string;
   href: string | null;
@@ -195,30 +171,6 @@ const EXPECTED_PUBLIC_SUBMISSION_ERRORS = [
   "This form is not enabled.",
   "Vehicle not found.",
 ] as const;
-const PREMIUM_THEME_COMPONENTS = {
-  prestige: PrestigeTheme,
-  velocity: VelocityTheme,
-  avant: AvantTheme,
-  "obsidian-atelier": ObsidianAtelierTheme,
-  "desert-grand-tourer": DesertGrandTourerTheme,
-  "velocity-command": VelocityCommandTheme,
-  "lucent-studio": LucentStudioTheme,
-  "concierge-editorial": ConciergeEditorialTheme,
-  "neon-grid": NeonGridTheme,
-  "cinema-noir": CinemaNoirTheme,
-  "atlas-rally": AtlasRallyTheme,
-  "glass-horizon": GlassHorizonTheme,
-  "torque-lab": TorqueLabTheme,
-  "pearl-majlis": PearlMajlisTheme,
-  "prism-motion": PrismMotionTheme,
-  "carbon-track": CarbonTrackTheme,
-  "solaris-bay": SolarisBayTheme,
-  "pixel-showroom": PixelShowroomTheme,
-  "kinetic-luxury": KineticLuxuryTheme,
-  "kinetic-ev": KineticModernEvTheme,
-  "kinetic-sales": KineticSalesTheme,
-};
-
 // crypto.randomUUID() only exists in secure contexts (HTTPS/localhost). A
 // dealer's custom domain can be reached over plain HTTP before its
 // certificate is provisioned, so fall back to crypto.getRandomValues (which
@@ -271,8 +223,8 @@ function publicSubmissionErrorMessage(error: unknown, lang: Lang) {
 
 function resetTurnstile(formElement: HTMLFormElement) {
   const turnstile = (window as TurnstileWindow).turnstile;
-  const widget = formElement.querySelector<HTMLElement>(".cf-turnstile");
-  if (turnstile && widget) turnstile.reset(widget);
+  const widget = formElement.querySelector<HTMLElement>(".cf-turnstile, [data-turnstile-widget]");
+  if (turnstile && widget) turnstile.reset(widget.dataset.turnstileWidget || widget);
 }
 
 function publicSiteOrigin(host: string) {
@@ -440,7 +392,7 @@ export default function DealerSitePage() {
         email: form.email || undefined,
         phone: form.phone || undefined,
         whatsapp: form.whatsapp || undefined,
-        message: form.message || undefined,
+        message: options.message ?? (form.message || undefined),
         turnstileToken,
         clientFingerprint: publicLeadFingerprint(),
       });
@@ -513,6 +465,7 @@ export default function DealerSitePage() {
       async
       defer
       strategy="afterInteractive"
+      onReady={() => { window.dispatchEvent(new Event("dealer-turnstile-ready")); }}
     />
   ) : null;
 
