@@ -70,7 +70,7 @@ test("an interrupted payment retries only the original bank, method and approval
           fail = reject;
         }),
     )
-    .mockResolvedValueOnce({ status: "PAID" });
+    .mockResolvedValue({ status: "PAID" });
   const { result } = renderHook(usePayroll);
   const run = "run" as Id<"payrollRuns">;
   act(() => result.current.setPayBankIds({ run: "one" }));
