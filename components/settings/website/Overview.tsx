@@ -19,6 +19,7 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { designKey, PART_KEY, PARTS, switchLabel, type Part, type SwitchName } from "./siteFacts";
 import type { SiteEdits } from "./useSite";
+import { canManageAddress } from "./OwnedAddress";
 import { Visitors } from "./Visitors";
 
 type Props = Readonly<{
@@ -33,7 +34,9 @@ type Props = Readonly<{
 export function Overview({ orgId, site, onGo, onPublish, onTakeDown }: Props) {
   const { t, locale } = useLanguage();
   const { standing } = site;
-  const mayReadVisitors = usePermissions().hasPermission(PERMISSIONS.WEBSITE_ANALYTICS_VIEW);
+  const { hasPermission } = usePermissions();
+  const mayReadVisitors = hasPermission(PERMISSIONS.WEBSITE_ANALYTICS_VIEW);
+  const canConnect = canManageAddress(site, hasPermission(PERMISSIONS.WEBSITE_DOMAIN_MANAGE));
   const published = site.site.settings.publishedAt;
   const publishedOn = published === undefined ? "" : formatLocalized(published, "d MMM yyyy", locale);
   return (
@@ -71,10 +74,14 @@ export function Overview({ orgId, site, onGo, onPublish, onTakeDown }: Props) {
       <PartRows site={site} publishedOn={publishedOn} onGo={onGo} />
       <ClosedRows>
         <ClosedRow title={t("SiteOwnTitle")} summary={t("SiteOwnLike")}>
-          <p className="text-pretty">{t("SiteOwnNote")}</p>
-          <Link href={`/${orgId}/settings/feedback`} className={cn(outlineButton, "inline-flex")}>
-            {t("SiteOwnWrite")}
-          </Link>
+          <p className="text-pretty">{canConnect ? t("SiteOwnIntro") : t("SiteOwnNote")}</p>
+          {canConnect ? (
+            <button type="button" className={outlineButton} onClick={() => onGo("address")}>{t("SiteOwnManage")}</button>
+          ) : (
+            <Link href={`/${orgId}/settings/feedback`} className={cn(outlineButton, "inline-flex")}>
+              {t("SiteOwnWrite")}
+            </Link>
+          )}
         </ClosedRow>
         {(standing.live || standing.publicationUnavailable) && (
           <ClosedRow title={t("SiteTakeDown")} summary={interpolate(t("SiteTakeDownSince"), { date: publishedOn })}>

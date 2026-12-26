@@ -3,6 +3,7 @@ import { ActionCtx, MutationCtx, QueryCtx, action, internalQuery, query } from "
 import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
+import { configured as domainConnectionReady } from "./utils/websites/ownedHost";
 import { domainRegistrarService } from "./domainRegistrar";
 import {
   DEFAULT_WEBSITE_SECTION_KEYS,
@@ -16,7 +17,8 @@ import {
   validateSubdomainSlug,
 } from "./websiteConfig";
 import { publicDealerWebsiteResponse, websitePublicProjection } from "./websiteProjection";
-import { activePublishedSnapshot, publishedWebsiteAddress, optionalRecord, snapshotSectionMap, canUseBloom, requireTemplateAccess, sectionDefaults, routingInputValidator, sectionInputValidator } from "./utils/websites/templateAccess";
+export { getSettingsByOrg, activePrimaryDomain } from "./utils/websites/templateAccess";
+import { getSettingsByOrg, requireWebsiteSettings, activePrimaryDomain, usableHost, activePublishedSnapshot, publishedWebsiteAddress, optionalRecord, snapshotSectionMap, canUseBloom, requireTemplateAccess, sectionDefaults, routingInputValidator, sectionInputValidator } from "./utils/websites/templateAccess";
 import { PERMISSIONS } from "./utils/permissions";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { writeAuditLog } from "./utils/auditLog";
@@ -330,19 +332,6 @@ async function findWebsiteLeadBlock(
   return null;
 }
 
-export async function getSettingsByOrg(ctx: QueryCtx | MutationCtx, orgId: Id<"organizations">) {
-  return await ctx.db
-    .query("websiteSettings")
-    .withIndex("by_org", (q) => q.eq("orgId", orgId))
-    .unique();
-}
-
-async function requireWebsiteSettings(ctx: QueryCtx | MutationCtx, orgId: Id<"organizations">) {
-  const settings = await getSettingsByOrg(ctx, orgId);
-  if (!settings) throw new ConvexError("Create the website setup first.");
-  return settings;
-}
-
 /** The parsed contents of a published site snapshot: the dealer's live public inventory + finance terms + profile, exactly as the buyer-facing browse renders them. */
 export type PublishedSnapshotData = {
   vehicles?: unknown[];
@@ -402,13 +391,6 @@ export async function getPublishedSnapshotData(
   }
 
   return published;
-}
-
-export async function activePrimaryDomain(ctx: QueryCtx | MutationCtx, orgId: Id<"organizations">) {
-  return await ctx.db
-    .query("websiteDomains")
-    .withIndex("by_org_primary", (q) => q.eq("orgId", orgId).eq("isPrimary", true))
-    .first();
 }
 
 async function ensureDomainAvailableForOrg(ctx: QueryCtx | MutationCtx, domain: string, orgId: Id<"organizations">) {
@@ -514,7 +496,7 @@ export const getStatus = query({
     const settings = await getSettingsByOrg(ctx, args.orgId);
     if (!settings) {
       return {
-        canUseBloom: canUseBloom(args.orgId), publicationUnavailable: false, publishedAddress: null,
+        domainConnectionReady: false, canUseBloom: canUseBloom(args.orgId), publicationUnavailable: false, publishedAddress: null,
         settings: null,
         primaryDomain: null,
         domains: [],
@@ -537,7 +519,7 @@ export const getStatus = query({
 
     const publishedAddress = await publishedWebsiteAddress(ctx, settings);
     const publicationUnavailable = settings.status === "active" && settings.enabled && Boolean(settings.publishedSnapshotId) && !publishedAddress;
-    return { canUseBloom: canUseBloom(args.orgId), publicationUnavailable, publishedAddress, settings, primaryDomain, domains, sections, routing };
+    return { domainConnectionReady: domainConnectionReady(), canUseBloom: canUseBloom(args.orgId), publicationUnavailable, publishedAddress, settings, primaryDomain, domains, sections, routing };
   },
 });
 
@@ -961,7 +943,7 @@ export const resolveDomain = query({
       .withIndex("by_domain", (q) => q.eq("domain", host))
       .unique();
 
-    if (!domain || domain.status !== "active") return null;
+    if (!domain || !usableHost(domain)) return null;
     if (!(await hasPlanFeature(ctx, domain.orgId, "websiteBuilder"))) return null;
     const settings = await ctx.db.get(domain.websiteSettingsId);
     if (!settings || settings.orgId !== domain.orgId || settings.status !== "active" || !settings.enabled) return null;
@@ -987,10 +969,8 @@ export const resolveOrgIdForHost = internalQuery({
   args: { host: v.string() },
   handler: async (ctx, args): Promise<Id<"organizations"> | null> => {
     const host = normalizedWebsiteHost(args.host);
-    const domain = await ctx.db
-      .query("websiteDomains")
-      .withIndex("by_domain", (q) => q.eq("domain", host))
-      .unique();
+    const domain = await ctx.db.query("websiteDomains").withIndex("by_domain", q => q.eq("domain", host)).unique();
+    if (domain?.registrarProvider === "cloudflare-saas" && !usableHost(domain)) return null;
     return domain?.orgId ?? null;
   },
 });
@@ -1044,7 +1024,7 @@ export const createPublicLead = internalMutation({
       .query("websiteDomains")
       .withIndex("by_domain", (q) => q.eq("domain", host))
       .unique();
-    if (!domain || domain.status !== "active") throw new ConvexError("Website not found.");
+    if (!domain || !usableHost(domain)) throw new ConvexError("Website not found.");
 
     if (!WEBSITE_FORM_TYPES.includes(formType)) {
       await recordWebsiteLeadAbuseEvent(ctx, {
@@ -1061,7 +1041,7 @@ export const createPublicLead = internalMutation({
     if (!(await hasPlanFeature(ctx, domain.orgId, "websiteBuilder"))) throw new ConvexError("Website not found.");
 
     const settings = await ctx.db.get(domain.websiteSettingsId);
-    if (!settings || settings.status !== "active" || !settings.enabled) throw new ConvexError("Website is not active.");
+    if (!settings || settings.orgId !== domain.orgId || settings.status !== "active" || !settings.enabled) throw new ConvexError("Website is not active.");
     const snapshot = await activePublishedSnapshot(ctx, domain, settings);
     if (!snapshot) throw new ConvexError("Website is not active.");
 

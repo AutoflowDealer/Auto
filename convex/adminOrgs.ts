@@ -14,17 +14,15 @@ import { toPublicOrgSettings } from "./utils/orgSettingsProjection";
 import { ensureRegistryState } from "./utils/supplierRegistry";
 import { detachQuoteDealBatch } from "./utils/quotedCommercialDeal";
 import { FINANCE_EVIDENCE_DELETION_STEPS, PRE_DRAIN_TABLES } from "./utils/orgResetReferences";
-import { deletionRequestStatusValidator, type DeletionStep, type OrgScopedDeletionStep } from "./utils/orgDeletionStatus";
+import { findActiveDeletionRequest, requireDisconnectedDomain, deletionRequestStatusValidator, type DeletionStep, type OrgScopedDeletionStep } from "./utils/orgDeletionStatus";
 import { countDeletedRows, type DeletedCounts, mergeDeletedCounts } from "./utils/orgDeletionCounts";
 import { addStorageCount, deleteStorageIds } from "./utils/orgDeletionStorage";
 import { ORG_DELETION_BATCH_SIZE, deleteDmConversationBatch, deleteLiveChatThreadBatch } from "./utils/orgDeletionChatBatches";
-type DeletionRequestStatus = Doc<"organizationDeletionRequests">["status"];
 const PRE_DRAIN_STEPS: readonly OrgScopedDeletionStep[] = [
   ...PRE_DRAIN_TABLES.map((table): OrgScopedDeletionStep => ({ kind: "orgRows", table, index: "by_org" })),
   ...FINANCE_EVIDENCE_DELETION_STEPS,
 ];
 
-const ACTIVE_DELETION_STATUSES: DeletionRequestStatus[] = ["PENDING_REVIEW", "APPROVED", "RUNNING"];
 
 // Every direct orgId table that carries tenant data, plus parent-child cleanup
 // steps for conversations whose child rows are keyed by the conversation/thread
@@ -265,19 +263,6 @@ export const ORGANIZATION_DELETION_STEPS: DeletionStep[] = [
   // Keep the last step as a retention marker. Task alarm delivery history must survive org deletion.
   { kind: "retainTaskAlarmHistory" },
 ];
-
-async function findActiveDeletionRequest(ctx: MutationCtx, orgId: Id<"organizations">) {
-  for (const status of ACTIVE_DELETION_STATUSES) {
-    const request = await ctx.db
-      .query("organizationDeletionRequests")
-      .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", status))
-      .first();
-    if (request) {
-      return request;
-    }
-  }
-  return null;
-}
 
 /**
  * SCRUM-297 — REFUSE TO RETURN AN ORGANIZATION TO SERVICE AFTER DESTRUCTION.
@@ -823,6 +808,7 @@ export const approveDeletionRequest = mutation({
     const org = await ctx.db.get(request.orgId);
     if (!org) throwAppError(AppErrorCode.ORG_NOT_FOUND, "Organization not found.");
 
+    await requireDisconnectedDomain(ctx, request.orgId);
     const now = Date.now();
     await ctx.db.patch(request.orgId, {
       suspended: true,
@@ -930,9 +916,8 @@ export const hardDeleteOrg = mutation({
     const org = await ctx.db.get(args.orgId);
     if (!org) throwAppError(AppErrorCode.ORG_NOT_FOUND, "Organization not found.");
 
-    if (args.confirmName !== org.name) {
-      throwAppError(AppErrorCode.VALIDATION_FAILED, "Confirmation text does not match the organization name.");
-    }
+    if (args.confirmName !== org.name) throwAppError(AppErrorCode.VALIDATION_FAILED, "Confirmation text does not match the organization name.");
+    await requireDisconnectedDomain(ctx, args.orgId);
 
     const existingRequest = await findActiveDeletionRequest(ctx, args.orgId);
     if (existingRequest) {
