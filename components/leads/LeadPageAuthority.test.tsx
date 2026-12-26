@@ -41,8 +41,8 @@ vi.mock("convex/react", async () => {
       case "leadReplies:waiting": return state.waiting;
       case "dashboardShowroom:quietLeads": {
         const open = state.leads.filter(({ stage }) => stage !== "WON" && stage !== "LOST");
-        const quiet = open.filter(({ updatedAt }) => Date.now() - Number(updatedAt) >= 7 * 86_400_000);
-        return { activeCount: open.length, quietCount: quiet.length, unassignedQuietCount: 0, longestQuietDays: null, complete: true };
+        const quiet = open.filter(({ workedAt, updatedAt }) => Date.now() - Number(workedAt ?? updatedAt) >= 7 * 86_400_000);
+        return { activeCount: open.length, quietCount: quiet.length, unassignedQuietCount: quiet.filter((row) => !row.assignedUserId).length, longestQuietDays: null, complete: true };
       }
       case "memberships:list": return people;
       case "customers:get": return { firstName: "Dana", lastName: "Omar" };
@@ -109,6 +109,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+test("confirmed Ads contact on a new lead shows recent work instead of quiet or first call", () => {
+  state.leads = [lead("Dana", { stage: "NEW", _creationTime: Date.now() - 9 * DAY, updatedAt: undefined, workedAt: Date.now(), needsFirstCall: false })];
+  state.waiting = { complete: true, leads: [] };
+  render(page());
+  expect(document.body.textContent).toContain("Updated less than an hour ago");
+  expect(document.body.textContent).not.toContain("no first call recorded");
+  expect(document.body.textContent).not.toContain("No update for");
+});
+
 const page = () => <OrgProvider><LanguageProvider><LeadsPage /></LanguageProvider></OrgProvider>;
 const press = (name: string | RegExp, within_: Pick<typeof screen, "getByRole"> = screen) => fireEvent.click(within_.getByRole("button", { name }));
 const dialog = () => within(screen.getByRole("dialog"));

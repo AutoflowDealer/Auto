@@ -22,6 +22,7 @@ import { PERMISSIONS } from "./utils/permissions";
 import { createOrgUserReader, requireTenantAuth } from "./utils/tenancy";
 import { AGED_STOCK_DAYS, daysInStockReader } from "./utils/vehicleAgingRead";
 import { applicationReason, type DealReason } from "../lib/deals/applicationReason";
+import { leadWork } from "./utils/leadActivity";
 import { daysSinceLeadActivity, isStaleLead } from "../lib/leads/staleLead";
 
 export const SOLD_CARS_PER_MONTH_CAP = 200;
@@ -310,13 +311,15 @@ export const quietLeads = query({
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_LEADS]);
     const { rows, complete } = await activeLeads(ctx, args.orgId);
     const now = Date.now();
-    const quiet = rows.filter((lead) => isStaleLead(lead, now));
+    const quiet = rows
+      .map((lead) => ({ stage: lead.stage, assignedUserId: lead.assignedUserId, workedAt: leadWork(lead).workedAt }))
+      .filter((lead) => isStaleLead(lead, now));
     return {
       activeCount: rows.length,
       quietCount: quiet.length,
       unassignedQuietCount: quiet.filter((lead) => !lead.assignedUserId).length,
       longestQuietDays: quiet.length
-        ? Math.max(...quiet.map((lead) => daysSinceLeadActivity(lead, now)))
+        ? Math.max(...quiet.map((lead) => daysSinceLeadActivity(lead.workedAt, now)))
         : null,
       complete,
     };

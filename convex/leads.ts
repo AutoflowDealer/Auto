@@ -11,6 +11,7 @@ import { checkTenantWriteLimit } from "./rateLimit";
 import { stageChangePatch } from "./utils/leadStageHelpers";
 import { unansweredMessages } from "../lib/leads/waitingForReply";
 import {
+  leadWork,
   MAX_NOTE_LENGTH,
   recordLeadActivity,
   recordLeadCreated,
@@ -98,6 +99,7 @@ export const list = query({
 
         return {
           ...lead,
+          ...leadWork(lead),
           customerName: customer
             ? `${customer.firstName} ${customer.lastName}`
             : "Unknown",
@@ -144,6 +146,7 @@ export const get = query({
 
     return {
       ...lead,
+      ...leadWork(lead),
       customer,
       vehicle: projectOptionalVehicleForRole(vehicle, role),
       assignedUser: assignedUser
