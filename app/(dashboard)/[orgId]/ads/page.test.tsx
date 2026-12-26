@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import { ar, en, MAIN, server } from "@/test-utils/adsSettingsPage";
@@ -26,22 +26,42 @@ test.each([["en", en], ["ar", ar]] as const)("shows the connected account and pe
   expect(server.sent).toEqual([]);
 });
 
-test("places the measured spend and campaigns in the existing Ads sections", () => {
+test.each([["en", en], ["ar", ar]] as const)("expands a campaign inside the existing Ads list in %s", (locale, words) => {
   server.reset();
+  server.locale = locale;
   Object.assign(server.membership ?? {}, { permissions: [PERMISSIONS.VIEW_ADS_PERFORMANCE] });
   server.spend = [{
     accountId: MAIN.accountId, name: MAIN.name, currency: "USD", syncFailed: false,
     report: { since: "2026-11-27", until: "2026-12-24", fetchedAt: 0, totalMinor: 1200,
-      campaigns: [{ id: "campaign-a", name: "Bloom Campaign", spendMinor: 700,
-        attribution: { since: "2026-12-20", leads: 3, qualified: 2, costPerQualifiedMinor: 350 } }] },
+      campaigns: [
+        { id: "campaign-a", name: "Bloom Campaign", spendMinor: 700,
+          attribution: { since: "2026-12-20", leads: 3, qualified: 2, costPerQualifiedMinor: 350 } },
+        { id: "campaign-b", name: "New Campaign", spendMinor: 500, attribution: null },
+      ] },
   }];
 
   render(<AdsPage />);
 
-  expect(screen.getByText("$12.00")).not.toBeNull();
-  expect(screen.getByText("$7.00")).not.toBeNull();
-  expect(screen.getByText("Bloom Campaign")).not.toBeNull();
-  expect(screen.getByText(en.AdsCostPerQualified)).not.toBeNull();
-  expect(screen.getByText("$3.50")).not.toBeNull();
-  expect(screen.queryByText(en.AdsSpendingPending)).toBeNull();
+  const summary = screen.getByText("Bloom Campaign").closest("summary");
+  const disclosure = summary?.closest("details");
+  if (!summary || !disclosure) throw new Error("Expected a campaign disclosure.");
+
+  expect(summary.textContent).toContain(words.AdsCostPerQualified);
+  expect(summary.textContent).toContain(words.AdsQualifiedLeads);
+  expect(summary.textContent).not.toContain(words.AdsTrackedLeads);
+  expect(disclosure.open).toBe(false);
+  if (locale === "en") {
+    expect(screen.getByText("$12.00")).not.toBeNull();
+    expect(summary.textContent).toContain("$7.00");
+    expect(summary.textContent).toContain("$3.50");
+  }
+
+  fireEvent.click(summary);
+
+  expect(disclosure.open).toBe(true);
+  expect(disclosure.textContent).toContain(words.AdsTrackedLeads);
+  expect(disclosure.textContent).toContain(words.AdsLeadTrackingPeriod);
+  expect(disclosure.textContent).toContain("2026-12-20 – 2026-12-24");
+  expect(screen.getByText("New Campaign").closest("summary")?.textContent).toContain(words.AdsLeadTrackingPending);
+  expect(screen.queryByText(words.AdsSpendingPending)).toBeNull();
 });
