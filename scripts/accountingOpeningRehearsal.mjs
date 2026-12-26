@@ -775,6 +775,7 @@ async function settleOpening(must, fixture) {
     openingDebitsMinor: 1924016,
     openingCreditsMinor: 1924016,
     closedSnapshotCompared: true,
+    payrollContract: planned ? "DEALER_INSTRUCTION" : "LEGACY",
     nativeSettlements: ["CLAIM", "OTHER_PAYABLE", "PAYROLL"],
     scope:
       "synthetic disposable organization; public API and native ledger readers",
@@ -1211,7 +1212,7 @@ async function proveNativeUse(ctx) {
   const fixture = await proveOpeningSources(must, await prepareOpening(ctx, true));
   const { orgId, account, partnerId, customerId, sources, prepaidId, periodEnd } = fixture;
   // This existing flow closes the historical period, and supplies the native payroll/claim witnesses.
-  await settleOpening(must, fixture);
+  const { payrollContract } = await settleOpening(must, fixture);
   const source = /** @param {string} key */ (key) => {
     const found = sources.find(value => value.rowKey === key);
     if (!found) throw new Error("Native-use opening source unavailable");
@@ -1377,7 +1378,7 @@ async function proveNativeUse(ctx) {
   equal(after.opening, before.opening, "native-use immutable source readback");
   const closedAfter = await must("query", "accountingReports:balanceSheet", { orgId, asOfDate: periodEnd });
   equal(closedAfter, historical, "native-use closed snapshot unchanged");
-  return { families: new Set(sources.filter(value =>
+  return { payrollContract, families: new Set(sources.filter(value =>
       ["ar", "stock", "prepaid", "capital", "deposit", "supplier"].includes(id(value.rowKey))).map(value => value.kind)).size,
     arRemainingMinor: minor(balance.outstandingMinor),
     inventoryRemainingMinor: Number(trialRows.find(value => value.accountId === account("VEHICLE_INVENTORY"))?.netMinor ?? 0),
