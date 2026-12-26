@@ -31,7 +31,7 @@ const messages = defineBilingualMessages({
   AdsQualifiedLeads: ["Qualified", "مؤهّلين"],
   AdsCostPerQualified: ["Cost per tracked qualified lead", "تكلفة العميل المؤهّل المتتبّع"],
   AdsNoQualifiedLeadCost: ["—", "—"],
-  AdsLeadTrackingPending: ["Lead figures are waiting for a tracked reporting period.", "أرقام العملاء بتظهر بعد ما تكتمل فترة فيها تتبّع."],
+  AdsLeadTrackingPending: ["Lead and sales figures are unavailable for this period.", "أرقام العملاء والمبيعات مش متاحة لهالفترة."],
   AdsViewCampaignLeads: ["Open campaign leads", "افتح عملاء الحملة"],
   AdsCampaignLeads: ["Campaign leads", "عملاء الحملة"],
   AdsLeadListLoading: ["Loading ad leads", "عم نحمّل عملاء الإعلانات"],
