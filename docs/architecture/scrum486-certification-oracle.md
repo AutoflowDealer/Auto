@@ -2498,7 +2498,7 @@ customer of another organization (SCRUM-206). Serial `convex-test` evidence only
 
 ## SCRUM-1274 · Dealer-owned domain permission matrix
 
-The permission cases below use `convex/ownedDomains.test.ts` with the real permission checks in the Convex test harness. Provider responses are fixtures. This evidence covers serial behavior only. Hosted checks, concurrent provisioning, DNS and TLS are outstanding.
+The Settings layout remains owner-only. These are backend permissions, independent of page navigation. The permission cases below use `convex/ownedDomains.test.ts` with the real permission checks in the Convex test harness. Provider responses are fixtures. This evidence covers serial behavior only. Hosted checks, concurrent provisioning, DNS and TLS are outstanding.
 
 | Caller and state | Expected decision | Regression |
 | --- | --- | --- |

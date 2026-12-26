@@ -24,32 +24,14 @@ export function OwnedAddress(props: Props) {
   const { t } = useLanguage();
   const permitted = usePermissions().hasPermission(PERMISSIONS.WEBSITE_DOMAIN_MANAGE);
   if (!canManageAddress(props.site, permitted)) return <Hint>{t("SiteOwnNote")}</Hint>;
-  const { site, orgId } = props;
-  const claim = site.site.settings.ownedDomain;
-  return <Connection key={claim?.token ?? "new"} orgId={orgId} claim={claim}
-    ready={site.site.domainConnectionReady} live={site.standing.live} setup={Boolean(site.site.settings.defaultSubdomain)} />;
+  return <Connection key={props.site.site.settings.ownedDomain?.token ?? "new"} {...props} />;
 }
 
-type ConnectionProps = Readonly<{
-  orgId: Id<"organizations">;
-  claim?: { hostname: string; token: string; state: string };
-  setup: boolean;
-  ready: boolean;
-  live: boolean;
-}>;
-
-export function DomainOnly({ orgId }: Pick<ConnectionProps, "orgId">) {
-  const { t } = useLanguage();
-  const info = useQuery(api.ownedDomains.connectionInfo, { orgId });
-  if (!info) return <p role="status">{t("SiteOwnWait")}</p>;
-  if (!info.ready && !info.claim) return <Hint>{t("SiteOwnNote")}</Hint>;
-  return <Connection key={info.claim?.token ?? "new"} orgId={orgId} {...info} />;
-}
-
-function Connection({ orgId, ready, live, setup, claim }: ConnectionProps) {
+function Connection({ orgId, site }: Props) {
   const { t } = useLanguage();
   const start = useMutation(api.ownedDomains.start);
   const manage = useAction(api.ownedDomains.manage);
+  const claim = site.site.settings.ownedDomain;
   const [hostname, setHostname] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,13 +55,13 @@ function Connection({ orgId, ready, live, setup, claim }: ConnectionProps) {
   }
 
   const state = claim?.state;
-  const canCheck = ready && state !== "removing" && state !== "support";
+  const canCheck = site.site.domainConnectionReady && state !== "removing" && state !== "support";
   return (
     <section className={cn(panel, "space-y-3 px-[18px] py-[22px] @min-[640px]:p-8")} aria-busy={busy}>
       <h2 className="text-lg font-extrabold">{t("SiteOwnTitle")}</h2>
       <Hint>{t("SiteOwnIntro")}</Hint>
-      {!claim && !setup && <Hint>{t("SiteOwnFirst")}</Hint>}
-      {!claim && setup && (
+      {!claim && !site.site.settings.defaultSubdomain && <Hint>{t("SiteOwnFirst")}</Hint>}
+      {!claim && site.site.settings.defaultSubdomain && (
         <form className="space-y-3" onSubmit={e => { e.preventDefault(); void submit(false); }}>
           <TextField label={t("SiteOwnName")} value={hostname} onChange={setHostname} />
           <Hint><bdi>www.example.com</bdi></Hint>
@@ -94,7 +76,7 @@ function Connection({ orgId, ready, live, setup, claim }: ConnectionProps) {
             {state === "tls" && <Hint>{t("SiteOwnTls")}</Hint>}
             {state === "support" && <Warning>{t("SiteOwnHelp")}</Warning>}
             {state === "removing" && <Warning>{t("SiteOwnOff")}</Warning>}
-            {state === "active" && <p>{live ? t("SiteOwnLive") : t("SiteOwnPending")}</p>}
+            {state === "active" && <p>{site.standing.live ? t("SiteOwnLive") : t("SiteOwnPending")}</p>}
           </div>
           {canCheck && (
             <div className="space-y-2">
