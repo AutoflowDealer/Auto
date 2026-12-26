@@ -19,10 +19,10 @@
  * - No code path sends a draft. A staff member edits and sends every reply.
  * - One provider call per pending row; a late job of a replaced or expired row
  *   calls nothing and writes nothing.
- * - A STORED key is opened in exactly four places, each through `openSealedKey` (the single function
+ * - A STORED key is opened in five places, each through `openSealedKey` (the single function
  *   that decrypts one): `runDraftJob` and `testProviderConnection` (both in this file),
- *   `runExpenseProposalJob` (`expenseProposalJob.ts`) and `readCustomerMessage`
- *   (`leadAgent/shadowJob.ts`). Each hands the opened key to the adapter for
+ *   `runExpenseProposalJob` (`expenseProposalJob.ts`), `readCustomerMessage`
+ *   (`leadAgent/shadowJob.ts`) and `identify` (`vehicleAssist.ts`). Each hands the opened key to the adapter for
  *   its one provider call and nowhere else. Sealing a newly typed key happens in `keyStore.ts`, where
  *   the typed key is plaintext until it is encrypted.
  *

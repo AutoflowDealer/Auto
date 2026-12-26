@@ -30,7 +30,7 @@ const REQUEST_TIMEOUT_MS = 40_000;
  * option that turns it off, and it cannot change the endpoint or the key.
  * The key lives only in this scope.
  */
-function createClient(apiKey: string, maxRetries = 1): Anthropic {
+export function createClient(apiKey: string, maxRetries = 1): Anthropic {
   return new Anthropic({
     apiKey,
     authToken: null,
