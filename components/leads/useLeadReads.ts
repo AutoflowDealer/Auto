@@ -67,7 +67,7 @@ export const dataOf = <T>(read: Read<T> | undefined): T | null => (read?.state =
 
 /** Who waits for an answer, and how many have gone quiet: both counted by the server over the whole list. */
 export function useListReads(orgId: OrgId, now: number) {
-  const [refreshKey, setRefreshKey] = useState<number>();
+  const [refreshKey, setRefreshKey] = useState(0);
   const { letGo, askAgain } = useAskAgain();
   const queries = useMemo(
     (): RequestForQueries => ({

@@ -330,7 +330,8 @@ export const quietLeads = query({
     return {
       activeCount: rows.length, quietCount, unassignedQuietCount,
       longestQuietDays: quietCount ? longestQuietDays : null,
-      nextQuietAt, complete,
+      ...(nextQuietAt !== undefined ? { nextQuietAt } : {}),
+      complete,
     };
   },
 });
