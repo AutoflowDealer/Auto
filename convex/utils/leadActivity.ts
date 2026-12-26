@@ -50,9 +50,16 @@ export async function recordDmContact(ctx: MutationCtx, event: Doc<"instagramEve
   return true;
 }
 
+export function lastContactAt(lead: Doc<"leads">) {
+  const manual = manualContact(lead)?.contactedAt;
+  const dm = lead.lastDmContact?.customerId === lead.customerId ? lead.lastDmContact.at : undefined;
+  if (dm === undefined) return manual;
+  return manual === undefined ? dm : Math.max(manual, dm);
+}
+
 /** A confirmed conversation counts as work without rewriting the lead's edit history or stage. */
 export function leadWork(lead: Doc<"leads">) {
-  const contactedAt = manualContact(lead)?.contactedAt;
+  const contactedAt = lastContactAt(lead);
   const editedAt = lead.updatedAt ?? lead._creationTime;
   return {
     workedAt: contactedAt === undefined ? editedAt : Math.max(editedAt, contactedAt),
