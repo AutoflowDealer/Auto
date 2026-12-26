@@ -47,6 +47,7 @@ export function AdvanceSchedule({ p, advance, close }: Props) {
   const invalid = rows.some(
     (r) =>
       !r.day ||
+      dayText(Date.parse(r.day)) !== r.day ||
       r.day < min ||
       !(Number(r.amount) > 0) ||
       !Number.isFinite(Number(r.amount)),
@@ -77,7 +78,11 @@ export function AdvanceSchedule({ p, advance, close }: Props) {
     setError("");
     setRows(rows.map((r, i) => (i === index ? { ...r, ...patch } : r)));
   }
-  async function submit() {
+  const reviewed = rows.map((row) => ({
+    date: Date.parse(row.day),
+    amount: Number(row.amount),
+  }));
+  async function submit(installments: { date: number; amount: number }[]) {
     if (blocked || !p.activeOrgId || p.activeOrgId !== original.orgId) return;
     setBusy(true);
     try {
@@ -86,10 +91,7 @@ export function AdvanceSchedule({ p, advance, close }: Props) {
         advanceId: original._id,
         expectedRevision: original.planRevision ?? 0,
         expectedRecoveredMinor: original.recoveredMinor,
-        installments: rows.map((r) => ({
-          date: Date.parse(r.day),
-          amount: Number(r.amount),
-        })),
+        installments,
       });
       toast.success(t("Saved"));
       close();
@@ -284,7 +286,11 @@ export function AdvanceSchedule({ p, advance, close }: Props) {
         <Button variant="outline" disabled={busy} onClick={close}>
           {t("Cancel")}
         </Button>
-        <Confirm disabled={blocked} action={t("PaySave")} onConfirm={submit}>
+        <Confirm
+          disabled={blocked}
+          action={t("PaySave")}
+          onConfirm={() => submit(reviewed)}
+        >
           <strong>
             {original.userName} · {dayLabel(original.date, p.locale)} ·{" "}
             <bdi>{original._id.slice(-6)}</bdi>
@@ -292,10 +298,10 @@ export function AdvanceSchedule({ p, advance, close }: Props) {
           <p>
             {t("PayBalance")} · {cash(original.outstanding)}
           </p>
-          {rows.length ? (
-            rows.map((r) => (
-              <p key={r.key} className="flex justify-between gap-2">
-                <span>{dayLabel(Date.parse(r.day), p.locale)}</span>
+          {reviewed.length ? (
+            reviewed.map((r) => (
+              <p key={r.date} className="flex justify-between gap-2">
+                <span>{dayLabel(r.date, p.locale)}</span>
                 {cash(r.amount)}
               </p>
             ))

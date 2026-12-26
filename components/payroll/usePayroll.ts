@@ -1,6 +1,6 @@
 "use client";
 
-import { repaymentTime, todayText } from "./planDates";
+import { dayText, todayText } from "./planDates";
 import type { FunctionReturnType } from "convex/server";
 import { useState } from "react";
 import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
@@ -170,7 +170,7 @@ export function usePayroll() {
     }
   }
 
-  async function submitAdvance() {
+  async function submitAdvance(date: number) {
     if (!activeOrgId || !advUser || submittingAdvance) return;
     if (
       advMethod !== "CASH" &&
@@ -181,7 +181,12 @@ export function usePayroll() {
       return;
     }
     const value = Number(advAmount);
-    if (!advDate || !Number.isFinite(value) || value <= 0) {
+    if (
+      !advDate ||
+      dayText(date) !== advDate ||
+      !Number.isFinite(value) ||
+      value <= 0
+    ) {
       toast.error(t("PayChooseDay"));
       return;
     }
@@ -197,7 +202,7 @@ export function usePayroll() {
         orgId: activeOrgId,
         userId: advUser as Id<"users">,
         amount: value,
-        date: Date.parse(advDate),
+        date,
         note: advNote.trim() || undefined,
         method: advMethod,
         bankAccountId:
@@ -232,7 +237,7 @@ export function usePayroll() {
     }
   }
 
-  async function doRecover(advanceId: string, when: string) {
+  async function doRecover(advanceId: string, date: number) {
     if (!activeOrgId || recoveringIds.has(advanceId)) return;
     const raw = (recoverAmounts[advanceId] ?? "").trim();
     const source = advances?.find((a) => a._id === advanceId);
@@ -241,6 +246,7 @@ export function usePayroll() {
       toast.error(t("InvalidRepaymentAmount"));
       return;
     }
+    const when = dayText(date);
     if (!when) {
       toast.error(t("PayChooseDay"));
       return;
@@ -268,7 +274,7 @@ export function usePayroll() {
         advanceId: advanceId as Id<"employeeAdvances">,
         method,
         amount,
-        date: repaymentTime(when, source.date),
+        date,
         bankAccountId: recoveryUsesBank(method)
           ? (bankId as Id<"bankAccounts">)
           : undefined,

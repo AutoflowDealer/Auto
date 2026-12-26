@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { OverviewPanel } from "@/components/ui/OverviewPanel";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { TableRow, TableCell } from "@/components/ui/table";
-import { todayText, dayLabel, dayText } from "./planDates";
+import { todayText, dayLabel, dayText, repaymentTime } from "./planDates";
 import {
   Confirm,
   Modal,
@@ -20,6 +20,7 @@ import { recoveryUsesBank, type Payroll, type Advance } from "./usePayroll";
 
 export function IssueAdvance({ p, close }: { p: Payroll; close: () => void }) {
   const { t } = p;
+  const issueDate = Date.parse(p.advDate);
   const balances = p.advances?.filter(
     (a) => a.userId === p.advUser && a.status === "OUTSTANDING",
   );
@@ -136,11 +137,11 @@ export function IssueAdvance({ p, close }: { p: Payroll; close: () => void }) {
           !(Number(p.advAmount) > 0)
         }
         onConfirm={async () => {
-          if (await p.submitAdvance()) close();
+          if (await p.submitAdvance(issueDate)) close();
         }}
       >
         <p>{t("PayDisburse")}</p>
-        <p>{dayLabel(Date.parse(p.advDate), p.locale)}</p>
+        <p>{dayLabel(issueDate, p.locale)}</p>
         <strong className="block">
           {p.members?.find((m) => m.userId === p.advUser)?.userName ??
             t("SelectTeamMember")}
@@ -168,6 +169,7 @@ export function Repayment({
     retry = p.uncertainRecoveries.has(id),
     raw = p.recoverAmounts[id] ?? "",
     day = p.recoverDates[id] ?? openedDay;
+  const paidAt = repaymentTime(day, a.date);
   const otherCurrency =
     a.currency !== p.code && recoveryUsesBank(method) && !retry;
   const payment: Payment = {
@@ -256,13 +258,13 @@ export function Repayment({
           day > todayText()
         }
         onConfirm={async () => {
-          if (await p.doRecover(id, day)) close();
+          if (await p.doRecover(id, paidAt)) close();
         }}
       >
         <strong>{a.userName}</strong>
         <p>
           <Money p={p} value={raw} currency={a.currency} /> ·{" "}
-          {dayLabel(Date.parse(day), p.locale)}
+          {dayLabel(paidAt, p.locale)}
         </p>
         <PaymentSummary {...payment} />
       </Confirm>
