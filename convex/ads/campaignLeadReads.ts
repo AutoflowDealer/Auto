@@ -4,11 +4,11 @@ import { query, type QueryCtx } from "../_generated/server";
 import { internalMutation, mutation } from "../functions";
 import { hasPlanFeature } from "../utils/subscriptionFeatures";
 import { conversationFields, leadConversation, platform, recentThreads, restoreDelivery } from "./adConversations";
-import { manualContact, recordLeadActivity } from "../utils/leadActivity";
+import { lastContactAt, manualContact, recordLeadActivity } from "../utils/leadActivity";
 import { readOpenLeads } from "../utils/leadStageHelpers";
 import { PERMISSIONS } from "../utils/permissions";
 import { requireOwnedRow, requireTenantAuth } from "../utils/tenancy";
-import { hasReadHeadroom, readBoundedStream } from "../utils/transactionReadHeadroom";
+import { hasReadHeadroom } from "../utils/transactionReadHeadroom";
 import { findConnection, isCheckableOrg, orgAccounts } from "./metaConnectionInternal";
 import { rethrowFixed } from "./metaConnectionErrors";
 import { readTrackedCampaignLeads } from "./metaLeadAttribution";
@@ -17,7 +17,6 @@ import { currentSnapshot } from "./metaSpendInternal";
 
 const leadAccess = [PERMISSIONS.VIEW_ADS_PERFORMANCE, PERMISSIONS.VIEW_LEADS];
 const MAX_FOLLOW_UP_READS = 40;
-const MAX_CONTACT_EVENTS = 20;
 const MAX_CAMPAIGN_PAGE_SIZE = 50;
 const outcome = v.union(v.literal("no_answer"), v.literal("contacted"));
 const unavailable = "Ad lead details are unavailable.";
@@ -95,22 +94,6 @@ async function verifiedAds(ctx: QueryCtx, orgId: Id<"organizations">) {
   return { ids, complete };
 }
 
-async function confirmedSocialContact(ctx: QueryCtx, lead: Doc<"leads">): Promise<boolean | null> {
-  const ads = lead.adAttribution;
-  if (!ads) return null;
-  let complete = true;
-  // In-app sends mark the newest customer DM. That DM may not carry a lead ID.
-  for (const table of ["facebookEvents", "instagramEvents"] as const) {
-    const read = await readBoundedStream(ctx, ctx.db.query(table)
-      .withIndex("by_org_customer_kind", (q) => q.eq("orgId", lead.orgId).eq("customerId", lead.customerId).eq("kind", "dm"))
-      .order("desc"), MAX_CONTACT_EVENTS);
-    if (read.docs.some((event) => (!event.leadId || event.leadId === lead._id) &&
-      event.manualRepliedByUserId && (event.manualRepliedAt ?? 0) >= ads.capturedAt)) return true;
-    complete &&= !read.outOfHeadroom && read.docs.length <= MAX_CONTACT_EVENTS;
-  }
-  return complete ? false : null;
-}
-
 export const followUpQueue = query({
   args: { orgId: v.id("organizations"), page: v.number() },
   returns: v.union(v.null(), v.object({
@@ -134,17 +117,13 @@ export const followUpQueue = query({
       const inbox = await hasPlanFeature(ctx, orgId, "socialInbox");
       const waiting = [];
       for (const lead of candidates.slice(start, start + MAX_FOLLOW_UP_READS)) {
-        const manual = manualContact(lead);
-        if (manual?.contactedAt) continue;
-        const contacted = await confirmedSocialContact(ctx, lead);
-        if (contacted === null) complete = false;
-        if (contacted !== false) continue;
+        if (lastContactAt(lead) !== undefined) continue;
         if (!(await hasReadHeadroom(ctx))) {
           complete = false;
           break;
         }
         waiting.push({ ...await describeLead(ctx, lead, inbox), waitingSince: lead._creationTime,
-          attemptedAt: manual?.attemptedAt ?? null });
+          attemptedAt: manualContact(lead)?.attemptedAt ?? null });
       }
       return { waiting, complete, page: currentPage, lastPage };
     } catch (error) {
