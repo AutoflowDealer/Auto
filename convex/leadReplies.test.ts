@@ -295,5 +295,11 @@ describe("leadReplies.waiting", () => {
     expect(result.complete).toBe(false);
     expect(result.leads).toHaveLength(200); // guardrail-4-fixture: the read cap on customers this test seeds past
     expect(result.leads.map((row) => row.leadId)).not.toContain(leadId);
+
+    // A confirmed contact moves the customer inside the read budget without answering their chat.
+    await t.run((ctx) => ctx.db.patch(leadId, { adFollowUp: { customerId: seeded.customerId, contactedAt: Date.now() } }));
+    const refreshed = await waiting(seeded);
+    expect(refreshed.complete).toBe(false);
+    expect(refreshed.leads).toContainEqual(expect.objectContaining({ leadId, unansweredCount: 1 }));
   }, 60_000);
 });

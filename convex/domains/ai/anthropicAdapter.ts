@@ -30,7 +30,7 @@ const REQUEST_TIMEOUT_MS = 40_000;
  * option that turns it off, and it cannot change the endpoint or the key.
  * The key lives only in this scope.
  */
-function createClient(apiKey: string, maxRetries = 1): Anthropic {
+export function createClient(apiKey: string, maxRetries = 1): Anthropic {
   return new Anthropic({
     apiKey,
     authToken: null,
@@ -170,6 +170,11 @@ export const anthropicExpenseProvider: ExpenseProvider = async (request) =>
 /** Lead agent: reads one customer message. The caller parses the text. */
 export const anthropicLeadReadingProvider: LeadReadingProvider = async (request) =>
   await callStructured(request, LEAD_READING_OUTPUT_SCHEMA, LEAD_READING_CALL);
+
+/** Anonymous ads comparisons. One structured call, with retries controlled by the daily claim. */
+export async function writeAdExplanations(request: DraftProviderRequest, schema: Record<string, unknown>) {
+  return await callStructured(request, schema, LEAD_READING_CALL);
+}
 
 /** Admin "test connection": can this key read the draft model? */
 export async function testAnthropicConnection(args: { apiKey: string }): Promise<ConnectionTestResult> {

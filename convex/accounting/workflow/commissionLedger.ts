@@ -122,7 +122,7 @@ export async function hasCommissionAccrual(
  * unconditionally instead; for them there is no no-op case.
  */
 export async function commissionAccrualStrandedReason(
-  ctx: MutationCtx,
+  ctx: QueryCtx,
   orgId: Id<"organizations">,
   saleId: Id<"sales">,
   saleDate: number,

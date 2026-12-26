@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import { FileText } from "lucide-react";
+import { panel } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 
@@ -25,12 +25,6 @@ export function documentDisplayName(name: string, isRtl: boolean): string {
   return isRtl ? name : DOC_TRANSLATIONS[name] || name;
 }
 
-interface CompanyDoc {
-  _id: string;
-  documentName: string;
-  isRequired: boolean;
-}
-
 interface ReviewFinanceSummaryProps {
   isCash: boolean;
   companyName: string;
@@ -40,7 +34,6 @@ interface ReviewFinanceSummaryProps {
   totalProfit: number;
   takafulAmount?: number;
   desiredProfit?: number;
-  companyDocs?: CompanyDoc[];
   /** The terms the salesperson commits to (SCRUM-609 F-03): shown above what the financier derives. */
   salePrice?: number;
   downPayment?: number;
@@ -55,135 +48,75 @@ export default function ReviewFinanceSummary({
   monthlyInstallment,
   totalFinancedAmount,
   totalProfit,
-  takafulAmount = 0,
   desiredProfit = 0,
-  companyDocs = [],
   salePrice,
   downPayment,
   termMonths,
   className,
 }: ReviewFinanceSummaryProps) {
-  const { isRtl, t } = useLanguage();
+  const { t } = useLanguage();
   const money = useMoneyDisplay();
-  const showDealTerms = !isCash && salePrice !== undefined;
-
   return (
-    <div className={cn("rounded-xl border p-5 space-y-4", className)}>
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <p className="font-semibold">{companyName}</p>
-
+    <section className={cn(panel, "space-y-4 p-4 @min-[640px]:p-6 [overflow-wrap:anywhere]", className)}>
+      <h2 className="flex flex-wrap items-baseline justify-between gap-2 text-lg font-extrabold">
+        <bdi>{companyName}</bdi>
         {!isCash && profitRateApplied !== undefined && (
-          <span className="text-xs px-2 py-1 rounded-md bg-muted border">
-            {profitRateApplied}% {t("Rate" as any)}
-          </span>
+          <span className="text-sm font-normal text-muted-foreground"><bdi>{profitRateApplied}%</bdi> {t("Rate")}</span>
         )}
-      </div>
-
-      {/* Committed deal terms */}
-      {showDealTerms && (
-        <dl
-          data-testid="review-deal-terms"
-          className="grid grid-cols-[repeat(auto-fit,minmax(5.5rem,1fr))] gap-3 rounded-lg bg-muted/40 px-3 py-2 text-sm"
-        >
-          <div>
-            <dt className="text-xs text-muted-foreground">{t("SalePrice" as any)}</dt>
-            <dd className="font-semibold tabular-nums">
-              {money.format(salePrice || 0)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">{t("DownPayment" as any)}</dt>
-            <dd className="font-semibold tabular-nums">
-              {money.format(downPayment || 0)}
-            </dd>
-          </div>
-          {termMonths !== undefined && (
-            <div>
-              <dt className="text-xs text-muted-foreground">{t("TermMonths" as any)}</dt>
-              <dd className="font-semibold tabular-nums">{termMonths}</dd>
-            </div>
-          )}
+      </h2>
+      {isCash ? (
+        <dl>
+          <dt className="text-muted-foreground">{t("TotalToCollect")}</dt>
+          <dd className="text-3xl font-extrabold tabular-nums text-(--show-accent-text)">{money.format(totalFinancedAmount)}</dd>
         </dl>
-      )}
-
-      {/* Main stats */}
-      <div className={cn("grid grid-cols-2 gap-4", !isCash && !desiredProfit ? "md:grid-cols-3" : "md:grid-cols-4")}>
-        {!isCash ? (
-          <>
-            {/* Monthly */}
-            <div className="text-center">
-              <p className="text-xs text-muted-foreground mb-1">{t("Monthly" as any) || "Monthly"}</p>
-              <p className="text-xl font-bold text-indigo-400">
-                {money.amount(monthlyInstallment || 0)}
-                <span className="text-xs text-muted-foreground ms-1">{money.label}</span>
-              </p>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-4 @min-[640px]:grid-cols-[2fr_1fr]">
+            <dl data-testid="review-deal-terms" className="grid grid-cols-2 gap-3">
+              {salePrice !== undefined && (
+                <div className="col-span-2">
+                  <dt className="text-sm text-muted-foreground">{t("SalePrice")}</dt>
+                  <dd className="text-2xl font-extrabold tabular-nums">{money.format(salePrice)}</dd>
+                </div>
+              )}
+              {downPayment !== undefined && (
+                <div>
+                  <dt className="text-sm text-muted-foreground">{t("DownPayment")}</dt>
+                  <dd className="font-bold tabular-nums">{money.format(downPayment)}</dd>
+                </div>
+              )}
+              {termMonths !== undefined && (
+                <div>
+                  <dt className="text-sm text-muted-foreground">{t("TermMonths")}</dt>
+                  <dd className="font-bold tabular-nums">{termMonths}</dd>
+                </div>
+              )}
+            </dl>
+            <dl className="self-end">
+              <dt className="text-sm text-muted-foreground">{t("Monthly")}</dt>
+              <dd className="text-3xl font-extrabold tabular-nums text-(--show-accent-text)">
+                {money.format(monthlyInstallment)}
+              </dd>
+            </dl>
+          </div>
+          <dl className="flex flex-wrap gap-x-8 gap-y-3 border-t pt-4 text-sm">
+            <div>
+              <dt className="text-muted-foreground">{t("FinancedAmount")}</dt>
+              <dd className="font-bold tabular-nums">{money.format(totalFinancedAmount)}</dd>
             </div>
-
-            {/* Financed */}
-            <div className="text-center">
-              <p className="text-xs text-muted-foreground mb-1">{t("FinancedAmount" as any)}</p>
-              <p className="text-sm font-semibold">{money.format(totalFinancedAmount || 0)}</p>
+            <div>
+              <dt className="text-muted-foreground">{t("FinanceCompanyProfit")}</dt>
+              <dd className="font-bold tabular-nums">{money.format(totalProfit)}</dd>
             </div>
-
-            {/* Profit. Alone on its row on a phone, it takes the whole row. */}
-            <div className={cn("text-center", !desiredProfit && "col-span-2 md:col-span-1")}>
-              <p className="text-xs text-muted-foreground mb-1">{t("FinanceCompanyProfit" as any)}</p>
-              <p className="text-sm font-semibold">{money.format(totalProfit || 0)}</p>
-            </div>
-
-            {/* Your profit: gone once it is inside the price, never shown as zero. */}
             {!!desiredProfit && (
-              <div className="text-center">
-                <p className="text-xs text-muted-foreground mb-1">{t("YourProfit" as any)}</p>
-                <p className="text-sm font-semibold text-emerald-400">{money.format(desiredProfit)}</p>
+              <div>
+                <dt className="text-muted-foreground">{t("YourProfit")}</dt>
+                <dd className="font-bold tabular-nums">{money.format(desiredProfit)}</dd>
               </div>
             )}
-          </>
-        ) : (
-          <div className="col-span-4 text-center">
-            <p className="text-xs text-muted-foreground mb-1">
-              {t("TotalToCollect" as any)}
-            </p>
-            <p className="text-2xl font-bold">{money.format(totalFinancedAmount || 0)}</p>
-          </div>
-        )}
-      </div>
-
-      {/* Documents */}
-      {!isCash && companyDocs.length > 0 && (
-        <div className="pt-3 border-t space-y-2">
-          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-1">
-            <FileText className="w-3 h-3" />
-            {t("RequiredDocuments" as any)}
-          </p>
-
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-1.5 text-xs">
-            {companyDocs.map((doc) => (
-              <div key={doc._id} className="flex items-center gap-1.5">
-                <span
-                  className={cn(
-                    "w-1.5 h-1.5 rounded-full flex-shrink-0",
-                    doc.isRequired ? "bg-amber-400" : "bg-muted-foreground/50"
-                  )}
-                />
-                <span
-                  className={
-                    doc.isRequired
-                      ? "text-foreground/80"
-                      : "text-muted-foreground"
-                  }
-                >
-                  {documentDisplayName(doc.documentName, isRtl)}
-                  {doc.isRequired && (
-                    <span className="text-amber-400 ms-1">*</span>
-                  )}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
+          </dl>
+        </>
       )}
-    </div>
+    </section>
   );
 }

@@ -29,20 +29,23 @@ export type Lead = Readonly<{
   source: string;
   note: string;
   addedAt: number;
-  /** When something was last written on the lead here. A customer's message or a reply to one does not count. */
+  /** Last lead update or confirmed Ads contact. Inbox waiting times are separate. */
   workedAt: number;
+  needsFirstCall?: boolean;
   lostReason?: LostReason;
   lostAt?: number;
 }>;
 
-const common = (lead: Doc<"leads">) => ({
+const common = (lead: ListRow | Detail) => ({
   id: lead._id,
   customerId: lead.customerId,
   stage: lead.stage,
   source: lead.source,
   note: lead.notes ?? "",
   addedAt: lead._creationTime,
-  workedAt: lead.updatedAt ?? lead._creationTime,
+  // Keep the previous defaults while the backend rolls out.
+  workedAt: lead.workedAt ?? lead.updatedAt ?? lead._creationTime,
+  needsFirstCall: lead.needsFirstCall,
   lostReason: lead.lostReason,
   lostAt: lead.lostAt,
 });
@@ -72,9 +75,9 @@ export function leadFromDetail(detail: Detail): Lead {
 }
 
 export const isClosed = ({ stage }: Pick<Lead, "stage">) => stage === "WON" || stage === "LOST";
-export const quietDays = (lead: Pick<Lead, "workedAt">, now: number) => daysSinceLeadActivity({ _creationTime: lead.workedAt }, now);
+export const quietDays = (lead: Pick<Lead, "workedAt">, now: number) => daysSinceLeadActivity(lead.workedAt, now);
 export const isQuiet = (lead: Pick<Lead, "stage" | "workedAt">, now: number) =>
-  isStaleLead({ stage: lead.stage, _creationTime: lead.workedAt }, now);
+  isStaleLead(lead, now);
 
 /** Who still waits for an answer: since when, and whether that may be longer than what was read. */
 export type Wait = Readonly<{ since: number; atLeast: boolean }>;
@@ -102,13 +105,15 @@ export function surelyNotWaiting(answer: WaitingLeads | null): (leadId: string) 
   };
 }
 
+const needsFirstCall = (lead: Lead) => lead.needsFirstCall ?? lead.stage === "NEW";
+
 export type Place = "waiting" | "first" | "quiet" | "moving";
 
 /** Where an open lead stands on the list. One who waits for us comes first, however quiet the record is. */
 export function placeOf(lead: Lead, waits: ReadonlyMap<string, Wait>, now: number): Place {
   if (waits.has(lead.id)) return "waiting";
   if (isQuiet(lead, now)) return "quiet";
-  return lead.stage === "NEW" ? "first" : "moving";
+  return needsFirstCall(lead) ? "first" : "moving";
 }
 
 export function groupLeads(leads: readonly Lead[], waits: ReadonlyMap<string, Wait>, now: number) {
@@ -230,8 +235,8 @@ export function situationOf({ lead, wait, messagesRead, tasksRead, taskDue, now 
   if (lead.stage === "LOST") return "lost";
   if (wait) return "waiting";
   if (taskDue) return "task";
-  if (lead.stage === "NEW" && !isQuiet(lead, now)) return "first";
   if (isQuiet(lead, now)) return "quiet";
+  if (needsFirstCall(lead)) return "first";
   if (!lead.car) return "nocar";
   if (!messagesRead) return "unknown";
   return tasksRead ? "ok" : "unchecked";

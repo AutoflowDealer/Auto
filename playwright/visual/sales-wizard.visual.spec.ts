@@ -30,11 +30,9 @@ const SHOTS = resolve(RUN_DIR, "shots");
 
 const STATES = [
   "loading", "draft", "choose", "choose-source", "source", "main", "missing", "low", "held", "several",
-  "pay", "pay-several", "finance", "finance-low", "customer", "customer-new", "customer-chosen", "review", "ready",
+  "pay", "pay-several", "finance", "finance-low", "finance-manual", "customer", "customer-new", "customer-chosen", "review", "review-cash", "ready", "ready-receipts", "ready-finance",
 ] as const;
 const WIDTHS = [1440, 390, 320] as const;
-/** The review and the ready page keep their contents: their small controls are not this work's. */
-const UNCHANGED: readonly string[] = ["review", "ready"];
 /** Wide fallback fonts, so a pass here is a pass on CI's Linux (see `deals-list.visual.spec.ts`). */
 const WIDE_FONT = `*{font-family:Verdana,"DejaVu Sans",sans-serif !important}`;
 let css = "";
@@ -117,7 +115,7 @@ for (const state of STATES) {
             expect.soft(seen.sideways, `${at} scrolls sideways`).toBeLessThanOrEqual(0);
             expect.soft(seen.outside, `${at} paints outside`).toEqual([]);
             expect.soft(seen.scrollBoxes, `${at} has a scroll box inside`).toEqual([]);
-            if (!UNCHANGED.includes(state)) expect.soft(seen.small, `${at} has a control under 44px`).toEqual([]);
+            expect.soft(seen.small, `${at} has a control under 44px`).toEqual([]);
             await page.setViewportSize({ width, height: Math.max(900, Math.min(seen.height + 80, 3600)) });
             await captureWithDiagnostics(page, { path: resolve(SHOTS, `${at}.png`) }, () => testInfo.outputPath("capture-failure.json"));
           } finally {

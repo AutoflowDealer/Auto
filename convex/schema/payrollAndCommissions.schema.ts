@@ -76,6 +76,11 @@ export const payrollAndCommissionsTables = {
     userId: v.id("users"),
     amountMinor: v.number(),
     recoveredMinor: v.number(),
+    // Remaining dealer instructions, one UTC day per payroll month (max 120).
+    repaymentPlan: v.optional(v.array(v.object({ date: v.number(), amountMinor: v.number() }))),
+    planRevision: v.optional(v.number()),
+    planChangedBy: v.optional(v.id("users")),
+    planChangedAt: v.optional(v.number()),
     currency: v.string(),
     bankAccountId: v.optional(v.id("bankAccounts")),
     date: v.number(),
@@ -105,6 +110,7 @@ export const payrollAndCommissionsTables = {
   })
     .index("by_org", ["orgId"])
     .index("by_org_user", ["orgId", "userId"])
+    .index("by_org_user_status", ["orgId", "userId", "status"])
     .index("by_org_status", ["orgId", "status"]),
 
   // One immutable row per advance recovery event (direct repayment or payroll
@@ -129,6 +135,7 @@ export const payrollAndCommissionsTables = {
     // "DIRECT" = repaid outside payroll; "PAYROLL" = deducted on a payslip.
     source: v.union(v.literal("DIRECT"), v.literal("PAYROLL")),
     payrollItemId: v.optional(v.id("payrollItems")),
+    plannedDate: v.optional(v.number()),
     recoveredAt: v.number(),
     recoveredBy: v.id("users"),
     // AUDIT PROVENANCE ONLY - this field is NOT the replay authority.
@@ -142,6 +149,7 @@ export const payrollAndCommissionsTables = {
   })
     .index("by_org", ["orgId"])
     .index("by_advance", ["advanceId"])
+    .index("by_advance_date", ["advanceId", "recoveredAt"])
     // Lets the outbox find every advance a payslip recovered, so a queued
     // PAYROLL_PAID can be held until each advance issuance has posted.
     .index("by_payroll_item", ["payrollItemId"])
@@ -185,6 +193,7 @@ export const payrollAndCommissionsTables = {
     createdAt: v.number(),
     approvedBy: v.optional(v.id("users")),
     approvedAt: v.optional(v.number()),
+    approvalRevision: v.optional(v.number()),
     paidBy: v.optional(v.id("users")),
     paidAt: v.optional(v.number()),
     cancelledBy: v.optional(v.id("users")),
@@ -204,6 +213,10 @@ export const payrollAndCommissionsTables = {
     commissionMinor: v.number(),
     otherEarningsMinor: v.number(),
     advanceDeductionMinor: v.number(),
+    // Frozen by approval. Absence identifies historical payslips.
+    advanceAllocations: v.optional(v.array(v.object({
+      advanceId: v.id("employeeAdvances"), date: v.number(), amountMinor: v.number(),
+    }))),
     otherDeductionMinor: v.number(),
     grossMinor: v.number(),
     netMinor: v.number(),

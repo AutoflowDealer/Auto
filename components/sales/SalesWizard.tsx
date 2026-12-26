@@ -20,6 +20,7 @@ import {
   storedSale,
   type LiveFacts,
   type SaleState,
+  type StoredSale,
   type WizardStep,
 } from "@/components/sales/wizard/readiness";
 import { DEFAULT_TERM_MONTHS, fromStored, saleDraftReducer, type SaleDraftAction } from "@/components/sales/wizard/saleDraft";
@@ -37,14 +38,9 @@ import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { cn } from "@/lib/utils";
 
-export interface WizardDraft {
-  /** As stored. Before the person chooses it is not a choice yet: see `openStored`. */
-  paymentType: string;
+/** A stored sale plus the precise revision to preserve during cleanup. */
+export interface WizardDraft extends StoredSale, DraftRevision {
   currentStep: number;
-  wizardData: WizardData;
-  selectedCustomerId: string | null;
-  savedAt: number;
-  id: Id<"wizardDrafts">;
 }
 
 type Seed = Partial<WizardData> & WizardLaunchSeed;
@@ -446,6 +442,7 @@ function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLin
       )}
       {step === 4 && customer && pays && !financeUnavailable && (
         <Step3Review
+          canChangePayment={financed || (!isSeveralCars(draft) && types?.includes("INSTALLMENT") === true)}
           paymentType={pays}
           wizardData={stored.wizardData}
           selectedCustomer={customer}

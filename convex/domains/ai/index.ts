@@ -47,6 +47,7 @@ export {
   setOrgSwitch,
   setOrgLeadAgentShadow,
   isAiDraftEnabledForOrg,
+  isBeingDeleted,
 } from "./settings";
 export { scheduleLeadShadow } from "./leadAgent/shadowTrigger";
 export {
@@ -64,7 +65,7 @@ export {
   leadShadowFilterValidator,
   leadShadowReplyViewValidator,
 } from "./leadAgent/shadowRating";
-export { runGenerateDraft, testProviderConnection } from "./draftLifecycle";
+export { runGenerateDraft, testProviderConnection, writeDailyAdvice } from "./draftLifecycle";
 export {
   DRAFT_EXPIRY_MS,
   completePendingDraft,
@@ -94,3 +95,6 @@ export {
   expenseOutcomeValidator,
   expenseProposalViewValidator,
 } from "./expenseProposalValidators";
+
+export { openSealedKey } from "./draftLifecycle";
+export { createClient, ANTHROPIC_LEAD_READING_MODEL } from "./anthropicAdapter";
