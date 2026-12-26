@@ -83,6 +83,7 @@ export const adOwnershipCountFields = {
 export const adOwnershipCheckValidator = v.object({
   ...adOwnershipCountFields,
   checkedAt: v.number(),
+  revision: v.optional(v.number()),
   generation: v.number(),
   identityVersion: v.number(),
 });
@@ -149,6 +150,9 @@ export const adsTables = {
       timeZone: v.string(),
       trackingSince: v.string(),
       ads: v.array(v.object({ adId: v.string(), campaignId: v.id("adCampaigns") })),
+      ownedAdIds: v.optional(v.array(v.string())),
+      ownedAdsComplete: v.optional(v.boolean()),
+      ownershipRevision: v.optional(v.number()),
     })),
     lastLeadsSyncAt: v.optional(v.number()),
     ownershipCheck: v.optional(adOwnershipCheckValidator),

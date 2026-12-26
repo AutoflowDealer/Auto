@@ -48,7 +48,7 @@ async function customerChats(ctx: QueryCtx, orgId: Id<"organizations">, customer
 const OPEN_STAGES = LEAD_STAGES.filter((stage) => stage !== "WON" && stage !== "LOST");
 
 /** The dashboard's open leads, read under the same headroom budget as the messages. */
-async function openLeads(ctx: QueryCtx, orgId: Id<"organizations">) {
+export async function readOpenLeads(ctx: QueryCtx, orgId: Id<"organizations">) {
   const rows: Doc<"leads">[] = [];
   let complete = true;
   await inTurn(OPEN_STAGES, async (stage) => {
@@ -93,7 +93,7 @@ export const waiting = query({
   handler: async (ctx, args) => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_LEADS]);
 
-    const open = await openLeads(ctx, args.orgId);
+    const open = await readOpenLeads(ctx, args.orgId);
     const customerIds = [
       ...new Set([...open.rows].sort((a, b) => lastWorked(b) - lastWorked(a)).map((lead) => lead.customerId)),
     ];
