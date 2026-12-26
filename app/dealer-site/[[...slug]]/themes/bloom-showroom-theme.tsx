@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
+import { dealerHref, useDealerAddress } from "../dealer-link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { MapPin, Menu, Phone } from "lucide-react";
 import type { PublicVehicle, ThemeProps } from "./theme-props";
@@ -15,6 +16,7 @@ import { availableFilters, CONDITIONS, homeSearchFilters, conditionName, matches
 export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
   const copy: Localize = (ar, en) => props.isArabic ? ar : en;
   const search = useSearchParams();
+  const { org, fallbackHost } = useDealerAddress();
   const router = useRouter();
   const filterKey = search.toString();
   const [draft, setDraft] = useState<{ key: string; values: Filters }>();
@@ -48,11 +50,8 @@ export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
   const contactEnabled = site.sections?.["forms.contact"] !== false;
 
   const href: SiteHref = (path, next) => {
-    const params = new URLSearchParams();
-    for (const key of ["host", "previewOrgId"]) {
-      const value = search.get(key);
-      if (value) params.set(key, value);
-    }
+    const url = new URL(dealerHref(path, org, fallbackHost), "https://dealer.invalid");
+    const params = url.searchParams;
     if (next) {
       if (next.condition) params.set("condition", next.condition);
       if (next.payment === "monthly") params.set("payment", next.payment);
@@ -62,10 +61,7 @@ export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
       if (next.query) params.set("q", next.query);
       if (next.sort) params.set("sort", next.sort);
     }
-    const prefix = search.has("host") || search.has("previewOrgId") ? "/dealer-site" : "";
-    const query = params.toString();
-    const [pathname, hash] = path.split("#", 2);
-    return prefix + pathname + (query ? "?" + query : "") + (hash ? "#" + hash : "");
+    return url.pathname + url.search + url.hash;
   };
 
   const changeFilters = (next: Partial<Filters>) => setDraft({ key: filterKey, values: { ...filters, ...next } });

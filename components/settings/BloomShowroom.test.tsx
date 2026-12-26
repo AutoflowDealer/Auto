@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import DealerSitePage from "@/app/dealer-site/[[...slug]]/page";
 
 vi.hoisted(() => vi.stubEnv("NEXT_PUBLIC_TURNSTILE_SITE_KEY", "fixture"));
@@ -196,7 +196,7 @@ test.each([
   fixture.data.settings.defaultLanguage = lang;
   if (field === "driveDay") fixture.path = ["inventory", "b"];
   fixture.submit.mockResolvedValueOnce({ success: true, duplicate: true });
-  const { container } = render(<DealerSitePage />);
+  const { container, rerender } = render(<DealerSitePage />);
   if (field === "driveDay") fireEvent.click(container.querySelector("button.full[aria-expanded]")!);
   const input = container.querySelector<HTMLInputElement>(`input[name="${field}"]`)!;
   fireEvent.change(input, { target: { value } });
@@ -208,4 +208,26 @@ test.each([
   expect(fixture.success).not.toHaveBeenCalled();
   expect(input.isConnected && input.value).toBe(value);
   expect(phone.value).toBe("0791111111");
+  fixture.search = "host=another.example";
+  rerender(<DealerSitePage />);
+  expect(phone.isConnected).toBe(false);
+  expect(container.querySelector('input[value="0791111111"]')).toBeNull();
+});
+
+test("a late lead response cannot confirm submission for the next dealer", async () => {
+  vi.stubGlobal("localStorage", { getItem: () => "fixture" });
+  fixture.search = "host=dealer.example";
+  let resolve!: () => void;
+  const pending = new Promise<void>(done => { resolve = done; });
+  fixture.submit.mockReturnValueOnce(pending);
+  const { container, rerender } = render(<DealerSitePage />);
+  const phone = container.querySelector<HTMLInputElement>('input[type="tel"]')!;
+  fireEvent.change(phone, { target: { value: "0791111111" } });
+  fireEvent.submit(phone.form!);
+  expect(fixture.submit).toHaveBeenCalledWith(expect.objectContaining({ host: "dealer.example" }));
+  fixture.search = "host=second.example";
+  rerender(<DealerSitePage />);
+  await act(async () => { resolve(); await pending; });
+  expect(fixture.success).not.toHaveBeenCalled();
+  expect(container.querySelector<HTMLInputElement>('input[type="tel"]')?.value).toBe("");
 });
