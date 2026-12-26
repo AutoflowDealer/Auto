@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery } from "convex/react";
 import { toast } from "sonner";
+import { DashboardPanel } from "@/components/dashboard/showroom/ReadFailure";
 import { outlineButton, panel } from "@/components/page-kit/styles";
 import { useNow, When } from "@/components/page-kit/When";
 import { useLanguage } from "@/components/providers/LanguageProvider";
@@ -50,7 +51,9 @@ export function AdFollowUpList({ orgId, canRecord }: Readonly<{ orgId: Id<"organ
         </ul>
       )}
       {result && <AdsLeadPagination page={result.page} lastPage={result.lastPage} onPageChange={setPage} />}
-      <AdConversations orgId={orgId} />
+      <DashboardPanel label={t("AdsRecentConversations")}>
+        <AdConversations orgId={orgId} />
+      </DashboardPanel>
     </section>
   );
 }

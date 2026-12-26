@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useQuery } from "convex/react";
 import { ChevronDown } from "lucide-react";
+import { leadSource } from "@/components/leads/leadDisplay";
 import { outlineButton } from "@/components/page-kit/styles";
 import { useNow, When } from "@/components/page-kit/When";
 import { useLanguage } from "@/components/providers/LanguageProvider";
@@ -20,7 +21,7 @@ export function OpenAdChat({ orgId, thread }: Readonly<{ orgId: Id<"organization
 }
 
 export function AdConversations({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
-  const { t } = useLanguage();
+  const { t, locale } = useLanguage();
   const now = useNow();
   const threads = useQuery(api.ads.campaignLeadReads.recentAdConversations, { orgId });
   if (!threads?.length) return null;
@@ -35,9 +36,9 @@ export function AdConversations({ orgId }: Readonly<{ orgId: Id<"organizations">
         {threads.map((thread) => (
           <li key={thread.platform + thread.customerId} className="flex flex-wrap items-center justify-between gap-3 py-3">
             <div className="min-w-0 [overflow-wrap:anywhere]">
-              <bdi className="font-semibold">{thread.name || t("AdsUnnamedLead")}</bdi>
+              <bdi className="font-semibold">{thread.name || t("UnknownCustomer")}</bdi>
               <p className="flex flex-wrap gap-x-2 text-sm text-muted-foreground">
-                <bdi>{thread.platform === "instagram" ? "Instagram" : "Facebook"}</bdi>
+                <bdi>{leadSource(thread.platform === "instagram" ? "Instagram" : "Facebook", locale)}</bdi>
                 <When at={thread.at} now={now} />
               </p>
             </div>
