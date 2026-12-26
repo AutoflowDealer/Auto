@@ -48,7 +48,7 @@ export async function approveRunHandler(
     const reviewed = args.reviewed;
     const matches = reviewed
       ? reviewed.length === rows.length && rows.every((r, i) => r.reviewKey === reviewed[i])
-      : run.approvalRevision === undefined && rows.every(r => r.figures.advanceDeductionMinor === 0 && r.item.advanceDeductionMinor === 0);
+      : !isReapproval && run.approvalRevision === undefined && rows.every(r => r.figures.advanceDeductionMinor === 0 && r.item.advanceDeductionMinor === 0);
     if (!matches) throw new ConvexError("Payroll changed. Review the current payslips before approving.");
 
     let approvedGross = 0;

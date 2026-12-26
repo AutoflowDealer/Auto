@@ -81,6 +81,18 @@ export async function runReview(ctx: QueryCtx, run: Doc<"payrollRuns">) {
   if (items.some(i => i.orgId !== run.orgId)) throw new ConvexError("Payroll item is unavailable.");
   if (!editable(run)) {
     for (const item of items) {
+      for (const id of item.commissionSaleIds) {
+        const sale = await ctx.db.get(id);
+        if (!sale || sale.orgId !== run.orgId || sale.salespersonId !== item.userId) throw new ConvexError("The payslip's sale could not be verified.");
+      }
+      for (const id of item.commissionLineIds ?? []) {
+        const line = await ctx.db.get(id);
+        if (!line || line.orgId !== run.orgId || line.employeeId !== item.userId) throw new ConvexError("The payslip's commission could not be verified.");
+      }
+      for (const id of item.openingCommissionLiabilityIds ?? []) {
+        const liability = await ctx.db.get(id);
+        if (!liability || liability.orgId !== run.orgId || liability.userId !== item.userId) throw new ConvexError("The payslip's opening liability could not be verified.");
+      }
       for (const allocation of item.advanceAllocations ?? []) {
         const source = await ctx.db.get(allocation.advanceId);
         if (!source || source.orgId !== run.orgId || source.userId !== item.userId || source.currency !== item.currency) {

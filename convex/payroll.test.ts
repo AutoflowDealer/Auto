@@ -582,9 +582,9 @@ describe("payroll: monthly run (Option A — commissions paid through payroll)",
     );
     expect(paidEvt).toBeNull();
 
-    // Re-approving re-derives the (now zero) payslip; paying it moves no money.
-    await asAdmin.mutation(api.payroll.approveRun, { orgId, runId });
-    await asAdmin.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" });
+    await expect(asAdmin.mutation(api.payroll.approveRun, { orgId, runId })).rejects.toThrow(/changed/);
+    await asAdmin.mutation(api.payroll.approveRun, { orgId, runId, reviewed: (await asAdmin.query(api.payroll.listRunItems, { orgId, runId })).map(i => i.reviewKey) });
+    await asAdmin.mutation(api.payroll.payRun, { orgId, runId, approvalRevision: 1, method: "CASH" });
     items = await asAdmin.query(api.payroll.listRunItems, { orgId, runId });
     expect(items[0].commissionMinor).toBe(0);
     expect(items[0].netMinor).toBe(0);

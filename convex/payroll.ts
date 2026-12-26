@@ -26,7 +26,7 @@ import { assertNotSelfBeneficiary } from "./utils/payroll/selfBeneficiary";
 
 import { saveAdvancePlan } from "./utils/payroll/advancePlan";
 import {
-  compensationRows, advanceRows, repaymentPage, payslipRows,
+  compensationRows, advanceRows, repaymentPage, payslipRows, runRows,
 } from "./utils/payroll/payrollReadModels";
 
 // ─── Employee compensation (fixed monthly salary) ──────────────────────────────
@@ -140,8 +140,6 @@ export const recordAdvance = mutation({
         throw new ConvexError("User is not a member of this organization.");
       }
 
-      // Idempotent: a double-click or network retry with the same key returns
-      // the first advance instead of issuing (and disbursing) a second one.
       return await runWithIdempotency(
         ctx,
         {
@@ -275,11 +273,7 @@ export const listAdvanceRepayments = query({
 
 // ─── Monthly payroll run (Option A: commissions paid through payroll) ───────────
 
-/**
- * Builds a DRAFT payroll run for a period: one payslip item per active employee
- * who has a salary and/or unpaid commissions. Only dealer-scheduled amounts are included.
- * Nothing posts to the GL yet — that happens on approve (accrue) and pay.
- */
+/** Prepare payslips without posting any journal entries. */
 export const createRun = mutation({
   args: {
     orgId: v.id("organizations"),
@@ -289,21 +283,13 @@ export const createRun = mutation({
   handler: (ctx, args) => createRunHandler(ctx, args),
 });
 
-/**
- * Cancels a DRAFT run. Only drafts: nothing has posted to the GL yet, so
- * cancellation is purely operational and frees the period for a fresh run
- * (the createRun clash check ignores CANCELLED runs). Reversing an APPROVED
- * or PAID run requires offsetting journal entries and is deliberately NOT
- * offered here — that's a manual accounting correction until a dedicated
- * reversal flow ships.
- */
+/** Only unposted drafts can release a month without reversing journal entries. */
 export const cancelRun = mutation({
   args: { orgId: v.id("organizations"), runId: v.id("payrollRuns") },
   handler: async (ctx, args) => {
     try {
       const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_PAYROLL]);
-      const run = await ctx.db.get(args.runId);
-      if (!run || run.orgId !== args.orgId) throw new ConvexError("Payroll run not found.");
+      const run = await requireOwnedRow(ctx, args.orgId, "payrollRuns", args.runId, "Payroll run not found.");
       if (run.status !== "DRAFT") {
         throw new ConvexError(
           "Only a draft payroll run can be cancelled. Approved or paid runs need an accounting reversal."
@@ -324,24 +310,13 @@ export const cancelRun = mutation({
   },
 });
 
-/**
- * Approves a DRAFT run: accrues each payslip's salary (Dr Salaries Expense /
- * Cr Salaries Payable) and ensures each consumed commission is accrued (Dr
- * Commission Expense / Cr Commission Payable — idempotent for AUTO, first-time
- * for MANUAL), so the payable exists before the payment clears it.
- */
+/** Accrue eligible salary and commissions at approval. */
 export const approveRun = mutation({
   args: { orgId: v.id("organizations"), runId: v.id("payrollRuns"), reviewed: v.optional(v.array(v.string())) },
   handler: (ctx, args) => approveRunHandler(ctx, args),
 });
 
-/**
- * Pays an APPROVED run: for each payslip, recovers its approved installments,
- * posts the payslip payment (clears salary + commission payables, credits
- * Employee Advances, pays net cash), and marks the consumed commissions paid.
- * The commission payable is cleared by the payroll payment itself, so
- * hookCommissionPaid is NOT called (that would double-clear it).
- */
+/** Pay an approved run once, including the exact authorized deductions. */
 export const payRun = mutation({
   args: {
     orgId: v.id("organizations"),
@@ -368,16 +343,9 @@ export const payRun = mutation({
         .withIndex("by_run", (q) => q.eq("runId", args.runId))
         .collect();
 
-      // Separation of duties: a non-owner cannot pay a run that pays them.
       for (const item of items) assertNotSelfBeneficiary(authCtx, item.userId, "pay a payroll run that pays you");
 
-      // Reapproval-on-drift: payment recomputes each payslip from live state to
-      // avoid double-paying, but that means the cash actually paid could differ
-      // from what was approved (a new advance issued, a commission paid/cancelled
-      // elsewhere, an advance repaid directly). Paying a different amount than was
-      // authorized is a control failure, so if any payslip's live payable differs
-      // from its immutable approved snapshot, send the run back for re-approval
-      // instead of paying. Returning (not throwing) so the transition persists.
+      // Compare the live payable to the approved allocations before any payment writes.
       const prepared = [];
       const employees = new Set<string>();
       let drifted = false;
@@ -415,26 +383,10 @@ export const payRun = mutation({
         throwAppError(AppErrorCode.PAYROLL_BANK_NOT_APPLICABLE, "A cash payroll run cannot name a bank account.");
       }
 
-      // Accrual-before-payment: if the payment itself will hit the ledger now,
-      // every prerequisite accrual must already be POSTED — otherwise the
-      // payment debits a payable that is still queued (e.g. the accrual is dated
-      // to a closed period), driving Salaries/Commission Payable negative until
-      // the old period is opened. When the payment would itself queue (no open
-      // period now), it drains after the accrual, so no guard is needed.
-      // ...but "would itself queue" is only harmless when NO period covers today
-      // yet: that entry waits, burns no attempts, and posts when the month opens.
-      // A CLOSED or LOCKED current period is the opposite — the payment burns
-      // every retry and dead-letters, leaving the run marked PAID with the
-      // payable never cleared and a FAILED row blocking every future close.
-      // Refuse before anything is written rather than pay into a ledger that can
-      // never record it.
+      // Posted pay requires posted sources. Missing periods can queue, closed periods cannot.
       const todayCheck = await checkPostingAllowed(ctx, args.orgId, now);
       if (!todayCheck.ok && !todayCheck.waiting) {
-        // CLOSED and LOCKED both land here and need different actions: a
-        // locked period cannot be reopened through the normal mutation at all
-        // (accountingPeriods.reopen refuses it). Listing both remedies and
-        // leaving the operator to work out which applies is only half the fix —
-        // checkPostingAllowed does not report the status, so read the period.
+        // Only a closed period can be reopened normally.
         const todayPeriod = await ctx.db
           .query("accountingPeriods")
           .withIndex("by_org_startDate", (q) => q.eq("orgId", args.orgId))
@@ -484,19 +436,7 @@ export const payRun = mutation({
 /** Lists payroll runs (newest first) with their item counts. */
 export const listRuns = query({
   args: { orgId: v.id("organizations") },
-  handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_PAYROLL]);
-    const runs = await ctx.db
-      .query("payrollRuns")
-      .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
-      .order("desc")
-      .collect();
-    return runs.map(r => ({
-      ...r,
-      totalGross: fromMinorUnits(r.totalGrossMinor, r.currency),
-      totalNet: fromMinorUnits(r.totalNetMinor, r.currency),
-    }));
-  },
+  handler: runRows,
 });
 
 /** Lists the payslip items of one run (amounts in major units). */

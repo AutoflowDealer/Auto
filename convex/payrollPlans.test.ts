@@ -288,6 +288,21 @@ describe("Dealer-directed payroll repayments (SCRUM-1207)", () => {
     expect((await asAdmin.query(api.payroll.listAdvances, { orgId }))[0].installments).toEqual([]);
   });
 
+  test("compensation does not disclose a former member's profile", async () => {
+    const { asAdmin, t, orgId, userId, roleId } = await setup();
+    const foreignId = await t.run(async ctx => {
+      const other = await ctx.db.insert("organizations", { name:"Other", createdAt:Date.now() });
+      const foreign = await ctx.db.insert("users", { clerkId:"gone", email:"gone@pay.test", name:"Private" });
+      const member = await ctx.db.insert("memberships", {orgId, userId:foreign, roleId});
+      await ctx.db.insert("memberships", {orgId:other, userId:foreign, roleId:await ctx.db.insert("roles",{orgId:other,name:"Other",permissions:[]})});
+      return {member, foreign};
+    });
+    await asAdmin.mutation(api.payroll.setCompensation, { orgId, userId:foreignId.foreign, monthlySalary:100 });
+    expect(await asAdmin.query(api.payroll.listCompensation, {orgId})).toHaveLength(2);
+    await t.run(ctx => ctx.db.delete(foreignId.member));
+    expect(await asAdmin.query(api.payroll.listCompensation, {orgId})).toMatchObject([{ userId }]);
+  });
+
   test("historical approval without line proof needs fresh approval even for the same amount", async () => {
     const { plan, create, items, approve, pay, t, list } = await setup();
     await plan([row(1, 50)]);

@@ -16,8 +16,11 @@ export async function compensationRows(ctx: QueryCtx, args: Org) {
     .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
     .filter((q) => q.eq(q.field("active"), true))
     .collect();
-  return await Promise.all(
+  const result = await Promise.all(
     rows.map(async (r) => {
+      const member = await ctx.db.query("memberships").withIndex("by_org_user",
+        q => q.eq("orgId", args.orgId).eq("userId", r.userId)).first();
+      if (!member || member.offboardingStatus) return null;
       const u = await ctx.db.get(r.userId);
       return {
         ...r,
@@ -26,6 +29,7 @@ export async function compensationRows(ctx: QueryCtx, args: Org) {
       };
     })
   );
+  return result.filter(r => r !== null);
 }
 
 export async function advanceRows(ctx: QueryCtx, args: Org & { onlyOutstanding?: boolean }) {
@@ -100,4 +104,18 @@ export async function payslipRows(ctx: QueryCtx, args: Org & { runId: Id<"payrol
       };
     })
   );
+}
+
+export async function runRows(ctx: QueryCtx, args: Org) {
+  await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_PAYROLL]);
+  const runs = await ctx.db
+    .query("payrollRuns")
+    .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
+    .order("desc")
+    .collect();
+  return runs.map(r => ({
+    ...r,
+    totalGross: fromMinorUnits(r.totalGrossMinor, r.currency),
+    totalNet: fromMinorUnits(r.totalNetMinor, r.currency),
+  }));
 }
