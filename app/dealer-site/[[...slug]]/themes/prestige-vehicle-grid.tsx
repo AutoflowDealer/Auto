@@ -12,7 +12,7 @@ export function PrestigeVehicleGrid({ vehicles, isArabic, primary, formatPrice, 
 }) {
   if (!vehicles.length) {
     return (
-      <div style={{ border: "1px dashed #2a2a2a", borderRadius: 4, padding: 64, textAlign: "center", color: "#444" }}>
+      <div style={{ border: "1px dashed #2a2a2a", borderRadius: 4, padding: 64, textAlign: "center", color: "#aaa" }}>
         {noVehiclesLabel}
       </div>
     );
@@ -34,7 +34,7 @@ export function PrestigeVehicleGrid({ vehicles, isArabic, primary, formatPrice, 
               <p style={{ color: "#fff", fontWeight: 900, fontSize: 17, lineHeight: 1.2 }}>{v.year} {v.make} {v.model}</p>
               {v.trim && <p style={{ color: "rgba(255,255,255,0.5)", fontSize: 12, marginTop: 2 }}>{v.trim}</p>}
             </div>
-            <span style={{ position: "absolute", top: 12, right: 12, background: primary, color: "#fff", fontSize: 9, fontWeight: 700, letterSpacing: "0.2em", textTransform: "uppercase", padding: "3px 7px", borderRadius: 2 }}>{vehicleLabel(v, isArabic)}</span>
+            <span style={{ position: "absolute", top: 12, right: 12, background: primary, color: "#000", fontSize: 9, fontWeight: 700, letterSpacing: "0.2em", textTransform: "uppercase", padding: "3px 7px", borderRadius: 2 }}>{vehicleLabel(v, isArabic)}</span>
           </div>
           <div style={{ padding: "14px 16px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <p style={{ fontWeight: 900, fontSize: 17, color: primary }}>{formatPrice(v.price)}</p>

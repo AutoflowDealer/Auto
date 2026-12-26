@@ -1,4 +1,4 @@
-import type { PublicVehicle } from "./theme-props";
+import type { PublicSite, PublicVehicle } from "./theme-props";
 
 export function vehicleLabel(vehicle: PublicVehicle, ar: boolean) {
   if (vehicle.status === "SOLD") return ar ? "مباعة" : "Sold";
@@ -12,5 +12,19 @@ export function mileageText(km: number | null, ar: boolean) {
 }
 
 export function heroDescription(copy: string | undefined, fallback: string) {
-  return !copy || copy === "Browse public inventory and contact the dealership directly." ? fallback : copy;
+  return copy == null || copy === "Browse public inventory and contact the dealership directly." ? fallback : copy;
+}
+
+/** Localize the two historical setup defaults without replacing empty, dealer-edited values. */
+export function displayProfile(profile: PublicSite["profile"], ar: boolean, subtitle: string) {
+  if (!ar) return profile;
+  const { heroTitle, heroSubtitle, dealershipName } = profile;
+  const seeded = heroSubtitle === "Browse our public inventory and contact our team." ||
+    heroSubtitle === "Browse public inventory and contact the dealership directly.";
+  return {
+    ...profile,
+    heroTitle: heroTitle === dealershipName + " inventory" ? "سيارات " + dealershipName :
+      heroTitle === "Create your dealership website" ? "اختر سيارتك القادمة" : heroTitle,
+    heroSubtitle: seeded ? subtitle : heroSubtitle,
+  };
 }

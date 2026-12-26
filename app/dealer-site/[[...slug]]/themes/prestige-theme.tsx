@@ -41,7 +41,7 @@ export function PrestigeTheme(props: ThemeProps) {
         .pt-divider { border-top: 1px solid #1a1a1a; }
         .pt-label { font-size: 10px; font-weight: 600; letter-spacing: 0.25em; text-transform: uppercase; color: ${primary}; }
         .pt-muted { color: #888; }
-        .pt-btn-primary { background: ${primary}; color: #fff; border: none; border-radius: 4px; padding: 12px 32px; font-size: 13px; font-weight: 600; letter-spacing: 0.15em; text-transform: uppercase; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; transition: opacity 0.2s; }
+        .pt-btn-primary { background: ${primary}; color: #000; border: none; border-radius: 4px; padding: 12px 32px; font-size: 13px; font-weight: 600; letter-spacing: 0.15em; text-transform: uppercase; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; transition: opacity 0.2s; }
         .pt-btn-primary:hover { opacity: 0.85; }
         .pt-btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
         .pt-btn-outline { background: transparent; color: #ccc; border: 1px solid #333; border-radius: 4px; padding: 12px 32px; font-size: 13px; font-weight: 600; letter-spacing: 0.15em; text-transform: uppercase; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; transition: border-color 0.2s, color 0.2s; }
@@ -54,7 +54,7 @@ export function PrestigeTheme(props: ThemeProps) {
         .pt-hero-text { animation: pt-rise 0.9s ease forwards; }
         .pt-hero-sub { animation: pt-rise 0.9s 0.15s ease both; }
         .pt-hero-cta { animation: pt-rise 0.9s 0.3s ease both; }
-        .pt-tag { background: ${primary}; color: #fff; font-size: 10px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; padding: 3px 8px; border-radius: 2px; }
+        .pt-tag { background: ${primary}; color: #000; font-size: 10px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; padding: 3px 8px; border-radius: 2px; }
       `}</style>
 
       {/* Header */}
@@ -71,7 +71,7 @@ export function PrestigeTheme(props: ThemeProps) {
             ) : (
               <>
                 <div style={{ width: 36, height: 36, background: primary, borderRadius: 4, display: "grid", placeItems: "center" }}>
-                  <Car size={16} color="#fff" />
+                  <Car size={16} color="#000" />
                 </div>
                 <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: "0.15em", textTransform: "uppercase", color: "#fff" }}>{profile.dealershipName}</span>
               </>
@@ -181,7 +181,7 @@ export function PrestigeTheme(props: ThemeProps) {
               {profile.phone && (
                 <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                   <div style={{ width: 40, height: 40, background: primary, borderRadius: 4, display: "grid", placeItems: "center", flexShrink: 0 }}>
-                    <Phone size={16} color="#fff" />
+                    <Phone size={16} color="#000" />
                   </div>
                   <div>
                     <p className="pt-label" style={{ marginBottom: 4 }}>{isArabic ? "اتصل بنا" : "Call us"}</p>
@@ -192,7 +192,7 @@ export function PrestigeTheme(props: ThemeProps) {
               {profile.address && (
                 <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                   <div style={{ width: 40, height: 40, background: primary, borderRadius: 4, display: "grid", placeItems: "center", flexShrink: 0 }}>
-                    <MapPin size={16} color="#fff" />
+                    <MapPin size={16} color="#000" />
                   </div>
                   <div>
                     <p className="pt-label" style={{ marginBottom: 4 }}>{isArabic ? "زرنا" : "Visit us"}</p>
@@ -202,7 +202,7 @@ export function PrestigeTheme(props: ThemeProps) {
               )}
               <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                 <div style={{ width: 40, height: 40, background: primary, borderRadius: 4, display: "grid", placeItems: "center", flexShrink: 0 }}>
-                  <Mail size={16} color="#fff" />
+                  <Mail size={16} color="#000" />
                 </div>
                 <div>
                   <p className="pt-label" style={{ marginBottom: 4 }}>{isArabic ? "تواصل معنا" : "Get in touch"}</p>
@@ -343,7 +343,7 @@ export function PrestigeTheme(props: ThemeProps) {
                 {profile.phone && (
                   <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                     <div style={{ width: 40, height: 40, background: primary, borderRadius: 4, display: "grid", placeItems: "center", flexShrink: 0 }}>
-                      <Phone size={16} color="#fff" />
+                      <Phone size={16} color="#000" />
                     </div>
                     <a href={`tel:${profile.phone}`} style={{ color: "#fff", textDecoration: "none", fontSize: 15 }}>{profile.phone}</a>
                   </div>
@@ -351,7 +351,7 @@ export function PrestigeTheme(props: ThemeProps) {
                 {profile.address && (
                   <div style={{ display: "flex", alignItems: "flex-start", gap: 14 }}>
                     <div style={{ width: 40, height: 40, background: primary, borderRadius: 4, display: "grid", placeItems: "center", flexShrink: 0 }}>
-                      <MapPin size={16} color="#fff" />
+                      <MapPin size={16} color="#000" />
                     </div>
                     <p style={{ color: "#ccc", fontSize: 15, marginTop: 10 }}>{profile.address}</p>
                   </div>

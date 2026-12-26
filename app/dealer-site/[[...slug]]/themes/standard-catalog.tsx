@@ -36,10 +36,11 @@ function Listing({ car, ar, price }: { car: PublicVehicle; ar: boolean; price: s
 export function StandardCatalog({ templateId, home, site, vehicles, isArabic: ar, t, primary, secondary, formatPrice }: CatalogProps) {
   const { profile } = site;
   const [query, setQuery] = useState("");
-  const [make, setMake] = useState("");
+  const [selectedMake, setMake] = useState("");
   const classic = templateId === "classic-inventory";
   const hero = vehicles.find(car => car.status === "AVAILABLE" && car.imageUrls?.[0]);
   const choices = [...new Set(vehicles.map(car => car.make).filter(Boolean))].sort();
+  const make = choices.includes(selectedMake) ? selectedMake : "";
   const term = query.trim().toLowerCase();
   const matches = vehicles.filter(car => (!make || car.make === make) &&
     [car.make, car.model, car.year, car.trim].join(" ").toLowerCase().includes(term));
@@ -52,7 +53,7 @@ export function StandardCatalog({ templateId, home, site, vehicles, isArabic: ar
       {home && <section className={"dc-hero" + (hero && !classic ? " has-photo" : "")}>
         <div className="dc-intro">
           <div className="dc-sign">{profile.dealershipName}</div>
-          <h1>{profile.heroTitle && profile.heroTitle !== profile.dealershipName ? profile.heroTitle : ar ? "اختر سيارتك القادمة" : "Find your next car"}</h1>
+          <h1>{profile.heroTitle ?? (ar ? "اختر سيارتك القادمة" : "Find your next car")}</h1>
           {description && <p>{description}</p>}
           <div className="dc-actions">
             <Link href="/inventory">{t.browseInventory}<ArrowUpRight size={18} aria-hidden="true" /></Link>

@@ -21,7 +21,7 @@ export function BloomHome({ props, copy, payment, effectiveFilters, heroVehicle,
     <section className={heroVehicle ? "hero" : "hero no-photo"}>
       {heroVehicle && <div className="pic"><img src={heroVehicle.imageUrls[0]} alt={[heroVehicle.make, heroVehicle.model].join(" ")} fetchPriority="high" /></div>}
       <div className="wrap"><h1>{profile.heroTitle && profile.heroTitle !== profile.dealershipName ? profile.heroTitle : copy("سيارتك القادمة، واضحة من أول نظرة", "Your next car, clear from the first look")}</h1>
-        <p>{profile.heroSubtitle && profile.heroSubtitle !== "Browse public inventory and contact the dealership directly."
+        <p>{profile.heroSubtitle != null && profile.heroSubtitle !== "Browse public inventory and contact the dealership directly."
           ? profile.heroSubtitle : copy("تصفّح السيارات المتاحة واعرف تفاصيلها قبل زيارة المعرض.", "Explore available cars and see their details before you visit.")}</p></div>
     </section>
     <form className={"find wrap" + (publishedPrice ? financeEnabled ? "" : " cash-only" : " no-budget")} onSubmit={searchInventory}>

@@ -17,7 +17,9 @@ import { toast } from "@/components/ui/sonner";
 import { Id } from "@/convex/_generated/dataModel";
 import { PREMIUM_THEME_COMPONENTS } from "./themes/theme-registry";
 import { StandardCatalog } from "./themes/standard-catalog";
-import { mileageText, vehicleLabel } from "./themes/vehicle-copy";
+import { useDealerLanguage } from "./use-dealer-language";
+import { themeAccents } from "./themes/showcase-colors";
+import { displayProfile, mileageText, vehicleLabel } from "./themes/vehicle-copy";
 import { TurnstileWidget } from "./turnstile-widget";
 import { DEFAULT_WEBSITE_TEMPLATE_ID } from "@/lib/website/websiteTemplates";
 import type { PublicVehicle, SubmitLeadOptions } from "./themes/theme-props";
@@ -342,23 +344,21 @@ export default function DealerSitePage() {
   // Language: derive from site's defaultLanguage, allow user toggle
   const supportedLangs = (site?.settings.supportedLanguages ?? ["en"]) as Lang[];
   const siteLang = (site?.settings.defaultLanguage ?? "en") as Lang;
-  const [userSelectedLang, setUserSelectedLang] = useState<Lang | null>(null);
-  const lang: Lang = userSelectedLang ?? siteLang;
+  const { lang, toggle } = useDealerLanguage(previewOrgId ? "draft:" + previewOrgId : host, supportedLangs, siteLang);
 
   const t = STRINGS[lang];
   const isArabic = lang === "ar";
   const dir: "ltr" | "rtl" = isArabic ? "rtl" : "ltr";
   const showLangToggle = supportedLangs.includes("en") && supportedLangs.includes("ar");
 
-  const primary = site?.settings.primaryColor ?? "#0f172a";
-  const secondary = site?.settings.secondaryColor ?? "#f97316";
+  const templateId = site?.settings?.templateId ?? DEFAULT_WEBSITE_TEMPLATE_ID;
+  const { primary, secondary } = themeAccents(templateId, site?.settings?.primaryColor, site?.settings?.secondaryColor);
 
   function formatPrice(price: number | null) {
     return price == null ? t.contactForPrice : `${price.toLocaleString()} JOD`;
   }
 
   const siteOrigin = publicSiteOrigin(host);
-  const templateId = site?.settings?.templateId ?? DEFAULT_WEBSITE_TEMPLATE_ID;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>, formType: string, options: SubmitLeadOptions = {}) {
     const form = options.message === undefined ? leadForm : { ...leadForm, message: options.message };
@@ -433,8 +433,9 @@ export default function DealerSitePage() {
   }
 
   // Premium theme dispatch
+  const displaySite = { ...site, profile: displayProfile(site.profile, isArabic, t.inventorySub) };
   const premiumThemeProps = {
-    site,
+    site: displaySite,
     page,
     detailVehicle,
     siteOrigin,
@@ -451,7 +452,7 @@ export default function DealerSitePage() {
     setFormSuccess,
     onSubmit: handleSubmit,
     turnstileSiteKey,
-    onToggleLang: () => setUserSelectedLang(lang === "en" ? "ar" : "en"),
+    onToggleLang: toggle,
     mobileNavOpen,
     setMobileNavOpen,
     t,
@@ -536,7 +537,7 @@ export default function DealerSitePage() {
           <div className="flex shrink-0 items-center gap-2">
             {showLangToggle && (
               <button
-                aria-label={isArabic ? "English" : "العربية"} onClick={() => setUserSelectedLang(lang === "en" ? "ar" : "en")}
+                aria-label={isArabic ? "English" : "العربية"} onClick={toggle}
                 className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
               >
                 <Globe2 className="h-4 w-4" />
@@ -581,7 +582,7 @@ export default function DealerSitePage() {
       </header>
 
       {(page === "home" || (page === "inventory" && !detailVehicle)) && (
-        <StandardCatalog key={page} templateId={templateId} home={page === "home"} site={site}
+        <StandardCatalog key={page} templateId={templateId} home={page === "home"} site={displaySite}
           vehicles={vehicles} formatPrice={catalogPrice} isArabic={isArabic} primary={primary} secondary={secondary} t={t} />
       )}
 
