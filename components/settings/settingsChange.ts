@@ -7,10 +7,14 @@ import { interpolate } from "@/lib/i18n/interpolate";
 /** A stored name inside a sentence of plain text: it keeps its own direction (Unicode isolates). */
 export const inText = (name: string) => `\u2068${name}\u2069`;
 
-/** Why the server did not save something, in words. */
+/** Not saved, for a reason the page itself knows: its message is the whole sentence to show. */
+export class Refusal extends Error {}
+
+/** Why something was not saved, in words. */
 export function useRefusalWords() {
   const { t } = useLanguage();
   return (error: unknown): string => {
+    if (error instanceof Refusal) return error.message;
     const reason = getLocalizedErrorMessage(error, t);
     return reason === GENERIC_ERROR_MESSAGE ? t("WorkSaveFailed") : interpolate(t("SetListNotSaved"), { reason });
   };
