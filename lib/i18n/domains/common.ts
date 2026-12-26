@@ -1046,12 +1046,7 @@ export const commonEn = {
   Create: "Create",
 
   // Wizard draft / resume
-  NewCashQuote: "New Cash Quote",
-  NewInstallmentQuote: "New Installment Quote",
-  DraftFound: "You have an unsaved draft from a previous session.",
-  DraftFoundDesc: "Resume where you left off or start fresh.",
   StartFresh: "Start Fresh",
-  ResumeDraft: "Resume Draft",
 
   // Import dialogs
   ImportVehiclesTitle: "Import Vehicles from Excel / CSV",
@@ -1937,8 +1932,6 @@ export const commonEn = {
   WizardStepQuoteSetup: "Quote Setup",
   WizardStepCustomer: "Customer",
   WizardStepReviewGenerate: "Review & Generate",
-  StepLabel: "Step",
-  StepOf: "of",
 
   // Profit approval requests
   NoPendingApprovals: "No pending approvals",
@@ -2168,12 +2161,7 @@ export const commonAr = {
   Create: "إنشاء",
 
   // Wizard draft / resume
-  NewCashQuote: "عرض سعر نقدي جديد",
-  NewInstallmentQuote: "عرض سعر تقسيط جديد",
-  DraftFound: "لديك مسودة غير محفوظة من جلسة سابقة.",
-  DraftFoundDesc: "استأنف من حيث توقفت أو ابدأ من جديد.",
   StartFresh: "ابدأ من جديد",
-  ResumeDraft: "استئناف المسودة",
 
   // Import dialogs
   ImportVehiclesTitle: "استيراد المركبات من Excel / CSV",
@@ -3055,8 +3043,6 @@ export const commonAr = {
   WizardStepQuoteSetup: "إعداد العرض",
   WizardStepCustomer: "العميل",
   WizardStepReviewGenerate: "المراجعة والإنشاء",
-  StepLabel: "الخطوة",
-  StepOf: "من",
 
   // Profit approval requests
   NoPendingApprovals: "لا توجد موافقات معلقة",

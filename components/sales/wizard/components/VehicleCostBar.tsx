@@ -10,7 +10,9 @@ import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import type { TranslationKey } from "@/lib/i18n/dictionaries";
-import { Info, Eye, EyeOff } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { skeletonBar } from "@/components/page-kit/styles";
+import { Eye, EyeOff } from "lucide-react";
 
 // Typed against the dictionary, so a renamed or removed key fails the typecheck.
 const RECORDED_INPUTS_HEADING: TranslationKey = "RecordedCostInputs";
@@ -50,11 +52,9 @@ export function VehicleCostBar({ vehicleId, purchasePrice }: Readonly<VehicleCos
       <div
         data-testid="vehicle-cost-bar-loading"
         aria-busy="true"
-        className="rounded-lg border border-slate-200 bg-slate-50 dark:bg-slate-900/30 dark:border-slate-700 p-3 text-sm"
+        className="flex min-h-11 items-center"
       >
-        <div className="flex items-center justify-between gap-1.5 mb-2">
-          <div className="h-4 w-40 rounded bg-slate-200 dark:bg-slate-700 animate-pulse motion-reduce:animate-none" />
-        </div>
+        <div className={cn(skeletonBar, "h-4 w-40")} />
       </div>
     );
   }
@@ -64,35 +64,32 @@ export function VehicleCostBar({ vehicleId, purchasePrice }: Readonly<VehicleCos
   const hasPurchasePrice = purchasePrice != null;
 
   return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 dark:bg-slate-900/30 dark:border-slate-700 p-3 text-sm">
-      <div className="flex items-center justify-between gap-1.5 mb-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 uppercase tracking-wider">
-          <Info className="h-3.5 w-3.5" />
-          {t(RECORDED_INPUTS_HEADING)}
-        </div>
+    <div className="text-sm">
+      <div className="flex min-h-11 items-center gap-1">
+        <span className="font-bold text-muted-foreground">{t(RECORDED_INPUTS_HEADING)}</span>
         <button
           type="button"
           onClick={() => setIsRevealed((v) => !v)}
           title={t((isRevealed ? "HideCostBreakdown" : "ShowCostBreakdown") as any)}
           aria-label={t((isRevealed ? "HideCostBreakdown" : "ShowCostBreakdown") as any)}
           aria-pressed={isRevealed}
-          className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
+          className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
         >
           {isRevealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
         </button>
       </div>
 
       {isRevealed && (
-        <div className="space-y-1">
+        <div className="max-w-sm space-y-1">
           {hasPurchasePrice && (
-            <div className="flex justify-between">
+            <div className="flex justify-between gap-4">
               <span className="text-muted-foreground">{t("PurchasePrice" as any)}</span>
               <span className="tabular-nums font-medium">{formatCurrency(purchasePrice)}</span>
             </div>
           )}
-          <div className="flex justify-between">
+          <div className="flex justify-between gap-4">
             <span className="text-muted-foreground">{t("TotalExpenses" as any)}</span>
-            <span className="tabular-nums font-medium text-amber-600">{formatCurrency(totalExpenses)}</span>
+            <span className="tabular-nums font-medium">{formatCurrency(totalExpenses)}</span>
           </div>
         </div>
       )}

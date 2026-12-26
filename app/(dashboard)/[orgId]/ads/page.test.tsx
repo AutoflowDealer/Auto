@@ -91,5 +91,25 @@ test("Ads-only operators can see figures and do not subscribe to or link to lead
   fireEvent.click(summary);
   expect(screen.getByText(en.AdsQualifiedLeads)).not.toBeNull();
   expect(screen.queryByRole("link", { name: en.AdsViewCampaignLeads })).toBeNull();
-  expect(server.asked.some(([name]) => name === "ads/campaignLeadReads:followUpQueue")).toBe(false);
+  expect(server.asked.some(([name]) => name.startsWith("ads/campaignLeadReads:"))).toBe(false);
+});
+
+test.each([["en", en], ["ar", ar]] as const)("opens verified conversations with or without a lead in %s", (locale, words) => {
+  server.reset();
+  server.locale = locale;
+  Object.assign(server.membership ?? {}, { permissions: [PERMISSIONS.VIEW_ADS_PERFORMANCE, PERMISSIONS.VIEW_LEADS] });
+  server.adFollowUp = { complete: true, page: 0, lastPage: 0, waiting: [
+    { leadId: "lead", name: "With lead", waitingSince: 1000, attemptedAt: null,
+      conversation: { customerId: "first", platform: "facebook" } },
+    { leadId: "offline", name: "Manual", waitingSince: 1200, attemptedAt: null, conversation: null },
+  ] };
+  server.adThreads = [{ platform: "instagram", customerId: "second", name: "Without lead", at: 1000 }];
+  render(<AdsPage />);
+  fireEvent.click(screen.getByText(words.AdsRecentConversations));
+  const links = screen.getAllByRole("link", { name: words.ProspectOpenChat });
+  expect(links.map(link => link.getAttribute("href"))).toEqual([
+    "/org-a/social-inbox?with=first&on=facebook&kind=dm",
+    "/org-a/social-inbox?with=second&on=instagram&kind=dm",
+  ]);
+  expect(server.sent).toHaveLength(0);
 });

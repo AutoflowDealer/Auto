@@ -18,13 +18,16 @@ test("shows an authorized campaign lead and the tracked dates", () => {
   server.reset();
   Object.assign(server.membership ?? {}, { permissions: [PERMISSIONS.VIEW_ADS_PERFORMANCE, PERMISSIONS.VIEW_LEADS] });
   server.campaignLeads = { name: "Bloom Campaign", since: "2026-12-20", until: "2026-12-24", count: 1,
-    page: 0, lastPage: 1, leads: [{ leadId: "lead-a", name: "Fixture Customer" }] };
+    page: 0, lastPage: 1, leads: [{ leadId: "lead-a", name: "Fixture Customer",
+      conversation: { customerId: "customer-a", platform: "facebook" } }] };
 
   render(<CampaignLeadsPage />);
 
   expect(screen.getByRole("heading", { name: en.AdsCampaignLeads })).not.toBeNull();
   expect(screen.getByText("2026-12-20 – 2026-12-24")).not.toBeNull();
   expect(screen.getByRole("link", { name: "Fixture Customer" }).getAttribute("href")).toBe("/org-a/leads/lead-a");
+  expect(screen.getByRole("link", { name: en.ProspectOpenChat }).getAttribute("href"))
+    .toBe("/org-a/social-inbox?with=customer-a&on=facebook&kind=dm");
   expect(server.asked).toContainEqual(["ads/campaignLeadReads:listCampaignLeads", { orgId: "org-a", campaignId: "campaign-a", page: 0 }]);
   fireEvent.click(screen.getByRole("button", { name: en.AdsNextPage }));
   expect(server.asked).toContainEqual(["ads/campaignLeadReads:listCampaignLeads", { orgId: "org-a", campaignId: "campaign-a", page: 1 }]);

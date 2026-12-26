@@ -104,7 +104,7 @@ export function ManualFinanceCard({
 
       {/* Rate inputs */}
       <div
-        className="px-4 pt-3 grid grid-cols-2 gap-2"
+        className="px-4 pt-3 grid grid-cols-2 items-end gap-2"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
       >
@@ -118,7 +118,7 @@ export function ManualFinanceCard({
               onChangeProfitRate(parseFloat(e.target.value) || 0);
               selectIfValid();
             }}
-            className="flex h-8 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="flex h-11 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           />
         </div>
 
@@ -132,7 +132,7 @@ export function ManualFinanceCard({
               onChangeInsuranceRate(parseFloat(e.target.value) || 0);
               selectIfValid();
             }}
-            className="flex h-8 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="flex h-11 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           />
         </div>
 
@@ -146,7 +146,7 @@ export function ManualFinanceCard({
               onChangeExecutionCommission(parseFloat(e.target.value) || 0);
               selectIfValid();
             }}
-            className="flex h-8 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="flex h-11 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           />
         </div>
 
@@ -166,7 +166,7 @@ export function ManualFinanceCard({
               }
               selectIfValid();
             }}
-            className="flex h-8 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="flex h-11 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           />
         </div>
       </div>
@@ -226,7 +226,7 @@ export function ManualFinanceCard({
       </button>
 
       {/* Details */}
-      <button type="button" onClick={selectIfValid} className="w-full px-4 pb-3 space-y-1.5 text-xs text-start">
+      <button type="button" onClick={selectIfValid} className="min-h-11 w-full px-4 pb-3 space-y-1.5 text-xs text-start">
         {!termValid ? (
           <div className="text-center text-amber-500 py-1">
             {locale === "ar" ? "مدة التمويل غير صالحة" : "Invalid financing term"}
