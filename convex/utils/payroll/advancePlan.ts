@@ -7,6 +7,7 @@ import { PERMISSIONS } from "../permissions";
 import { assertNotSelfBeneficiary } from "./selfBeneficiary";
 import { assertSameCurrency } from "../payrollRunGuards";
 import { getOrgCurrency } from "../../accounting/workflowHooks";
+import { requireAdvanceSource, requireRepaymentSources } from "../payrollSourceLedger";
 import { openingAdvanceBasis } from "../openingAdvanceBasis";
 
 type Advance = Doc<"employeeAdvances">;
@@ -84,6 +85,8 @@ export async function saveAdvancePlan(ctx: MutationCtx, args: PlanRequest) {
       if (basis.kind === "INVALID" || (basis.kind === "OPENING" && plan[0].date < utcDay(basis.basisDate))) {
         throw new ConvexError("Check the opening date and balance before scheduling deductions.");
       }
+      if (basis.kind === "ORDINARY") await requireAdvanceSource(ctx, args.orgId, advance._id, true);
+      await requireRepaymentSources(ctx, advance);
       for (const row of plan) {
         const date = new Date(row.date);
         const run = await ctx.db.query("payrollRuns").withIndex("by_org_period", q => q.eq("orgId", args.orgId)

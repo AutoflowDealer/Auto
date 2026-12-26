@@ -7,20 +7,7 @@ import { openingAdvanceBasis } from "../openingAdvanceBasis";
 
 // Employee advance balances, issuance-posted guards and payroll recovery.
 
-/** Blocks recovery until the advance's issuance debit is actually on the books. */
-export async function assertAdvanceIssuancePosted(
-  ctx: MutationCtx,
-  orgId: Id<"organizations">,
-  advanceId: Id<"employeeAdvances">
-): Promise<void> {
-  const event = await ctx.db.query("accountingEvents").withIndex("by_org_idempotency",
-    q => q.eq("orgId", orgId).eq("idempotencyKey", `employee_advance_paid_${advanceId}`)).unique();
-  if (event?.status !== "POSTED" || event.sourceId !== advanceId || event.eventType !== "EMPLOYEE_ADVANCE_PAID") {
-    throw new ConvexError(
-      "This advance's issuance hasn't posted to the ledger yet (its accounting period may be closed). Open the period so the issuance posts, then record the repayment."
-    );
-  }
-}
+import { requireAdvanceSource, requireRepaymentSources } from "../payrollSourceLedger";
 
 async function assertRecoverableAdvanceBasis(
   ctx: MutationCtx,
@@ -38,7 +25,7 @@ async function assertRecoverableAdvanceBasis(
   if (basis.kind === "OPENING" && (!(effectiveDate >= basis.basisDate) || request.plannedDate < Math.floor(basis.basisDate / 86400000) * 86400000)) {
     throw new ConvexError("Payroll cannot recover an advance before its posted opening date. Nothing has changed.");
   }
-  if (basis.kind === "ORDINARY" && ordinaryIssuanceRequired) await assertAdvanceIssuancePosted(ctx, orgId, advanceId);
+  if (basis.kind === "ORDINARY") await requireAdvanceSource(ctx, orgId, advanceId, !ordinaryIssuanceRequired);
 }
 
 /** Check only the exact approved debts, before the first payslip is paid. */
@@ -59,6 +46,7 @@ export async function assertAdvanceIssuancesPosted(
       if (seen.has(row.advanceId)) throw new ConvexError("Duplicate advance on payroll.");
       seen.add(row.advanceId);
       const a = await requireOwnedRow(ctx, orgId, "employeeAdvances", row.advanceId);
+      await requireRepaymentSources(ctx, a);
       await assertRecoverableAdvanceBasis(ctx, {
         orgId, advanceId: row.advanceId, ordinaryIssuanceRequired, effectiveDate, plannedDate: row.date,
       });

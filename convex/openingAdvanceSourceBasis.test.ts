@@ -1,17 +1,13 @@
 // @vitest-environment node
 import { expect, test } from "vitest";
 import { convexTestWithComponents, registerRateLimiter } from "../test-utils/convexTest";
-import { heldRows, settleScheduledOnly, withFrozenScheduler } from "../test-utils/outboxWork";
+import { settleScheduledOnly, withFrozenScheduler } from "../test-utils/outboxWork";
 import { api } from "./_generated/api";
 import schema from "./schema";
 
-// Characterize the existing ordinary legacy branch before adding a different,
-// verified opening basis. This fixture is NOT a public opening allocation.
-test.each([false, true])("a legacy advance without issuance has distinct immediate/queued prerequisites (period open=%s)", async (openInitially) => withFrozenScheduler(async () => {
-  // Preload the scheduled target before its first dispatch: this harness's
-  // bounded timer pump can finish before a cold Vite module import resolves.
-  // No mutation is invoked here; only the native scheduled jobs do the work.
-  await import("./accountingOutbox");
+// An ordinary legacy row lacks both an issuance and a verified opening allocation.
+// Posting immediately and enqueueing must both leave its balance untouched.
+test.each([false, true])("a legacy advance without issuance refuses recovery (period open=%s)", async (openInitially) => withFrozenScheduler(async () => {
   const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
   registerRateLimiter(t);
   const ids = await t.run(async (ctx) => {
@@ -41,27 +37,19 @@ test.each([false, true])("a legacy advance without issuance has distinct immedia
   if (openInitially) await openPeriod();
   // Own timers before fixture scheduling, then settle only the work it issued.
   await settleScheduledOnly(t, ids.orgId);
-    const args = { orgId: ids.orgId, advanceId: ids.advanceId, amount: 40, method: "CASH" as const,
-      idempotencyKey: "legacy-basis-recovery" };
-    await owner.mutation(api.payroll.recoverAdvance, args);
-    if (!openInitially) {
-      expect(await t.run((ctx) => ctx.db.query("journalLines").collect())).toEqual([]);
-      await openPeriod();
-      await settleScheduledOnly(t, ids.orgId);
-      const held = await heldRows(t, ids.orgId);
-      expect(held).toHaveLength(1);
-      expect(held[0].eventType).toBe("EMPLOYEE_ADVANCE_RECOVERED");
-      expect(held[0].lastError).toContain("advance issuance");
-    }
-    const events = await t.run((ctx) => ctx.db.query("accountingEvents").collect());
-    expect(events.map((event) => event.eventType)).toEqual(openInitially ? ["EMPLOYEE_ADVANCE_RECOVERED"] : []);
-    const lines = await t.run((ctx) => ctx.db.query("journalLines").collect());
-    expect(lines).toHaveLength(openInitially ? 2 : 0);
-    const advance = await t.run((ctx) => ctx.db.get(ids.advanceId));
-    expect(advance?.recoveredMinor).toBe(40_000);
-    await owner.mutation(api.payroll.recoverAdvance, args);
-    expect(await t.run((ctx) => ctx.db.query("journalLines").collect())).toEqual(lines);
-    expect(await t.run((ctx) => ctx.db.query("employeeAdvanceRecoveries").collect())).toHaveLength(1);
-    expect((await t.run((ctx) => ctx.db.query("pendingAccountingEvents").collect()))
-      .some((event) => event.eventType === "EMPLOYEE_ADVANCE_PAID")).toBe(false);
+  const args = { orgId: ids.orgId, advanceId: ids.advanceId, amount: 40, method: "CASH" as const,
+    idempotencyKey: "legacy-basis-recovery" };
+  for (const attempt of [1, 2]) {
+    await expect(owner.mutation(api.payroll.recoverAdvance, args), "attempt " + attempt)
+      .rejects.toThrow(/issuance hasn't posted/);
+  }
+  if (!openInitially) await openPeriod();
+  await settleScheduledOnly(t, ids.orgId);
+  await t.run(async (ctx) => {
+    expect((await ctx.db.get(ids.advanceId))?.recoveredMinor).toBe(0);
+    expect(await ctx.db.query("employeeAdvanceRecoveries").collect()).toEqual([]);
+    expect(await ctx.db.query("accountingEvents").collect()).toEqual([]);
+    expect(await ctx.db.query("journalLines").collect()).toEqual([]);
+    expect(await ctx.db.query("pendingAccountingEvents").collect()).toEqual([]);
+  });
 }));

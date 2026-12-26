@@ -5,7 +5,7 @@ import { requireTenantAuth } from "../tenancy";
 import { PERMISSIONS } from "../permissions";
 import { getOrgCurrency } from "../../accounting/workflowHooks";
 import { collectOpeningCommissions } from "../openingCommissionBasis";
-import { allocationsForMonth, planTotal, type Allocations } from "./advancePlan";
+import { allocationsForMonth, planTotal } from "./advancePlan";
 import { collectUnpaidCommissionLines, collectUnpaidCommissions, resolveSalariesForPeriod } from "./payrollRunSources";
 
 export async function createRunHandler(
@@ -101,7 +101,6 @@ export async function createRunHandler(
       baseSalaryMinor: number;
       commissionMinor: number;
       advanceDeductionMinor: number;
-      advanceAllocations: Allocations;
       grossMinor: number;
       netMinor: number;
       commissionSaleIds: Id<"sales">[];
@@ -128,7 +127,6 @@ export async function createRunHandler(
         baseSalaryMinor,
         commissionMinor: commissionTotalMinor,
         advanceDeductionMinor,
-        advanceAllocations,
         grossMinor,
         netMinor,
         commissionSaleIds: commission.saleIds,
@@ -167,7 +165,6 @@ export async function createRunHandler(
         commissionMinor: p.commissionMinor,
         otherEarningsMinor: 0,
         advanceDeductionMinor: p.advanceDeductionMinor,
-        advanceAllocations: p.advanceAllocations,
         otherDeductionMinor: 0,
         grossMinor: p.grossMinor,
         netMinor: p.netMinor,

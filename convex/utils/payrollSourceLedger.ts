@@ -228,13 +228,22 @@ export async function payrollPostingBlockedReason(
 }
 
 /** A journal reversal cannot restore the consumed plan or reopen a paid run. */
-export async function assertNoPlannedAdvanceReversal(ctx: MutationCtx, event: Doc<"accountingEvents">) {
+export async function assertNoPlannedAdvanceReversal(ctx: MutationCtx, event: Pick<Doc<"accountingEvents">, "orgId" | "sourceType" | "sourceId"> & {eventType?:string}) {
   const refuse = () => { throw new ConvexError("This entry belongs to an advance plan. A journal reversal cannot undo the repayment."); };
-  if (event.sourceType === "payrollItems" && ["PAYROLL_PAID", "PAYROLL_ACCRUED"].includes(event.eventType)) {
+  if (event.sourceType === "payrollItems" && ["PAYROLL_PAID", "PAYROLL_ACCRUED"].includes(event.eventType ?? "")) {
     const raw = event.sourceId.replace(/^(paid|accrued)_/, "");
     const id = ctx.db.normalizeId("payrollItems", raw);
     const item = id && await ctx.db.get(id);
-    if (item && item.orgId === event.orgId && item.advanceAllocations?.length) refuse();
+    if (!item || item.orgId !== event.orgId) return;
+    if (item.advanceAllocations?.length) refuse();
+    if (item.advanceDeductionMinor > 0) {
+      const history = await ctx.db.query("employeeAdvanceRecoveries")
+        .withIndex("by_payroll_item",q=>q.eq("payrollItemId",item._id)).collect();
+      for (const row of history) {
+        const source = await ctx.db.get(row.advanceId);
+        if (!source || row.orgId !== event.orgId || source.orgId !== event.orgId || source.planRevision) refuse();
+      }
+    }
   }
   if (event.sourceType !== "employeeAdvances") return;
   let id = ctx.db.normalizeId("employeeAdvances", event.sourceId);
@@ -249,4 +258,47 @@ export async function assertNoPlannedAdvanceReversal(ctx: MutationCtx, event: Do
   const consumed = await ctx.db.query("employeeAdvanceRecoveries").withIndex("by_advance", q => q.eq("advanceId", id))
     .filter(q => q.and(q.eq(q.field("orgId"), event.orgId), q.neq(q.field("plannedDate"), undefined))).first();
   if (advance.repaymentPlan?.length || consumed) refuse();
+}
+
+/** Queued settlement may depend on a real pending debit, never a reversed or lost one. */
+export async function requireAdvanceSource(
+  ctx: MutationCtx, orgId: Id<"organizations">, advanceId: Id<"employeeAdvances">, allowPending: boolean,
+) {
+  const key = `employee_advance_paid_${advanceId}`;
+  const event = await ctx.db.query("accountingEvents").withIndex("by_org_idempotency",
+    q => q.eq("orgId", orgId).eq("idempotencyKey", key)).unique();
+  if (event?.status === "POSTED" && event.eventType === "EMPLOYEE_ADVANCE_PAID" &&
+      event.sourceType === "employeeAdvances" && event.sourceId === advanceId) return;
+  if (!event && allowPending) {
+    const queued = await ctx.db.query("pendingAccountingEvents").withIndex("by_org_idempotency",
+      q => q.eq("orgId", orgId).eq("idempotencyKey", key)).unique();
+    if (queued?.kind === "POST" && queued.status === "PENDING" && queued.sourceType === "employeeAdvances" &&
+        queued.sourceId === advanceId && queued.eventType === "EMPLOYEE_ADVANCE_PAID") return;
+  }
+  throw new ConvexError("This advance's issuance hasn't posted to the ledger yet. Check the accounting period and issuance before repayment.");
+}
+
+/** A reversed receipt cannot support a new plan even if the old operational balance survived it. */
+export async function requireRepaymentSources(ctx: MutationCtx, advance: Doc<"employeeAdvances">) {
+  if (advance.recoveredMinor === 0) return;
+  const rows = await ctx.db.query("employeeAdvanceRecoveries")
+    .withIndex("by_advance", q => q.eq("advanceId",advance._id)).collect();
+  let recovered = 0;
+  for (const row of rows) {
+    const payroll = row.source === "PAYROLL";
+    const key = payroll ? `payroll_paid_${row.payrollItemId}` : `employee_advance_recovered_${row._id}`;
+    const event = await ctx.db.query("accountingEvents").withIndex("by_org_idempotency",
+      q => q.eq("orgId",advance.orgId).eq("idempotencyKey",key)).unique();
+    const queued = !event && await ctx.db.query("pendingAccountingEvents").withIndex("by_org_idempotency",
+      q => q.eq("orgId",advance.orgId).eq("idempotencyKey",key)).unique();
+    const source = event ?? (queued && queued.kind === "POST" && queued.status === "PENDING" ? queued : null);
+    if (row.orgId !== advance.orgId || row.userId !== advance.userId || row.currency !== advance.currency ||
+        !source || (event && event.status !== "POSTED") ||
+        source.eventType !== (payroll ? "PAYROLL_PAID" : "EMPLOYEE_ADVANCE_RECOVERED") ||
+        source.sourceId !== (payroll ? `paid_${row.payrollItemId}` : `recovery_${row._id}`)) {
+      throw new ConvexError("Verify the previous advance repayments in accounting before continuing.");
+    }
+    recovered += row.amountMinor;
+  }
+  if (recovered !== advance.recoveredMinor) throw new ConvexError("Check the advance balance against its repayment history.");
 }

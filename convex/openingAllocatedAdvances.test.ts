@@ -457,3 +457,24 @@ test("payroll run cannot recover a future opening advance before its basis", asy
     { orgId: seed.orgId, toDate: futureDate - 1 });
   expect(snapshot.rows.find((row) => row.accountId === seed.advanceAccount._id)?.netMinor ?? 0).toBe(0);
 }));
+
+test("a cancelled preview leaves no opening-advance reference once the plan is cleared", async () => withFrozenScheduler(async () => {
+  const seed = await fixture();
+  const {orgId,owner,approver,employeeId}=seed;
+  await owner.mutation(api.accountingCutover.postOpeningBalanceDirect, seed.payload);
+  const advance=(await state(seed)).advances[0];
+  const draftId=advance?.openingBalanceDraftId;
+  if(!draftId) throw new Error("Missing opening draft");
+  const now=new Date();
+  await owner.mutation(api.payroll.setCompensation,{orgId,userId:employeeId,monthlySalary:500});
+  const source={orgId,advanceId:advance._id,expectedRecoveredMinor:0};
+  await owner.mutation(api.payroll.setAdvancePlan,{...source,expectedRevision:0,installments:[{date:Math.floor(Date.now()/86400000)*86400000,amount:20}]});
+  const runId=await owner.mutation(api.payroll.createRun,{orgId,periodYear:now.getUTCFullYear(),periodMonth:now.getUTCMonth()+1});
+  await owner.mutation(api.payroll.cancelRun,{orgId,runId});
+  const request=()=>owner.mutation(api.openingBalanceMaintenance.requestVoid,{orgId,draftId,reason:"Correct opening amount"});
+  await expect(request()).rejects.toThrow(/OPENING_VOID_CONFLICT/);
+  await owner.mutation(api.payroll.setAdvancePlan,{...source,expectedRevision:1,installments:[]});
+  await request();
+  await approver.mutation(api.openingBalanceMaintenance.approveVoid,{orgId,draftId});
+  expect((await state(seed)).advances).toHaveLength(0);
+}));

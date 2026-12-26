@@ -13,7 +13,7 @@ import { AppErrorCode, throwAppError } from "../errors";
 import { requireActiveBankInCurrency } from "../bankAccountGuards";
 import { openingAdvanceBasis } from "../openingAdvanceBasis";
 import { hookEmployeeAdvanceRecovered, isPostableNow } from "../../accounting/workflowHooks";
-import { assertAdvanceIssuancePosted } from "./advanceBalances";
+import { requireAdvanceSource } from "../payrollSourceLedger";
 import { assertNotSelfBeneficiary } from "./selfBeneficiary";
 
 export async function recoverAdvanceHandler(
@@ -215,12 +215,10 @@ export async function recoverAdvanceHandler(
           throwAppError(AppErrorCode.PAYROLL_BANK_NOT_APPLICABLE, "A cash or held-cheque repayment cannot name a bank account.");
         }
 
-        // Don't credit Employee Advances before the issuance that debited it has
-        // actually posted — otherwise the asset goes negative (issuance queued in
-        // a closed period, recovery posts now). Only enforced when the recovery
-        // would post now; if it too would queue, it drains after the issuance.
-        if (openingBasis.kind === "ORDINARY" && await isPostableNow(ctx, args.orgId, recoveryDate)) {
-          await assertAdvanceIssuancePosted(ctx, args.orgId, args.advanceId);
+        // A queued repayment may follow a pending issuance. An immediate one needs a posted debit.
+        if (openingBasis.kind === "ORDINARY") {
+          const posted = await isPostableNow(ctx, args.orgId, recoveryDate);
+          await requireAdvanceSource(ctx, args.orgId, args.advanceId, !posted);
         }
 
         const newRecovered = current.recoveredMinor + recoverMinor;

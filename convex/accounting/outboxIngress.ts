@@ -1,6 +1,7 @@
 // Keep the organization lifecycle leaf first. SCRUM-302 exposed an
 // uninitialized lifecycle import when the outbox was re-entered during module loading.
 import { assertOrgEconomicallyActive } from "../utils/orgLifecycle";
+import { assertNoPlannedAdvanceReversal } from "../utils/payrollSourceLedger";
 import type { OpeningSettlementReader } from "../utils/openingSettlementBasis";
 import { assertOpeningPostingProof } from "../utils/openingPostingProof";
 import { type MutationCtx } from "../_generated/server";
@@ -162,6 +163,7 @@ export async function cancelPendingPostByKey(
     )
     .unique();
   if (existing && existing.kind === "POST" && existing.status !== "POSTED") {
+    await assertNoPlannedAdvanceReversal(ctx, existing);
     await ctx.db.delete(existing._id);
     return true;
   }
@@ -194,6 +196,7 @@ export async function cancelPendingPostsBySource(
   let cancelled = 0;
   for (const entry of entries) {
     if (entry.kind === "POST" && entry.status !== "POSTED") {
+      await assertNoPlannedAdvanceReversal(ctx, entry);
       await ctx.db.delete(entry._id);
       cancelled++;
     }

@@ -675,6 +675,8 @@ async function settleOpening(must, fixture) {
   };
   await must("mutation", "sourcingPayables:markPaid", payment);
   await must("mutation", "sourcingPayables:markPaid", payment);
+  await must("mutation", "payroll:setAdvancePlan", { orgId, advanceId: id(sources.find(value => value.rowKey === "advance")?.documentId),
+    expectedRevision: 0, expectedRecoveredMinor: 0, installments: [{ date: Date.UTC(year, month, 1), amount: 30.001 }] });
   const runId = id(
     await must("mutation", "payroll:createRun", {
       orgId,
@@ -682,10 +684,9 @@ async function settleOpening(must, fixture) {
       periodMonth: month + 1,
     }),
   );
-  await must("mutation", "payroll:approveRun", { orgId, runId });
-  const payslips = rows(
-    await must("query", "payroll:listRunItems", { orgId, runId }),
-  );
+  const draft = rows(await must("query","payroll:listRunItems",{orgId,runId}));
+  await must("mutation", "payroll:approveRun", { orgId, runId, reviewed: draft.map(slip => id(slip.reviewKey)) });
+  const payslips = rows(await must("query", "payroll:listRunItems", { orgId, runId }));
   equal(payslips.length, 1, "one actual employee payslip");
   for (const [field, amount] of [
     ["grossMinor", 50003],
@@ -698,9 +699,9 @@ async function settleOpening(must, fixture) {
     equal(payslips[0][String(field)], amount, `native payroll ${field}`);
   const beforePayRows = await journals(must, orgId);
   const beforePay = beforePayRows.length;
-  await must("mutation", "payroll:payRun", { orgId, runId, method: "CASH" });
+  await must("mutation", "payroll:payRun", { orgId, runId, approvalRevision: 1, method: "CASH" });
   await refuses(
-    () => must("mutation", "payroll:payRun", { orgId, runId, method: "CASH" }),
+    () => must("mutation", "payroll:payRun", { orgId, runId, approvalRevision: 1, method: "CASH" }),
     "Only an approved payroll run can be paid.",
   );
   const paidJournals = await journals(must, orgId);
@@ -740,9 +741,7 @@ async function settleOpening(must, fixture) {
       true,
       "native reconciliation",
     );
-  const settledAdvances = rows(
-    await must("query", "payroll:listAdvances", { orgId }),
-  );
+  const settledAdvances = rows(await must("query", "payroll:listAdvances", { orgId }));
   equal(
     settledAdvances[0].recoveredMinor,
     30001,

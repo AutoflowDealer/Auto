@@ -252,13 +252,70 @@ describe("Dealer-directed payroll repayments (SCRUM-1207)", () => {
     const direct = { orgId, advanceId, amount: 10, method: "CASH" as const, idempotencyKey: "direct" };
     await expect(asAdmin.mutation(api.payroll.recoverAdvance, { ...direct, amount:10.0004 })).rejects.toThrow(/represented/);
     const id = await asAdmin.mutation(api.payroll.recoverAdvance, direct);
-    // Older completed commands used the same minor-unit identity even for rounded input.
+    // All completed commands retain the existing minor-unit identity, including rounded legacy input.
     expect(await asAdmin.mutation(api.payroll.recoverAdvance, {...direct,amount:10.0004})).toEqual(id);
     await expect(plan([row(1, 5)])).rejects.toThrow(/changed/);
     await plan([row(3, 290)], 0, advanceId, 10000);
     expect(await asAdmin.mutation(api.payroll.recoverAdvance, direct)).toEqual(id);
     await expect(asAdmin.mutation(api.payroll.recoverAdvance, {...direct, idempotencyKey:"second"})).rejects.toThrow(/scheduled/);
     expect((await list())[0].repayments).toMatchObject([{ source: "DIRECT", amount: 10 }]);
+  });
+
+  test("a reversed issuance cannot support a plan or queued direct collection", async () => {
+    const {t, asAdmin, orgId, advanceId, plan, list} = await setup("chart");
+    const issuance = await t.run(ctx=>ctx.db.query("accountingEvents").withIndex("by_org_idempotency",
+      q=>q.eq("orgId",orgId).eq("idempotencyKey",`employee_advance_paid_${advanceId}`)).unique());
+    if (!issuance) throw new Error("Expected issuance");
+    await asAdmin.mutation(internal.accountingLedger.reverse, {
+      orgId, originalEventId: issuance._id, reversalDate:Date.now(), reason:"test", idempotencyKey:"rev-issuance"
+    });
+    await expect(plan([row(1,50)])).rejects.toThrow(/issuance/);
+    vi.setSystemTime(Date.UTC(2027,1,1));
+    await expect(asAdmin.mutation(api.payroll.recoverAdvance, {
+      orgId, advanceId, amount:10, method:"CASH", idempotencyKey:"queued",
+    })).rejects.toThrow(/issuance/);
+    expect((await list())[0].outstanding).toBe(300);
+  });
+
+  test("a prior direct reversal cannot fund a planned payoff", async () => {
+    const {t, asAdmin, orgId, advanceId, plan} = await setup("chart");
+    const id = await asAdmin.mutation(api.payroll.recoverAdvance,{
+      orgId, advanceId, amount:10, method:"CASH", idempotencyKey:"partial",
+    });
+    const original = await t.run(ctx=>ctx.db.query("accountingEvents").withIndex("by_org_idempotency",
+      q=>q.eq("orgId",orgId).eq("idempotencyKey",`employee_advance_recovered_${id}`)).unique());
+    if (!original) throw new Error("Expected repayment");
+    await asAdmin.mutation(internal.accountingLedger.reverse, {
+      orgId, originalEventId:original._id, reversalDate:Date.now(), reason:"test", idempotencyKey:"rev-direct"
+    });
+    await expect(plan([row(2,290)],0,advanceId,10000)).rejects.toThrow(/previous/);
+  });
+
+  test("a planned payoff protects earlier payroll recoveries without allocation fields", async () => {
+    const { t, orgId, advanceId, plan, create, items, approve, pay, asAdmin, list } = await setup("chart");
+    await plan([row(1,50)]);
+    const january=await create(1);
+    await approve(january);
+    await pay(january);
+    const slip=(await items(january))[0];
+    const original=await t.run(async ctx=>{
+      const receipt=await ctx.db.query("employeeAdvanceRecoveries").withIndex("by_advance", q=>q.eq("advanceId",advanceId)).unique();
+      if(!receipt) throw new Error("Expected repayment");
+      await ctx.db.patch(receipt._id,{plannedDate:undefined});
+      await ctx.db.patch(slip._id,{advanceAllocations:undefined});
+      await ctx.db.patch(advanceId,{planRevision:undefined,repaymentPlan:undefined});
+      return ctx.db.query("accountingEvents").withIndex("by_org_idempotency",
+        q=>q.eq("orgId",orgId).eq("idempotencyKey",`payroll_paid_${slip._id}`)).unique();
+    });
+    if (!original) throw new Error("Expected payroll payment");
+    await plan([row(2,250)],0,advanceId,50000);
+    const february=await create(2);
+    await approve(february);
+    await pay(february);
+    await expect(asAdmin.mutation(internal.accountingLedger.reverse, {
+      orgId,originalEventId:original._id,reversalDate:Date.now(),reason:"test",idempotencyKey:"rev-legacy"
+    })).rejects.toThrow(/advance plan/);
+    expect((await list())[0].outstanding).toBe(0);
   });
 
   test("invalid and stale plans cannot displace the last reviewed instructions", async () => {
