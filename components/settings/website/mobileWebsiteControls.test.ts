@@ -33,5 +33,8 @@ test("switching templates only saves visible edits and preserves section configu
   expect(regular.sections.map(row => row.sectionKey)).toEqual(["forms.contact", "forms.vehicleInquiry"]);
   expect(routingControls(regular.routing[0], "ar").map(item => item.label)).toEqual(["مهمة · نعم", "البريد الإلكتروني · نعم", "واتساب · لا"]);
   expect(regular.routing).toEqual([{ ...saved.routing[0], createTask: true }]);
-  expect(websiteControls("future", undefined, {}, {}).visibleRouting).toEqual([]);
+  expect(websiteControls("future", undefined, {}, {}).visibleRouting.map(row => row.formType))
+    .toEqual(WEBSITE_TEMPLATE_OPTIONS[0].forms);
+  expect(bloom.visibleSections.find(row => row.sectionKey === "dealership.phone")?.enabled).toBe(true);
+  expect(regular.visibleSections.some(row => row.sectionKey.startsWith("dealership."))).toBe(false);
 });

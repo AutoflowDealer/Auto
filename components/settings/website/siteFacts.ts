@@ -37,6 +37,9 @@ export const SWITCHES = {
   vehicle_inquiry: "forms.vehicleInquiry",
   financing: "forms.financing",
   calculator: "finance.calculator",
+  phoneLinks: "dealership.phone",
+  whatsappLinks: "dealership.whatsapp",
+  showroomAddress: "dealership.address",
   test_drive: "forms.testDrive",
   trade_in: "forms.tradeIn",
 } as const;
@@ -80,7 +83,8 @@ export const storedLook = ({ settings }: Site): Look => ({
 export function storedSwitches({ sections }: Site): Switches {
   const stored = (name: SwitchName): Switch => {
     const row = sections.find(({ sectionKey }) => sectionKey === SWITCHES[name]);
-    if (!row) return { enabled: isForm(name) && name !== "test_drive" && name !== "trade_in" };
+    if (!row) return { enabled: SWITCHES[name].startsWith("dealership.") ||
+      (isForm(name) && name !== "test_drive" && name !== "trade_in") };
     return { enabled: row.enabled, configJson: "configJson" in row ? row.configJson : undefined };
   };
   return Object.fromEntries((Object.keys(SWITCHES) as SwitchName[]).map((name) => [name, stored(name)])) as Switches;

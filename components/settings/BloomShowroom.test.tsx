@@ -19,6 +19,7 @@ const fixture = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("@/app/dealer-site/[[...slug]]/themes/standard-catalog.css", () => ({}));
 vi.mock("@/app/dealer-site/[[...slug]]/themes/bloom-showroom.css", () => ({}));
 vi.mock("@/hooks/useSiteVisitorTracking", () => ({ useSiteVisitorTracking: () => undefined }));
 vi.mock("next/navigation", () => ({

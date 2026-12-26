@@ -6,6 +6,7 @@ import { api } from "../../../convexApi";
 import { LocaleProvider } from "../../../providers/LocaleProvider";
 import { ThemeProvider } from "../../../providers/ThemeProvider";
 import { websiteTemplateOptions } from "./moduleShared";
+import { controlLabel, routingControls, websiteControls } from "./websiteControls";
 import { WebsiteModule } from "./website";
 
 jest.mock("convex/react", () => ({ useMutation: jest.fn(), useQuery: jest.fn() }));
@@ -39,4 +40,27 @@ test.each([true, false])("the native setup summary counts only permitted designs
   const screen = await render(<ThemeProvider><LocaleProvider><WebsiteModule orgId="dealer" /></LocaleProvider></ThemeProvider>);
   expect(await screen.findByText("Templates")).toBeTruthy();
   expect(screen.getByText(String(ids(status).length))).toBeTruthy();
+});
+
+test("mobile only submits edits active in the selected template and retains existing settings", () => {
+  const saved = {
+    sections: [
+      { sectionKey: "dealership.phone", enabled: false, configJson: { selected: true } },
+      { sectionKey: "vehicle.vinChassis", enabled: true },
+    ],
+    routing: [{ formType: "trade_in", createTask: true, notifyByEmail: false, notifyByWhatsApp: false }],
+  };
+  const switches = { "dealership.phone": true, "forms.vehicleInquiry": false };
+  const edits = { trade_in: { notifyByWhatsApp: true } };
+  const bloom = websiteControls("bloom-showroom", saved, switches, edits);
+  expect(bloom.sections).toEqual([{ ...saved.sections[0], enabled: true }]);
+  expect(bloom.routing).toEqual([{ ...saved.routing[0], notifyByWhatsApp: true }]);
+  expect(bloom.visibleSections.find(row => row.sectionKey === "vehicle.vinChassis")?.enabled).toBe(true);
+  expect(controlLabel("dealership.phone", "ar")).toBe("عرض روابط الاتصال");
+  expect(controlLabel("dealership.phone", "en")).toBe("Show phone links");
+  expect(routingControls(bloom.routing[0], "ar").map(entry => entry.label)).toEqual(["مهمة · نعم", "البريد الإلكتروني · لا", "واتساب · نعم"]);
+  expect(routingControls(bloom.routing[0], "en").map(entry => entry.label)).toEqual(["Task · Yes", "Email · No", "WhatsApp · Yes"]);
+  const fallback = websiteControls("unrecognized", saved, switches, edits);
+  expect(fallback.sections).toEqual([{ sectionKey: "forms.vehicleInquiry", enabled: false }]);
+  expect(fallback.routing).toEqual([]);
 });

@@ -169,6 +169,9 @@ describe("a save holds only what the owner changed", () => {
     expect(toggle("Test drive")).toBeTruthy();
     expect(toggle("Trade-in")).toBeTruthy();
     expect(toggle("Finance calculator")).toBeTruthy();
+    expect(toggle("Show phone links").getAttribute("aria-checked")).toBe("true");
+    expect(toggle("Show WhatsApp links").getAttribute("aria-checked")).toBe("true");
+    expect(toggle("Show showroom addresses").getAttribute("aria-checked")).toBe("true");
     expect(screen.queryByRole("switch", { name: "Finance" })).toBeNull();
   });
 

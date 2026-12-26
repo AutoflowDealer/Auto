@@ -21,6 +21,9 @@ const labels: Record<string, [string, string]> = {
   "vehicle.fuelType": ["Fuel", "نوع الوقود"],
   "vehicle.exteriorColor": ["Exterior color", "اللون الخارجي"],
   "vehicle.vinChassis": ["Chassis number", "رقم الشاصي"],
+  "dealership.phone": ["Show phone links", "عرض روابط الاتصال"],
+  "dealership.whatsapp": ["Show WhatsApp links", "عرض روابط واتساب"],
+  "dealership.address": ["Show showroom addresses", "عرض عناوين المعرض"],
   "finance.calculator": ["Finance calculator", "حاسبة التمويل"],
   "forms.contact": ["Contact", "التواصل"],
   "forms.vehicleInquiry": ["Vehicle inquiry", "استفسار عن سيارة"],
@@ -42,18 +45,19 @@ export function websiteControls(
   toggles: Record<string, boolean>,
   edits: RoutingEdits,
 ) {
-  const forms = WEBSITE_TEMPLATE_OPTIONS.find(template => template.id === id)?.forms ?? [];
+  const forms = WEBSITE_TEMPLATE_OPTIONS.find(template => template.id === id)?.forms ?? WEBSITE_TEMPLATE_OPTIONS[0].forms;
   const original = new Map((status?.sections ?? []).map(row => [row.sectionKey, row]));
   // Chassis numbers can only be switched off here, as on the web.
   const common = Object.keys(labels).filter(key => {
     if (key === "vehicle.vinChassis") return original.get(key)?.enabled === true;
-    if (key === "finance.calculator") return id === "bloom-showroom";
+    if (key === "finance.calculator" || key.startsWith("dealership.")) return id === "bloom-showroom";
     return !key.startsWith("forms.");
   });
   const active = [...common, ...forms.map(form => keys[form])];
   const visibleSections = active.map(sectionKey => {
     const row = original.get(sectionKey);
-    const enabled = row?.enabled ?? ["forms.contact", "forms.vehicleInquiry", "forms.financing"].includes(sectionKey);
+    const enabled = row?.enabled ?? (sectionKey.startsWith("dealership.") ||
+      ["forms.contact", "forms.vehicleInquiry", "forms.financing"].includes(sectionKey));
     return { sectionKey, enabled: toggles[sectionKey] ?? enabled, original: enabled };
   });
   const sections = visibleSections.filter(row => row.enabled !== row.original).map(({ sectionKey, enabled }) => {
