@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { daysSinceLeadActivity, isStaleLead } from "../../lib/leads/staleLead";
 import { api, internal } from "../_generated/api";
 import { PERMISSIONS } from "../utils/permissions";
 import { addMember, adsModules } from "../../test-utils/metaAdsFixtures";
@@ -124,6 +125,78 @@ test("follow-up requires human contact and records a failed attempt without clea
     await ctx.db.patch(s.leadId, { customerId });
   });
   await expect(queue()).resolves.toMatchObject({ waiting: [{ leadId: s.leadId, attemptedAt: null }] });
+});
+
+test("SCRUM-1276: only confirmed Ads contact restarts the quiet week on the same lead and customer", async () => {
+  const s = await setup();
+  const { orgId, leadId } = s;
+  const day = 86_400_000;
+  const before = await s.owner.query(api.leads.get, { orgId, leadId });
+  const quiet = () => s.owner.query(api.dashboardShowroom.quietLeads, { orgId });
+  const record = (outcome: "contacted" | "no_answer") =>
+    s.owner.mutation(adsLeadApi.recordFollowUp, { orgId, leadId, outcome });
+  const views = async () => {
+    const { page } = await s.owner.query(api.leads.list, { orgId, paginationOpts: { cursor: null, numItems: 10 } });
+    const row = page.find((lead) => lead._id === leadId);
+    if (!row) throw new Error("Missing tracked lead");
+    return [row, await s.owner.query(api.leads.get, { orgId, leadId })];
+  };
+
+  // Convex orders the two insertions with fractional creation times.
+  const contact = Math.ceil(before._creationTime) + 9 * day + 1_000;
+  vi.setSystemTime(contact - 1);
+  await s.t.run((ctx) => ctx.db.patch(s.eventId, { autoRepliedAt: Date.now(), autoReplyText: "Thanks" }));
+  await record("no_answer");
+  await expect(quiet()).resolves.toMatchObject({ activeCount: 2, quietCount: 2, complete: true });
+  for (const lead of await views()) {
+    expect(lead.needsFirstCall).toBe(true);
+    expect(isStaleLead(lead, Date.now())).toBe(true);
+  }
+
+  vi.setSystemTime(contact);
+  await record("contacted");
+  // The other lead is for the very same customer and must remain quiet.
+  await expect(quiet()).resolves.toMatchObject({ quietCount: 1, unassignedQuietCount: 1, longestQuietDays: 9 });
+  for (const lead of await views()) {
+    expect(lead).toMatchObject({ _creationTime: before._creationTime, workedAt: contact, stage: "NEW", needsFirstCall: false });
+    expect(isStaleLead(lead, contact)).toBe(false);
+  }
+
+  vi.setSystemTime(contact + 7 * day - 1);
+  await record("contacted");
+  await record("no_answer");
+  await expect(quiet()).resolves.toMatchObject({ quietCount: 1 });
+  for (const lead of await views()) expect(isStaleLead(lead, Date.now())).toBe(false);
+  vi.setSystemTime(contact + 7 * day);
+  await expect(quiet()).resolves.toMatchObject({ quietCount: 2 });
+  for (const lead of await views()) {
+    expect(isStaleLead(lead, Date.now())).toBe(true);
+    expect(daysSinceLeadActivity(lead.workedAt, Date.now())).toBe(7);
+  }
+  const after = await s.owner.query(api.leads.get, { orgId, leadId });
+  expect(after.adAttribution).toEqual(before.adAttribution);
+  expect(after.assignedUserId).toBe(before.assignedUserId);
+  expect(after.adFollowUp).toEqual({ customerId: s.customerId, attemptedAt: contact - 1, contactedAt: contact });
+  const history = await s.t.run((ctx) => ctx.db.query("leadActivities").collect());
+  expect(history.filter((item) => item.leadId === leadId).map((item) => item.toValue)).toEqual(["no_answer", "contacted"]);
+
+  await s.t.run((ctx) => ctx.db.patch(leadId, { updatedAt: Date.now() }));
+  await expect(quiet()).resolves.toMatchObject({ quietCount: 1 });
+  for (const lead of await views()) expect(lead.workedAt).toBe(Date.now());
+  await s.t.run(async (ctx) => {
+    const customerId = await ctx.db.insert("customers", { orgId, firstName: "Another", lastName: "Customer" });
+    await ctx.db.patch(leadId, { customerId, updatedAt: undefined });
+  });
+  await expect(quiet()).resolves.toMatchObject({ quietCount: 2 });
+  for (const lead of await views()) {
+    expect(lead).toMatchObject({ workedAt: before._creationTime, needsFirstCall: true });
+  }
+  for (const stage of ["WON", "LOST"] as const) {
+    await s.t.run((ctx) => ctx.db.patch(leadId, { stage }));
+    await expect(record("contacted")).rejects.toThrow(/unavailable/);
+    await expect(quiet()).resolves.toMatchObject({ activeCount: 1, quietCount: 1 });
+    for (const lead of await views()) expect(isStaleLead(lead, Date.now())).toBe(false);
+  }
 });
 
 test("the next follow-up page reaches a verified waiting lead even without an Insights row for its campaign", async () => {
