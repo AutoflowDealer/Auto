@@ -98,6 +98,14 @@ cover(["purchaseDomain"], ["search.available"], proof(LEAD_STATE, "purchaseDomai
 cover(["purchaseDomain"], ["read websiteSettings:by_org[orgId]", "read websiteDomains:by_org_primary[isPrimary,orgId]"], EACH_DOOR("purchaseDomain"));
 
 // ─── saveDraft ───────────────────────────────────────────────────────────────
+const PUBLICATION = proof(PROJECTION, "getStatus verifies the published snapshot, domain, tenant and effective pointer");
+cover(["getStatus"], [
+  "settings.publishedSnapshotId", "settings.status", "settings.enabled", "snapshot", "snapshot.orgId", "settings.orgId",
+  "snapshot.websiteSettingsId", "settings._id", "domain", "domain.orgId", "domain.websiteSettingsId", "domain.status",
+  "domain.publishedSnapshotId", "read websiteDomains:by_domain[domain]",
+], PUBLICATION);
+cover(["getStatus"], ["read websiteDomains:by_domain[domain]"],
+  proof(PROJECTION, "getStatus finds a published address beyond the first fifty domains after changing the draft"));
 const BLOOM_ACCESS = proof(PROJECTION, "Bloom is exclusive across selection, direct writes, previews, publishing and existing snapshots");
 cover(["saveDraft"], ["args.templateId"], BLOOM_ACCESS);
 cover(["getStatus", "saveDraft", "publish", "preview", "resolveDomain", "createPublicLead"], ["process.env.BLOOM_SHOWROOM_ORG_ID"], BLOOM_ACCESS);
@@ -134,6 +142,15 @@ cover(["unpublish"], ["read websiteSettings:by_org[orgId]"], EACH_DOOR("unpublis
 cover(["preview"], ["read websiteSettings:by_org[orgId]"], proof(READS, "preview | settings read: previews this dealership's website, not the rival's"));
 
 // publish and preview run the public projection (convex/websiteProjection.ts), which the census follows (ADR 2026-12-09 b).
+const BLOOM_VISIBILITY = proof(PROJECTION, "Bloom visibility applies to preview and published pages without changing marketplace inputs");
+const PUBLIC_SWITCHES = [
+  "site.sections", "vehicle.status", 'sections["inventory.soldVehicles"]', 'sections["inventory.availableVehicles"]',
+  "site.profile", 'sections["dealership.address"]', 'sections["dealership.phone"]', "contact.phones",
+  'sections["dealership.logo"]', 'sections["dealership.whatsapp"]', "profile.phone", "profile.phones[0]", "profile.phones",
+  'sections["dealership.branches"]', "profile.branches",
+];
+cover(["preview"], PUBLIC_SWITCHES, { ...BLOOM_VISIBILITY, marker: "projectionOf(" });
+cover(["resolveDomain"], PUBLIC_SWITCHES, BLOOM_VISIBILITY);
 const BLOOM_PROJECTION = proof(PROJECTION, "Bloom draft and published responses protect hidden prices and preserve explicit local condition", "projectionOf(");
 const BLOOM_PUBLIC_PRICE = proof(PROJECTION, "Bloom transforms only hidden website prices and leaves other templates' pricing response intact");
 cover([...PROJECTION_DOORS], ["vehicleRow.websiteCondition"], BLOOM_PROJECTION);
@@ -309,6 +326,7 @@ excuse(["submitPublicLead", "createPublicLead", "addLeadBlocklistEntry"], ["text
  * compares the row's orgId, and that comparison must be one of the door's branches.
  */
 export const UNBOUND_READ_CHECKED_BY: Record<string, string> = {
+  "getStatus | read websiteDomains:by_domain[domain]": "domain.orgId",
   "checkSubdomain | read websiteDomains:by_domain[domain]": "existing.orgId",
   "searchDomain | read websiteDomains:by_domain[domain]": "existing.orgId",
   "purchaseDomain | read websiteDomains:by_domain[domain]": "existing.orgId",

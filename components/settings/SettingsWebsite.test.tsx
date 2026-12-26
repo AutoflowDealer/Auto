@@ -417,6 +417,13 @@ describe("the address", () => {
     expect(given(sentTo(SAVE)[0])).toEqual({ orgId: "org-a", secondaryColor: "#445566" });
   });
 
+  test("an older published address stays linked outside the domain list", () => {
+    server.rows[STATUS] = { ...site, primaryDomain: OWN, domains: [], publishedAddress: FREE.domain };
+    render(<WebsitePage />);
+    expect(screen.getByText(/does not open until you publish/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Open the site/ }).getAttribute("href")).toBe("https://" + FREE.domain);
+  });
+
   test("a new address that is not published yet is not called the live one", () => {
     const next = { ...FREE, _id: "d3", domain: "next.autoflowdealer.com", publishedSnapshotId: undefined };
     server.rows[STATUS] = { ...site, primaryDomain: next, domains: [{ ...FREE, isPrimary: false }, next] };

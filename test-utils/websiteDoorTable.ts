@@ -70,7 +70,10 @@ export const UNPROVEN_GET_REASONS: Record<string, string> = {
 const BLOOM_ORG = "orgId === process.env.BLOOM_SHOWROOM_ORG_ID";
 
 export const WEBSITE_DOOR_TABLE: readonly DoorFacts[] = [
-  row("getStatus", "query", gated("website.view", { orgGuards: [BLOOM_ORG] })),
+  row("getStatus", "query", gated("website.view", {
+    orgGuards: [BLOOM_ORG, "domain.orgId !== settings.orgId", "snapshot.orgId !== settings.orgId"],
+    dbGets: ["snapshotId [compared]"],
+  })),
   row(
     "startSetup",
     "mutation",
