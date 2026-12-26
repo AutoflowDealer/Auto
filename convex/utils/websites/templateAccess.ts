@@ -64,8 +64,9 @@ export async function publishedWebsiteAddress(ctx: QueryCtx, settings: Doc<"webs
   if (!snapshotId || settings.status !== "active" || !settings.enabled) return null;
   const snapshot = await ctx.db.get(snapshotId);
   if (!snapshot || snapshot.orgId !== settings.orgId || snapshot.websiteSettingsId !== settings._id) return null;
-  if (!templateAvailable(snapshot)) return null;
-  const domain = await ctx.db.query("websiteDomains").withIndex("by_domain", q => q.eq("domain", snapshot.domain)).unique();
+  const host = snapshot.domain;
+  if (!host?.trim() || !templateAvailable(snapshot)) return null;
+  const domain = await ctx.db.query("websiteDomains").withIndex("by_domain", q => q.eq("domain", host)).unique();
   if (!domain || domain.orgId !== settings.orgId || domain.websiteSettingsId !== settings._id || domain.status !== "active") return null;
   if ((domain.publishedSnapshotId ?? settings.publishedSnapshotId) !== snapshotId) return null;
   return domain.domain;
