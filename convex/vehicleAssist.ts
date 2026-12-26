@@ -7,7 +7,7 @@ import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
 import {
   isAiDraftEnabledForOrg,
-  assertOrgAcceptsAiWrites,
+  isBeingDeleted,
 } from "./domains/ai/settings";
 import {
   readSealedProviderKey,
@@ -21,13 +21,14 @@ import {
 import { rateLimiter } from "./rateLimit";
 import { getValidatedEnv, vehiclePhotoPilotOrgs } from "./utils/env";
 import { lookup, parsePhoto, photoInstructions } from "./carIntake/lookup";
-import { fieldTargets } from "./carIntake/proposals";
+import { assertIntakeRole, fieldTargets } from "./carIntake/proposals";
 import type { CarGuess } from "../lib/carIntake/fields";
 
 async function check(ctx: QueryCtx, orgId: Id<"organizations">) {
   const { user, role } = await requireTenantAuth(ctx, orgId, [
     PERMISSIONS.VIEW_VEHICLES,
   ]);
+  assertIntakeRole(orgId, role);
   if (
     !isSystemOwnerRole(role) &&
     !role.permissions.includes(PERMISSIONS.CREATE_VEHICLES) &&
@@ -60,18 +61,17 @@ export const targets = query({
 });
 
 // Enabling inbox AI alone never authorizes sending vehicle pictures.
-async function enabled(ctx: QueryCtx, orgId: Id<"organizations">) {
+export async function canIdentifyVehiclePhoto(ctx: QueryCtx, orgId: Id<"organizations">) {
   const pilot = vehiclePhotoPilotOrgs();
-  return (
-    !!pilot?.split(",").some((id) => id.trim() === orgId) &&
-    (await isAiDraftEnabledForOrg(ctx, orgId))
-  );
+  if (!pilot.split(",").some((id) => id.trim() === orgId)) return false;
+  const org = await ctx.db.get(orgId);
+  return !!org && !isBeingDeleted(org) && await isAiDraftEnabledForOrg(ctx, orgId);
 }
 export const photoAvailable = query({
   args: { orgId: v.id("organizations") },
   handler: async (ctx, { orgId }) => {
     await check(ctx, orgId);
-    return enabled(ctx, orgId);
+    return canIdentifyVehiclePhoto(ctx, orgId);
   },
 });
 
@@ -80,8 +80,7 @@ export const preparePhoto = internalMutation({
   returns: v.union(v.null(), sealedProviderKeyValidator),
   handler: async (ctx, { orgId }) => {
     const userId = await check(ctx, orgId);
-    await assertOrgAcceptsAiWrites(ctx, orgId);
-    if (!(await enabled(ctx, orgId))) return null;
+    if (!(await canIdentifyVehiclePhoto(ctx, orgId))) return null;
     const user = await rateLimiter.limit(ctx, "aiDraftRequestUser", {
       key: orgId + ":" + userId,
     });

@@ -263,10 +263,10 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
   const [currentMake, currentModel, currentYear, currentTrim] = form.watch(["make", "model", "year", "trim"]);
   useEffect(() => {
     setIntake([]);
-  }, [activeOrgId, currentMake, currentModel, currentYear]);
+  }, [activeOrgId]);
   useEffect(() => {
     setIntake(previous => previous.filter(item => !item.fromCatalog));
-  }, [currentTrim]);
+  }, [currentMake, currentModel, currentYear, currentTrim]);
   const reviewed = intake.map(item => {
     const typed = item.fieldId && customFieldValues?.[item.fieldId]?.trim();
     return typed ? { ...item, code: -1, value: typed } : item;

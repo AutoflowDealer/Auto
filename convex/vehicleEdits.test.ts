@@ -6,7 +6,7 @@ declare global {
 import { convexTestWithComponents } from "../test-utils/convexTest";
 import { describe, expect, it } from "vitest";
 import schema from "./schema";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 
 // vehicleEdits.ts had no test file. Its authorization was covered indirectly
 // via vehicles.test.ts, but nothing asserted that approving a request actually
@@ -91,6 +91,23 @@ describe("Vehicle equipment approval", () => {
     expect(await asSalesperson.action(api.vehicleAssist.identify,{orgId,jpeg:"/9j/"+"A".repeat(128),carPhotoConfirmed:true})).toBeNull();
     const versions=await asSalesperson.query(api.vehicleAssist.catalog,{orgId,make:"Changan",model:"e-star",year:2022,confirmed:true});
     expect(versions.length).toBeGreaterThan(1);
+  });
+  it("refuses a linked foreign manager role for photo access and approval", async () => {
+    const {t, orgId, asSalesperson, asManager, managerRoleId} = await setup();
+    const requestId = await asSalesperson.mutation(api.vehicleEdits.requestCreate, {
+      orgId, payload, intake:[sunroof], idempotencyKey:"bad-role",
+    });
+    const other = await t.run(ctx => ctx.db.insert("organizations", {name:"Other",createdAt:Date.now()}));
+    await t.run(ctx => ctx.db.patch(managerRoleId, {orgId:other,permissions:["view:vehicles","edit:vehicles","create:vehicles"]}));
+    await expect(asManager.mutation(api.vehicleEdits.resolve,{orgId,requestId,status:"APPROVED"})).rejects.toThrow();
+    await expect(asManager.query(api.vehicleAssist.photoAvailable,{orgId})).rejects.toThrow();
+    expect((await t.run(ctx => ctx.db.get(requestId)))?.status).toBe("PENDING");
+  });
+  it("refuses a deleting organization consistently for photo availability and preparation", async () => {
+    const {t, orgId, asSalesperson} = await setup();
+    await t.run(ctx => ctx.db.patch(orgId, {deletionRequestedAt: Date.now()}));
+    expect(await asSalesperson.query(api.vehicleAssist.photoAvailable,{orgId})).toBe(false);
+    expect(await asSalesperson.mutation(internal.vehicleAssist.preparePhoto,{orgId})).toBeNull();
   });
   it("replays a lost response once and rejects a changed approval under the same key", async () => {
     const {t, orgId, asSalesperson, asManager} = await setup();

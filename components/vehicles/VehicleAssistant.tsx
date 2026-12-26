@@ -142,10 +142,6 @@ function AssistantControls({ form, orgId, selected, change }: Props) {
             ),
           );
       } else if (file || (photo && photoAvailable && kind === "photo")) {
-        setGuess(undefined);
-        setCars([]);
-        setVariant("");
-        change([]);
         const local = await import("@/lib/carIntake/localReader");
         const jpeg = kind === "photo" ? photo : undefined;
         if (job.signal.aborted) return;
@@ -167,6 +163,13 @@ function AssistantControls({ form, orgId, selected, change }: Props) {
           setMessage(failed);
           return;
         }
+        if (selected.length && !window.confirm(copy(
+          "Replace the selected vehicle fields with a new reading?",
+          "استبدال حقول السيارة اللي اخترتها بقراءة جديدة؟"
+        ))) return;
+        setCars([]);
+        setVariant("");
+        change([]);
         setSource(
           kind === "license"
             ? copy("Licence · verify each value", "الرخصة · راجع كل قيمة")

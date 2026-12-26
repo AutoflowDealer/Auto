@@ -5,6 +5,12 @@ import { requireOwnedRow } from "../utils/tenancy";
 import { isSystemOwnerRole, PERMISSIONS } from "../utils/permissions";
 import { equipment } from "../../lib/carIntake/fields";
 
+export function assertIntakeRole(orgId: Id<"organizations">, role: Doc<"roles">) {
+  if (role.orgId !== orgId || role.isDeleted) {
+    throw new ConvexError("Vehicle access is unavailable.");
+  }
+}
+
 export const choice = v.object({
   code: v.number(),
   value: v.string(),

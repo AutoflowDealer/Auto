@@ -12,7 +12,7 @@ vi.mock("convex/react", async () => {
     useConvex: () => ({
       query: async (ref: Parameters<typeof getFunctionName>[0]) => getFunctionName(ref)==="vehicleAssist:catalog"
         ? [{market:"CN",trim:"Test",standard:[12],optional:[],facts:[],listed:[]}]
-        : [{code:12,name:"Sunroof",existing:false,blocked:false}],
+        : [{code:12,name:"Sunroof",existing:false,blocked:false},{code:47,name:"Plate number",existing:false,blocked:false}],
     }),
     useMutation: (reference: Parameters<typeof getFunctionName>[0]) => {
       const name = getFunctionName(reference);
@@ -31,6 +31,12 @@ vi.mock("@/components/custom-fields/CustomFieldsSection", () => ({
   useSaveCustomFieldValues: () => async () => undefined,
 }));
 
+vi.mock("@/lib/carIntake/localReader", () => ({
+  readLicense: async (file:File) => {
+    if (file.name==="unreadable.png") throw new Error("Unreadable");
+    return {make:"Changan",model:"E-star",year:2022,fields:[{code:47,value:"00-10000"}]};
+  }
+}));
 import { VehicleDialog } from "./VehicleDialog";
 
 vi.stubGlobal("ResizeObserver", class {
@@ -96,6 +102,26 @@ describe("SCRUM-939 vehicle wizard confirmation", () => {
     } else {
       expect(toast.success).toHaveBeenLastCalledWith("CreationRequestSubmitted");
     }
+  });
+
+  test("keeps a corrected plate through identity acceptance and a failed replacement",async()=>{
+    render(<VehicleDialog open onOpenChange={() => undefined} canCreate />);
+    fillCreate();
+    fireEvent.click(screen.getByRole("button",{name:/Read a licence/}));
+    const read=(name:string)=>fireEvent.change(screen.getByLabelText("Read e-licence locally"),{
+      target:{files:[new File(["fixture"], name,{type:"image/png"})]},
+    });
+    read("vehicle.png");
+    fireEvent.click(await screen.findByRole("checkbox",{name:/Plate number/}));
+    fireEvent.change(screen.getByRole("textbox",{name:"Plate number"}),{target:{value:"00-12345"}});
+    fireEvent.click(screen.getByRole("button",{name:/Changan/}));
+    expect(screen.getByDisplayValue("00-12345")).toBeDefined();
+    read("unreadable.png");
+    await screen.findByText(/Could not read this/);
+    for(const step of ["VehicleWizardDetails","VehicleWizardAcquisitionCost","Photos","VehicleWizardAvailability"]) await continueTo(step);
+    fireEvent.click(screen.getByRole("button",{name:"SubmitForApproval"}));
+    await waitFor(()=>expect(mutations.get("vehicleEdits:requestCreate")).toHaveBeenCalledTimes(1));
+    expect(mutations.get("vehicleEdits:requestCreate")?.mock.calls[0][0].intake).toMatchObject([{code:47,value:"00-12345"}]);
   });
 
   test("VIN corrections keep selected equipment on the approval path",async()=>{

@@ -3,7 +3,7 @@ import { mutation } from "./functions";
 import type { MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { prepareFields, applyFields, choice } from "./carIntake/proposals";
+import { prepareFields, applyFields, choice, assertIntakeRole } from "./carIntake/proposals";
 import { runWithIdempotency } from "./utils/idempotency";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { assertNoHeldSupplierConcession } from "./utils/supplierConcession";
@@ -191,6 +191,7 @@ export const requestCreate = mutation({
   },
   handler: async (ctx, args) => {
     const { user, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_VEHICLES]);
+    assertIntakeRole(args.orgId, role);
     const submittedPayload = normalizeVehicleEditPayload(args.payload);
     if (
       !isSystemOwnerRole(role) &&
@@ -282,6 +283,7 @@ export const requestUpdate = mutation({
   },
   handler: async (ctx, args) => {
     const { user, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_VEHICLES]);
+    assertIntakeRole(args.orgId, role);
     if (
       !isSystemOwnerRole(role) &&
       !role.permissions.includes(PERMISSIONS.EDIT_VEHICLES) &&
@@ -446,7 +448,7 @@ export const listPending = query({
   args: { orgId: v.id("organizations") },
   handler: async (ctx, args) => {
     const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.EDIT_VEHICLES]);
-
+    assertIntakeRole(args.orgId, role);
     const requests = await ctx.db
       .query("vehicleEdits")
       .withIndex("by_org_status", (q) => q.eq("orgId", args.orgId).eq("status", "PENDING"))
@@ -479,6 +481,7 @@ export const resolve = mutation({
   },
   handler: async (ctx, args) => {
     const { user, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.EDIT_VEHICLES]);
+    assertIntakeRole(args.orgId, role);
     const request = await requireOwnedRow(ctx, args.orgId, "vehicleEdits", args.requestId, "Request not found.");
 
     if (request.status !== "PENDING") {
@@ -770,6 +773,7 @@ export const getHistory = query({
   handler: async (ctx, args) => {
     // We allow anyone in the org to view history
     const { role } = await requireTenantAuth(ctx, args.orgId);
+    assertIntakeRole(args.orgId, role);
 
     const edits = await ctx.db
       .query("vehicleEdits")
