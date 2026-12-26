@@ -113,6 +113,8 @@ test("local 08:00 gate, daily claim, one retry, fenced completion and read-time 
   expect(await read()).toEqual([]);
   vi.setSystemTime(Date.UTC(2026, 11, 26, 21));
   expect(await claim()).toBeNull();
-  const expired = await t.run(ctx => ctx.db.query("metaAdConnections").withIndex("by_org", q => q.eq("orgId", orgId)).unique());
+  const connections = await t.run(ctx => ctx.db.query("metaAdConnections").take(2));
+  const expired = connections.find(row => row.orgId === orgId);
+  expect(expired).toBeDefined();
   expect(expired?.dailyAdvice).toBeUndefined();
 });
