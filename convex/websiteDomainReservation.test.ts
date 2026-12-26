@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import { HOST, publishedDealer } from "../test-utils/websiteDoorFixture";
 import { WEBSITE_DOMAIN_TARGET, validateCustomDomain, validateSubdomainSlug } from "./websiteConfig";
 
@@ -32,4 +32,27 @@ test("checking or saving the fallback address leaves the existing published site
   expect(await domains()).toEqual(before);
   expect(await t.query(api.websites.resolveDomain, { host: HOST })).toBeTruthy();
   expect(await t.query(api.websites.resolveDomain, { host: WEBSITE_DOMAIN_TARGET })).toBeNull();
+});
+
+test("public pages and analytics only resolve the exact deployed host", async () => {
+  const { t, orgId } = await publishedDealer(modules);
+  const apex = "dealer.example";
+  const www = "www." + apex;
+  const resolve = (host: string) => t.query(api.websites.resolveDomain, { host });
+  const analytics = (host: string) => t.query(internal.websites.resolveOrgIdForHost, { host });
+  const domain = await t.run(ctx => ctx.db.query("websiteDomains")
+    .withIndex("by_domain", q => q.eq("domain", HOST)).unique());
+  const published = domain?.publishedSnapshotId;
+  if (!domain || !published) throw new Error("Expected published dealer fixture");
+  for (const [live, other] of [[apex, www], [www, apex]] as const) {
+    await t.run(async ctx => {
+      await ctx.db.patch(domain._id, { domain: live, type: "external_custom_domain" });
+      await ctx.db.patch(published, { domain: live });
+    });
+    const mixedCase = live.toUpperCase() + ":443";
+    expect((await resolve(mixedCase))?.publishedSnapshot.domain).toBe(live);
+    expect(await analytics(mixedCase)).toBe(orgId);
+    expect(await resolve(other)).toBeNull();
+    expect(await analytics(other)).toBeNull();
+  }
 });

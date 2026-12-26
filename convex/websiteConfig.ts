@@ -124,11 +124,13 @@ export const WEBSITE_FORM_TYPES = [
 ] as const;
 
 export function normalizedWebsiteHost(host: string): string {
-  return host.trim().toLowerCase().replace(/:\d+$/, "").replace(/^www\./, "");
+  // An external hostname is verified individually. www and the apex have distinct ownership records.
+  return host.trim().toLowerCase().replace(/:\d+$/, "");
 }
 
 export function normalizedCustomDomain(domain: string): string {
-  return normalizedWebsiteHost(domain).replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  // Registrar searches keep the existing bare-domain convention.
+  return normalizedWebsiteHost(domain).replace(/^www\./, "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
 }
 
 export function platformDomainForSlug(slug: string): string {

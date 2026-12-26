@@ -3,7 +3,7 @@ const NEXT_APP_ORIGIN = "https://autoflowdealer.com";
 const SYSTEM_SUBDOMAINS = new Set([
   "www", "app", "api", "admin", "clerk", "auth", "login", "signup",
   "mail", "static", "assets", "cdn", "status", "support", "billing",
-  "dashboard", "sites",
+  "dashboard", "sites", "convex", "convex-site", "accounts", "clkmail",
 ]);
 
 // Headers that must never be forwarded to the upstream origin.
@@ -25,6 +25,7 @@ const STRIP_REQUEST_HEADERS = new Set([
   "cf-ray",
   "cf-visitor",
   "x-forwarded-proto",
+  "x-dealer-subdomain",
   "x-real-ip",
 ]);
 
@@ -53,10 +54,10 @@ export default {
     const pathname = url.pathname;
     const search = url.search;
 
-    const parts = hostname.split(".");
-    const subdomain = parts.length >= 3 ? parts[0] : null;
-
-    if (!subdomain || SYSTEM_SUBDOMAINS.has(subdomain)) {
+    // Only AutoFlow owns these service labels. A customer's www host is a dealer address.
+    const suffix = ".autoflowdealer.com";
+    const subdomain = hostname.endsWith(suffix) ? hostname.slice(0, -suffix.length) : null;
+    if (hostname === "autoflowdealer.com" || (subdomain && SYSTEM_SUBDOMAINS.has(subdomain))) {
       return fetch(request);
     }
 
@@ -68,7 +69,7 @@ export default {
       }
     }
     cleanHeaders.set("X-Forwarded-Host", hostname);
-    cleanHeaders.set("X-Dealer-Subdomain", subdomain);
+    if (subdomain) cleanHeaders.set("X-Dealer-Subdomain", subdomain);
 
     if (pathname.startsWith("/api/")) {
       if (!isAllowedPublicApiRoute(pathname, request.method)) {

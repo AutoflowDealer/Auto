@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useAction, useQuery } from "convex/react";
 import {
   ArrowRight, Car, CheckCircle2, Globe2, Mail, MapPin, Menu, Phone, Send, ShieldCheck, X,
@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/sonner";
+import { isDealerWebsiteHost } from "@/lib/dealerHost";
 import { Id } from "@/convex/_generated/dataModel";
 import { PrestigeTheme } from "./themes/prestige-theme";
 import { VelocityTheme } from "./themes/velocity-theme";
@@ -341,6 +342,11 @@ function DealerBrowserChrome({
   return null;
 }
 
+// Changing the hostname loads a new document, so no live subscription is needed.
+const subscribeHost = () => () => {};
+const readHost = () => window.location.hostname;
+const serverHost = () => null;
+
 export default function DealerSitePage() {
   const params = useParams<{ slug?: string[] }>();
   const searchParams = useSearchParams();
@@ -353,16 +359,8 @@ export default function DealerSitePage() {
 
   // Host detection
   const hostParam = searchParams.get("host");
-  const [browserHost, setBrowserHost] = useState("");
-  useEffect(() => {
-    if (!hostParam) {
-      const h = window.location.hostname;
-      if (h && !h.includes("localhost") && !h.includes("vercel.app") && h !== "autoflowdealer.com" && !h.startsWith("www.")) {
-        setBrowserHost(h);
-      }
-    }
-  }, [hostParam]);
-  const liveHost = hostParam ?? browserHost;
+  const browserHost = useSyncExternalStore<string | null>(subscribeHost, readHost, serverHost);
+  const liveHost = browserHost === null ? null : isDealerWebsiteHost(browserHost) ? browserHost : hostParam;
   const previewOrgId = searchParams.get("previewOrgId") as Id<"organizations"> | null;
   const liveSite = useQuery(api.websites.resolveDomain, !previewOrgId && liveHost ? { host: liveHost } : "skip");
   const previewSite = useQuery(api.websites.preview, previewOrgId ? { orgId: previewOrgId } : "skip");
