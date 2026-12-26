@@ -1545,7 +1545,10 @@
       "pageFile": "app/(dashboard)/[orgId]/ads/page.tsx",
       "sources": [
         "app/(dashboard)/[orgId]/ads/page.tsx",
+        "app/(dashboard)/[orgId]/ads/campaigns/[campaignId]/leads/page.tsx",
+        "components/ads/**",
         "components/settings/ads/**",
+        "convex/ads/campaignLeadReads.ts",
         "convex/ads/metaConnection.ts",
         "convex/ads/metaSpend.ts",
         "convex/memberships.ts",
@@ -1585,6 +1588,46 @@
           "covers": "render",
           "file": "app/(dashboard)/[orgId]/ads/page.test.tsx",
           "testName": "shows the connected account and pending spending in %s"
+        },
+        {
+          "covers": "interaction",
+          "file": "app/(dashboard)/[orgId]/ads/page.test.tsx",
+          "testName": "expands a campaign inside the existing Ads list in %s"
+        }
+      ]
+    },
+    {
+      "id": "ads-campaign-leads",
+      "route": "/[orgId]/ads/campaigns/[campaignId]/leads",
+      "pageFile": "app/(dashboard)/[orgId]/ads/campaigns/[campaignId]/leads/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/ads/campaigns/[campaignId]/leads/page.tsx",
+        "components/ads/AdsLeadPagination.tsx",
+        "convex/ads/campaignLeadReads.ts",
+        "convex/memberships.ts",
+        "convex/organizations.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "app/(dashboard)/[orgId]/ads/page.tsx",
+          "note": "Opened from an expanded campaign"
+        }
+      ],
+      "access": {
+        "all": ["view:ads_performance", "view:leads"],
+        "allowed": ["OWNER", "MANAGER"],
+        "denied": ["SALES", "RECEPTION", "ACCOUNTANT", "SENIOR_ACCOUNTANT"]
+      },
+      "primaryTask": "Read the tracked cohort and open a lead from the selected campaign",
+      "languages": ["en", "ar"],
+      "money": false,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "app/(dashboard)/[orgId]/ads/campaigns/[campaignId]/leads/page.test.tsx",
+          "testName": "shows an authorized campaign lead and the tracked dates"
         }
       ]
     },
