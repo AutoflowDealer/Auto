@@ -25,6 +25,7 @@ import { buildSmartReplyText } from "./utils/smartReplyBuilder";
 import { matchVehicleFromText, suggestVehiclesFromText } from "./utils/vehicleTextMatch";
 import { attachSharedMobileNumberToCustomer, readSettingsAndSharedMobile, applyResolvedDisplayName, splitDisplayName } from "./utils/socialMobile";
 import { nextGeneratedLeadAssignee } from "./utils/leadAssignment";
+import { dmTarget, saveDeliveredReply } from "./utils/socialDmAccess";
 import { recordLeadCreated, recordLeadActivity, describeLeadFieldValue } from "./utils/leadActivity";
 import { mobileReceivedAutoReplyText } from "./utils/socialMobileReply";
 
@@ -627,6 +628,7 @@ export const saveManualReply = internalMutation({
     facebookEventId: v.id("facebookEvents"),
     manualReplyText: v.string(),
     manualRepliedByUserId: v.id("users"),
+    dmTarget: v.optional(dmTarget),
     aiDraftId: v.optional(v.id("aiDrafts")),
   },
   handler: async (ctx, args) => {
@@ -637,9 +639,8 @@ export const saveManualReply = internalMutation({
       sentBy: args.manualRepliedByUserId,
       sentText: args.manualReplyText,
     });
-    await ctx.db.patch(args.facebookEventId, {
+    await saveDeliveredReply(ctx, "facebookEvents", args.facebookEventId, args.dmTarget, {
       manualReplyText: args.manualReplyText,
-      manualRepliedAt: Date.now(),
       manualRepliedByUserId: args.manualRepliedByUserId,
       manualReplyAiDraftId: linked ?? undefined,
     });
@@ -720,6 +721,7 @@ export const sendFacebookDirectMessage = action({
 
     await ctx.runMutation(internal.facebookEngagement.saveManualReply, {
       facebookEventId: dmEvent._id,
+      dmTarget: { orgId: args.orgId, customerId: args.customerId, leadId: dmEvent.leadId },
       manualReplyText: args.message,
       manualRepliedByUserId: userId,
       aiDraftId: linkedDraftId ?? undefined,

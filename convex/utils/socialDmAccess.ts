@@ -1,8 +1,36 @@
+import { v, type Infer } from "convex/values";
+import { recordDmContact } from "./leadActivity";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { PERMISSIONS } from "./permissions";
 import { requirePlanFeature } from "./subscriptionFeatures";
-import { requireTenantAuth } from "./tenancy";
+import { requireOwnedRow, requireTenantAuth } from "./tenancy";
+
+export const dmTarget = v.object({
+  orgId: v.id("organizations"),
+  customerId: v.id("customers"),
+  leadId: v.optional(v.id("leads")),
+});
+
+/** Use the event selected before the provider call. A newer message or a moved link cannot take credit. */
+export async function saveDeliveredReply(
+  ctx: MutationCtx,
+  table: "facebookEvents" | "instagramEvents",
+  eventId: Id<"facebookEvents"> | Id<"instagramEvents">,
+  target: Infer<typeof dmTarget> | undefined,
+  reply: { manualReplyText: string; manualRepliedByUserId: Id<"users">; manualReplyAiDraftId?: Id<"aiDrafts"> },
+) {
+  const stamp = { ...reply, manualRepliedAt: Date.now() };
+  if (!target) {
+    await ctx.db.patch(eventId, stamp);
+    return;
+  }
+  const event = await requireOwnedRow(ctx, target.orgId, table, eventId);
+  await ctx.db.patch(eventId, { ...stamp, dmContactChecked: true });
+  if (target.leadId && event.customerId === target.customerId && event.leadId === target.leadId) {
+    await recordDmContact(ctx, { ...event, ...stamp });
+  }
+}
 
 interface DmAccessArgs {
   orgId: Id<"organizations">;

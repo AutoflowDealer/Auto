@@ -70,6 +70,8 @@ export const customerPipelineTables = {
     // SCRUM-1171: the first Meta ad that brought this lead in, captured automatically.
     // First touch only; a writer never overwrites an existing value (ADR ad credit).
     adAttribution: v.optional(adAttributionValidator),
+    // A successful human DM is separate from the operator's explicit Ads outcome.
+    lastDmContact: v.optional(v.object({ customerId: v.id("customers"), at: v.number() })),
     adFollowUp: v.optional(v.object({
       customerId: v.id("customers"),
       attemptedAt: v.optional(v.number()),

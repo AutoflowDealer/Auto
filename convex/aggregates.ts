@@ -1,3 +1,4 @@
+import { compareValues } from "convex/values";
 import { TableAggregate } from "@convex-dev/aggregate";
 import { customMutation } from "convex-helpers/server/customFunctions";
 import { Triggers } from "convex-helpers/server/triggers";
@@ -739,6 +740,12 @@ async function syncConversationsForEventWrite(
     newDoc: Doc<"instagramEvents"> | Doc<"facebookEvents"> | null;
   }
 ): Promise<void> {
+  // Backfilling contact evidence does not alter the conversation. A simultaneous real
+  // change, including the first manual reply, must still sync both sides of the write.
+  const { oldDoc, newDoc } = change;
+  if (oldDoc && oldDoc.dmContactChecked === undefined && newDoc?.dmContactChecked === true &&
+      compareValues({ ...oldDoc, dmContactChecked: true }, newDoc) === 0) return;
+
   const affected: SocialConversationIdentity[] = [];
   const seen = new Set<string>();
   for (const doc of [change.oldDoc, change.newDoc]) {

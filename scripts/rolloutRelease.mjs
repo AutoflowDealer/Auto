@@ -18,6 +18,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { runLeadReplyBackfill } from "./leadReplyRollout.ts";
 import { runReceiptEvidenceBackfill } from "./receiptEvidenceRollout.ts";
 import {
   assertDeploymentIdentity,
@@ -119,6 +120,7 @@ let sourcedCostMirrorSummary = null;
 let accountantCommissionsSummary = null;
 let dealNumberSummary = null;
 let receiptEvidenceSummary = null;
+let leadReplySummary = null;
 
 function writeSummary(extra) {
   const summaryPath = process.env.GITHUB_STEP_SUMMARY;
@@ -146,6 +148,7 @@ function writeSummary(extra) {
   if (sourcedCostMirrorSummary) body += `\n### SOURCED cost mirrors\n\n${sourcedCostMirrorSummary}\n`;
   if (accountantCommissionsSummary) body += `\n### ACCOUNTANT commissions backfill\n\n${accountantCommissionsSummary}\n`;
   if (dealNumberSummary) body += `\n### Deal number backfill\n\n${dealNumberSummary}\n`;
+  if (leadReplySummary) body += `\n### Lead contact history\n\n${leadReplySummary}\n`;
   if (receiptEvidenceSummary) body += `\n### Receipt evidence backfill\n\n${receiptEvidenceSummary}\n`;
   if (extra) body += `\n### What stopped it\n\n\`\`\`\n${extra}\n\`\`\`\n`;
   appendFileSync(summaryPath, `${body}\n`);
@@ -487,6 +490,9 @@ console.log(`  ${dealNumberSummary}`);
 
 receiptEvidenceSummary = runReceiptEvidenceBackfill({ convex, now: Date.now, startedAt: rolloutStartedAt, timeoutMs: TIMEOUT_MS, fail });
 console.log(`  ${receiptEvidenceSummary}`);
+
+leadReplySummary = runLeadReplyBackfill({ convex, now: Date.now, startedAt: rolloutStartedAt, timeoutMs: TIMEOUT_MS, fail });
+console.log(`  ${leadReplySummary}`);
 
 // ─── 3. Refuse to finish until every org is verifiably on the fast path ──────
 

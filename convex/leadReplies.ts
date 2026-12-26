@@ -1,7 +1,8 @@
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
-import { leadWork } from "./utils/leadActivity";
+import { internalMutation } from "./functions";
+import { leadWork, recordDmContact } from "./utils/leadActivity";
 import { readOpenLeads } from "./utils/leadStageHelpers";
 import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
@@ -117,5 +118,27 @@ export const waiting = query({
     leads.sort((a, b) => (a.waitingSince ?? Infinity) - (b.waitingSince ?? Infinity));
 
     return { leads, complete };
+  },
+});
+
+/** SCRUM-1289. Only pre-deploy human DM stamps need replay. Leave the conversation history intact. */
+export const backfillContactPage = internalMutation({
+  args: { platform: v.union(v.literal("facebook"), v.literal("instagram")), cursor: v.union(v.null(), v.string()) },
+  returns: v.object({
+    checked: v.number(), changed: v.number(), isDone: v.boolean(), continueCursor: v.union(v.null(), v.string()),
+  }),
+  handler: async (ctx, { platform, cursor }) => {
+    const table = platform === "instagram" ? "instagramEvents" : "facebookEvents";
+    const page = await ctx.db.query(table).withIndex("by_kind_manual_reply", q =>
+      q.eq("kind", "dm").eq("dmContactChecked", undefined).gt("manualRepliedAt", 0)
+    ).paginate({ cursor, numItems: 20, maximumBytesRead: 2_000_000 });
+    let changed = 0;
+    for (const event of page.page) {
+      if (await recordDmContact(ctx, event)) changed++;
+      // Resolve even rejected links once. A later customer change must never reassign an old reply.
+      await ctx.db.patch(event._id, { dmContactChecked: true });
+    }
+    return { checked: page.page.length, changed, isDone: page.isDone,
+      continueCursor: page.isDone ? null : page.continueCursor };
   },
 });
