@@ -457,7 +457,7 @@ async function prepareOpening(ctx, currentPrepaid = false) {
   };
 }
 /** @typedef {Awaited<ReturnType<typeof prepareOpening>>} Opening */
-/** @typedef {Opening & {sources:Row[],prepaidId:string}} ProvenOpening */
+/** @typedef {Opening & {sources:Row[],prepaidId:string,supportsPlans:boolean}} ProvenOpening */
 /** @param {unknown} value @returns {number} */
 function minor(value) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
@@ -560,6 +560,7 @@ async function proveNativeSourceReaders(must, fixture) {
   equal(commissions.length, 1, "one distinct opening commission");
   equal(commissions[0].remainingMinor, 50003, "opening commission owing");
   equal(commissions[0].sourceStatus, "AVAILABLE", "commission source proven");
+  return "installments" in advances[0];
 }
 /** @param {Must} must @param {Opening} fixture */
 async function proveOpeningSources(must, fixture) {
@@ -576,7 +577,7 @@ async function proveOpeningSources(must, fixture) {
   equal(readback.journalStatus, "POSTED", "opening journal posted");
   assertOpeningAllocationRows(sources, allocations);
   await proveNoFakeBusinessRows(must, orgId);
-  await proveNativeSourceReaders(must, fixture);
+  const supportsPlans = await proveNativeSourceReaders(must, fixture);
   const journal = row(
     await must("query", "accountingLedger:getJournalEntry", {
       orgId,
@@ -608,15 +609,13 @@ async function proveOpeningSources(must, fixture) {
     1,
     "only authentic opening journal",
   );
-  const schedules = rows(
-    await must("query", "prepaidExpenses:listSchedules", { orgId }),
-  );
+  const schedules = rows(await must("query", "prepaidExpenses:listSchedules", { orgId }));
   const prepaidSource = sources.find((value) => value.rowKey === "prepaid");
   const prepaid = schedules.find(
     (value) => value._id === prepaidSource?.documentId,
   );
   if (!prepaid) throw new Error("Opening prepaid source unavailable");
-  return { ...fixture, sources, prepaidId: id(prepaid._id) };
+  return { ...fixture, sources, prepaidId: id(prepaid._id), supportsPlans };
 }
 /** @param {Must} must @param {ProvenOpening} fixture */
 async function settleOpening(must, fixture) {
@@ -632,9 +631,7 @@ async function settleOpening(must, fixture) {
     fixture.allocations.find((value) => value.rowKey === "other")?.accountId,
   );
   // Close the real historical period without an override; failure is a failed case, never a skip.
-  const periods = rows(
-    await must("query", "accountingPeriods:list", { orgId }),
-  );
+  const periods = rows(await must("query", "accountingPeriods:list", { orgId }));
   const previous = periods.find((value) => value.endDate === periodEnd);
   if (!previous) throw new Error("Opening period unavailable");
   const checklist = row(
@@ -675,17 +672,24 @@ async function settleOpening(must, fixture) {
   };
   await must("mutation", "sourcingPayables:markPaid", payment);
   await must("mutation", "sourcingPayables:markPaid", payment);
-  const runId = id(
-    await must("mutation", "payroll:createRun", {
-      orgId,
-      periodYear: year,
-      periodMonth: month + 1,
-    }),
-  );
-  await must("mutation", "payroll:approveRun", { orgId, runId });
-  const payslips = rows(
-    await must("query", "payroll:listRunItems", { orgId, runId }),
-  );
+  const runId = id(await must("mutation", "payroll:createRun", { orgId, periodYear: year, periodMonth: month + 1 }));
+  const slips = async () => rows(await must("query", "payroll:listRunItems", { orgId, runId }));
+  const draft = await slips();
+  equal(draft.length, 1, "one draft payslip");
+  // The trusted main fixture must exercise both sides of the SCRUM-1207 transition.
+  const planned = "reviewKey" in draft[0];
+  equal(planned, fixture.supportsPlans, "consistent advance and payroll contracts");
+  if (planned) {
+    equal(draft[0].advanceDeductionMinor, 0, "no payroll deduction without an instruction");
+    equal(draft[0].netMinor, 50003, "native payroll netMinor before instruction");
+    await must("mutation", "payroll:setAdvancePlan", {
+      orgId, advanceId: sourceFor("advance"), expectedRevision: 0, expectedRecoveredMinor: 0,
+      installments: [{ date: Date.UTC(year, month, 1), amount: 30.001 }],
+    });
+  }
+  const review = planned ? { reviewed: (await slips()).map(slip => id(slip.reviewKey)) } : {};
+  await must("mutation", "payroll:approveRun", { orgId, runId, ...review });
+  const payslips = await slips();
   equal(payslips.length, 1, "one actual employee payslip");
   for (const [field, amount] of [
     ["grossMinor", 50003],
@@ -696,11 +700,11 @@ async function settleOpening(must, fixture) {
     ["baseSalaryMinor", 0],
   ])
     equal(payslips[0][String(field)], amount, `native payroll ${field}`);
-  const beforePayRows = await journals(must, orgId);
-  const beforePay = beforePayRows.length;
-  await must("mutation", "payroll:payRun", { orgId, runId, method: "CASH" });
+  const beforePayRows = await journals(must, orgId), beforePay = beforePayRows.length;
+  const payout = { orgId, runId, method: "CASH", ...(planned ? { approvalRevision: 1 } : {}) };
+  await must("mutation", "payroll:payRun", payout);
   await refuses(
-    () => must("mutation", "payroll:payRun", { orgId, runId, method: "CASH" }),
+    () => must("mutation", "payroll:payRun", payout),
     "Only an approved payroll run can be paid.",
   );
   const paidJournals = await journals(must, orgId);
@@ -740,14 +744,8 @@ async function settleOpening(must, fixture) {
       true,
       "native reconciliation",
     );
-  const settledAdvances = rows(
-    await must("query", "payroll:listAdvances", { orgId }),
-  );
-  equal(
-    settledAdvances[0].recoveredMinor,
-    30001,
-    "native opening advance fully recovered",
-  );
+  const settledAdvances = rows(await must("query", "payroll:listAdvances", { orgId }));
+  equal(settledAdvances[0].recoveredMinor, 30001, "native opening advance fully recovered");
   const trial = await balances(must, orgId);
   equal(trial.isBalanced, true, "native trial balance");
   const trialRows = rows(trial.rows);
