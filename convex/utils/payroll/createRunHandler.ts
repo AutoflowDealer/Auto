@@ -5,7 +5,7 @@ import { requireTenantAuth } from "../tenancy";
 import { PERMISSIONS } from "../permissions";
 import { getOrgCurrency } from "../../accounting/workflowHooks";
 import { collectOpeningCommissions } from "../openingCommissionBasis";
-import { outstandingAdvanceMinor } from "./advanceBalances";
+import { allocationsForMonth, planTotal } from "./advancePlan";
 import { collectUnpaidCommissionLines, collectUnpaidCommissions, resolveSalariesForPeriod } from "./payrollRunSources";
 
 export async function createRunHandler(
@@ -73,7 +73,18 @@ export async function createRunHandler(
     );
 
     const openingByUser = await collectOpeningCommissions(ctx, args.orgId, currency, activeMemberIds, periodEndMs);
+    // An inactive employee can still have an installment. Require the dealer to
+    // resolve it rather than closing the month without showing that obligation.
+    const outstanding = await ctx.db.query("employeeAdvances").withIndex("by_org_status",
+      q => q.eq("orgId", args.orgId).eq("status","OUTSTANDING")).collect();
+    const start = Date.UTC(args.periodYear, args.periodMonth - 1, 1);
+    const scheduled = outstanding.filter(a => !a.isDeleted &&
+      a.repaymentPlan?.some(r => r.date >= start && r.date <= periodEndMs));
+    if (scheduled.some(a => !activeMemberIds.has(a.userId))) {
+      throw new ConvexError("Clear the inactive employee's scheduled deductions before preparing payroll.");
+    }
     const userIds = new Set<string>([
+      ...scheduled.map(a => a.userId),
       ...openingByUser.keys(),
       ...salaryByUser.keys(),
       ...commissionByUser.keys(),
@@ -105,10 +116,11 @@ export async function createRunHandler(
       const commissionTotalMinor = commission.minor + lineCommission.minor;
       const opening = openingByUser.get(uid) ?? { minor: 0, liabilityIds: [] };
       const grossMinor = baseSalaryMinor + commissionTotalMinor + opening.minor;
-      if (grossMinor <= 0) continue;
 
-      const outstanding = await outstandingAdvanceMinor(ctx, args.orgId, userId, currency);
-      const advanceDeductionMinor = Math.min(outstanding, grossMinor);
+      const advanceAllocations = await allocationsForMonth(ctx, args.orgId, userId, currency, args);
+      const advanceDeductionMinor = planTotal(advanceAllocations);
+      if (advanceDeductionMinor > grossMinor) throw new ConvexError("Reduce or defer installments exceeding gross pay.");
+      if (grossMinor <= 0) continue;
       const netMinor = grossMinor - advanceDeductionMinor;
       itemPayloads.push({
         userId,

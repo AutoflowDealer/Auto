@@ -84,6 +84,25 @@ afterEach(() => {
 });
 
 describe("the four steps", () => {
+  test("a cash review can switch to finance and return to review without saving a quote", () => {
+    open({ resumeDraft: stored(CAR, { paymentType: "CASH" }) });
+    press(words("WizReviewPayment"));
+    press(/^Through a finance company/);
+    chooseFinance();
+    fireEvent.click(goOn());
+    fireEvent.click(goOn());
+    expect(title()).toBe(words("WizTitleReview"));
+    expect(screen.getByTestId("review-deal-terms")).toBeTruthy();
+    expect(saleServer.to("quotes:saveQuote")).toEqual([]);
+  });
+
+  test("cash-only review offers no unavailable payment correction", () => {
+    saleServer.answers["orgSettings:get"] = () => ({ currency: "JOD", enabledPaymentTypes: ["CASH"] });
+    open({ resumeDraft: stored(CAR, { paymentType: "CASH" }) });
+    expect(title()).toBe(words("WizTitleReview"));
+    expect(screen.queryByRole("button", { name: words("WizReviewPayment") })).toBeNull();
+  });
+
   test.each(["finance:listCompanies", "finance:listValuations"] as const)(
     "a refused %s read keeps the financed draft on its own step",
     (query) => {

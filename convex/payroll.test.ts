@@ -365,9 +365,9 @@ describe("payroll: monthly run (Option A — commissions paid through payroll)",
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.ts"));
     const { orgId, userId, asAdmin } = await seedPayrollOrg(t, "run");
 
-    // Salary 500, an outstanding advance 50, and a completed unpaid commission 100.
     await asAdmin.mutation(api.payroll.setCompensation, { orgId, userId, monthlySalary: 500 });
-    await asAdmin.mutation(api.payroll.recordAdvance, { idempotencyKey: crypto.randomUUID(), orgId, userId, amount: 50 });
+    const advanceId = await asAdmin.mutation(api.payroll.recordAdvance, { idempotencyKey: crypto.randomUUID(), orgId, userId, amount: 50 });
+    await asAdmin.mutation(api.payroll.setAdvancePlan, { orgId, advanceId, expectedRevision: 0, expectedRecoveredMinor: 0, installments: [{ date: Date.UTC(2026, 6, 15), amount: 50 }] });
     const saleId = await t.run(async (ctx) => {
       const vehicleId = await ctx.db.insert("vehicles", {
         orgId, vin: "VIN-RUN", make: "Kia", model: "K5", year: 2024, color: "White",
@@ -389,11 +389,11 @@ describe("payroll: monthly run (Option A — commissions paid through payroll)",
     const item = items[0];
     expect(item.baseSalaryMinor).toBe(500000);
     expect(item.commissionMinor).toBe(100000);
-    expect(item.advanceDeductionMinor).toBe(50000); // whole outstanding advance
+    expect(item.advanceDeductionMinor).toBe(50000); // explicit installment
     expect(item.grossMinor).toBe(600000);
     expect(item.netMinor).toBe(550000);
 
-    await asAdmin.mutation(api.payroll.approveRun, { orgId, runId });
+    await asAdmin.mutation(api.payroll.approveRun, { orgId, runId, reviewed: (await asAdmin.query(api.payroll.listRunItems, { orgId, runId })).map(i => i.reviewKey) });
     // Salary accrual + commission accrual must exist before payment.
     const accruals = await t.run(async (ctx) => {
       const salary = await ctx.db
@@ -413,7 +413,7 @@ describe("payroll: monthly run (Option A — commissions paid through payroll)",
     expect(accruals.salary).not.toBeNull();
     expect(accruals.commission).not.toBeNull();
 
-    await asAdmin.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" });
+    await asAdmin.mutation(api.payroll.payRun, { orgId, runId, approvalRevision: 1, method: "CASH" });
 
     // Run paid, advance recovered, commission marked paid, payslip payment posted.
     const after = await t.run(async (ctx) => {
@@ -582,9 +582,9 @@ describe("payroll: monthly run (Option A — commissions paid through payroll)",
     );
     expect(paidEvt).toBeNull();
 
-    // Re-approving re-derives the (now zero) payslip; paying it moves no money.
-    await asAdmin.mutation(api.payroll.approveRun, { orgId, runId });
-    await asAdmin.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" });
+    await expect(asAdmin.mutation(api.payroll.approveRun, { orgId, runId })).rejects.toThrow(/changed/);
+    await asAdmin.mutation(api.payroll.approveRun, { orgId, runId, reviewed: (await asAdmin.query(api.payroll.listRunItems, { orgId, runId })).map(i => i.reviewKey) });
+    await asAdmin.mutation(api.payroll.payRun, { orgId, runId, approvalRevision: 1, method: "CASH" });
     items = await asAdmin.query(api.payroll.listRunItems, { orgId, runId });
     expect(items[0].commissionMinor).toBe(0);
     expect(items[0].netMinor).toBe(0);
@@ -652,21 +652,20 @@ describe("payroll: monthly run (Option A — commissions paid through payroll)",
   test("an advance recovered between create and pay is not double-recovered", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.ts"));
     const { orgId, userId, asAdmin } = await seedPayrollOrg(t, "advstale");
-
     await asAdmin.mutation(api.payroll.setCompensation, { orgId, userId, monthlySalary: 200 });
     const advanceId = await asAdmin.mutation(api.payroll.recordAdvance, { idempotencyKey: crypto.randomUUID(), orgId, userId, amount: 50 });
+    await asAdmin.mutation(api.payroll.setAdvancePlan, { orgId, advanceId, expectedRevision: 0, expectedRecoveredMinor: 0, installments: [{ date: Date.UTC(2026, 6, 15), amount: 50 }] });
 
-    // Draft snapshots a 50 advance deduction (gross 200 → net 150).
     const runId = await asAdmin.mutation(api.payroll.createRun, { orgId, periodYear: 2026, periodMonth: 7 });
     const before = await asAdmin.query(api.payroll.listRunItems, { orgId, runId });
     expect(before[0].advanceDeductionMinor).toBe(50000);
     expect(before[0].netMinor).toBe(150000);
 
-    // The advance is recovered out-of-band before the run is paid.
+    await asAdmin.mutation(api.payroll.setAdvancePlan, { orgId, advanceId, expectedRevision: 1, expectedRecoveredMinor: 0, installments: [] });
     await asAdmin.mutation(api.payroll.recoverAdvance, { idempotencyKey: crypto.randomUUID(), orgId, advanceId, method: "CASH" });
 
-    await asAdmin.mutation(api.payroll.approveRun, { orgId, runId });
-    await asAdmin.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" });
+    await asAdmin.mutation(api.payroll.approveRun, { orgId, runId, reviewed: (await asAdmin.query(api.payroll.listRunItems, { orgId, runId })).map(i => i.reviewKey) });
+    await asAdmin.mutation(api.payroll.payRun, { orgId, runId, approvalRevision: 1, method: "CASH" });
 
     // Nothing outstanding to recover now → full salary paid, no advance leg.
     const after = await asAdmin.query(api.payroll.listRunItems, { orgId, runId });
@@ -1165,18 +1164,17 @@ describe("payroll: fourth audit (cross-flow integrity)", () => {
   test("#1 payment cannot recover an advance whose issuance is still queued", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.ts"));
     const { orgId, userId, asAdmin } = await seedPayrollOrgWithChart(t, "advorder");
-    // Only July is open. An advance dated in June (no open period) queues its
-    // issuance; a July salary run will try to recover it while July can post.
     await openMonth(asAdmin, orgId, 2026, 6, 7); // July
-    await asAdmin.mutation(api.payroll.recordAdvance, { idempotencyKey: crypto.randomUUID(), orgId, userId, amount: 50, date: Date.UTC(2026, 5, 15) });
+    const advanceId = await asAdmin.mutation(api.payroll.recordAdvance, { idempotencyKey: crypto.randomUUID(), orgId, userId, amount: 50, date: Date.UTC(2026, 5, 15) });
+    await asAdmin.mutation(api.payroll.setAdvancePlan, { orgId, advanceId, expectedRevision: 0, expectedRecoveredMinor: 0, installments: [{ date: Date.UTC(2026, 6, 15), amount: 50 }] });
     await asAdmin.mutation(api.payroll.setCompensation, { orgId, userId, monthlySalary: 500 });
 
     const runId = await asAdmin.mutation(api.payroll.createRun, { orgId, periodYear: 2026, periodMonth: 7 });
-    await asAdmin.mutation(api.payroll.approveRun, { orgId, runId });
+    await asAdmin.mutation(api.payroll.approveRun, { orgId, runId, reviewed: (await asAdmin.query(api.payroll.listRunItems, { orgId, runId })).map(i => i.reviewKey) });
     // Pre-fix, this posts PAYROLL_PAID crediting Employee Advances below a debit
     // that is still queued (negative balance). The guard must block it instead.
     await expect(
-      asAdmin.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" })
+      asAdmin.mutation(api.payroll.payRun, { orgId, runId, approvalRevision: 1, method: "CASH" })
     ).rejects.toThrow(/issuance hasn't posted/i);
   });
 
@@ -1223,7 +1221,7 @@ describe("payroll: fourth audit (cross-flow integrity)", () => {
 });
 
 describe("payroll: fifth audit (approval immutability + idempotency)", () => {
-  test("#2 a new advance issued after approval blocks payment and needs re-approval", async () => {
+  test("#2 an advance scheduled after approval blocks payment and needs re-approval", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.ts"));
     const { orgId, userId, asAdmin } = await seedPayrollOrg(t, "drift");
     await asAdmin.mutation(api.payroll.setCompensation, { orgId, userId, monthlySalary: 1000 });
@@ -1232,20 +1230,18 @@ describe("payroll: fifth audit (approval immutability + idempotency)", () => {
     let run = await t.run((ctx) => ctx.db.get(runId));
     expect(run?.approvedNetMinor).toBe(1000000); // approved to pay 1000
 
-    // A 700 advance is issued AFTER approval — paying now would net only 300,
-    // which nobody approved. Payment must instead require re-approval.
-    await asAdmin.mutation(api.payroll.recordAdvance, { idempotencyKey: crypto.randomUUID(), orgId, userId, amount: 700 });
+    const advanceId = await asAdmin.mutation(api.payroll.recordAdvance, { idempotencyKey: crypto.randomUUID(), orgId, userId, amount: 700 });
+    await asAdmin.mutation(api.payroll.setAdvancePlan, { orgId, advanceId, expectedRevision: 0, expectedRecoveredMinor: 0, installments: [{ date: Date.UTC(2026, 6, 15), amount: 700 }] });
     const res = await asAdmin.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" });
     expect(res.status).toBe("NEEDS_REAPPROVAL");
     run = await t.run((ctx) => ctx.db.get(runId));
     expect(run?.status).toBe("NEEDS_REAPPROVAL");
 
-    // Re-approval authorizes the reduced net (1000 − 700), then it pays.
-    await asAdmin.mutation(api.payroll.approveRun, { orgId, runId });
+    await asAdmin.mutation(api.payroll.approveRun, { orgId, runId, reviewed: (await asAdmin.query(api.payroll.listRunItems, { orgId, runId })).map(i => i.reviewKey) });
     run = await t.run((ctx) => ctx.db.get(runId));
     expect(run?.status).toBe("APPROVED");
     expect(run?.approvedNetMinor).toBe(300000);
-    const paid = await asAdmin.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" });
+    const paid = await asAdmin.mutation(api.payroll.payRun, { orgId, runId, approvalRevision: 1, method: "CASH" });
     expect(paid.status).toBe("PAID");
     run = await t.run((ctx) => ctx.db.get(runId));
     expect(run?.status).toBe("PAID");

@@ -28,13 +28,14 @@ const stubs = vi.hoisted(() => ({
   dictionary: null as Record<string, string> | null,
   /** When set, `sales.completeFromQuote` rejects with it. */
   completeError: null as unknown,
+  requireConfirmation: false,
   depositCount: 0,
   receiptStatus: "HELD" as "HELD" | "VOIDED",
   cashBalance: null as {
     currency: string; scale: number; totalMinor: number; receivedMinor: number; remainingMinor: number;
   } | null,
   /** `quotes:get`; the default carries no vehicle, so no cash deal can be offered. */
-  quote: { _id: "quote_1", items: [] } as Record<string, unknown>,
+  quote: { _id: "quote_1", vehicleId: "vehicle_1", items: [] } as Record<string, unknown>,
   /** `memberships:getMyMembership`; null is a caller with no permissions (the default). */
   permissions: null as string[] | null,
   /** Every `applications:createFromQuote` call, and what it does: resolve APP, reject, or wait on `release`. */
@@ -115,7 +116,19 @@ vi.mock("convex/react", async () => {
 vi.mock("@/hooks/useOrgSettings", () => ({ useOrgSettings: () => null }));
 vi.mock("@/lib/htmlToPdf", () => ({ downloadElementAsPdf: vi.fn(async () => true) }));
 vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: stubs.toastError } }));
-vi.mock("@/components/deposits/QuoteDepositManager", () => ({ QuoteDepositManager: () => null }));
+vi.mock("@/components/deposits/QuoteDepositManager", () => ({
+  QuoteDepositManager: ({ settlement }: { settlement?: {
+    onEligibility: (id: string, state: { label: string; canApply: boolean; required: boolean; reason: null }) => void;
+    onChange: (id: string, value: boolean) => void;
+  } }) => settlement && stubs.requireConfirmation ? (
+    <>
+      <button onClick={() => settlement.onEligibility("vehicle_1", {
+        label: "Kia", canApply: true, required: true, reason: null,
+      })}>Load held deposit</button>
+      <button onClick={() => settlement.onChange("vehicle_1", true)}>Confirm settlement</button>
+    </>
+  ) : null,
+}));
 vi.mock("../../ConsignedSettlementSection", () => ({ ConsignedSettlementSection: () => null }));
 vi.mock("../components/RecordDepositDialog", () => ({
   RecordDepositDialog: ({ open, onOpenChange }: {
@@ -140,10 +153,11 @@ afterEach(() => {
   stubs.toastError.mockClear();
   stubs.dictionary = null;
   stubs.completeError = null;
+  stubs.requireConfirmation = false;
   stubs.depositCount = 0;
   stubs.receiptStatus = "HELD";
   stubs.cashBalance = null;
-  stubs.quote = { _id: QUOTE, items: [] };
+  stubs.quote = { _id: QUOTE, vehicleId: "vehicle_1", items: [] };
   stubs.permissions = null;
   stubs.createCalls = [];
   stubs.createError = null;
@@ -308,6 +322,38 @@ describe("Step4QuoteSuccess — a single-car cash quote opens a cash deal (SCRUM
         selectedVehicle={OWNED} selectedResult={null} onClose={() => {}} {...props} />,
     );
   }
+  test("a required deposit decision precedes cash submission and survives refusal and retry", async () => {
+    stubs.depositCount = 1;
+    stubs.requireConfirmation = true;
+    stubs.completeError = new Error("synthetic refusal");
+    renderStep({ selectedVehicle: CONSIGNED });
+    const submit = screen.getByRole<HTMLButtonElement>("button", { name: "SubmitSale" });
+    const confirm = screen.getByRole("button", { name: "Confirm settlement" });
+    fireEvent.click(screen.getByRole("button", { name: "Load held deposit" }));
+    expect(submit.disabled).toBe(true);
+    expect(confirm.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(confirm);
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+    await waitFor(() => expect(stubs.toastError).toHaveBeenCalled());
+    stubs.completeError = null;
+    fireEvent.click(submit);
+    await waitFor(() => expect(screen.getByRole("link").getAttribute("href")).toContain("/sales/sale_1/deal"));
+    expect(stubs.completeCalls).toHaveLength(2);
+    expect(stubs.completeCalls[0]).toMatchObject({
+      depositResolution: { treatment: "APPLY_TO_TRANSACTION_SETTLEMENT" },
+      idempotencyKey: expect.any(String),
+    });
+    expect(stubs.completeCalls[1]).toEqual(stubs.completeCalls[0]);
+  });
+
+  test("SellDirect opens the saved cash quote without needing draft values", () => {
+    renderStep({ wizardData: {} as typeof wizardData, selectedResult: { totalFinancedAmount: 3000 } });
+    expect(screen.getByRole("heading", { name: "WizCashNext" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "DownloadPDFQuote" })).toBeTruthy();
+    expect(screen.queryByText("WizFinanceNext")).toBeNull();
+  });
+
   const openButton = () => screen.queryByRole("button", { name: stubs.dictionary?.OpenCashDeal ?? "OpenCashDeal" });
 
   test.each(["en", "ar"] as const)("offers Open cash deal beside the standalone completion (%s)", async (locale) => {

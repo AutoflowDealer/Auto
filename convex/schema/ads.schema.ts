@@ -187,6 +187,7 @@ export const adsTables = {
     spendMinor: v.number(),
     currency: v.string(),
     metaLeads: v.number(),
+    conversations: v.optional(v.number()),
     fetchedAt: v.number(),
   })
     .index("by_org", ["orgId"])

@@ -4,8 +4,8 @@
  *
  * 1. A deal commission line that a payslip has already paid is never carried by a
  *    later payroll run (otherwise the employee is paid the same commission twice).
- * 2. When a payslip only partly covers an employee's outstanding advances, the
- *    OLDEST advance is recovered first.
+ * 2. When a payslip only partly covers an employee's outstanding advances, only
+ *    the explicitly planned installments are recovered.
  *
  * Both drive the public API (createRun, approveRun, payRun, recordAdvance) and read
  * the stored rows back. Figures are worked out by hand, in minor units (JOD = 1000).
@@ -105,8 +105,8 @@ describe("a paid deal commission line is not paid again", () => {
   });
 });
 
-describe("a payslip that only partly covers advances recovers the oldest advance first", () => {
-  test("salary 60 against advances of 40 (June 1) and 40 (June 20): the older is fully recovered, the newer 20", async () => {
+describe("a payslip that only partly covers advances follows the dealer’s plan instead of FIFO", () => {
+  test("salary 60 against advances of 40 (June 1) and 40 (June 20): the dealer selects 20 older and 40 newer", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.ts"));
     const suffix = "advorder1115";
     const orgId = await t.run((ctx) => ctx.db.insert("organizations", { name: `Payroll ${suffix}`, createdAt: Date.now() }));
@@ -134,16 +134,18 @@ describe("a payslip that only partly covers advances recovers the oldest advance
       idempotencyKey: crypto.randomUUID(), orgId, userId, amount: 40, date: Date.UTC(2026, 5, 1),
     });
 
+    await asAdmin.mutation(api.payroll.setAdvancePlan, { orgId, advanceId: older, expectedRevision: 0, expectedRecoveredMinor: 0, installments: [{ date: Date.UTC(2026, 6, 1), amount: 20 }] });
+    await asAdmin.mutation(api.payroll.setAdvancePlan, { orgId, advanceId: newer, expectedRevision: 0, expectedRecoveredMinor: 0, installments: [{ date: Date.UTC(2026, 6, 1), amount: 40 }] });
     const runId = await asAdmin.mutation(api.payroll.createRun, { orgId, periodYear: 2026, periodMonth: 7 });
-    await asAdmin.mutation(api.payroll.approveRun, { orgId, runId });
-    const paid = await asAdmin.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" });
+    await asAdmin.mutation(api.payroll.approveRun, { orgId, runId, reviewed: (await asAdmin.query(api.payroll.listRunItems, { orgId, runId })).map(i => i.reviewKey) });
+    const paid = await asAdmin.mutation(api.payroll.payRun, { orgId, runId, approvalRevision: 1, method: "CASH" });
     expect(paid.status).toBe("PAID");
 
     const read = async (id: Id<"employeeAdvances">) => {
       const advance = await t.run((ctx) => ctx.db.get(id));
       return { recoveredMinor: advance?.recoveredMinor, status: advance?.status };
     };
-    expect(await read(older)).toEqual({ recoveredMinor: 40_000, status: "RECOVERED" });
-    expect(await read(newer)).toEqual({ recoveredMinor: 20_000, status: "OUTSTANDING" });
+    expect(await read(newer)).toEqual({ recoveredMinor: 40_000, status: "RECOVERED" });
+    expect(await read(older)).toEqual({ recoveredMinor: 20_000, status: "OUTSTANDING" });
   });
 });

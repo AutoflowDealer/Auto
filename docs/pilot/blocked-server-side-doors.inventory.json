@@ -2645,6 +2645,12 @@
   "ruling": "owner ruling needed"
  },
  {
+  "door": "payroll.setAdvancePlan",
+  "class": "UNCLASSIFIED",
+  "effect": "sets dated payroll deductions against one outstanding employee advance",
+  "ruling": "owner ruling needed"
+ },
+ {
   "door": "payroll.setCompensation",
   "class": "UNCLASSIFIED",
   "effect": "sets an employee's compensation",

@@ -363,7 +363,7 @@ describe("quietLeads", () => {
     vi.setSystemTime(NOW);
 
     await expect(mine.owner.query(api.dashboardShowroom.quietLeads, { orgId: mine.orgId })).resolves.toEqual({
-      activeCount: 5, quietCount: 3, unassignedQuietCount: 2, longestQuietDays: 30, complete: true,
+      activeCount: 5, quietCount: 3, unassignedQuietCount: 2, longestQuietDays: 30, nextQuietAt: NOW + HOUR, complete: true,
     });
   });
 

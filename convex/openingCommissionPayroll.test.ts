@@ -199,8 +199,8 @@ test("a second approved period must reapprove after the first period settles the
   await seed.owner.mutation(api.payroll.payRun, { orgId: seed.orgId, runId: first, method: "CASH" });
   const before = await seed.t.run(ctx => ctx.db.query("journalEntries").collect());
   expect(await seed.owner.mutation(api.payroll.payRun, { orgId: seed.orgId, runId: second, method: "CASH" })).toEqual({ status: "NEEDS_REAPPROVAL" });
-  await seed.owner.mutation(api.payroll.approveRun, { orgId: seed.orgId, runId: second });
-  expect(await seed.owner.mutation(api.payroll.payRun, { orgId: seed.orgId, runId: second, method: "CASH" })).toEqual({ status: "PAID" });
+  await seed.owner.mutation(api.payroll.approveRun, { orgId: seed.orgId, runId: second, reviewed: (await seed.owner.query(api.payroll.listRunItems, { orgId: seed.orgId, runId: second })).map(i => i.reviewKey) });
+  expect(await seed.owner.mutation(api.payroll.payRun, { orgId: seed.orgId, runId: second, approvalRevision: 1, method: "CASH" })).toEqual({ status: "PAID" });
   expect(await seed.t.run(ctx => ctx.db.query("journalEntries").collect())).toEqual(before);
 });
 

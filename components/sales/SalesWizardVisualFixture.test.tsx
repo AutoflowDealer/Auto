@@ -35,7 +35,6 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
   }),
 }));
 // Panels of the ready page with their own server reads: unchanged by this work, so not painted here.
-vi.mock("@/components/deposits/DepositReceiptVouchers", () => ({ DepositReceiptVouchers: () => null }));
 vi.mock("@/components/deposits/QuoteDepositManager", () => ({ QuoteDepositManager: () => null }));
 vi.mock("@/components/deposits/DepositRequests", () => ({ QuoteDepositRequests: () => null }));
 vi.mock("@/components/sales/ConsignedSettlementSection", () => ({ ConsignedSettlementSection: () => null }));
@@ -90,6 +89,14 @@ const STATES: Record<string, State> = {
   pay: { props: linked(LINK), then: () => press("WizContinue") },
   "pay-several": { props: { resumeDraft: stored(TWO_CARS, { paymentType: "CASH", currentStep: 1 }) } },
   finance: { props: { resumeDraft: stored(FINANCED) }, then: () => press("WizStepPayment") },
+  "finance-manual": {
+    props: { resumeDraft: stored(FINANCED) },
+    then: () => {
+      press("WizStepPayment");
+      fireEvent.click(screen.getByText(words("WizManualTerms")));
+      expect(screen.getByLabelText(words("ExecutionFees"))).toBeTruthy();
+    },
+  },
   "finance-low": {
     props: { resumeDraft: stored(FINANCED) },
     before: () => answer("approvals:profitApprovalStatus", verdict("REQUIRED")),
@@ -98,6 +105,7 @@ const STATES: Record<string, State> = {
   "customer-new": { props: { resumeDraft: stored(FINANCED, { selectedCustomerId: null }) }, then: () => press("CreateNewCustomerBtn") },
   "customer-chosen": { props: { resumeDraft: stored(FINANCED) }, then: () => press("WizStepCustomer") },
   review: { props: { resumeDraft: stored(FINANCED) } },
+  "review-cash": { props: { resumeDraft: stored(CAR, { paymentType: "CASH" }) } },
   ready: {
     props: { resumeDraft: stored(CAR, { paymentType: "CASH" }) },
     before: () => {
@@ -108,6 +116,34 @@ const STATES: Record<string, State> = {
       answer("quotes:get", null);
       answer("users:getMe", null);
       saleServer.mutations["quotes:saveQuote"] = () => Promise.resolve("quote_1");
+    },
+    then: async () => { await act(async () => press("GenerateQuote")); },
+  },
+  "ready-receipts": {
+    props: { resumeDraft: stored(CAR, { paymentType: "CASH" }) },
+    before: () => {
+      STATES.ready!.before?.();
+      answer("users:getMe", { _id: "user_1" });
+      answer("quotes:get", { _id: "quote_1", mode: "CASH", vehicleId: "car_1", vehiclePrice: 15000 });
+      answer("paymentVouchers:listQuoteReceipts", { receipts: [
+        { _id: "deposit_1", status: "HELD", currency: "JOD", amount: 1000 },
+        { _id: "deposit_2", status: "VOIDED", currency: "JOD", amount: 500 },
+      ] });
+      answer("paymentVouchers:getByDeposit", { _id: "v2", voucherNumber: "R-0002", currency: "JOD", amount: 500 });
+    },
+    then: async () => {
+      await act(async () => press("GenerateQuote"));
+      expect(screen.getByText("R-0002")).toBeTruthy();
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: words("SubmitSale") }).disabled).toBe(false);
+    },
+  },
+  "ready-finance": {
+    props: { resumeDraft: stored(FINANCED) },
+    before: () => {
+      STATES.ready!.before?.();
+      answer("financingEconomics:previewCreationQuotation", {
+        available: true, currency: "JOD", submittedQuotationMinor: 12500000,
+      });
     },
     then: async () => { await act(async () => press("GenerateQuote")); },
   },
