@@ -379,9 +379,9 @@ test("one linked DM changes only one of 2,000 leads without a per-lead history r
   const DAY = 86_400_000;
   const NOW = Date.now() + 9 * DAY + 3_600_000;
   const { t, owner, orgId } = await connectedAdsOrg(modules);
-  const customerId = await t.run(ctx => ctx.db.insert("customers", { orgId, firstName: "One", lastName: "Buyer" }));
   await t.runUnwrapped(async ctx => {
     for (let index = 0; index < ACTIVE_LEADS_CAP; index++) {
+      const customerId = await ctx.db.insert("customers", { orgId, firstName: "Buyer", lastName: String(index) });
       await ctx.db.insert("leads", { orgId, customerId, source: "Messenger", stage: "NEW",
         ...(index === 0 ? { lastDmContact: { customerId, at: NOW } } : {}) });
     }
@@ -394,8 +394,15 @@ test("one linked DM changes only one of 2,000 leads without a per-lead history r
     longestQuietDays: 9, nextQuietAt: NOW + 7 * DAY, complete: true });
   const usage = await owner.query(async ctx => {
     const before = await ctx.meta.getTransactionMetrics();
+    using queries = vi.spyOn(ctx.db, "query");
+    using gets = vi.spyOn(ctx.db, "get");
     const result: unknown = await read(ctx, { orgId });
     const after = await ctx.meta.getTransactionMetrics();
+    expect(queries.mock.calls.some(([table]) => table === "leads")).toBe(true);
+    for (const table of ["facebookEvents", "instagramEvents"] as const) {
+      expect(queries.mock.calls.some(([name]) => name === table)).toBe(false);
+      expect(gets.mock.calls.some(args => ctx.db.normalizeId(table, String(args.at(-1))) !== null)).toBe(false);
+    }
     return { result, reads: after.documentsRead.used - before.documentsRead.used,
       queries: after.databaseQueries.used - before.databaseQueries.used,
       bytes: after.bytesRead.used - before.bytesRead.used };
@@ -406,7 +413,23 @@ test("one linked DM changes only one of 2,000 leads without a per-lead history r
   expect(usage.queries).toBeGreaterThan(0);
   expect(usage.queries).toBeLessThanOrEqual(16);
   expect(usage.bytes).toBeGreaterThan(0);
+  expect(usage.bytes).toBeLessThan(512 * 1024);
 });
+
+test("the quiet count is explicitly partial before large notes exhaust the read budget", async () => {
+  const { t, owner, orgId } = await connectedAdsOrg(modules);
+  const customerId = await t.run(ctx => ctx.db.insert("customers", { orgId, firstName: "One", lastName: "Buyer" }));
+  const notes = "x".repeat(850_000);
+  for (let n = 0; n < 20; n++) {
+    await t.runUnwrapped(ctx => ctx.db.insert("leads", { orgId, customerId, stage: "NEW", source: "Messenger", notes }));
+  }
+  vi.setSystemTime(Date.now() + 9 * 86_400_000);
+  const summary = await owner.query(api.dashboardShowroom.quietLeads, { orgId });
+  expect(summary.complete).toBe(false);
+  expect(summary.activeCount).toBeGreaterThan(0);
+  expect(summary.activeCount).toBeLessThan(20);
+  expect(summary.quietCount).toBe(summary.activeCount);
+}, 60_000);
 
 async function repair(t: Awaited<ReturnType<typeof setup>>["t"], platform: "instagram" | "facebook") {
   let cursor: string | null = null;
