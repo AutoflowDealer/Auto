@@ -30,7 +30,8 @@ function hydrateAt(url: string) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   container.innerHTML = renderToString(<DealerSitePage />);
-  render(<DealerSitePage />, { container, hydrate: true });
+  expect(requests.mock.calls.filter(([name]) => name === "websites:resolveDomain")).toHaveLength(0);
+  return render(<DealerSitePage />, { container, hydrate: true });
 }
 
 test.each(["dealer.example", "www.dealer.example", "bloomcars.autoflowdealer.com"])(
@@ -45,6 +46,18 @@ test.each(["dealer.example", "www.dealer.example", "bloomcars.autoflowdealer.com
 test("the application can still display a public website by host", () => {
   hydrateAt("https://www.autoflowdealer.com/dealer-site?host=www.dealer.example");
   expect(requests).toHaveBeenCalledWith("websites:resolveDomain", { host: "www.dealer.example" });
+});
+
+test("a platform preview follows its current query without resolving a blank address", () => {
+  const view = hydrateAt("https://www.autoflowdealer.com/dealer-site");
+  expect(requests).not.toHaveBeenCalled();
+  window.history.replaceState(null, "", "/dealer-site?host=dealer.example");
+  view.rerender(<DealerSitePage />);
+  expect(requests).toHaveBeenLastCalledWith("websites:resolveDomain", { host: "dealer.example" });
+  requests.mockClear();
+  window.history.replaceState(null, "", "/dealer-site?host=");
+  view.rerender(<DealerSitePage />);
+  expect(requests).not.toHaveBeenCalled();
 });
 
 test("authenticated previews only request the draft", () => {
