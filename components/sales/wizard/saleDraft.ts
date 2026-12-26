@@ -36,6 +36,7 @@ export type SaleDraftAction =
   | { type: "selectCompany"; companyId: string }
   | { type: "setManual"; terms: ManualTerms }
   | { type: "setRecipient"; recipientName: string }
+  | { type: "releaseCustomer" }
   | { type: "clearFinance" }
   | { type: "startFinance" };
 
@@ -186,6 +187,8 @@ export function saleDraftReducer(draft: SaleDraft, action: SaleDraftAction): Sal
       return { ...draft, ...action.terms };
     case "setRecipient":
       return { ...draft, recipientName: action.recipientName };
+    case "releaseCustomer":
+      return withoutCompany({ ...draft, customerStatuses: undefined, recipientName: undefined });
     case "clearFinance":
       return withoutFinance(draft);
     case "startFinance":

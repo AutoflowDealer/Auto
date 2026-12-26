@@ -8,6 +8,7 @@ const WORDS: Record<Reason, TranslationKey> = {
   PRICE_INVALID: "WizPriceInvalid",
   CAR_DELETED: "ServerError_VEHICLE_DELETED",
   CHECK_FAILED: "WizCheckFailed",
+  FINANCE_FAILED: "WizFinanceReadFailed",
   PAYMENT_MISSING: "WizPaymentMissing",
   TYPE_OFF: "WizPaymentMissing",
   SEVERAL_CARS: "WizFinanceOneCar",

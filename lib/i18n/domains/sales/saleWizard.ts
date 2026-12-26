@@ -53,6 +53,13 @@ export const saleWizardMessages = defineBilingualMessages({
     "ما قدرنا نفحص السيارة وسعرها، فما بتقدر تكمّل لسا. تأكد من الإنترنت.",
   ],
   WizChecking: ["Checking…", "عم نتأكد…"],
+  WizFinanceReadFailed: ["Financing options could not be loaded.", "ما قدرنا نجيب خيارات التمويل."],
+  WizDiscardFailed: ["The unfinished quote could not be discarded. Try again.", "ما قدرنا نمسح مسودة عرض السعر. جرّب مرة ثانية."],
+  WizClearingDraft: ["Clearing the saved draft…", "عم نمسح المسودة المحفوظة…"],
+  WizQuoteDraftCleanupFailed: [
+    "The quote was created, but its draft could not be cleared.",
+    "انعمل عرض السعر، بس ما قدرنا نمسح مسودته.",
+  ],
 
   // 2. How they pay
   WizCash: ["Cash", "كاش"],

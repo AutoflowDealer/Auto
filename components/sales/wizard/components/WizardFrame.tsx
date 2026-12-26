@@ -75,12 +75,13 @@ function StepBar({ step, onStep }: Readonly<{ step: WizardStep; onStep: (step: W
 }
 
 /** One page of the wizard: the way back, a question for a title, where we are, and what the step holds. */
-export function WizardFrame({ title, step, onStep, onClose, wide, children }: Readonly<{
+export function WizardFrame({ title, step, onStep, onClose, closeDisabled, wide, children }: Readonly<{
   title: string;
   /** Without a step there is no bar: the unfinished quote and the ready page. */
   step?: WizardStep;
   onStep?: (step: WizardStep) => void;
   onClose: () => void;
+  closeDisabled?: boolean;
   wide?: boolean;
   children: ReactNode;
 }>) {
@@ -101,7 +102,8 @@ export function WizardFrame({ title, step, onStep, onClose, wide, children }: Re
         <button
           type="button"
           onClick={onClose}
-          className="mb-2 inline-flex min-h-11 items-center gap-1.5 rounded-md text-[0.9375rem] font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--show-accent-text)"
+          disabled={closeDisabled}
+          className="mb-2 inline-flex min-h-11 items-center gap-1.5 rounded-md text-[0.9375rem] font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--show-accent-text) disabled:opacity-50"
         >
           <ArrowLeft aria-hidden className="size-4 rtl:rotate-180" />
           {t("QuoTitle")}
@@ -115,9 +117,10 @@ export function WizardFrame({ title, step, onStep, onClose, wide, children }: Re
 }
 
 /** The step's way back and its one main button. On a phone the main button comes first, full width. */
-export function StepFooter({ onBack, back, onNext, next, disabled, note }: Readonly<{
+export function StepFooter({ onBack, back, backDisabled, onNext, next, disabled, note }: Readonly<{
   onBack: () => void;
   back: string;
+  backDisabled?: boolean;
   onNext?: () => void;
   next?: string;
   disabled?: boolean;
@@ -132,7 +135,7 @@ export function StepFooter({ onBack, back, onNext, next, disabled, note }: Reado
         </p>
       )}
       <div className="flex flex-col-reverse gap-3 @min-[640px]:flex-row @min-[640px]:justify-end">
-        <button type="button" onClick={onBack} className={cn(outlineButton, "w-full @min-[640px]:w-auto")}>
+        <button type="button" onClick={onBack} disabled={backDisabled} className={cn(outlineButton, "w-full disabled:opacity-50 @min-[640px]:w-auto")}>
           {back}
         </button>
         {onNext && (

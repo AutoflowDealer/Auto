@@ -127,6 +127,18 @@ describe("an unfinished sale", () => {
     expect(price()).toBe("21500");
   });
 
+  test("Start again keeps the old draft available until discard succeeds", async () => {
+    saleServer.answers["wizardDrafts:getMyDraft"] = () => stored(FINANCED);
+    saleServer.mutations["wizardDrafts:clearDraft"] = async () => { throw new Error("synthetic refusal"); };
+    open();
+    await act(async () => press("Start again"));
+    expect(title()).toBe("You have an unfinished quote");
+    expect(screen.getByRole("alert").textContent).toBe("The unfinished quote could not be discarded. Try again.");
+    saleServer.mutations["wizardDrafts:clearDraft"] = async () => null;
+    await act(async () => press("Start again"));
+    expect(title()).toBe("Which car, and for how much?");
+  });
+
   test("an empty draft is not asked about", () => {
     const draft = stored({}, { selectedCustomerId: undefined });
     saleServer.answers["wizardDrafts:getMyDraft"] = () => draft;
@@ -138,6 +150,24 @@ describe("an unfinished sale", () => {
     open({ resumeDraft: stored({ ...CAR, vehiclePrice: 20_000, desiredProfit: 500 }, { selectedCustomerId: null }) });
     press(/^Car and price/);
     expect(price()).toBe("20500");
+  });
+
+  test("a saved zero price remains blank when the draft is resumed", () => {
+    open({ resumeDraft: stored({ ...CAR, vehiclePrice: 0 }, { selectedCustomerId: null }) });
+    expect(price()).toBe("");
+    goOn();
+    expect(screen.getByText(words("WizPriceMissing"))).toBeTruthy();
+  });
+
+  test("a new inventory link waits for its car before taking the asking price", () => {
+    const list = saleServer.answers["vehicles:listAll"];
+    const props = { paymentType: "CASH" as const, initialDraft: { vehicleId: "car_1" } };
+    saleServer.answers["vehicles:listAll"] = () => [];
+    const view = open(props);
+    expect(price()).toBe("");
+    saleServer.answers["vehicles:listAll"] = list;
+    view.rerender(wizard(props));
+    expect(price()).toBe("15000");
   });
 
   test("the finished steps lead back, the others are not buttons", () => {
@@ -203,6 +233,37 @@ describe("the customer is held by id", () => {
       customerId === "customer_1" ? { ...CUSTOMERS[0], firstName: "Renamed" } : CUSTOMERS[1];
     view.rerender(wizard({ resumeDraft: cash }));
     expect(chosen()).toContain("Rami Odeh");
+  });
+
+  test("changing the customer clears the old recipient and requires eligibility again", async () => {
+    vi.useFakeTimers();
+    open({ resumeDraft: stored({ ...FINANCED, recipientName: "Old recipient" }) });
+    press(/^Customer/);
+    press("Change: Nour Saleh");
+    pickCustomer("Rami Odeh");
+    expect(screen.queryByDisplayValue("Old recipient")).toBeNull();
+    goOn();
+    expect(screen.queryByRole("button", { name: "Generate Quote" })).toBeNull();
+    await wait(1500);
+    const saved = lastSaved();
+    expect(saved.selectedCustomerId).toBe("customer_2");
+    expect(saved.wizardData.selectedCompanyId).toBeUndefined();
+    expect(saved.wizardData.customerStatuses ?? []).toEqual([]);
+  });
+
+  test("a picker result does not enable review before the selected customer is read", () => {
+    saleServer.answers["customers:get"] = () => undefined;
+    open({ resumeDraft: stored(CAR, { paymentType: "CASH", selectedCustomerId: null }) });
+    pickCustomer("Nour Saleh");
+    expect(button(words("WizContinue")).disabled).toBe(true);
+    expect(chosen()).toBe("");
+  });
+
+  test("a customer read that returns null leaves the step recoverable", () => {
+    saleServer.answers["customers:get"] = () => null;
+    open({ resumeDraft: cash });
+    expect(title()).toBe(words("WizTitleCustomer"));
+    expect(screen.getByRole("alert").textContent).toBe(words("WizardCustomerUnavailable"));
   });
 
   test.each(["en", "ar"] as const)("a customer that cannot be read leads to the customer step, in %s", (locale) => {

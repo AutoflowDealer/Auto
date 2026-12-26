@@ -1,6 +1,7 @@
 "use client";
 import { useMemo } from "react";
-import { useQueries, useQuery, type RequestForQueries } from "convex/react";
+import { useQueries, type RequestForQueries } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useOrgSettings } from "@/hooks/useOrgSettings";
@@ -83,14 +84,24 @@ export function useSaleFacts(
 
   const financed = payment === "INSTALLMENT" && !several;
   const vehicleId = sale.draft.lines[0]?.vehicleId ?? "";
-  const companies = useQuery(api.finance.listCompanies, orgId && financed ? { orgId } : "skip");
-  const rows = useQuery(
-    api.finance.listValuations,
-    orgId && financed && vehicleId ? { orgId, vehicleId: vehicleId as Id<"vehicles"> } : "skip"
+  const companyReads = useMemo(
+    (): RequestForQueries => orgId && financed ? { read: { query: api.finance.listCompanies, args: { orgId } } } : {},
+    [orgId, financed],
   );
+  const valuationReads = useMemo(
+    (): RequestForQueries => orgId && financed && vehicleId
+      ? { read: { query: api.finance.listValuations, args: { orgId, vehicleId: vehicleId as Id<"vehicles"> } } }
+      : {},
+    [orgId, financed, vehicleId],
+  );
+  const companyAnswer = useQueries(companyReads).read as FunctionReturnType<typeof api.finance.listCompanies> | Error | undefined;
+  const valuationAnswer = useQueries(valuationReads).read as FunctionReturnType<typeof api.finance.listValuations> | Error | undefined;
+  const companies = companyAnswer instanceof Error ? undefined : companyAnswer;
+  const rows = valuationAnswer instanceof Error ? undefined : valuationAnswer;
+  const financeFailed = companyAnswer instanceof Error || valuationAnswer instanceof Error;
 
   return useMemo(
-    () => ({ types, verdicts, companies, valuations: rows && { vehicleId, rows }, customer }),
-    [types, verdicts, companies, rows, vehicleId, customer]
+    () => ({ types, verdicts, companies, valuations: rows && { vehicleId, rows }, financeFailed, customer }),
+    [types, verdicts, companies, rows, vehicleId, financeFailed, customer]
   );
 }

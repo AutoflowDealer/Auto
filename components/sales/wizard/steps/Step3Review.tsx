@@ -66,7 +66,9 @@ export function Step3Review({
 
   const financeCompanies = useQuery(
     api.finance.listCompanies,
-    activeOrgId ? { orgId: activeOrgId } : "skip"
+    activeOrgId && paymentType === "INSTALLMENT" && wizardData.selectedCompanyId !== OTHER_COMPANY_ID
+      ? { orgId: activeOrgId }
+      : "skip"
   );
 
   const documentRules = useQuery(

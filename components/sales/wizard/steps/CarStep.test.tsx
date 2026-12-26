@@ -55,6 +55,7 @@ function Step({ start, payment, seed }: {
     <CarStep
       draft={draft}
       dispatch={dispatch}
+      unpricedVehicleId={start.vehiclePrice ? undefined : start.vehicleId}
       onAskingPrice={dispatch}
       payment={payment}
       verdicts={facts.verdicts}

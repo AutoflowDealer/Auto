@@ -117,6 +117,16 @@ afterEach(() => {
 });
 
 describe("while a car is being sourced", () => {
+  test("the submitted sale price cannot be edited while the request is pending", async () => {
+    const done = pending();
+    render(step({ vehicleItems: TWO }));
+    addBySourcing("12000");
+    const input = within(form()!).getByLabelText<HTMLInputElement>(new RegExp(`^${words("SellingPriceLabel")}`));
+    expect(input.matches(":disabled")).toBe(true);
+    await done("car_new");
+    expect(held.vehicleItems?.find(({ vehicleId }) => vehicleId === "car_new")?.unitPrice).toBe(12_000);
+  });
+
   test("rows cannot be added or removed while the request is in flight, the screen says why, and can afterwards", async () => {
     const done = pending();
     render(step({ vehicleItems: TWO }));

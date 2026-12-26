@@ -84,6 +84,47 @@ afterEach(() => {
 });
 
 describe("the four steps", () => {
+  test.each(["finance:listCompanies", "finance:listValuations"] as const)(
+    "a refused %s read keeps the financed draft on its own step",
+    (query) => {
+      const answer = saleServer.answers[query];
+      saleServer.answers[query] = () => { throw new Error("synthetic read refusal"); };
+      const props = { resumeDraft: stored(FINANCED) };
+      const view = open(props);
+      expect(title()).toBe("Which finance company fits?");
+      expect(screen.getByRole("alert").textContent).toBe("Financing options could not be loaded.");
+      expect(screen.queryByRole("button", { name: "Generate Quote" })).toBeNull();
+      saleServer.answers[query] = answer;
+      view.rerender(wizard(props));
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(field("downPayment").value).toBe(String(FINANCED.downPayment));
+    },
+  );
+
+  test("a finance read refusal does not take down a cash quote", async () => {
+    saleServer.answers["finance:listCompanies"] = () => { throw new Error("synthetic read refusal"); };
+    saleServer.mutations["quotes:saveQuote"] = async () => "quote_1";
+    open({ resumeDraft: stored(CAR, { paymentType: "CASH" }) });
+    await act(async () => press("Generate Quote"));
+    expect(screen.getByText("ready quote_1 CASH Nour")).toBeTruthy();
+  });
+
+  test("a saved quote remains ready when draft cleanup fails and can retry without a second quote", async () => {
+    saleServer.mutations["quotes:saveQuote"] = async () => "quote_1";
+    saleServer.mutations["wizardDrafts:clearDraft"] = async () => { throw new Error("synthetic refusal"); };
+    open({ resumeDraft: stored(CAR, { paymentType: "CASH" }) });
+    await act(async () => press("Generate Quote"));
+    expect(screen.getByText("ready quote_1 CASH Nour")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("The quote was created, but its draft could not be cleared.");
+    expect(button(words("QuoTitle")).disabled).toBe(true);
+    saleServer.mutations["wizardDrafts:clearDraft"] = async () => null;
+    await act(async () => press(words("WorkRetry")));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(button(words("QuoTitle")).disabled).toBe(false);
+    expect(saleServer.to("quotes:saveQuote")).toHaveLength(1);
+    expect(saleServer.to("wizardDrafts:clearDraft")).toHaveLength(2);
+  });
+
   test("a cash sale: car, cash, customer, review, ready", async () => {
     saleServer.mutations["quotes:saveQuote"] = async () => "quote_1";
     open();

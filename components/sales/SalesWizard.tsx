@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useEffectEvent, useMemo, useReducer, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useReducer, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
-import { panel } from "@/components/page-kit/styles";
+import { outlineButton, panel } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { CustomerRecordRead } from "@/components/sales/wizard/components/CustomerRecordRead";
@@ -48,6 +48,34 @@ type Seed = Partial<WizardData> & WizardLaunchSeed;
 
 const AUTOSAVE_DELAY_MS = 1500;
 
+function useDraftCleanup(orgId: Id<"organizations"> | null | undefined) {
+  const clearDraft = useMutation(api.wizardDrafts.clearDraft);
+  const busy = useRef(false);
+  const [state, setState] = useState<"idle" | "clearing" | "failed" | "cleared">("idle");
+
+  async function discard() {
+    if (busy.current) return false;
+    if (!orgId) {
+      setState("failed");
+      return false;
+    }
+    busy.current = true;
+    setState("clearing");
+    try {
+      await clearDraft({ orgId });
+      setState("cleared");
+      return true;
+    } catch {
+      setState("failed");
+      return false;
+    } finally {
+      busy.current = false;
+    }
+  }
+
+  return { state, discard };
+}
+
 /** A sale that was not saved before: empty, from a link, or from an approved request. */
 function newSale(payment: PaymentType | null, seed: Seed | undefined, customerId: string | undefined): SaleState {
   const draft = fromStored({
@@ -89,14 +117,19 @@ export function SalesWizard({ paymentType, onClose, initialDraft, resumeDraft, i
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
   const money = useMoneyDisplay();
-  const clearDraft = useMutation(api.wizardDrafts.clearDraft);
+  const cleanup = useDraftCleanup(activeOrgId);
   const [opening, setOpening] = useState<SaleState | null>(() => (resumeDraft ? openStored(resumeDraft) : null));
   const saved = useQuery(api.wizardDrafts.getMyDraft, activeOrgId && !opening ? { orgId: activeOrgId } : "skip");
   const [carriedOn, setCarriedOn] = useState(!!resumeDraft);
 
   if (opening)
     return (
-      <SaleInProgress opening={opening} seed={carriedOn ? undefined : initialDraft?.sourceLikeVehicle} onClose={onClose} />
+      <SaleInProgress
+        opening={opening}
+        seed={carriedOn ? undefined : initialDraft?.sourceLikeVehicle}
+        unpricedLink={carriedOn || initialDraft?.vehiclePrice !== undefined ? undefined : initialDraft?.vehicleId}
+        onClose={onClose}
+      />
     );
 
   const startNew = () => setOpening(newSale(paymentType, initialDraft, initialCustomerId));
@@ -107,18 +140,19 @@ export function SalesWizard({ paymentType, onClose, initialDraft, resumeDraft, i
   };
   if (unfinished && hasContent(unfinished))
     return (
-      <WizardFrame title={t("WizTitleUnfinished")} onClose={onClose}>
+      <WizardFrame title={t("WizTitleUnfinished")} onClose={onClose} closeDisabled={cleanup.state === "clearing"}>
         <div data-testid="unfinished-sale" className={cn(panel, "p-5")}>
           <p className="text-lg font-extrabold">{draftWords(unfinished, t, (amount) => money.format(amount)).join(" · ")}</p>
           <p className="mt-1 text-muted-foreground">{t("WizStartAgainNote")}</p>
+          {cleanup.state === "failed" && <p role="alert" className="mt-2 text-destructive">{t("WizDiscardFailed")}</p>}
         </div>
         <StepFooter
-          onBack={() => {
-            // Mutations run in order, so the new sale is saved after this. If this fails, that save replaces it.
-            if (activeOrgId) clearDraft({ orgId: activeOrgId }).catch((error: unknown) => console.error(error));
-            startNew();
+          onBack={async () => {
+            if (await cleanup.discard()) startNew();
           }}
-          back={t("WizStartAgain")}
+          back={t(cleanup.state === "clearing" ? "Loading" : "WizStartAgain")}
+          backDisabled={cleanup.state === "clearing"}
+          disabled={cleanup.state === "clearing"}
           onNext={() => {
             setCarriedOn(true);
             setOpening(openStored(unfinished));
@@ -155,6 +189,7 @@ function useSaleCustomer(openedWith: string | null) {
   const [unreadableId, setUnreadableId] = useState<string | null>(null);
   const unavailable = !!customerId && customerId === unreadableId;
   const customer = !unavailable && record && record._id === customerId ? record : null;
+  const markUnreadable = useCallback(() => setUnreadableId(customerId), [customerId]);
   let state: LiveFacts["customer"] = "none";
   if (customer) state = "ready";
   else if (unavailable) state = "unavailable";
@@ -165,31 +200,42 @@ function useSaleCustomer(openedWith: string | null) {
     state,
     setRecord,
     select: (chosen: Doc<"customers"> | null) => {
-      setRecord(chosen);
+      if ((chosen?._id ?? null) === customerId && !unavailable) return;
+      setRecord(null);
       setCustomerId(chosen?._id ?? null);
       setUnreadableId(null);
     },
-    markUnreadable: () => setUnreadableId(customerId),
+    markUnreadable,
   };
 }
 
-function SaleInProgress({ opening, seed: openedSeed, onClose }: Readonly<{
+function SaleInProgress({ opening, seed: openedSeed, unpricedLink, onClose }: Readonly<{
   opening: SaleState;
   seed: WizardLaunchSeed["sourceLikeVehicle"];
+  unpricedLink?: string;
   onClose: () => void;
 }>) {
   const { activeOrgId: orgId } = useOrg();
   const { t } = useLanguage();
   const saveDraft = useMutation(api.wizardDrafts.saveDraft);
-  const clearDraft = useMutation(api.wizardDrafts.clearDraft);
+  const cleanup = useDraftCleanup(orgId);
 
   const [draft, dispatch] = useReducer(saleDraftReducer, opening.draft);
   const [payment, setPayment] = useState(opening.payment);
   const { customerId, customer, state: customerState, setRecord, select, markUnreadable } = useSaleCustomer(opening.customerId);
   const [seed, setSeed] = useState(openedSeed);
+  const [unpricedVehicleId, setUnpricedVehicleId] = useState(unpricedLink);
+  const applyAskingPrice = useCallback((action: SaleDraftAction) => {
+    setUnpricedVehicleId(undefined);
+    dispatch(action);
+  }, []);
   // Following a link writes nothing: the first save waits for something the person did.
   const [touched, setTouched] = useState(false);
   const [step, setStep] = useState<WizardStep | null>(null);
+  const customerUnavailable = useCallback(() => {
+    markUnreadable();
+    setStep((now) => (now === 4 ? 3 : now));
+  }, [markUnreadable]);
   /** Back from the finance page returns to the question, with the answer kept. */
   const [asking, setAsking] = useState(false);
   const [ready, setReady] = useState<ReadyQuote | null>(null);
@@ -235,6 +281,9 @@ function SaleInProgress({ opening, seed: openedSeed, onClose }: Readonly<{
   }, [orgId, touched, ready, stored, customerId]);
 
   function edit(action: SaleDraftAction) {
+    if ((action.type === "setLine" && action.index === 0) || (action.type === "setPrice" && action.vehicleId === unpricedVehicleId)) {
+      setUnpricedVehicleId(undefined);
+    }
     setTouched(true);
     dispatch(action);
   }
@@ -258,13 +307,20 @@ function SaleInProgress({ opening, seed: openedSeed, onClose }: Readonly<{
   }
   function finish(quote: FinishedQuote) {
     if (!pays || !customer) return;
-    if (orgId) clearDraft({ orgId }).catch((error: unknown) => console.error(error));
     setReady({ ...quote, paymentType: pays, wizardData: stored.wizardData, customer });
+    void cleanup.discard();
   }
 
   if (ready)
     return (
-      <WizardFrame title={t("WizTitleReady")} onClose={onClose} wide>
+      <WizardFrame title={t("WizTitleReady")} onClose={onClose} closeDisabled={cleanup.state !== "cleared"} wide>
+        {cleanup.state === "clearing" && <p role="status">{t("WizClearingDraft")}</p>}
+        {cleanup.state === "failed" && (
+          <div className="mb-4 space-y-2">
+            <p role="alert" className="text-destructive">{t("WizQuoteDraftCleanupFailed")}</p>
+            <button type="button" className={outlineButton} onClick={() => void cleanup.discard()}>{t("WorkRetry")}</button>
+          </div>
+        )}
         <Step4QuoteSuccess
           paymentType={ready.paymentType}
           wizardData={ready.wizardData}
@@ -275,6 +331,7 @@ function SaleInProgress({ opening, seed: openedSeed, onClose }: Readonly<{
           selectedCompany={ready.selectedCompany}
           selectedResult={ready.selectedResult}
           onClose={onClose}
+          closeDisabled={cleanup.state !== "cleared"}
         />
       </WizardFrame>
     );
@@ -283,12 +340,9 @@ function SaleInProgress({ opening, seed: openedSeed, onClose }: Readonly<{
     <MoneySurfaceErrorBoundary
       key={customerId}
       fallback={null}
-      onError={() => {
-        markUnreadable();
-        setStep((now) => (now === 4 ? 3 : now));
-      }}
+      onError={customerUnavailable}
     >
-      <CustomerRecordRead orgId={orgId} customerId={customerId} onRead={setRecord} />
+      <CustomerRecordRead orgId={orgId} customerId={customerId} onRead={setRecord} onMissing={customerUnavailable} />
     </MoneySurfaceErrorBoundary>
   );
 
@@ -311,6 +365,11 @@ function SaleInProgress({ opening, seed: openedSeed, onClose }: Readonly<{
   // Cash as the only way to pay leaves nothing to ask at step 2.
   const cashOnly = oneType && pays === "CASH";
   const unfinishedStep = progress.canGenerate ? null : ([1, 2, 3] as const).find((one) => progress.blockers[one]);
+  const financeUnavailable = financed && facts.financeFailed && (step === 4 || (step === 2 && financePage));
+  const backFromFinance = () => {
+    if (oneType) go(1);
+    else setAsking(true);
+  };
 
   return (
     <WizardFrame title={titles[step]} step={step} onStep={go} onClose={close} wide={step === 4}>
@@ -319,7 +378,8 @@ function SaleInProgress({ opening, seed: openedSeed, onClose }: Readonly<{
         <CarStep
           draft={draft}
           dispatch={edit}
-          onAskingPrice={dispatch}
+          unpricedVehicleId={unpricedVehicleId}
+          onAskingPrice={applyAskingPrice}
           payment={pays}
           verdicts={facts.verdicts}
           blocker={progress.blockers[1]}
@@ -329,7 +389,16 @@ function SaleInProgress({ opening, seed: openedSeed, onClose }: Readonly<{
           onLater={close}
         />
       )}
-      {step === 2 &&
+      {financeUnavailable && (
+        <>
+          <p role="alert" className="text-destructive">{t("WizFinanceReadFailed")}</p>
+          <StepFooter
+            onBack={step === 4 ? () => go(3) : backFromFinance}
+            back={t("Back")}
+          />
+        </>
+      )}
+      {step === 2 && !financeUnavailable &&
         (financePage ? (
           <FinanceStep
             draft={draft}
@@ -337,7 +406,7 @@ function SaleInProgress({ opening, seed: openedSeed, onClose }: Readonly<{
             verdicts={facts.verdicts}
             blocker={progress.blockers[2]}
             onNext={() => go(3)}
-            onBack={() => (oneType ? go(1) : setAsking(true))}
+            onBack={backFromFinance}
           />
         ) : (
           <PaymentChoice
@@ -358,10 +427,11 @@ function SaleInProgress({ opening, seed: openedSeed, onClose }: Readonly<{
           recipientName={draft.recipientName ?? ""}
           onSelect={(chosen) => {
             setTouched(true);
+            if (customerId && customerId !== chosen?._id) dispatch({ type: "releaseCustomer" });
             select(chosen);
           }}
           onRecipient={(recipientName) => edit({ type: "setRecipient", recipientName })}
-          onNext={() => go(4)}
+          onNext={() => go(progress.resumeStep)}
           onBack={() => go(cashOnly ? 1 : 2)}
         />
       )}
@@ -370,7 +440,7 @@ function SaleInProgress({ opening, seed: openedSeed, onClose }: Readonly<{
           {t("Loading")}
         </p>
       )}
-      {step === 4 && customer && pays && (
+      {step === 4 && customer && pays && !financeUnavailable && (
         <Step3Review
           paymentType={pays}
           wizardData={stored.wizardData}

@@ -128,10 +128,12 @@ function ChosenCar({ car, loading, availability, onChange, onRemove, removeDisab
 }
 
 /** Step 1: which car, and for how much. Every car holds its own price. */
-export function CarStep({ draft, dispatch, onAskingPrice, payment, verdicts, blocker, seed, onSeedUsed, onNext, onLater }: Readonly<{
+export function CarStep({ draft, dispatch, unpricedVehicleId, onAskingPrice, payment, verdicts, blocker, seed, onSeedUsed, onNext, onLater }: Readonly<{
   draft: SaleDraft;
   dispatch: Dispatch<SaleDraftAction>;
-  /** The asking price of a car a link named: not something the person did. Must be stable. */
+  /** A new link asked for this car without providing a price. Saved drafts never pass this. */
+  unpricedVehicleId?: string;
+  /** Applies the asking price of the linked car. Must be stable. */
   onAskingPrice: Dispatch<SaleDraftAction>;
   payment: PaymentType | null;
   verdicts: readonly CarVerdict[];
@@ -161,14 +163,12 @@ export function CarStep({ draft, dispatch, onAskingPrice, payment, verdicts, blo
   }, [chosenId]);
 
   // A link names a car without a price: it takes the asking price once, when the cars are here.
-  const unpriced = useRef(draft.lines[0]?.unitPrice ? "" : draft.lines[0]?.vehicleId);
   const { cars } = picker;
   useEffect(() => {
-    if (!unpriced.current || !cars) return;
-    const car = cars.find((candidate) => candidate._id === unpriced.current);
-    unpriced.current = "";
+    if (!unpricedVehicleId || !cars) return;
+    const car = cars.find((candidate) => candidate._id === unpricedVehicleId);
     if (car) onAskingPrice({ type: "setAskingPrice", vehicleId: car._id, price: car.sellingPrice });
-  }, [cars, onAskingPrice]);
+  }, [cars, onAskingPrice, unpricedVehicleId]);
 
   const several = isSeveralCars(draft);
   const taken = draft.lines.map((line) => line.vehicleId).filter(Boolean);

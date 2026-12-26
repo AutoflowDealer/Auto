@@ -5,22 +5,7 @@
     {
       "surface": "web",
       "file": "components/sales/wizard/hooks/useSaleFacts.ts",
-      "callSiteId": "components/sales/wizard/hooks/useSaleFacts.ts:50:18",
-      "functionId": "approvals:profitApprovalStatus",
-      "contractPath": "salePrice",
-      "kind": "TYPE_UNKNOWN",
-      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
-      "fingerprint": "dffbda007a4d9df7",
-      "multiplicity": 1,
-      "rationale": "SCRUM-1255 implementer source review, not live-spec evidence or an independent seat. Read useCarVerdicts in the client file: salePrice is a draft line's unitPrice, asked only when it is at least 1; it reaches the call through JSON text, which the extractor does not follow. Accepted unverified debt only, not mechanical acceptance or runtime proof.",
-      "issue": "SCRUM-1255",
-      "expires": "2027-03-01",
-      "renewal": "SCRUM-1255 first record, implementer source review, not live-spec evidence or an independent seat. Read useCarVerdicts in the client file: salePrice is a draft line's unitPrice, asked only when it is at least 1; it reaches the call through JSON text, which the extractor does not follow.; evidence-blobs [[\"components/sales/wizard/hooks/useSaleFacts.ts\",\"26b676e1dbd6e31cc211ba3ca0e3dd961b849ea1\"],[\"convex/approvals.ts\",\"5339ec2c5e174cde196cac1ad3be695ee29a9533\"]]"
-    },
-    {
-      "surface": "web",
-      "file": "components/sales/wizard/hooks/useSaleFacts.ts",
-      "callSiteId": "components/sales/wizard/hooks/useSaleFacts.ts:50:18",
+      "callSiteId": "components/sales/wizard/hooks/useSaleFacts.ts:51:18",
       "functionId": "approvals:profitApprovalStatus",
       "contractPath": "vehicleId",
       "kind": "TYPE_UNKNOWN",
@@ -30,12 +15,27 @@
       "rationale": "SCRUM-1255 implementer source review, not live-spec evidence or an independent seat. Read useCarVerdicts in the client file: vehicleId is a draft line's string, asked only when non-empty and cast to a vehicles id; the backend validator refuses a non-id and the screen then shows the verdict as unreadable. Accepted unverified debt only, not mechanical acceptance or runtime proof.",
       "issue": "SCRUM-1255",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1255 first record, implementer source review, not live-spec evidence or an independent seat. Read useCarVerdicts in the client file: vehicleId is a draft line's string, asked only when non-empty and cast to a vehicles id; the backend validator refuses a non-id and the screen then shows the verdict as unreadable.; evidence-blobs [[\"components/sales/wizard/hooks/useSaleFacts.ts\",\"26b676e1dbd6e31cc211ba3ca0e3dd961b849ea1\"],[\"convex/approvals.ts\",\"5339ec2c5e174cde196cac1ad3be695ee29a9533\"]]"
+      "renewal": "SCRUM-1255 first record, implementer source review, not live-spec evidence or an independent seat. Read useCarVerdicts in the client file: vehicleId is a draft line's string, asked only when non-empty and cast to a vehicles id; the backend validator refuses a non-id and the screen then shows the verdict as unreadable.; SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. evidence-blobs [[\"components/sales/wizard/hooks/useSaleFacts.ts\",\"6ecb4500db265823843e54552ce7bc117b1e6d8c\"],[\"convex/approvals.ts\",\"5339ec2c5e174cde196cac1ad3be695ee29a9533\"]]"
     },
     {
       "surface": "web",
       "file": "components/sales/wizard/hooks/useSaleFacts.ts",
-      "callSiteId": "components/sales/wizard/hooks/useSaleFacts.ts:88:5",
+      "callSiteId": "components/sales/wizard/hooks/useSaleFacts.ts:51:18",
+      "functionId": "approvals:profitApprovalStatus",
+      "contractPath": "salePrice",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "dffbda007a4d9df7",
+      "multiplicity": 1,
+      "rationale": "SCRUM-1255 implementer source review, not live-spec evidence or an independent seat. Read useCarVerdicts in the client file: salePrice is a draft line's unitPrice, asked only when it is at least 1; it reaches the call through JSON text, which the extractor does not follow. Accepted unverified debt only, not mechanical acceptance or runtime proof.",
+      "issue": "SCRUM-1255",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1255 first record, implementer source review, not live-spec evidence or an independent seat. Read useCarVerdicts in the client file: salePrice is a draft line's unitPrice, asked only when it is at least 1; it reaches the call through JSON text, which the extractor does not follow.; SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. evidence-blobs [[\"components/sales/wizard/hooks/useSaleFacts.ts\",\"6ecb4500db265823843e54552ce7bc117b1e6d8c\"],[\"convex/approvals.ts\",\"5339ec2c5e174cde196cac1ad3be695ee29a9533\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/sales/wizard/hooks/useSaleFacts.ts",
+      "callSiteId": "components/sales/wizard/hooks/useSaleFacts.ts:93:26",
       "functionId": "finance:listValuations",
       "contractPath": "vehicleId",
       "kind": "TYPE_UNKNOWN",
@@ -45,7 +45,7 @@
       "rationale": "SCRUM-1255 implementer source review, not live-spec evidence or an independent seat. Read useSaleFacts in the client file: vehicleId is the first draft line's string, the query is skipped when it is empty, and it is cast to a vehicles id that the backend validator checks. Accepted unverified debt only, not mechanical acceptance or runtime proof.",
       "issue": "SCRUM-1255",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1255 first record, implementer source review, not live-spec evidence or an independent seat. Read useSaleFacts in the client file: vehicleId is the first draft line's string, the query is skipped when it is empty, and it is cast to a vehicles id that the backend validator checks.; evidence-blobs [[\"components/sales/wizard/hooks/useSaleFacts.ts\",\"26b676e1dbd6e31cc211ba3ca0e3dd961b849ea1\"],[\"convex/finance.ts\",\"7a1e5607526d3b891e261936519e252fda49b243\"]]"
+      "renewal": "SCRUM-1255 first record, implementer source review, not live-spec evidence or an independent seat. Read useSaleFacts in the client file: vehicleId is the first draft line's string, the query is skipped when it is empty, and it is cast to a vehicles id that the backend validator checks.; SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. evidence-blobs [[\"components/sales/wizard/hooks/useSaleFacts.ts\",\"6ecb4500db265823843e54552ce7bc117b1e6d8c\"],[\"convex/finance.ts\",\"7a1e5607526d3b891e261936519e252fda49b243\"]]"
     }
   ]
 }

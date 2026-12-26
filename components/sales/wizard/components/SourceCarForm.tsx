@@ -77,7 +77,9 @@ export function SourceCarForm({ seed, onCreated, onPending, onCancel }: Readonly
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const createdRef = useReplyRef(onCreated);
-  const change = (part: Partial<SourcedCar>) => setCar((held) => ({ ...held, ...part }));
+  const change = (part: Partial<SourcedCar>) => {
+    if (!saving) setCar((held) => ({ ...held, ...part }));
+  };
   const complete = Boolean(
     car.make && car.model && car.color && car.sourcedSupplierId && car.sourceCost && car.sellingPrice
   );
@@ -156,7 +158,7 @@ export function SourceCarForm({ seed, onCreated, onPending, onCancel }: Readonly
     <section data-testid="source-car-form" aria-label={t("SourceVehicleForCustomer")} className={cn(panel, "p-4 @min-[640px]:p-6")}>
       <h2 className="text-lg font-extrabold">{t("SourceVehicleForCustomer")}</h2>
       <p className="mt-1 text-[0.9375rem] text-muted-foreground">{t("CarNotInStockHint")}</p>
-      <div className="mt-4 grid gap-4 @min-[640px]:grid-cols-2">
+      <fieldset disabled={saving} className="mt-4 grid min-w-0 gap-4 @min-[640px]:grid-cols-2">
         {text(`${t("Make")} *`, "make")}
         {text(`${t("Model")} *`, "model")}
         <Labelled label={`${t("Year")} *`}>
@@ -193,7 +195,7 @@ export function SourceCarForm({ seed, onCreated, onPending, onCancel }: Readonly
         </div>
         {amount(t("SupplierCostLabel"), "sourceCost")}
         {amount(t("SellingPriceLabel"), "sellingPrice")}
-      </div>
+      </fieldset>
       {car.sourceCost > 0 && car.sellingPrice > 0 && (
         <p className="mt-3 text-[0.9375rem] text-muted-foreground">
           {t("MarginLabel")}: <span className="font-bold text-foreground">{money.format(margin)}</span> (
