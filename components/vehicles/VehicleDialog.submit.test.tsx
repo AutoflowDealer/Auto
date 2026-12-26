@@ -32,7 +32,17 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
 }));
 vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/components/custom-fields/CustomFieldsSection", () => ({
-  CustomFieldsSection: () => null,
+  CustomFieldsSection: ({ onChange, onActiveFieldIdsChange }: {
+    onChange: (values: Record<string, string>) => void;
+    onActiveFieldIdsChange: (ids: Id<"orgCustomFields">[]) => void;
+  }) => (
+    <button type="button" onClick={() => {
+      onChange({ "field-1": "Yes", "retired-field": "Some value" });
+      onActiveFieldIdsChange(["field-1" as Id<"orgCustomFields">]);
+    }}>
+      Fill custom fields
+    </button>
+  ),
   useSaveCustomFieldValues: () => async () => undefined,
 }));
 
@@ -207,6 +217,20 @@ describe("SCRUM-939 vehicle wizard confirmation", () => {
     await sendRequest();
     expect(submit).toHaveBeenCalledTimes(3);
     expect(submit.mock.calls[2][0].idempotencyKey).not.toBe(submit.mock.calls[0][0].idempotencyKey);
+  });
+
+  test("uses only active dealership field IDs in the approval request", async () => {
+    render(<VehicleDialog open onOpenChange={() => undefined} />);
+    fillCreate();
+    await continueTo("VehicleWizardDetails");
+    await continueTo("VehicleWizardAcquisitionCost");
+    await continueTo("Photos");
+    await continueTo("VehicleWizardAvailability");
+    fireEvent.click(screen.getByRole("button", { name: "Fill custom fields" }));
+    fireEvent.click(screen.getByRole("button", { name: "SubmitForApproval" }));
+    const send = mutations.get("vehicleEdits:requestCreate");
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send?.mock.calls[0][0].intake).toEqual([{ code: -1, value: "Yes", fieldId: "field-1" }]);
   });
 
   test("edit mode still saves through its submit button", async () => {

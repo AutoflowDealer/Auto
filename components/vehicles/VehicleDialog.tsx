@@ -144,6 +144,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
   const [wizardStep, setWizardStep] = useState(0);
   const [intake, setIntake] = useState<Selection[]>([]);
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
+  const [customFieldIds, setCustomFieldIds] = useState<Id<"orgCustomFields">[]>([]);
   const [supplierIds, setSupplierIds] = useState<{
     sourcedSupplierId?: Id<"suppliers">;
     purchaseSupplierId?: Id<"suppliers">;
@@ -533,14 +534,18 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
         } else {
           const fields = [
             ...reviewed.map(({ code, value, fieldId }) => ({ code, value, fieldId })),
-            ...Object.entries(customFieldValues ?? {}).flatMap(([id, value]) =>
-              value.trim() && !intake.some(item => item.fieldId !== undefined && String(item.fieldId) === id)
-                ? [{ code: -1, value, fieldId: id as Id<"orgCustomFields"> }] : []),
+            ...customFieldIds.flatMap((fieldId) => {
+              const value = customFieldValues[fieldId];
+              return value?.trim() && !intake.some(item => item.fieldId === fieldId)
+                ? [{ code: -1, value, fieldId }]
+                : [];
+            }),
           ];
-          reviewKeyRef.current ??= `vehicle-review:${crypto.randomUUID()}`;
+          const idempotencyKey = reviewKeyRef.current ?? `vehicle-review:${crypto.randomUUID()}`;
+          reviewKeyRef.current = idempotencyKey;
           await requestCreate({
             orgId: activeOrgId,
-            idempotencyKey: reviewKeyRef.current,
+            idempotencyKey,
             ...(fields.length ? { intake: fields } : {}),
             payload: {
               ...restValues,
@@ -1072,6 +1077,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
                 entityType="vehicle"
                 entityId={vehicle?._id}
                 onChange={setCustomFieldValues}
+                onActiveFieldIdsChange={setCustomFieldIds}
               />
               </div>
             )}

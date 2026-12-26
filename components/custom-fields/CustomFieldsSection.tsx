@@ -25,6 +25,7 @@ interface Props {
   entityId?: string;
   /** Callback to retrieve current values so parent can include them on save */
   onChange?: (values: Record<string, string>) => void;
+  onActiveFieldIdsChange?: (ids: Id<"orgCustomFields">[]) => void;
   /** Instead of `onChange`: the form holds the draft, so that what was typed outlives this section. */
   draft?: OwnFieldsDraft;
   setDraft?: Dispatch<SetStateAction<OwnFieldsDraft>>;
@@ -42,7 +43,7 @@ export type OwnFieldsDraft = Readonly<{
 }>;
 export const NO_OWN_FIELDS: OwnFieldsDraft = { typed: {}, edits: {} };
 
-export function CustomFieldsSection({ orgId, entityType, entityId, onChange, draft, setDraft }: Props) {
+export function CustomFieldsSection({ orgId, entityType, entityId, onChange, onActiveFieldIdsChange, draft, setDraft }: Props) {
   const fields = useQuery(api.orgCustomFields.list, {
     orgId: orgId as Id<"organizations">,
     entityType,
@@ -76,6 +77,9 @@ export function CustomFieldsSection({ orgId, entityType, entityId, onChange, dra
   useEffect(() => {
     onChange?.(values);
   }, [values]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    onActiveFieldIdsChange?.(activeFields.map((field: Doc<"orgCustomFields">) => field._id));
+  }, [activeFields, onActiveFieldIdsChange]);
 
   const known = fields !== undefined && (!entityId || existingValues !== undefined);
   const edits = useMemo(() => {
