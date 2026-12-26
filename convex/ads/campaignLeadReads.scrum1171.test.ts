@@ -261,7 +261,6 @@ test("follow-up requires human contact and records a failed attempt without clea
   });
   await expect(queue()).resolves.toMatchObject({ waiting: [], complete: true });
   await s.owner.mutation(adsLeadApi.recordFollowUp, { ...args, outcome: "contacted" });
-  await s.t.run((ctx) => ctx.db.patch(eventId, { manualRepliedAt: undefined, manualRepliedByUserId: undefined }));
   await expect(queue()).resolves.toMatchObject({ waiting: [], complete: true });
 
   await s.t.run(async (ctx) => {
@@ -297,8 +296,11 @@ test("SCRUM-1276: only confirmed Ads contact restarts the quiet week on the same
     expect(isStaleLead(lead, Date.now())).toBe(true);
   }
 
+  const queue = () => s.owner.query(adsLeadApi.followUpQueue, { orgId, page: 0 });
+  await expect(queue()).resolves.toMatchObject({ complete: true, waiting: [{ leadId }] });
   vi.setSystemTime(contact);
   await record("contacted");
+  await expect(queue()).resolves.toMatchObject({ complete: true, waiting: [] });
   // The other lead is for the very same customer and must remain quiet.
   await expect(quiet()).resolves.toMatchObject({ quietCount: 1, unassignedQuietCount: 1, longestQuietDays: 9 });
   for (const lead of await views()) {
