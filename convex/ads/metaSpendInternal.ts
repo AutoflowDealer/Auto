@@ -5,7 +5,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { requireOwnedRow } from "../utils/tenancy";
 import { isCurrent } from "./metaOwnershipStatus";
 import { findConnection, isCheckableOrg, orgAccounts, sealedTokenOf } from "./metaConnectionInternal";
-import { campaignDayValidator, MAX_SPEND_ROWS, spendWindowValidator, type SpendWindow } from "./metaSpendData";
+import { campaignDayValidator, isCurrentSpendFence, MAX_SPEND_ROWS, spendWindowValidator, type SpendWindow } from "./metaSpendData";
 
 const fenceFields = { generation: v.number(), identityVersion: v.number() };
 const targetFields = { orgId: v.id("organizations"), accountId: v.id("metaAdAccounts") };
@@ -26,6 +26,22 @@ export function readyAccount(account: Doc<"metaAdAccounts">, connection: Doc<"me
   return account.status === "healthy" && account.reasonCode !== "deselected" &&
     account.ownershipCheck !== undefined && isCurrent(connection, account.ownershipCheck) &&
     !(account.ownershipFailure && isCurrent(connection, account.ownershipFailure));
+}
+
+export function currentSnapshot(connection: Doc<"metaAdConnections"> | null, account: Doc<"metaAdAccounts">) {
+  const window = account.spendWindow;
+  const attribution = account.spendAttribution;
+  const verifiedAt = account.ownershipCheck?.checkedAt;
+  const syncedAt = account.lastSpendSyncAt;
+  const failure = account.spendFailure;
+  const verifiedWithSnapshot = attribution?.ownershipRevision === undefined
+    ? verifiedAt !== undefined && syncedAt !== undefined && syncedAt > verifiedAt
+    : attribution.ownershipRevision === (account.ownershipCheck?.revision ?? 0);
+  if (connection?.status !== "healthy" || !readyAccount(account, connection) || !window || !attribution ||
+      !isCurrentSpendFence(connection, account, window) || window.currency !== account.currency ||
+      !verifiedWithSnapshot ||
+      (failure?.reason === "ownership_unavailable" && isCurrentSpendFence(connection, account, failure))) return null;
+  return { window, attribution };
 }
 
 export const listVerifiedAccounts = internalQuery({
@@ -125,7 +141,7 @@ export const publishSpend = internalMutation({
       }
       const key = `${campaignId}:${day.date}`;
       const existing = remaining.get(key);
-      const values = { spendMinor: day.spendMinor, currency: args.currency, fetchedAt: now };
+      const values = { spendMinor: day.spendMinor, conversations: day.conversations, currency: args.currency, fetchedAt: now };
       if (existing) await ctx.db.patch(existing._id, values);
       else await ctx.db.insert("adInsightsDaily", { ...values, orgId: args.orgId, accountId: args.accountId,
         campaignId, date: day.date, metaLeads: 0 });
@@ -133,7 +149,7 @@ export const publishSpend = internalMutation({
     }
     for (const previousRow of remaining.values()) {
       // Keep other consumers' lead history. Only this run's rows appear in the spend report.
-      await ctx.db.patch(previousRow._id, { spendMinor: 0 });
+      await ctx.db.patch(previousRow._id, { spendMinor: 0, conversations: undefined });
     }
     const previousAttribution = account.spendAttribution;
     const prior = account.spendWindow;

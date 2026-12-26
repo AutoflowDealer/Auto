@@ -11,8 +11,9 @@ export const campaignDayValidator = v.object({
   name: v.string(),
   date: v.string(),
   spendMinor: v.number(),
+  conversations: v.optional(v.number()),
 });
-export type CampaignDay = { metaCampaignId: string; name: string; date: string; spendMinor: number };
+export type CampaignDay = { metaCampaignId: string; name: string; date: string; spendMinor: number; conversations?: number };
 export type DailySpend = CampaignDay & { adId: string };
 
 export function isCurrentSpendFence(
@@ -40,6 +41,26 @@ function decimalToMinor(value: unknown, currency: string): number | null {
   return Number.isSafeInteger(minor) ? minor : null;
 }
 
+// Meta reports a sparse list of action types. Replies and welcome messages are not starts.
+// Keep an unavailable action breakdown distinct from a measured list with no starts.
+export function conversationStarts(actions: unknown): number | undefined {
+  if (!Array.isArray(actions)) return undefined;
+  let count: number | undefined;
+  for (const action of actions) {
+    if (!action || typeof action.action_type !== "string") return undefined;
+    if (action.action_type !== "onsite_conversion.messaging_conversation_started_7d") continue;
+    if (count !== undefined || typeof action.value !== "string" || !/^\d+$/.test(action.value)) return undefined;
+    count = Number(action.value);
+    if (!Number.isSafeInteger(count)) return undefined;
+  }
+  return count ?? 0;
+}
+
+export function sumConversations(a: number | undefined, b: number | undefined) {
+  if (a === undefined || b === undefined || !Number.isSafeInteger(a + b)) return undefined;
+  return a + b;
+}
+
 export function parseDailySpend(
   value: unknown,
   scope: { accountId: string; currency: string; window: SpendWindow },
@@ -55,7 +76,8 @@ export function parseDailySpend(
       typeof row.campaign_name !== "string" || !row.campaign_name.trim() || row.campaign_name.length > 1024 ||
       typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date !== row.date_stop ||
       date < scope.window.since || date > scope.window.until || spendMinor === null) return null;
-  return { adId: row.ad_id, metaCampaignId: row.campaign_id, name: row.campaign_name, date, spendMinor };
+  return { adId: row.ad_id, metaCampaignId: row.campaign_id, name: row.campaign_name, date, spendMinor,
+    conversations: conversationStarts(row.actions) };
 }
 
 /** A duplicated ad/day makes a full read ambiguous. Never double-count it. */
@@ -63,15 +85,17 @@ export function groupCampaignDays(rows: readonly DailySpend[]): CampaignDay[] | 
   const seen = new Set<string>();
   const grouped = new Map<string, CampaignDay>();
   let total = 0;
-  for (const { adId, metaCampaignId, name, date, spendMinor } of rows) {
+  for (const { adId, metaCampaignId, name, date, spendMinor, conversations } of rows) {
     const adDay = `${adId}:${date}`;
     if (seen.has(adDay)) return null;
     seen.add(adDay);
     const campaignDay = `${metaCampaignId}:${date}`;
-    const combined = (grouped.get(campaignDay)?.spendMinor ?? 0) + spendMinor;
+    const prior = grouped.get(campaignDay);
+    const combined = (prior?.spendMinor ?? 0) + spendMinor;
     total += spendMinor;
     if (!Number.isSafeInteger(total) || grouped.size > MAX_SPEND_ROWS) return null;
-    grouped.set(campaignDay, { metaCampaignId, name, date, spendMinor: combined });
+    grouped.set(campaignDay, { metaCampaignId, name, date, spendMinor: combined,
+      conversations: prior ? sumConversations(prior.conversations, conversations) : conversations });
   }
   return grouped.size <= MAX_SPEND_ROWS ? [...grouped.values()] : null;
 }
