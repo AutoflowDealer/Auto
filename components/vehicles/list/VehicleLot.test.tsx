@@ -513,6 +513,10 @@ test("the dashboard age link uses stock days and keeps unknown ages out of exact
   view.rerender(<VehiclesPage />);
   expect(row("Young")).toBeNull();
   expect(row("Old")).toBeTruthy();
+  state.locale = "ar";
+  view.rerender(<VehiclesPage />);
+  expect(text()).toContain("بالمعرض من 39 يوم أو أكثر");
+  state.locale = "en";
   state.answers["vehicleStock:rows"] = rows([facts("Old", 39)], { notRead: ["Young"] });
   view.rerender(<VehiclesPage />);
   expect(screen.getByText("1 car so far")).toBeTruthy();

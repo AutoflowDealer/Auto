@@ -8,12 +8,11 @@
 import { ConvexError, v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { vehicleCreatedAt } from "./aggregates";
-import { calendarDateInTimeZone, getOrgTimeZone } from "./utils/orgBusinessDay";
+import { getOrgTimeZone } from "./utils/orgBusinessDay";
 import { isSystemOwnerRole, PERMISSIONS } from "./utils/permissions";
 import { requireTenantAuth, type TenantAuthContext } from "./utils/tenancy";
 import { hasReadHeadroom, inTurn, readBoundedStream } from "./utils/transactionReadHeadroom";
-import { AGED_STOCK_DAYS } from "./utils/vehicleAgingRead";
+import { AGED_STOCK_DAYS, daysInStockReader, isInStock } from "./utils/vehicleAgingRead";
 
 /** The largest page the vehicles screen loads at once. */
 export const ROW_IDS_CAP = 100;
@@ -22,35 +21,8 @@ export const STOCK_VEHICLES_CAP = 2000;
 /** Waiting requests read from each request table, newest first. */
 export const PENDING_REQUESTS_CAP = 200;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 /** Every status a car in stock or on order can have; SOLD and ARCHIVED only grow and are never read. */
 const STOCK_STATUSES = ["AVAILABLE", "RESERVED", "IN_INSPECTION", "IN_REPAIR", "SOURCING"] as const;
-
-/** A sourced car not yet arrived. `preHoldStatus` is stale on a car that was since bought outright. */
-function isOnOrder(car: Doc<"vehicles">) {
-  if (car.sourceType !== "SOURCED" || car.arrivedAt !== undefined) return false;
-  return car.status === "SOURCING" || car.preHoldStatus === "SOURCING";
-}
-
-function isInStock(car: Doc<"vehicles">) {
-  if (car.isDeleted || car.status === "SOLD" || car.status === "ARCHIVED") return false;
-  return !isOnOrder(car);
-}
-
-/** The Cars page and the dashboard count local dates from arrival, or entry if arrival is unknown. */
-export function daysInStockReader(timeZone: string) {
-  const dayOf = (at: number) => {
-    const { year, month, day } = calendarDateInTimeZone(timeZone, at);
-    return Date.UTC(year, month - 1, day) / DAY_MS;
-  };
-  const today = dayOf(Date.now());
-  return (car: Doc<"vehicles">) => {
-    if (!isInStock(car)) return null;
-    const since = car.arrivedAt ?? vehicleCreatedAt(car);
-    const basis = car.arrivedAt === undefined ? ("ADDED" as const) : ("ARRIVED" as const);
-    return { since, basis, days: Math.max(0, today - dayOf(since)) };
-  };
-}
 
 /** Newest first, so a cap never replaces a car's newest status request with an older one. */
 async function pendingRequests(ctx: QueryCtx, orgId: Id<"organizations">) {

@@ -407,7 +407,7 @@ test("a read that stopped at its cap is never an empty list or a full count", ()
 
 test("cars reaching 60 days open the stock list narrowed to those cars", () => {
   state.answers["dashboardShowroom:agingStock"] = {
-    availableCount: 14, agedCount: 0, askingTotal: 176_200, pricedCount: 2, currency: "JOD", complete: true,
+    thresholdDateUtc: Date.UTC(2027, 0, 11), availableCount: 14, agedCount: 0, askingTotal: 176_200, pricedCount: 2, currency: "JOD", complete: true,
     cars: [{ vehicleId: "v1", ...car("E-Star"), ageDays: 44 }, { vehicleId: "v2", ...car("NanoBox"), ageDays: 40 }],
   };
   show();

@@ -12,7 +12,6 @@
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { daysInStockReader } from "./vehicleStock";
 import { LEAD_STAGES } from "./constants";
 import { pendingDepositResolution } from "./domains/deal";
 import { toThousandths } from "./utils/dashboardExpenseSummary";
@@ -21,7 +20,7 @@ import { ACTIVE_LEADS_CAP } from "./utils/leadStageHelpers";
 import { calendarDateInTimeZone, getOrgTimeZone, resolveOrgTimeZone, startOfCalendarDateInZone } from "./utils/orgBusinessDay";
 import { PERMISSIONS } from "./utils/permissions";
 import { createOrgUserReader, requireTenantAuth } from "./utils/tenancy";
-import { AGED_STOCK_DAYS } from "./utils/vehicleAgingRead";
+import { AGED_STOCK_DAYS, daysInStockReader } from "./utils/vehicleAgingRead";
 import { applicationReason, type DealReason } from "../lib/deals/applicationReason";
 import { daysSinceLeadActivity, isStaleLead } from "../lib/leads/staleLead";
 
@@ -343,6 +342,7 @@ export const agingStock = query({
     availableCount: v.number(),
     cars: v.array(v.object({ vehicleId: v.id("vehicles"), ...vehicleFields, ageDays: v.number() })),
     agedCount: v.number(),
+    thresholdDateUtc: nullableNumber,
     askingTotal: nullableNumber,
     pricedCount: v.number(),
     currency: v.string(),
@@ -360,7 +360,8 @@ export const agingStock = query({
       .query("orgSettings")
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
       .unique();
-    const stockOf = daysInStockReader(resolveOrgTimeZone(settings?.timezone));
+    const timeZone = resolveOrgTimeZone(settings?.timezone);
+    const stockOf = daysInStockReader(timeZone);
     const listed = available
       .flatMap((vehicle) => {
         const stock = stockOf(vehicle);
@@ -368,6 +369,13 @@ export const agingStock = query({
         return [{ vehicle, ageDays: stock.days }];
       })
       .sort((a, b) => b.ageDays - a.ageDays);
+
+    // A date for display, not an instant. Calendar days can be 23 or 25 hours long.
+    const youngest = listed.at(-1)?.ageDays;
+    const { year, month, day } = calendarDateInTimeZone(timeZone, Date.now());
+    const thresholdDateUtc = complete && youngest !== undefined && youngest < AGED_STOCK_DAYS
+      ? Date.UTC(year, month - 1, day + AGED_STOCK_DAYS - youngest)
+      : null;
 
     // The schema requires a number, so "no asking price" is stored as zero or less.
     const prices = listed.map(({ vehicle }) => vehicle.sellingPrice).filter((price) => price > 0);
@@ -382,6 +390,7 @@ export const agingStock = query({
         ageDays,
       })),
       agedCount: listed.filter(({ ageDays }) => ageDays >= AGED_STOCK_DAYS).length,
+      thresholdDateUtc,
       askingTotal: complete && prices.length === listed.length ? exactTotal(prices) : null,
       pricedCount: prices.length,
       currency: settings?.currency ?? "JOD",
