@@ -2,35 +2,19 @@
  * SCRUM-1207: the "Your website" settings page. Real page, dialogs and words; only the server is
  * replaced. A save must hold the owner's own changes and nothing else, so what is sent is the point.
  */
-import { server } from "./website/mockWebsiteServer";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
+import { server } from "./website/mockWebsiteServer";
 import WebsitePage from "@/app/(dashboard)/[orgId]/settings/website/page";
-import { PERMISSIONS } from "@/lib/permissions";
+import { WEBSITE_TEMPLATE_OPTIONS } from "@/lib/website/websiteTemplates";
+import { FREE, OWN, site, section, route, withSettings, setupWebsiteServer } from "./website/websiteTestFixtures";
 import { PLANS } from "@/convex/utils/subscriptionFeatures";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 
 const STATUS = "websites:getStatus";
 const SAVE = "websites:saveDraft";
 const PUBLISH = "websites:publish";
-const FREE = { _id: "d1", domain: "example.autoflowdealer.com", type: "platform_subdomain", status: "active", isPrimary: true, publishedSnapshotId: "n1" };
-const OWN = { _id: "d2", domain: "mymotors.com", type: "purchased_custom_domain", status: "active", isPrimary: true, publishedSnapshotId: "n1" };
-const settings = {
-  _id: "w1", orgId: "org-a", enabled: true, status: "active", templateId: "modern-showroom", defaultLanguage: "ar", supportedLanguages: ["en", "ar"],
-  primaryColor: "#0f172a", secondaryColor: "#f97316", heroTitle: "Inspected cars", heroSubtitle: "In Amman", publishedSnapshotId: "n1",
-  publishedAt: new Date(2026, 11, 20, 10).getTime(), updatedAt: new Date(2026, 11, 20, 10).getTime(),
-};
-const section = (sectionKey: string, enabled: boolean, configJson?: unknown) => ({ _id: sectionKey, sectionKey, enabled, configJson });
-const route = (formType: string, createTask: boolean) => ({ _id: formType, formType, createTask, notifyByEmail: true, notifyByWhatsApp: false });
-const site = {
-  settings,
-  primaryDomain: FREE,
-  domains: [FREE],
-  sections: [section("vehicle.price", true, { from: "import" }), section("vehicle.photos", true), section("forms.contact", true)],
-  routing: [route("contact", false), route("vehicle_inquiry", false), route("financing", false)],
-};
-
 function push(value: unknown) {
   act(() => {
     server.rows[STATUS] = value;
@@ -38,22 +22,9 @@ function push(value: unknown) {
     server.listeners.forEach((listener) => listener());
   });
 }
-const withSettings = (change: object) => ({ ...site, settings: { ...settings, ...change } });
 
 beforeEach(() => {
-  server.sent = [];
-  server.read = [];
-  server.answers = {
-    "websites:checkSubdomain": async () => ({ available: true, error: null, domain: "new-name.autoflowdealer.com", previewUrl: null }),
-  };
-  server.rows = {
-    [STATUS]: site,
-    "subscriptions:getMySubscription": { plan: "enterprise", status: "active", planDetails: PLANS.enterprise },
-    "memberships:getMyMembership": { permissions: [PERMISSIONS.WEBSITE_ANALYTICS_VIEW], isSystemOwnerRole: true },
-    "siteVisitors:getOrgVisitorOverview": { newVisitors7d: 0, pageViews7d: 0, topTrafficSources: [], topPages: [] },
-    "finance:listCompanies": [{ _id: "c1", name: "First Finance", isActive: true }, { _id: "c2", name: "Old Finance", isActive: false }],
-    "orgSettings:get": { generatedLeadAutoAssignmentEnabled: false },
-  };
+  setupWebsiteServer(PLANS.enterprise);
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -135,6 +106,43 @@ describe("a save holds only what the owner changed", () => {
       orgId: "org-a",
       routing: [{ formType: "vehicle_inquiry", createTask: true, notifyByEmail: true, notifyByWhatsApp: false }],
     });
+  });
+
+  test.each(WEBSITE_TEMPLATE_OPTIONS)("saves $id alone and reads it back after remount", async ({ id }) => {
+    server.rows[STATUS] = { ...withSettings({ templateId: id === "modern-showroom" ? "prestige" : "modern-showroom" }), canUseBloom: true };
+    open(LOOK);
+    const design = () => screen.getByRole("combobox", { name: "Design" }) as HTMLSelectElement;
+    fireEvent.change(design(), { target: { value: id } });
+    press("Save and continue");
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    expect(server.sent[0][0]).toBe(SAVE);
+    expect(given(server.sent[0][1])).toEqual({ orgId: "org-a", templateId: id });
+    cleanup();
+    server.rows[STATUS] = { ...withSettings({ templateId: id }), canUseBloom: true };
+    open(LOOK);
+    expect(design().value).toBe(id);
+  });
+
+  test.each(["kinetic-luxury", "kinetic-ev", "kinetic-sales"])("%s offers only forms the template can send", (templateId) => {
+    server.rows[STATUS] = withSettings({ templateId });
+    open(SHOW);
+    expect(screen.queryByRole("switch", { name: "A question about a car" })).toBeNull();
+    expect(toggle("A general question")).toBeTruthy();
+    expect(toggle("Finance")).toBeTruthy();
+  });
+
+  test("Bloom describes the published price and form behavior and offers its own request controls", () => {
+    server.rows[STATUS] = { ...withSettings({ templateId: "bloom-showroom" }), canUseBloom: true };
+    open(SHOW);
+    expect(screen.getByText(dictionaries.en.SiteBloomPriceNote)).toBeTruthy();
+    expect(screen.getByText(dictionaries.en.SiteBloomFormsNote)).toBeTruthy();
+    expect(toggle("Test drive")).toBeTruthy();
+    expect(toggle("Trade-in")).toBeTruthy();
+    expect(toggle("Finance calculator")).toBeTruthy();
+    expect(toggle("Show phone links").getAttribute("aria-checked")).toBe("true");
+    expect(toggle("Show WhatsApp links").getAttribute("aria-checked")).toBe("true");
+    expect(toggle("Show showroom addresses").getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByRole("switch", { name: "Finance" })).toBeNull();
   });
 
   test("Bloom switches match the public defaults and save just the changed settings", async () => {

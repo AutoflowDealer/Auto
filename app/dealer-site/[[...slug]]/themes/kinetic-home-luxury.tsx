@@ -1,6 +1,9 @@
 "use client";
 
-import Link from "next/link";
+import { availability } from "./availability";
+import { mileageText } from "./vehicle-copy";
+
+import Link from "../dealer-link";
 import type { ThemeProps } from "./theme-props";
 import { KineticBrand, KineticVehicleImage, useKineticStrings, waLink } from "./kinetic-shared";
 
@@ -11,7 +14,7 @@ export function KineticLuxuryHome(props: ThemeProps) {
   const k = useKineticStrings(lang);
 
   return (
-    <div className="theme-kinetic bg-background text-on-background selection:bg-luxury-gold selection:text-white" dir={dir}>
+    <div className="theme-kinetic bg-background text-on-background selection:bg-luxury-gold selection:text-white" dir={dir} lang={lang}>
       {isPreviewMode && (
         <div className="bg-secondary px-4 py-2 text-center text-sm font-bold text-white">{t.previewBanner}</div>
       )}
@@ -41,7 +44,7 @@ export function KineticLuxuryHome(props: ThemeProps) {
             {showLangToggle && (
               <button onClick={onToggleLang} className="flex items-center gap-2 cursor-pointer">
                 <span className="material-symbols-outlined p-2 text-on-surface-variant hover:bg-surface-container-highest/50 rounded-full transition-colors">language</span>
-                <span className="font-arabic-ui text-arabic-ui text-primary">{lang === "en" ? "العربية" : "English"}</span>
+                <span className="font-arabic-ui text-arabic-ui text-primary" lang={lang === "en" ? "ar" : "en"}>{lang === "en" ? "العربية" : "English"}</span>
               </button>
             )}
           </div>
@@ -112,7 +115,7 @@ export function KineticLuxuryHome(props: ThemeProps) {
                     <div className="relative aspect-[16/10] overflow-hidden rounded-sm bg-surface-container">
                       <KineticVehicleImage vehicle={v} className="car-image w-full h-full object-cover transition-transform duration-500" />
                       <div className="absolute top-4 left-4">
-                        <span className="bg-primary text-white font-label-caps text-[10px] px-3 py-1 tracking-tighter rounded-full uppercase">{v.status}</span>
+                        <span className="bg-primary text-white font-label-caps text-[10px] px-3 py-1 tracking-tighter rounded-full uppercase">{availability(v.status, lang === "ar")}</span>
                       </div>
                     </div>
                     <div className="mt-6 space-y-2">
@@ -122,7 +125,7 @@ export function KineticLuxuryHome(props: ThemeProps) {
                       </div>
                       <p className="font-body-md text-on-surface-variant text-sm">
                         {v.year}
-                        {v.mileage != null ? ` • ${v.mileage.toLocaleString()} km` : ""}
+                        {v.mileage != null ? ` • ${mileageText(v.mileage, lang === "ar")}` : ""}
                         {v.trim ? ` • ${v.trim}` : ""}
                       </p>
                       <div className="flex gap-4 pt-2">

@@ -1,7 +1,10 @@
 "use client";
 
+import { availability } from "./availability";
+import { mileageText } from "./vehicle-copy";
+
 import { useState } from "react";
-import Link from "next/link";
+import Link from "../dealer-link";
 import type { ThemeProps } from "./theme-props";
 import { KineticBrand, KineticVehicleImage, useKineticStrings, waLink } from "./kinetic-shared";
 
@@ -18,7 +21,7 @@ export function KineticModernEvHome(props: ThemeProps) {
   const yearlySavings = Math.round((monthlyGasCost - monthlyEvCost) * 12);
 
   return (
-    <div className="theme-kinetic bg-surface font-body-md text-on-surface overflow-x-hidden" dir={dir}>
+    <div className="theme-kinetic bg-surface font-body-md text-on-surface overflow-x-hidden" dir={dir} lang={lang}>
       {isPreviewMode && (
         <div className="bg-secondary px-4 py-2 text-center text-sm font-bold text-white">{t.previewBanner}</div>
       )}
@@ -44,7 +47,7 @@ export function KineticModernEvHome(props: ThemeProps) {
             {showLangToggle && (
               <button onClick={onToggleLang} className="p-2 hover:bg-surface-container-highest/50 rounded-full transition-colors flex items-center gap-2">
                 <span className="material-symbols-outlined">language</span>
-                <span className="font-arabic-ui text-arabic-ui">{lang === "en" ? "العربية" : "English"}</span>
+                <span className="font-arabic-ui text-arabic-ui" lang={lang === "en" ? "ar" : "en"}>{lang === "en" ? "العربية" : "English"}</span>
               </button>
             )}
           </div>
@@ -98,7 +101,7 @@ export function KineticModernEvHome(props: ThemeProps) {
                 <Link key={v.id} href={`/inventory/${v.slug}`} className="group bg-surface-container-lowest border border-outline-variant rounded-3xl overflow-hidden hover:shadow-xl transition-all duration-300 block">
                   <div className="relative aspect-[16/10] overflow-hidden">
                     <KineticVehicleImage vehicle={v} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
-                    <div className="absolute top-4 left-4 bg-white/90 backdrop-blur-sm px-3 py-1 rounded-full text-xs font-bold text-primary">{v.status}</div>
+                    <div className="absolute top-4 left-4 bg-white/90 backdrop-blur-sm px-3 py-1 rounded-full text-xs font-bold text-primary">{availability(v.status, lang === "ar")}</div>
                   </div>
                   <div className="p-6 space-y-6">
                     <div className="flex justify-between items-start">
@@ -117,7 +120,7 @@ export function KineticModernEvHome(props: ThemeProps) {
                       {v.mileage != null && (
                         <div className="text-center">
                           <span className="material-symbols-outlined text-electric-blue block mb-1">speed</span>
-                          <span className="font-bold text-sm">{v.mileage.toLocaleString()}km</span>
+                          <span className="font-bold text-sm">{mileageText(v.mileage, lang === "ar")}</span>
                           <span className="text-[10px] text-on-surface-variant block uppercase tracking-wider">{t.mileage}</span>
                         </div>
                       )}

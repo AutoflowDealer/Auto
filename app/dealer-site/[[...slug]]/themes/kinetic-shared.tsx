@@ -14,6 +14,14 @@ export const DEFAULT_FINANCE_TERMS: NonNullable<PublicSite["financeCompany"]> = 
   includesCommissionInDebt: false,
 };
 
+export function kineticTermRange(company: PublicSite["financeCompany"], requested: number) {
+  const terms = company ?? DEFAULT_FINANCE_TERMS;
+  const max = terms.maxTermMonths;
+  const min = Math.min(max, Math.max(12, (terms.gracePeriodMonths ?? 0) + 1));
+  const value = Math.min(max, Math.max(min, requested));
+  return { min, max, value, step: 1, disabled: min === max };
+}
+
 export function estimateMonthlyInstallment({
   financeCompany,
   vehiclePrice,
@@ -280,7 +288,8 @@ const KINETIC_TEXT = {
 
   // Inventory list / card / detail
   filterInventory: ["Filter Inventory", "تصفية المخزون"],
-  priceRangeLabel: ["Price Range", "نطاق السعر"],
+  priceRangeLabel: ["Maximum price", "الحد الأعلى للسعر"],
+  resetFilters: ["Clear filters", "مسح الفلاتر"],
   makeLabel: ["Make", "الصانع"],
   allMakes: ["All Makes", "جميع الصانعين"],
   searchPlaceholder: ["Search vehicle...", "ابحث عن مركبة..."],

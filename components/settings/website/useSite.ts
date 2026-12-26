@@ -10,7 +10,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { GENERIC_ERROR_MESSAGE, getLocalizedErrorMessage } from "@/lib/errors";
 import { interpolate } from "@/lib/i18n/interpolate";
 import {
-  designKey, FORMS, reasonKey, storedLook, storedRules, storedSwitches, SWITCHES, switchLabel, whereItStands,
+  availableDesigns, designKey, FORMS, reasonKey, storedLook, storedRules, storedSwitches, SWITCHES, switchLabel, whereItStands,
   type FormName, type Look, type Rules, type Site, type SwitchName, type Switches,
 } from "./siteFacts";
 
@@ -111,6 +111,9 @@ export function useSite(orgId: Id<"organizations">, site: Site) {
   /** Refuses what cannot be saved yet. Before the page turns busy, which would take the clashes away. */
   function checkFirst(): void {
     if (clashes.length > 0) throw new Refusal(t("SiteFixClash"));
+    if (!availableDesigns(site).some(({ id }) => id === look.values.templateId)) {
+      throw new Refusal(t("SiteChooseAnother"));
+    }
     if (empty.heroTitle || empty.heroBadgeText) throw new Refusal(t("SiteFixEmpty"));
   }
   /** Typed here and spelled out, so scripts/contractSkew can hold every field against the server's. */

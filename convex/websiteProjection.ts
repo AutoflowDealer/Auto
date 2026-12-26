@@ -224,14 +224,16 @@ export function publicDealerWebsiteResponse<T extends {
   profile?: WebsiteProfile;
   vehicles?: VisibleVehicle[];
 }>(site: T): T {
-  if (site.settings?.templateId !== "bloom-showroom") return site;
+  const bloom = site.settings?.templateId === "bloom-showroom";
+  if (!bloom && !Array.isArray(site.vehicles)) return site;
   const sections = site.sections ?? {};
-  const rows = (site.vehicles ?? []).filter(vehicle => vehicle.status === "SOLD"
+  const inventory = Array.isArray(site.vehicles) ? site.vehicles : [];
+  const rows = !bloom ? inventory : inventory.filter(vehicle => vehicle.status === "SOLD"
     ? sections["inventory.soldVehicles"] === true
     : sections["inventory.availableVehicles"] !== false);
   return {
     ...site,
-    ...(site.profile && { profile: visibleProfile(site.profile, sections) }),
+    ...(bloom && site.profile && { profile: visibleProfile(site.profile, sections) }),
     vehicles: rows.map(vehicle => vehicle.price == null ? { ...vehicle, financePrice: null } : vehicle),
   };
 }
