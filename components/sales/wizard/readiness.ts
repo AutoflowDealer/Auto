@@ -208,11 +208,12 @@ export interface StoredSale {
  * What is saved while the sale is open (D5). Phones read the same row: they
  * order the steps differently and ignore `vehicleItems`, so the stored step is
  * never past 2 and a sale of several cars stays at 1.
+ * Keep the serializer's inferred field types for the draft mutation.
  */
 export function storedSale(
   sale: SaleState,
   types: readonly PaymentType[] | undefined
-): { paymentType: PaymentType; currentStep: 1 | 2; wizardData: WizardData } {
+) {
   const several = isSeveralCars(sale.draft);
   const chosen = effectivePayment(sale.payment, types);
   const paymentType = several ? "CASH" : (chosen ?? "INSTALLMENT");
@@ -222,7 +223,7 @@ export function storedSale(
     paymentType,
     currentStep: !several && line?.vehicleId && line.unitPrice > 0 ? 2 : 1,
     wizardData: toStored(draft),
-  };
+  } satisfies { paymentType: PaymentType; currentStep: 1 | 2; wizardData: WizardData };
 }
 
 /**

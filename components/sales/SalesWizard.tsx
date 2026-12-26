@@ -250,20 +250,18 @@ function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLin
     if (financed) dispatch({ type: "startFinance" });
   }
 
-  function save() {
+  function saveRevision(
+    { paymentType, currentStep, wizardData }: ReturnType<typeof storedSale>,
+    selectedCustomerId: string | undefined,
+  ) {
     if (!orgId) return Promise.resolve(null);
     const previous = savedRevision.current;
-    const saved = saveDraft({
-      orgId,
-      paymentType: stored.paymentType,
-      currentStep: stored.currentStep,
-      wizardData: stored.wizardData,
-      selectedCustomerId: customerId ?? undefined,
-    });
+    const saved = saveDraft({ orgId, paymentType, currentStep, wizardData, selectedCustomerId });
     // Cleanup can use only the revision written by this wizard or explicitly opened by it.
     savedRevision.current = saved.then((next) => next ?? previous, () => previous);
     return saved;
   }
+  const save = () => saveRevision(stored, customerId ?? undefined);
   const autosave = useEffectEvent(save);
   const reportSaveFailure = useEffectEvent(() => toast.error(t("FailedToSave")));
   useEffect(() => {
