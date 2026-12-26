@@ -24,7 +24,7 @@ function push(value: unknown) {
 }
 
 beforeEach(() => {
-  setupWebsiteServer();
+  setupWebsiteServer(PLANS.enterprise);
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {

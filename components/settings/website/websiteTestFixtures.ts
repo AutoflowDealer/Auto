@@ -1,5 +1,4 @@
 import { PERMISSIONS } from "@/lib/permissions";
-import { PLANS } from "@/convex/utils/subscriptionFeatures";
 import { server } from "./mockWebsiteServer";
 
 export const FREE = { _id: "d1", domain: "example.autoflowdealer.com", type: "platform_subdomain", status: "active", isPrimary: true, publishedSnapshotId: "n1" };
@@ -21,7 +20,7 @@ export const site = {
 
 export const withSettings = (change: object) => ({ ...site, settings: { ...settings, ...change } });
 
-export function setupWebsiteServer() {
+export function setupWebsiteServer(planDetails: unknown) {
   server.sent = [];
   server.read = [];
   server.answers = {
@@ -29,7 +28,7 @@ export function setupWebsiteServer() {
   };
   server.rows = {
     "websites:getStatus": site,
-    "subscriptions:getMySubscription": { plan: "enterprise", status: "active", planDetails: PLANS.enterprise },
+    "subscriptions:getMySubscription": { plan: "enterprise", status: "active", planDetails },
     "memberships:getMyMembership": { permissions: [PERMISSIONS.WEBSITE_ANALYTICS_VIEW], isSystemOwnerRole: true },
     "siteVisitors:getOrgVisitorOverview": { newVisitors7d: 0, pageViews7d: 0, topTrafficSources: [], topPages: [] },
     "finance:listCompanies": [{ _id: "c1", name: "First Finance", isActive: true }, { _id: "c2", name: "Old Finance", isActive: false }],
