@@ -39,7 +39,8 @@ export function StandardCatalog({ templateId, home, site, vehicles, isArabic: ar
   const [selectedMake, setMake] = useState("");
   const classic = templateId === "classic-inventory";
   const hero = vehicles.find(car => car.status === "AVAILABLE" && car.imageUrls?.[0]);
-  const choices = [...new Set(vehicles.map(car => car.make).filter(Boolean))].sort();
+  const choices = [...new Set(vehicles.map(car => car.make).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, ar ? "ar" : "en"));
   const make = choices.includes(selectedMake) ? selectedMake : "";
   const term = query.trim().toLowerCase();
   const matches = vehicles.filter(car => (!make || car.make === make) &&
