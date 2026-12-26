@@ -64,3 +64,26 @@ test("a downgrade leaves only confirmed removal for a connected address", async 
   click(/^Disconnect$/);
   await waitFor(() => expect(server.sent).toEqual([["ownedDomains:manage", { orgId: "org-a", token, remove: true }]]));
 });
+
+test("a domain manager without website view can connect and disconnect from the scoped page", async () => {
+  server.rows[membership] = { permissions: [PERMISSIONS.WEBSITE_DOMAIN_MANAGE], isSystemOwnerRole: false };
+  server.rows[status] = new Error("private settings must not be read");
+  const info = { ready: true, setup: true, live: true };
+  server.rows["ownedDomains:connectionInfo"] = info;
+  render(<WebsitePage />);
+  fireEvent.change(screen.getByLabelText("Domain name"), { target: { value: host } });
+  click(/Show DNS records/);
+  await waitFor(() => expect(server.sent).toContainEqual(["ownedDomains:start", { orgId: "org-a", hostname: host }]));
+  act(() => {
+    server.rows["ownedDomains:connectionInfo"] = { ...info, claim: { hostname: host, token, state: "proof" } };
+    server.version++;
+    server.listeners.forEach(listener => listener());
+  });
+  expect(screen.getByText("_autoflow." + host)).toBeTruthy();
+  click(/Check connection/);
+  await waitFor(() => expect(server.sent).toContainEqual(["ownedDomains:manage", { orgId: "org-a", token, remove: false }]));
+  click(/^Disconnect$/);
+  click(/^Disconnect$/);
+  await waitFor(() => expect(server.sent).toContainEqual(["ownedDomains:manage", { orgId: "org-a", token, remove: true }]));
+  expect(server.read).not.toContain(status);
+});

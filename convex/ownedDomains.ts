@@ -3,7 +3,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalAction, query, type MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { internalMutation, mutation } from "./functions";
-import { getSettingsByOrg } from "./utils/websites/templateAccess";
+import { getSettingsByOrg, publishedWebsiteAddress } from "./utils/websites/templateAccess";
 import { requirePlanFeature } from "./utils/subscriptionFeatures";
 import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
@@ -51,6 +51,26 @@ export const start = mutation({
     await ctx.db.patch(settings._id, { ownedDomain: { hostname: host, token: crypto.randomUUID(), state: "proof" } });
     await writeAuditLog(ctx, user, { orgId, action: "domain verification started", targetTable: "websiteSettings", targetId: settings._id });
     return null;
+  },
+});
+
+// Domain managers do not need access to the dealer's draft, routing, or other website settings.
+export const connectionInfo = query({
+  args: { orgId: v.id("organizations") },
+  returns: v.object({
+    ready: v.boolean(), setup: v.boolean(), live: v.boolean(),
+    claim: v.optional(v.object({ hostname: v.string(), token: v.string(), state: v.string() })),
+  }),
+  handler: async (ctx, { orgId }) => {
+    await requireTenantAuth(ctx, orgId, [PERMISSIONS.WEBSITE_DOMAIN_MANAGE]);
+    await requirePlanFeature(ctx, orgId, "websiteBuilder");
+    const settings = await getSettingsByOrg(ctx, orgId);
+    const claim = settings?.ownedDomain;
+    return {
+      ready: configured(), setup: Boolean(settings?.defaultSubdomain),
+      live: Boolean(settings && await publishedWebsiteAddress(ctx, settings)),
+      claim: claim ? { hostname: claim.hostname, token: claim.token, state: claim.state } : undefined,
+    };
   },
 });
 

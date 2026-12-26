@@ -290,13 +290,17 @@ test("the domain role matrix checks non-owners before allocation and after downg
       await expect(start()).rejects.toThrow();
       await asSeedOwner.mutation(api.ownedDomains.start, { orgId, hostname: host });
     }
-    const claim = (await asSeedOwner.query(api.websites.getStatus, { orgId })).settings?.ownedDomain;
+    if (allowed) await expect(as.query(api.websites.getStatus, { orgId })).rejects.toThrow();
+    else await expect(as.query(api.ownedDomains.connectionInfo, { orgId })).rejects.toThrow();
+    const claim = allowed ? (await as.query(api.ownedDomains.connectionInfo, { orgId })).claim
+      : (await as.query(api.websites.getStatus, { orgId })).settings?.ownedDomain;
     if (!claim) throw new Error("expected claim");
     proof = claim.token;
     const manage = (remove: boolean) => as.action(api.ownedDomains.manage, { orgId, token: proof, remove });
     if (allowed) await manage(false);
     else await expect(manage(false)).rejects.toThrow();
     await setPlan(t, orgId, { kind: "expired" });
+    await expect(as.query(api.ownedDomains.connectionInfo, { orgId })).rejects.toThrow();
     const info = () => as.query(api.ownedDomains.removalInfo, { orgId });
     if (allowed) {
       expect((await info())?.hostname).toBe(host);

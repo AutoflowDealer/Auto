@@ -11,7 +11,9 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
 import { AddressDialog, AddressPart } from "./AddressPart";
-import { RemoveAfterDowngrade } from "./OwnedAddress";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS } from "@/lib/permissions";
+import { DomainOnly, RemoveAfterDowngrade } from "./OwnedAddress";
 import { LookPart } from "./LookPart";
 import { Overview } from "./Overview";
 import { PublishDialog, PublishPart, TakeDownDialog } from "./PublishPart";
@@ -29,10 +31,13 @@ type OrgId = Id<"organizations">;
 export function SiteView({ orgId }: Readonly<{ orgId: OrgId }>) {
   const subscription = useQuery(api.subscriptions.getMySubscription, { orgId });
   const included = subscription?.planDetails.gates.websiteBuilder;
-  const status = useQuery(api.websites.getStatus, included ? { orgId } : "skip");
+  const { hasPermission, isLoading, isOwner } = usePermissions();
+  const domainOnly = !isOwner && hasPermission(PERMISSIONS.WEBSITE_DOMAIN_MANAGE) && !hasPermission(PERMISSIONS.WEBSITE_VIEW);
+  const status = useQuery(api.websites.getStatus, included && !isLoading && !domainOnly ? { orgId } : "skip");
   // An answer with nothing in it will not fill itself in: <SettingsFrame> says so and offers another try.
   if (subscription === null) throw new Error("The plan was read without an answer");
   if (included === false) return <NotInPlan orgId={orgId} />;
+  if (included && domainOnly) return <DomainOnly orgId={orgId} />;
   if (status === undefined) return <SiteBones />;
   const { settings } = status;
   return settings ? <MadeSite orgId={orgId} site={{ ...status, settings }} /> : <NoSite orgId={orgId} />;
