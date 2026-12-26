@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { daysSinceLeadActivity, isStaleLead } from "../../lib/leads/staleLead";
 import { readSocialConversationSyncCount, resetSocialConversationSyncCount } from "../aggregates";
+import { quietLeads } from "../dashboardShowroom";
+import { ACTIVE_LEADS_CAP } from "../utils/leadStageHelpers";
 import { api, internal } from "../_generated/api";
 import { PERMISSIONS } from "../utils/permissions";
 import { addMember, adsModules } from "../../test-utils/metaAdsFixtures";
@@ -85,7 +87,7 @@ test.each(["facebook", "instagram"] as const)(
       const fields = {
         orgId,
         customerId,
-        ...(linked ? { leadId } : {}),
+        ...(linked ? { leadId, adReferral: { adId: "9001", at: time } } : {}),
         externalId: linked ? "bound" : "unbound",
         kind: "dm" as const,
         text: "Available?",
@@ -241,7 +243,7 @@ test("follow-up requires human contact and records a failed attempt without clea
   await s.t.run((ctx) => ctx.db.patch(eventId, { manualRepliedAt: Date.now(), manualRepliedByUserId: actor._id }));
   // A customer-only reply cannot identify the lead even if one ad is verified.
   await expect(queue()).resolves.toMatchObject({ waiting: [{ leadId: s.leadId }], complete: true });
-  await s.t.run((ctx) => ctx.db.patch(eventId, { leadId: s.leadId }));
+  await s.t.run((ctx) => ctx.db.patch(eventId, { leadId: s.leadId, adReferral: { adId: "9001", at: Date.now() } }));
   await s.t.mutation(internal.instagramEngagement.saveManualReply, {
     dmTarget: { orgId: s.orgId, customerId: s.customerId, leadId: s.leadId },
     instagramEventId: eventId, manualRepliedByUserId: actor._id, manualReplyText: "Interested?",
@@ -330,6 +332,39 @@ test("SCRUM-1276: only confirmed Ads contact restarts the quiet week on the same
   }
 });
 
+test("one linked DM changes only one of 2,000 leads without a per-lead history read", async () => {
+  const DAY = 86_400_000;
+  const NOW = Date.now() + 9 * DAY + 3_600_000;
+  const { t, owner, orgId } = await connectedAdsOrg(modules);
+  const customerId = await t.run(ctx => ctx.db.insert("customers", { orgId, firstName: "One", lastName: "Buyer" }));
+  await t.runUnwrapped(async ctx => {
+    for (let index = 0; index < ACTIVE_LEADS_CAP; index++) {
+      await ctx.db.insert("leads", { orgId, customerId, source: "Messenger", stage: "NEW",
+        ...(index === 0 ? { lastDmContact: { customerId, at: NOW } } : {}) });
+    }
+  });
+  vi.setSystemTime(NOW);
+  if (!("_handler" in quietLeads) || typeof quietLeads._handler !== "function") throw new Error("Missing handler");
+  const read = quietLeads._handler;
+  const baseline = await owner.query(api.dashboardShowroom.quietLeads, { orgId });
+  expect(baseline).toMatchObject({ activeCount: ACTIVE_LEADS_CAP, quietCount: ACTIVE_LEADS_CAP - 1,
+    longestQuietDays: 9, nextQuietAt: NOW + 7 * DAY, complete: true });
+  const usage = await owner.query(async ctx => {
+    const before = await ctx.meta.getTransactionMetrics();
+    const result: unknown = await read(ctx, { orgId });
+    const after = await ctx.meta.getTransactionMetrics();
+    return { result, reads: after.documentsRead.used - before.documentsRead.used,
+      queries: after.databaseQueries.used - before.databaseQueries.used,
+      bytes: after.bytesRead.used - before.bytesRead.used };
+  });
+  expect(usage.result).toEqual(baseline);
+  expect(usage.reads).toBeGreaterThanOrEqual(ACTIVE_LEADS_CAP);
+  expect(usage.reads).toBeLessThanOrEqual(ACTIVE_LEADS_CAP + 10);
+  expect(usage.queries).toBeGreaterThan(0);
+  expect(usage.queries).toBeLessThanOrEqual(16);
+  expect(usage.bytes).toBeGreaterThan(0);
+});
+
 async function repair(t: Awaited<ReturnType<typeof setup>>["t"], platform: "instagram" | "facebook") {
   let cursor: string | null = null;
   let changed = 0;
@@ -360,7 +395,7 @@ test("SCRUM-1289 a moved DM stays uncredited on replay, without rebuilding the t
   expect((await owner.query(api.leads.get, { orgId, leadId })).needsFirstCall).toBe(true);
   await t.run(async ctx => {
     await ctx.db.patch(leadId, { customerId });
-    await ctx.db.patch(eventId, { customerId, dmContactChecked: undefined });
+    await ctx.db.patch(eventId, { customerId, adReferral: { adId: "9001", at: Date.now() }, dmContactChecked: undefined });
   });
   resetSocialConversationSyncCount();
   await t.mutation(internal.instagramEngagement.saveManualReply, {
@@ -377,7 +412,7 @@ test("SCRUM-1289 history requires matching evidence and never shortens a newer c
   const actor = await t.run(async ctx => (await ctx.db.query("users").take(5)).find(user => user.clerkId === "ads_owner"));
   if (!lead?.adAttribution || !actor) throw new Error("Missing fixture");
   const at = Date.now();
-  const base = { orgId, leadId, customerId, senderInstagramId: "buyer", kind: "dm" as const,
+  const base = { orgId, leadId, customerId, adReferral: { adId: "9001", at }, senderInstagramId: "buyer", kind: "dm" as const,
     manualRepliedAt: at, manualRepliedByUserId: actor._id };
   await t.run(async ctx => {
     const other = await ctx.db.insert("customers", { orgId, firstName: "Other", lastName: "Customer" });
@@ -417,6 +452,7 @@ test("the next follow-up page reaches a verified waiting lead even without an In
       const linkedId = index === 0 ? s.leadId : await ctx.db.insert("leads", { orgId: s.orgId, customerId, source: "Messenger", stage: "NEW",
         adAttribution: { adId: "9001", source: "messenger", capturedAt: Date.now() } });
       await ctx.db.insert("facebookEvents", { orgId: s.orgId, customerId, leadId: linkedId, kind: "dm",
+        adReferral: { adId: "9001", at: Date.now() },
         externalId: `event-${index}`, senderFacebookId: `sender-${index}`, manualRepliedAt: Date.now(),
         manualRepliedByUserId: actor._id });
     }

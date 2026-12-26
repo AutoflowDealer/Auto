@@ -6,21 +6,29 @@ import { PERMISSIONS } from "./permissions";
 import { requirePlanFeature } from "./subscriptionFeatures";
 import { requireOwnedRow, requireTenantAuth } from "./tenancy";
 
-export const dmTarget = v.object({
+const dmTarget = v.object({
   orgId: v.id("organizations"),
   customerId: v.id("customers"),
   leadId: v.optional(v.id("leads")),
 });
+
+export const manualReplyFields = {
+  manualReplyText: v.string(),
+  manualRepliedByUserId: v.id("users"),
+  dmTarget: v.optional(dmTarget),
+  aiDraftId: v.optional(v.id("aiDrafts")),
+};
 
 /** Use the event selected before the provider call. A newer message or a moved link cannot take credit. */
 export async function saveDeliveredReply(
   ctx: MutationCtx,
   table: "facebookEvents" | "instagramEvents",
   eventId: Id<"facebookEvents"> | Id<"instagramEvents">,
-  target: Infer<typeof dmTarget> | undefined,
-  reply: { manualReplyText: string; manualRepliedByUserId: Id<"users">; manualReplyAiDraftId?: Id<"aiDrafts"> },
+  args: { manualReplyText: string; manualRepliedByUserId: Id<"users">; dmTarget?: Infer<typeof dmTarget> },
+  linked: Id<"aiDrafts"> | null,
 ) {
-  const stamp = { ...reply, manualRepliedAt: Date.now() };
+  const { dmTarget: target, manualReplyText, manualRepliedByUserId } = args;
+  const stamp = { manualReplyText, manualRepliedByUserId, manualReplyAiDraftId: linked ?? undefined, manualRepliedAt: Date.now() };
   if (!target) {
     await ctx.db.patch(eventId, stamp);
     return;

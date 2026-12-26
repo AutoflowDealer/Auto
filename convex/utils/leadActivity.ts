@@ -23,6 +23,17 @@ export async function recordDmContact(ctx: MutationCtx, event: Doc<"instagramEve
   if (lead?.orgId !== orgId || lead.customerId !== customerId ||
       at < Math.floor(lead._creationTime) || at < (lead.adAttribution?.capturedAt ?? 0)) return false;
   if (lead.lastDmContact?.customerId === customerId && lead.lastDmContact.at >= at) return false;
+  // Intake attaches the first open lead, even when the referral points elsewhere.
+  // Without an ad match, only a sole lead at receipt is unambiguous. Count closed siblings
+  // too: closing a lead later must not transfer credit to the one left open.
+  if (event.adReferral) {
+    if (event.adReferral.adId !== lead.adAttribution?.adId) return false;
+  } else {
+    const possible = await ctx.db.query("leads").withIndex("by_org_customer", q =>
+      q.eq("orgId", orgId).eq("customerId", customerId).lte("_creationTime", event._creationTime)
+    ).take(2);
+    if (possible.length !== 1 || possible[0]._id !== leadId) return false;
+  }
   const customer = await ctx.db.get(customerId);
   if (customer?.orgId !== orgId || customer.isDeleted) return false;
 

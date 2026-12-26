@@ -129,16 +129,23 @@ export const backfillContactPage = internalMutation({
   }),
   handler: async (ctx, { platform, cursor }) => {
     const table = platform === "instagram" ? "instagramEvents" : "facebookEvents";
-    const page = await ctx.db.query(table).withIndex("by_kind_manual_reply", q =>
+    // Each decision removes its event from the index range. Restart from the front even after
+    // interruption. Keep space for the next event, lead, customer, sibling check and trigger reads.
+    if (cursor !== null && !/^\d{1,9}$/.test(cursor)) throw new Error("Invalid repair page.");
+    const pending = () => ctx.db.query(table).withIndex("by_kind_manual_reply", q =>
       q.eq("kind", "dm").eq("dmContactChecked", undefined).gt("manualRepliedAt", 0)
-    ).paginate({ cursor, numItems: 20, maximumBytesRead: 2_000_000 });
+    ).first();
+    let checked = 0;
     let changed = 0;
-    for (const event of page.page) {
+    for (; checked < 20; checked++) {
+      const metrics = await ctx.meta.getTransactionMetrics();
+      if (metrics.bytesRead.remaining < 10 * 1024 * 1024 || metrics.bytesWritten.remaining < 3 * 1024 * 1024) break;
+      const event = await pending();
+      if (!event) return { checked, changed, isDone: true, continueCursor: null };
       if (await recordDmContact(ctx, event)) changed++;
-      // Resolve even rejected links once. A later customer change must never reassign an old reply.
+      // A future customer change cannot turn rejection into contact.
       await ctx.db.patch(event._id, { dmContactChecked: true });
     }
-    return { checked: page.page.length, changed, isDone: page.isDone,
-      continueCursor: page.isDone ? null : page.continueCursor };
+    return { checked, changed, isDone: false, continueCursor: String(Number(cursor ?? 0) + 1) };
   },
 });

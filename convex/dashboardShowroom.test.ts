@@ -4,7 +4,7 @@ import { approved, readyDeal, seedFinancedDealership } from "../test-utils/finan
 import { api } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { ACTIVE_LEADS_CAP } from "./utils/leadStageHelpers";
-import { quietLeads, AVAILABLE_VEHICLES_CAP, SOLD_CARS_PER_MONTH_CAP, WAITING_APPLICATIONS_CAP, WAITING_ITEMS_CAP } from "./dashboardShowroom";
+import { AVAILABLE_VEHICLES_CAP, SOLD_CARS_PER_MONTH_CAP, WAITING_APPLICATIONS_CAP, WAITING_ITEMS_CAP } from "./dashboardShowroom";
 import schema from "./schema";
 import { PERMISSIONS } from "./utils/permissions";
 
@@ -347,38 +347,6 @@ describe("waitingDeals", () => {
 });
 
 describe("quietLeads", () => {
-  test("one linked DM changes only one of 2,000 leads without a per-lead history read", async () => {
-    vi.setSystemTime(NOW - 9 * DAY - HOUR);
-    const { t, mine } = await setup();
-    const { orgId, customerId, owner } = mine;
-    await t.runUnwrapped(async ctx => {
-      for (let index = 0; index < ACTIVE_LEADS_CAP; index++) {
-        await ctx.db.insert("leads", { orgId, customerId, source: "Messenger", stage: "NEW",
-          ...(index === 0 ? { lastDmContact: { customerId, at: NOW } } : {}) });
-      }
-    });
-    vi.setSystemTime(NOW);
-    if (!("_handler" in quietLeads) || typeof quietLeads._handler !== "function") throw new Error("Missing handler");
-    const read = quietLeads._handler;
-    const baseline = await owner.query(api.dashboardShowroom.quietLeads, { orgId });
-    expect(baseline).toMatchObject({ activeCount: ACTIVE_LEADS_CAP, quietCount: ACTIVE_LEADS_CAP - 1,
-      longestQuietDays: 9, nextQuietAt: NOW + 7 * DAY, complete: true });
-    const usage = await owner.query(async ctx => {
-      const before = await ctx.meta.getTransactionMetrics();
-      const result: unknown = await read(ctx, { orgId });
-      const after = await ctx.meta.getTransactionMetrics();
-      return { result, reads: after.documentsRead.used - before.documentsRead.used,
-        queries: after.databaseQueries.used - before.databaseQueries.used,
-        bytes: after.bytesRead.used - before.bytesRead.used };
-    });
-    expect(usage.result).toEqual(baseline);
-    expect(usage.reads).toBeGreaterThanOrEqual(ACTIVE_LEADS_CAP);
-    expect(usage.reads).toBeLessThanOrEqual(ACTIVE_LEADS_CAP + 10);
-    expect(usage.queries).toBeGreaterThan(0);
-    expect(usage.queries).toBeLessThanOrEqual(16);
-    expect(usage.bytes).toBeGreaterThan(0);
-  }, HEAVY);
-
   test("counts from seven whole days since the last activity, on active leads only", async () => {
     // convex-test never moves `_creationTime` backwards, so the whole seed runs in the past.
     vi.setSystemTime(NOW - 30 * DAY - HOUR);
