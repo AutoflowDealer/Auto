@@ -46,13 +46,14 @@ export async function recentThreads(ctx: QueryCtx, orgId: Id<"organizations">, o
   return threads;
 }
 
+type DirectMessage = Record<string, unknown> & {
+  sender?: { id?: string };
+  recipient?: { id?: string };
+  message?: { mid?: string; is_echo?: boolean };
+};
 type Delivery = {
   object?: string;
-  entry?: Array<{ id?: string; messaging?: Array<Record<string, unknown> & {
-    sender?: { id?: string };
-    recipient?: { id?: string };
-    message?: { mid?: string; is_echo?: boolean };
-  }> }>;
+  entry?: Array<{ id?: string; messaging?: DirectMessage[] }>;
 };
 
 async function verifiedDelivery(ctx: MutationCtx, source: Platform, hash: string): Promise<Delivery | null> {
@@ -71,28 +72,47 @@ export async function restoreDelivery(ctx: MutationCtx, orgId: Id<"organizations
   hash: string, owned: ReadonlySet<string>, pageId: string) {
   const settings = await ctx.db.query("orgSettings").withIndex("by_org", q => q.eq("orgId", orgId)).unique();
   if (!settings || settings.facebookPageId !== pageId) return 0;
-  const receivers = source === "facebook" ? [pageId] :
-    [settings.instagramBusinessAccountId, settings.instagramWebhookAccountId];
+  const receiver = await uniqueReceiver(ctx, orgId, source, settings);
+  if (!receiver) return 0;
   const delivery = await verifiedDelivery(ctx, source, hash);
-  const table = source === "facebook" ? "facebookEvents" : "instagramEvents";
   let restored = 0;
   for (const entry of delivery?.entry ?? []) {
-    if (!entry.id || !receivers.includes(entry.id)) continue;
+    if (entry.id !== receiver) continue;
     for (const event of entry.messaging ?? []) {
-      const mid = event.message?.mid;
-      const adId = messagingAdId(event);
-      if (event.recipient?.id !== entry.id || !event.sender?.id || event.message?.is_echo ||
-          typeof mid !== "string" || !mid || !adId || !owned.has(adId)) continue;
-      const dm = await ctx.db.query(table).withIndex("by_org_external",
-        q => q.eq("orgId", orgId).eq("externalId", mid)).unique();
-      if (!dm?.customerId || dm.kind !== "dm" || dm.adReferral) continue;
-      const sender = "senderInstagramId" in dm ? dm.senderInstagramId : dm.senderFacebookId;
-      if (sender !== event.sender.id) continue;
-      const customer = await ctx.db.get(dm.customerId);
-      if (!customer || customer.orgId !== orgId || customer.isDeleted) continue;
-      await ctx.db.patch(dm._id, { adReferral: { adId, at: Math.floor(dm._creationTime) } });
-      restored++;
+      if (await restoreMessage(ctx, { orgId, source, receiver, owned }, event)) restored++;
     }
   }
   return restored;
+}
+
+async function restoreMessage(ctx: MutationCtx, scope: {
+  orgId: Id<"organizations">; source: Platform; receiver: string; owned: ReadonlySet<string>;
+}, event: DirectMessage) {
+  const { orgId, source, receiver, owned } = scope;
+  const mid = event.message?.mid;
+  const adId = messagingAdId(event);
+  if (event.recipient?.id !== receiver || !event.sender?.id || event.message?.is_echo ||
+      typeof mid !== "string" || !mid || !adId || !owned.has(adId)) return false;
+  const table = source === "facebook" ? "facebookEvents" : "instagramEvents";
+  const dm = await ctx.db.query(table).withIndex("by_org_external",
+    q => q.eq("orgId", orgId).eq("externalId", mid)).unique();
+  if (!dm?.customerId || dm.kind !== "dm" || dm.adReferral) return false;
+  const sender = "senderInstagramId" in dm ? dm.senderInstagramId : dm.senderFacebookId;
+  if (sender !== event.sender.id) return false;
+  const customer = await ctx.db.get(dm.customerId);
+  if (!customer || customer.orgId !== orgId || customer.isDeleted) return false;
+  await ctx.db.patch(dm._id, { adReferral: { adId, at: Math.floor(dm._creationTime) } });
+  return true;
+}
+
+async function uniqueReceiver(ctx: QueryCtx, orgId: Id<"organizations">, source: Platform,
+  settings: Doc<"orgSettings">) {
+  const receiver = source === "facebook" ? settings.facebookPageId : settings.instagramWebhookAccountId;
+  if (!receiver) return null;
+  const holders = source === "facebook"
+    ? await ctx.db.query("orgSettings").withIndex("by_facebook_page_id", q => q.eq("facebookPageId", receiver)).take(2)
+    : await ctx.db.query("orgSettings").withIndex("by_instagram_webhook_account_id",
+      q => q.eq("instagramWebhookAccountId", receiver)).take(2);
+  if (holders.length !== 1 || holders[0].orgId !== orgId) return null;
+  return receiver;
 }

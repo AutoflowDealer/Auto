@@ -594,7 +594,7 @@ export const listEvents = query({
       .paginate(args.paginationOpts);
 
     const page = await Promise.all(
-      pageResult.page.map(async (ev) => {
+      pageResult.page.map(async ({ adReferral: _adReferral, ...ev }) => {
         const vehicle = ev.vehicleId ? await ctx.db.get(ev.vehicleId) : null;
         const lead = ev.leadId ? await ctx.db.get(ev.leadId) : null;
         const customer = ev.customerId ? await ctx.db.get(ev.customerId) : null;
@@ -716,7 +716,7 @@ export const listEventsForLead = query({
       .collect();
 
     return await Promise.all(
-      events.map(async (ev) => {
+      events.map(async ({ adReferral: _adReferral, ...ev }) => {
         const customer = ev.customerId ? await ctx.db.get(ev.customerId) : null;
         const vehicle = ev.vehicleId ? await ctx.db.get(ev.vehicleId) : null;
         const repliedByUser = ev.manualRepliedByUserId ? await ctx.db.get(ev.manualRepliedByUserId) : null;
