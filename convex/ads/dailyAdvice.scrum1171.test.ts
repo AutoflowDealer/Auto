@@ -24,6 +24,8 @@ test("weighted paid-campaign benchmark, minimum sample and missing starts", () =
     { campaignId: "13", kind: "expensive", value: 4235, average: 1120, count: 2 },
     { campaignId: "14", kind: "efficient", value: 372, average: 1120, count: 15 },
   ]);
+  const idle = { ...bloom[0], spendMinor: 0, conversations: 0 };
+  expect(dailyPicks(campaignSignals([...bloom, idle], new Map(), window))).toEqual(picks);
   expect(campaignSignals(bloom.slice(0, 3), new Map(), window)).toEqual([]);
   expect(campaignSignals([...bloom, { ...bloom[0], conversations: null }], new Map(), window)).toEqual([]);
   expect(campaignSignals(bloom.map(row => ({ ...row, conversations: 10, spendMinor: 3000 })), new Map(), window)).toEqual([]);
@@ -109,4 +111,8 @@ test("local 08:00 gate, daily claim, one retry, fenced completion and read-time 
     await ctx.db.patch(account._id, { status: "failed" });
   });
   expect(await read()).toEqual([]);
+  vi.setSystemTime(Date.UTC(2026, 11, 26, 21));
+  expect(await claim()).toBeNull();
+  const expired = await t.run(ctx => ctx.db.query("metaAdConnections").withIndex("by_org", q => q.eq("orgId", orgId)).unique());
+  expect(expired?.dailyAdvice).toBeUndefined();
 });

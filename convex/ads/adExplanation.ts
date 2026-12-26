@@ -6,16 +6,16 @@ type Language = "en" | "ar";
 type Parts = { why: string[]; check: string[] };
 const phrases: Record<Signal["kind"], Record<Language, Parts>> = {
   expensive: {
-    en: { why: ["The cost per conversation is above average.", "Starting a conversation here costs more than the account average."],
+    en: { why: ["The cost per conversation is above average.", "Conversations cost more here than across your paid campaigns."],
       check: ["Check how clearly the ad describes the offer.", "Compare the offer with ads that start conversations for less.", "Check whether the price and terms are easy to find."] },
-    ar: { why: ["تكلفة المحادثة أعلى من المتوسط.", "بدء محادثة من هذا الإعلان أعلى تكلفة من متوسط الحساب."],
+    ar: { why: ["تكلفة المحادثة أعلى من المتوسط.", "تكلفة المحادثة هنا أعلى من متوسط حملاتكم المدفوعة."],
       check: ["راجع وضوح العرض في الإعلان.", "قارن العرض بإعلانات تبدأ منها محادثات بتكلفة أقل.", "تأكد أن السعر والشروط واضحان."] },
   },
   efficient: {
     en: { why: ["Conversations here cost less than average.", "This offer draws conversations at a lower cost."],
-      check: ["Check whether these inquiries lead to test drives.", "Compare buyer interest before reusing the offer.", "Check whether the inquiries turn into qualified leads."] },
+      check: ["Check whether these inquiries lead to test drives.", "Compare buyer interest across your campaigns.", "Check whether the inquiries turn into qualified leads."] },
     ar: { why: ["تكلفة المحادثة أقل من المتوسط.", "هذا العرض يجذب استفسارات بتكلفة أقل."],
-      check: ["راقب كم استفسارًا يصل إلى تجربة قيادة.", "قارن جدية المشترين قبل تكرار العرض.", "تحقق من تحوّل الاستفسارات إلى عملاء مؤهلين."] },
+      check: ["راقب كم استفسارًا يصل إلى تجربة قيادة.", "قارن جدية المشترين بين حملاتكم.", "تحقق من تحوّل الاستفسارات إلى عملاء مؤهلين."] },
   },
   qualification: {
     en: { why: ["A smaller share of leads qualify here.", "This campaign trails the average qualification rate."],

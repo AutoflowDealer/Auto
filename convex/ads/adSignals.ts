@@ -65,7 +65,7 @@ export function campaignSignals(campaigns: Campaign[], tracked: Map<Id<"adCampai
   return [
     ...compare(costs, "qualifiedCost", period),
     ...compare(rates, "qualification", period),
-    ...(starts.length === paid.length && paid.length === campaigns.length ? compare(starts, "conversation", window) : []),
+    ...(starts.length === paid.length ? compare(starts, "conversation", window) : []),
   ];
 }
 

@@ -25,7 +25,12 @@ export const claim = internalMutation({
     const connection = await findConnection(ctx, orgId);
     if (connection?.status !== "healthy" || connection.identityVersion === undefined) return null;
     const clock = await adviceClock(ctx, connection);
-    if (!clock?.due) return null;
+    if (!clock) return null;
+    // Expire yesterday's copy even for an idle tab with no new sync to invalidate its subscription.
+    if (connection.dailyAdvice && connection.dailyAdvice.day !== clock.day) {
+      await ctx.db.patch(connection._id, { dailyAdvice: undefined });
+    }
+    if (!clock.due) return null;
     const startedAt = Date.now();
     const prior = today(connection, clock.day);
     if (prior && (prior.items.every(s => s.copy) || prior.attempts >= 2 ||
