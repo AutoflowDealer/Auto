@@ -676,18 +676,15 @@ async function settleOpening(must, fixture) {
   const slips = async () => rows(await must("query", "payroll:listRunItems", { orgId, runId }));
   const draft = await slips();
   equal(draft.length, 1, "one draft payslip");
-  // The trusted main fixture must exercise both sides of the SCRUM-1207 transition.
-  const planned = "reviewKey" in draft[0];
-  equal(planned, fixture.supportsPlans, "consistent advance and payroll contracts");
-  if (planned) {
-    equal(draft[0].advanceDeductionMinor, 0, "no payroll deduction without an instruction");
-    equal(draft[0].netMinor, 50003, "native payroll netMinor before instruction");
-    await must("mutation", "payroll:setAdvancePlan", {
-      orgId, advanceId: sourceFor("advance"), expectedRevision: 0, expectedRecoveredMinor: 0,
-      installments: [{ date: Date.UTC(year, month, 1), amount: 30.001 }],
-    });
-  }
-  const review = planned ? { reviewed: (await slips()).map(slip => id(slip.reviewKey)) } : {};
+  equal(fixture.supportsPlans, true, "advance schedule contract");
+  id(draft[0].reviewKey);
+  equal(draft[0].advanceDeductionMinor, 0, "no payroll deduction without an instruction");
+  equal(draft[0].netMinor, 50003, "native payroll netMinor before instruction");
+  await must("mutation", "payroll:setAdvancePlan", {
+    orgId, advanceId: sourceFor("advance"), expectedRevision: 0, expectedRecoveredMinor: 0,
+    installments: [{ date: Date.UTC(year, month, 1), amount: 30.001 }],
+  });
+  const review = { reviewed: (await slips()).map(slip => id(slip.reviewKey)) };
   await must("mutation", "payroll:approveRun", { orgId, runId, ...review });
   const payslips = await slips();
   equal(payslips.length, 1, "one actual employee payslip");
@@ -701,7 +698,7 @@ async function settleOpening(must, fixture) {
   ])
     equal(payslips[0][String(field)], amount, `native payroll ${field}`);
   const beforePayRows = await journals(must, orgId), beforePay = beforePayRows.length;
-  const payout = { orgId, runId, method: "CASH", ...(planned ? { approvalRevision: 1 } : {}) };
+  const payout = { orgId, runId, method: "CASH", approvalRevision: 1 };
   await must("mutation", "payroll:payRun", payout);
   await refuses(
     () => must("mutation", "payroll:payRun", payout),
@@ -775,7 +772,7 @@ async function settleOpening(must, fixture) {
     openingDebitsMinor: 1924016,
     openingCreditsMinor: 1924016,
     closedSnapshotCompared: true,
-    payrollContract: planned ? "DEALER_INSTRUCTION" : "LEGACY",
+    payrollContract: "DEALER_INSTRUCTION",
     nativeSettlements: ["CLAIM", "OTHER_PAYABLE", "PAYROLL"],
     scope:
       "synthetic disposable organization; public API and native ledger readers",
