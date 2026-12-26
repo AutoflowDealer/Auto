@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { FinanceComparisonResult } from "../hooks/useFinanceComparison";
@@ -29,6 +30,7 @@ export function FinanceCompanyCard({
   const { isRtl, t } = useLanguage();
   const money = useMoneyDisplay();
 
+  const info = useId();
   const blocked = !result.feesConfigured || result.exceedsValuation;
   const docs = result.companyDocs ?? [];
 
@@ -37,6 +39,8 @@ export function FinanceCompanyCard({
       <button
         type="button"
         disabled={blocked}
+        aria-label={result.companyName}
+        aria-describedby={info + "-terms" + (result.feesConfigured && result.monthlyInstallment !== undefined ? " " + info + "-monthly" : "") + (blocked ? " " + info + "-reason" : "")}
         aria-pressed={selected && !blocked}
         onClick={() => onSelect(result.companyId)}
         className={cn(
@@ -53,7 +57,7 @@ export function FinanceCompanyCard({
               </span>
             )}
           </span>
-          <span className="block text-sm text-muted-foreground">
+          <span id={info + "-terms"} className="block text-sm text-muted-foreground">
             {t("ProfitRate")} <bdi>{result.profitRate}%</bdi>
             {result.feesConfigured && result.totalFinancedAmount !== undefined && (
               <> · {t("FinancedAmount")} <bdi>{money.format(result.totalFinancedAmount)}</bdi></>
@@ -61,13 +65,13 @@ export function FinanceCompanyCard({
           </span>
         </span>
         {result.feesConfigured && result.monthlyInstallment !== undefined && (
-          <span className="min-w-0">
+          <span id={info + "-monthly"} className="min-w-0">
             <span className="block text-sm text-muted-foreground">{t("MonthlyInstallment")}</span>
             <bdi className="text-xl font-extrabold tabular-nums">{money.format(result.monthlyInstallment)}</bdi>
           </span>
         )}
         {blocked && (
-          <span className="basis-full font-bold text-(--show-amber-text)">
+          <span id={info + "-reason"} className="basis-full font-bold text-(--show-amber-text)">
             {result.feesConfigured ? t("ExceedsLimit") : t("FeesNotConfigured")}
             {!result.feesConfigured && <span className="block text-sm font-normal">{t("ConfigureFeesInSettings")}</span>}
             {result.exceedsValuation && result.totalFinancedAmount !== undefined && result.minimumDownPayment !== undefined && (
@@ -82,7 +86,7 @@ export function FinanceCompanyCard({
       {(result.totalProfit !== undefined || docs.length > 0 || !!result.takafulAmount) && (
         <details className="group px-3 text-sm">
           <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 font-bold text-(--show-accent-text)">
-            {t("WizOfferDetails")}<ChevronDown className="size-4 group-open:rotate-180" aria-hidden />
+            <span>{t("WizOfferDetails")}</span><bdi className="sr-only">{result.companyName}</bdi><ChevronDown className="size-4 group-open:rotate-180" aria-hidden />
           </summary>
           <div className="space-y-1 pb-4">
             {result.totalProfit !== undefined && <p>{t("TotalProfit")} <bdi>{money.format(result.totalProfit)}</bdi></p>}

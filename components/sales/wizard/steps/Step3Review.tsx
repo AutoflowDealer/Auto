@@ -28,6 +28,7 @@ import { buildWizardQuotePayload } from "../quotePayload";
 import type { QuoteCompletionLock } from "./quoteCompletionLock";
 
 export function Step3Review({
+  canChangePayment,
   paymentType,
   wizardData,
   selectedCustomer,
@@ -37,6 +38,7 @@ export function Step3Review({
   submission,
   onSuccess,
 }: {
+  canChangePayment: boolean;
   paymentType: "CASH" | "INSTALLMENT";
   wizardData: any;
   selectedCustomer: Doc<"customers">;
@@ -294,7 +296,7 @@ export function Step3Review({
             <button type="button" disabled={isSubmitting} onClick={() => onStep(1)} className={quietLink}>
               {t("WizReviewCar")}
             </button>
-            {paymentType === "INSTALLMENT" && (
+            {canChangePayment && (
               <button type="button" disabled={isSubmitting} onClick={() => onStep(2)} className={quietLink}>
                 {t("WizReviewPayment")}
               </button>

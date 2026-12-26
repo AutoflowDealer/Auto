@@ -54,6 +54,9 @@ test("the lowest selectable payment comes first, while selection and blocked rea
   expect(rows[3].textContent).toContain("FeesNotConfigured");
   fireEvent.click(rows[2]);
   fireEvent.click(rows[3]);
+  expect(rows[1].getAttribute("aria-label")).toBe("Current");
+  const summary = screen.getAllByText("WizOfferDetails")[0].closest("summary");
+  expect(summary?.textContent).toContain("Lowest");
   fireEvent.click(screen.getAllByText("WizOfferDetails")[0]);
   expect(choose).not.toHaveBeenCalled();
   fireEvent.click(rows[0]);

@@ -446,6 +446,7 @@ function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLin
       )}
       {step === 4 && customer && pays && !financeUnavailable && (
         <Step3Review
+          canChangePayment={financed || (!isSeveralCars(draft) && types?.includes("INSTALLMENT") === true)}
           paymentType={pays}
           wizardData={stored.wizardData}
           selectedCustomer={customer}

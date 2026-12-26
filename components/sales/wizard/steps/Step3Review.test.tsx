@@ -93,6 +93,7 @@ function renderReview(
 ) {
   return render(
     <ReviewWithLock
+      canChangePayment
       paymentType="INSTALLMENT"
       wizardData={{
         vehicleId: VEHICLE,

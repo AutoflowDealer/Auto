@@ -30,7 +30,7 @@ const SHOTS = resolve(RUN_DIR, "shots");
 
 const STATES = [
   "loading", "draft", "choose", "choose-source", "source", "main", "missing", "low", "held", "several",
-  "pay", "pay-several", "finance", "finance-low", "finance-manual", "customer", "customer-new", "customer-chosen", "review", "review-cash", "ready", "ready-finance",
+  "pay", "pay-several", "finance", "finance-low", "finance-manual", "customer", "customer-new", "customer-chosen", "review", "review-cash", "ready", "ready-receipts", "ready-finance",
 ] as const;
 const WIDTHS = [1440, 390, 320] as const;
 /** Wide fallback fonts, so a pass here is a pass on CI's Linux (see `deals-list.visual.spec.ts`). */

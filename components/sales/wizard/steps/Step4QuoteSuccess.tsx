@@ -5,13 +5,11 @@ import Link from "next/link";
 import { Doc, Id } from "@/convex/_generated/dataModel";
 import { PaymentType, WizardData } from "../types";
 import { StatusPanel } from "@/components/page-kit/StatusPanel";
-import { mainButton, outlineButton } from "@/components/page-kit/styles";
-import { cn } from "@/lib/utils";
+import { QuoteTools, primaryAction, secondaryAction } from "./QuoteTools";
 import { Button } from "@/components/ui/button";
-import { CheckCircle2, FileDown, LogOut, HandCoins, FileText, BadgeCheck } from "lucide-react";
+import { FileText, BadgeCheck, LogOut } from "lucide-react";
 import { QuotePrintTemplate } from "../../QuotePrintTemplate";
 import { RecordDepositDialog } from "../components/RecordDepositDialog";
-import { DepositReceiptVouchers } from "@/components/deposits/DepositReceiptVouchers";
 import { QuoteDepositManager } from "@/components/deposits/QuoteDepositManager";
 import { QuoteDepositRequests } from "@/components/deposits/DepositRequests";
 import { usePermissions } from "@/hooks/use-permissions";
@@ -32,10 +30,6 @@ import { creationQuotationNoteKey } from "./creationQuotationNote";
 import { CompletedCashSaleLinks } from "./CompletedCashSaleLinks";
 import { OpenCashDealAction, cashDealOffered } from "./OpenCashDealAction";
 import { useQuoteCompletionLock } from "./quoteCompletionLock";
-
-const actionLayout = "h-auto min-h-11 min-w-0 w-full whitespace-normal py-3 @min-[540px]:w-fit";
-const primaryAction = cn(mainButton, actionLayout);
-const secondaryAction = cn(outlineButton, actionLayout);
 
 interface Step4QuoteSuccessProps {
   paymentType: PaymentType;
@@ -369,7 +363,7 @@ export function Step4QuoteSuccess({
               )}
             </div>
           ) : null}
-          <div className="mt-4 flex flex-wrap items-center gap-3 [&_button]:min-h-11 [&_a]:min-h-11">
+          <div className="mt-4 flex flex-wrap items-center gap-3 empty:hidden [&_button]:min-h-11 [&_a]:min-h-11">
             {paymentType === "INSTALLMENT" && (
               applicationId ? (
                 // SCRUM-417: straight into the deal just created — the screen
@@ -403,93 +397,19 @@ export function Step4QuoteSuccess({
                 </Button>
               )
             )}
-
-            {paymentType === "CASH" && !applicationId && (
-              saleSubmitted ? (
-                <CompletedCashSaleLinks orgId={activeOrgId} deals={completedDeals} t={t as (key: string) => string} />
-              ) : (
-                <Button
-                  onClick={handleSubmitSale}
-                  disabled={
-                    completion.busy !== null ||
-                    !quote ||
-                    !me ||
-                    // A car on this quote refuses the deposit treatment, or only
-                    // some of them are confirmed. Either way the deal cannot be
-                    // submitted coherently — and letting it through produced a
-                    // refusal naming no vehicle, on a multi-car quote.
-                    !depositDecision.canSubmit
-                  }
-                  variant="outline"
-                  size="lg"
-                  className={secondaryAction}
-                >
-                  <BadgeCheck className="w-4 h-4 me-2" />
-                  {isCompletingSale
-                    ? (t("Saving" as any) || "Saving...")
-                    : (t("SubmitSale" as any) ?? "Submit Sale")}
-                </Button>
-              )
-            )}
-
-            {/* SCRUM-455: a single-car cash quote of a showroom-owned car can also run as a deal. Once it does, the
-                standalone completion above is withdrawn: the deal finishes the sale. */}
-            {paymentType === "CASH" && !saleSubmitted && (
-              <OpenCashDealAction orgId={activeOrgId} quoteId={quoteId} applicationId={applicationId}
-                offered={hasPermission(PERMISSIONS.CREATE_SALES) && cashDealOffered({ quote, selectedVehicle, selectedVehicles })}
-                completion={completion} t={t as (key: string) => string} onOpened={setApplicationId} />
-            )}
           </div>
         </StatusPanel>
-        <section aria-labelledby="quote-tools" className="space-y-3">
-          <h2 className="text-lg font-extrabold" id="quote-tools">{t("WizQuoteActions")}</h2>
-          <div className="flex flex-wrap items-center gap-3 [&_button]:min-h-11">
-            <Button
-              onClick={handleDownload}
-              variant="outline"
-              className={paymentType === "CASH" && !applicationId && !saleSubmitted ? primaryAction : secondaryAction}
-              size="lg"
-            >
-              <FileDown className="w-4 h-4 me-2" />
-              {t("DownloadPDFQuote" as any)}
-            </Button>
-
-            <Button
-              onClick={() => setDepositDialogOpen(true)}
-              disabled={saleSubmitted}
-              variant="outline"
-              size="lg"
-              className={secondaryAction}
-            >
-              <HandCoins className="w-4 h-4 me-2" />
-              {canRecordDeposit
-                ? t(receipts.length ? "RecordAdditionalDeposit" : "RecordDeposit")
-                : t(receipts.length ? "RequestAdditionalDeposit" : "RequestDeposit")}
-            </Button>
-
-            {receipts.some(({ status }) => status === "HELD" || status === "APPLIED") && (
-              <Button type="button" variant="outline" disabled size="lg" className={secondaryAction}>
-                <CheckCircle2 className="size-4 me-2" aria-hidden />
-                {t("DepositRecorded")}
-              </Button>
-            )}
-
-            {activeOrgId && receipts.length > 0 && (
-              <DepositReceiptVouchers
-                orgId={activeOrgId}
-                receipts={receipts}
-                branding={orgBranding}
-                truncated={receiptHistory?.truncated}
-              />
-            )}
-          </div>
-        </section>
-        <div className="flex justify-end border-t pt-4">
-          <Button onClick={onClose} disabled={!onClose} variant="outline" size="lg" className={secondaryAction}>
-            <LogOut className="me-2 size-4 rtl:rotate-180" aria-hidden />
-            {t("DoneClose")}
-          </Button>
-        </div>
+        <QuoteTools
+          activeOrgId={activeOrgId}
+          receipts={receipts}
+          orgBranding={orgBranding}
+          truncated={receiptHistory?.truncated}
+          canRecordDeposit={canRecordDeposit}
+          saleSubmitted={saleSubmitted}
+          highlightDownload={paymentType === "CASH" && !applicationId && !saleSubmitted}
+          onDownload={handleDownload}
+          onDeposit={() => setDepositDialogOpen(true)}
+        />
       </div>
 
       {/* Which car is in the way, and why. This was computed and thrown away:
@@ -569,6 +489,48 @@ export function Step4QuoteSuccess({
           ))}
         </div>
       ) : null}
+
+      <div className="mt-6 flex flex-wrap items-center gap-3 border-t pt-4 print:hidden [&_button]:min-h-11 [&_a]:min-h-11">
+        {paymentType === "CASH" && !applicationId && (
+          saleSubmitted ? (
+            <CompletedCashSaleLinks orgId={activeOrgId} deals={completedDeals} t={t as (key: string) => string} />
+          ) : (
+            <Button
+              onClick={handleSubmitSale}
+              disabled={
+                completion.busy !== null ||
+                !quote ||
+                !me ||
+                // A car on this quote refuses the deposit treatment, or only
+                // some of them are confirmed. Either way the deal cannot be
+                // submitted coherently — and letting it through produced a
+                // refusal naming no vehicle, on a multi-car quote.
+                !depositDecision.canSubmit
+              }
+              variant="outline"
+              size="lg"
+              className={secondaryAction}
+            >
+              <BadgeCheck className="w-4 h-4 me-2" />
+              {isCompletingSale
+                ? (t("Saving" as any) || "Saving...")
+                : (t("SubmitSale" as any) ?? "Submit Sale")}
+            </Button>
+          )
+        )}
+
+        {/* SCRUM-455: a single-car cash quote of a showroom-owned car can also run as a deal. Once it does, the
+            standalone completion above is withdrawn: the deal finishes the sale. */}
+        {paymentType === "CASH" && !saleSubmitted && (
+          <OpenCashDealAction orgId={activeOrgId} quoteId={quoteId} applicationId={applicationId}
+            offered={hasPermission(PERMISSIONS.CREATE_SALES) && cashDealOffered({ quote, selectedVehicle, selectedVehicles })}
+            completion={completion} t={t as (key: string) => string} onOpened={setApplicationId} />
+        )}
+        <Button onClick={onClose} disabled={!onClose} variant="outline" size="lg" className={secondaryAction}>
+          <LogOut className="me-2 size-4 rtl:rotate-180" aria-hidden />
+          {t("DoneClose")}
+        </Button>
+      </div>
 
       <RecordDepositDialog
         open={depositDialogOpen}
