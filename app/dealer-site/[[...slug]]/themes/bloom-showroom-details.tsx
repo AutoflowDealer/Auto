@@ -106,10 +106,8 @@ export function BloomDetail({ props, copy, vehicle, contact, listHref, financeHr
   const index = Math.min(photo, Math.max(0, photos.length - 1));
   const showPhoto = (offset: number) => photos.length && setPhoto((index + offset + photos.length) % photos.length);
   const title = [vehicle.make, vehicle.model, vehicle.year].join(" ");
-  const previous = props.isArabic ? ChevronRight : ChevronLeft;
-  const next = props.isArabic ? ChevronLeft : ChevronRight;
-  const Previous = previous;
-  const Next = next;
+  const Previous = props.isArabic ? ChevronRight : ChevronLeft;
+  const Next = props.isArabic ? ChevronLeft : ChevronRight;
   const specs = [
     [copy("اللون", "Colour"), vehicle.exteriorColor],
     [copy("الوقود", "Fuel"), vehicle.fuelType],
@@ -128,11 +126,12 @@ export function BloomDetail({ props, copy, vehicle, contact, listHref, financeHr
 
   return <main><div className="wrap crumb"><Link className="link" href={listHref}>{copy("كل السيارات", "All cars")}</Link></div>
     <div className="wrap cp"><div className="main"><div className="media">
-      <div className="tabs" role="tablist" aria-label={copy("معرض السيارة", "Vehicle gallery")} onKeyDown={event => {
+      <div className="tabs" role="tablist" tabIndex={-1} aria-label={copy("معرض السيارة", "Vehicle gallery")} onKeyDown={event => {
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
-        const nextTab = event.key === "Home" ? "images" : event.key === "End" ? "wear" : galleryTab === "images" ? "wear" : "images";
-        chooseGalleryTab(nextTab, true);
+        if (event.key === "Home") chooseGalleryTab("images", true);
+        else if (event.key === "End") chooseGalleryTab("wear", true);
+        else chooseGalleryTab(galleryTab === "images" ? "wear" : "images", true);
       }}>
         <button ref={imagesTab} type="button" id="bloom-images-tab" role="tab" aria-selected={galleryTab === "images"}
           aria-controls="bloom-images" tabIndex={galleryTab === "images" ? 0 : -1} onClick={() => chooseGalleryTab("images")}>{copy("الصور", "Photos")} <bdi>({photos.length})</bdi></button>
