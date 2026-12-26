@@ -10,7 +10,7 @@ import { BloomDetail, BloomFinance, BloomLeadForm } from "./bloom-showroom-detai
 import "./bloom-showroom.css";
 
 import { BloomHome } from "./bloom-showroom-home";
-import { availableFilters, CONDITIONS, conditionName, matchesFilters, readFilters, sortedVehicles, VehicleCard, type Filters, type Localize, type SiteHref } from "./bloom-showroom-inventory";
+import { availableFilters, CONDITIONS, homeSearchFilters, conditionName, matchesFilters, readFilters, sortedVehicles, VehicleCard, type Filters, type Localize, type SiteHref } from "./bloom-showroom-inventory";
 
 export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
   const copy: Localize = (ar, en) => props.isArabic ? ar : en;
@@ -36,7 +36,8 @@ export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
   const home = page === "home";
   const makeOptions = [...new Set(inventory.map(vehicle => vehicle.make).filter(Boolean))];
   const fuelOptions = [...new Set(inventory.flatMap(vehicle => vehicle.fuelType ? [vehicle.fuelType] : []))];
-  const filters = availableFilters(requested, makeOptions, fuelOptions, publishedPrice, financeEnabled);
+  const available = availableFilters(requested, makeOptions, fuelOptions, publishedPrice, financeEnabled);
+  const filters = home ? homeSearchFilters(available) : available;
   const candidates = inventory.filter(vehicle => matchesFilters(vehicle, filters, site.financeCompany));
   const results = sortedVehicles(candidates.filter(vehicle => !filters.condition || vehicle.websiteCondition === filters.condition), filters.sort);
   const featured = (props.featuredVehicles?.length ? props.featuredVehicles : inventory).slice(0, 5);

@@ -12,9 +12,8 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
-import { WEBSITE_TEMPLATE_OPTIONS } from "@/lib/website/websiteTemplates";
 import { PartFrame } from "./PartFrame";
-import { designKey, FIRST_COLOURS, isBloom, isKinetic, showsBadge, type Part } from "./siteFacts";
+import { availableDesigns, designKey, FIRST_COLOURS, isBloom, isKinetic, showsBadge, type Part } from "./siteFacts";
 import type { SiteEdits } from "./useSite";
 
 export function LookPart({ orgId, site, onGo }: Readonly<{
@@ -27,7 +26,7 @@ export function LookPart({ orgId, site, onGo }: Readonly<{
   const { settings } = site.site;
   const { defaultLanguage, supportedLanguages } = values.languages;
   const both = supportedLanguages.length > 1;
-  const designs = WEBSITE_TEMPLATE_OPTIONS.filter(({ id }) => !isBloom(id) || site.site.canUseBloom === true);
+  const designs = availableDesigns(site.site);
   const available = designs.some(({ id }) => id === values.templateId);
   const options = designs.map(({ id }) => [id, t(designKey(id))] as const);
   return (

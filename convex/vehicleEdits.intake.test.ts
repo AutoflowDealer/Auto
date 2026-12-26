@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { setup as setupFixture } from "../test-utils/vehicleEditsFixture";
 import { api, internal } from "./_generated/api";
 
@@ -56,6 +56,56 @@ describe("Vehicle equipment approval", () => {
     expect(
       await t.run((ctx) => ctx.db.query("vehicleEdits").first()),
     ).toBeNull();
+  });
+  it("blocks photo provider access in a configured pilot preview", async () => {
+    const { t, orgId, salespersonId, asSalesperson } = await setup();
+    await t.run(async (ctx) => {
+      const settings = {
+        draftsEnabled: true,
+        updatedAt: Date.now(),
+        updatedBy: salespersonId,
+      };
+      await ctx.db.insert("aiSettings", settings);
+      await ctx.db.insert("aiOrgSettings", { orgId, ...settings });
+      await ctx.db.insert("aiProviderKeys", {
+        provider: "anthropic",
+        ciphertext: "sealed",
+        iv: "iv",
+        last4: "test",
+        keyVersion: 1,
+        setAt: Date.now(),
+        setBy: salespersonId,
+      });
+    });
+    const providerFetch = vi.fn();
+    vi.stubGlobal("fetch", providerFetch);
+    vi.stubEnv("VEHICLE_PHOTO_PILOT_ORG_IDS", orgId);
+    vi.stubEnv("AUTOFLOW_DEPLOYMENT_CLASS", "preview");
+    vi.stubEnv(
+      "CONVEX_CLOUD_URL",
+      "https://synthetic-intake-preview.convex.cloud",
+    );
+    try {
+      expect(
+        await asSalesperson.query(api.vehicleAssist.photoAvailable, { orgId }),
+      ).toBe(false);
+      expect(
+        await asSalesperson.mutation(internal.vehicleAssist.preparePhoto, {
+          orgId,
+        }),
+      ).toBeNull();
+      expect(
+        await asSalesperson.action(api.vehicleAssist.identify, {
+          orgId,
+          jpeg: "/9j/" + "A".repeat(128),
+          carPhotoConfirmed: true,
+        }),
+      ).toBeNull();
+      expect(providerFetch).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
   it("keeps photo processing off outside the pilot while allowing catalog lookup", async () => {
     const { orgId, asSalesperson } = await setup();
@@ -117,7 +167,9 @@ describe("Vehicle equipment approval", () => {
       requestId,
       status: "REJECTED",
     });
-    expect((await t.run((ctx) => ctx.db.get(requestId)))?.status).toBe("REJECTED");
+    expect((await t.run((ctx) => ctx.db.get(requestId)))?.status).toBe(
+      "REJECTED",
+    );
   });
   it("redacts foreign names in vehicle history", async () => {
     const { t, orgId, asManager, vehicleId } = await setup();
@@ -289,12 +341,22 @@ describe("Vehicle equipment approval", () => {
           ],
         }),
       );
-      await expect(asManager.mutation(api.vehicleEdits.resolve, {
-        orgId, requestId, status: "APPROVED",
-      })).rejects.toThrow("Review the proposed vehicle fields");
-      expect((await t.run(ctx => ctx.db.get(requestId)))?.status).toBe("PENDING");
-      expect(await t.run(ctx => ctx.db.query("vehicles").collect())).toHaveLength(1);
-      expect(await t.run(ctx => ctx.db.query("orgCustomFieldValues").collect())).toHaveLength(0);
+      await expect(
+        asManager.mutation(api.vehicleEdits.resolve, {
+          orgId,
+          requestId,
+          status: "APPROVED",
+        }),
+      ).rejects.toThrow("Review the proposed vehicle fields");
+      expect((await t.run((ctx) => ctx.db.get(requestId)))?.status).toBe(
+        "PENDING",
+      );
+      expect(
+        await t.run((ctx) => ctx.db.query("vehicles").collect()),
+      ).toHaveLength(1);
+      expect(
+        await t.run((ctx) => ctx.db.query("orgCustomFieldValues").collect()),
+      ).toHaveLength(0);
       await resolve();
       const values = await t.run((ctx) =>
         ctx.db.query("orgCustomFieldValues").collect(),

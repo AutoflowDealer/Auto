@@ -171,6 +171,11 @@ export const anthropicExpenseProvider: ExpenseProvider = async (request) =>
 export const anthropicLeadReadingProvider: LeadReadingProvider = async (request) =>
   await callStructured(request, LEAD_READING_OUTPUT_SCHEMA, LEAD_READING_CALL);
 
+/** Anonymous ads comparisons. One structured call, with retries controlled by the daily claim. */
+export async function writeAdExplanations(request: DraftProviderRequest, schema: Record<string, unknown>) {
+  return await callStructured(request, schema, LEAD_READING_CALL);
+}
+
 /** Admin "test connection": can this key read the draft model? */
 export async function testAnthropicConnection(args: { apiKey: string }): Promise<ConnectionTestResult> {
   try {
