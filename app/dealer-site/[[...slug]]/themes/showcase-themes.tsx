@@ -2171,7 +2171,7 @@ function DetailActionButtons({
         <Sparkles size={16} />
         {copy.requestFinance}
       </Link>
-      <a
+      {!props.isPreviewMode && <a
         href={`https://wa.me/?text=${encodeURIComponent(shareMessage)}`}
         className="wf-detail-action"
         target="_blank"
@@ -2179,7 +2179,7 @@ function DetailActionButtons({
       >
         <Share2 size={16} />
         {copy.shareVehicle}
-      </a>
+      </a>}
     </div>
   );
 }
