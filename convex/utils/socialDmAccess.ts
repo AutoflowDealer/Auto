@@ -58,10 +58,14 @@ export async function saveDeliveredReply(
   }
   const event = await requireOwnedRow(ctx, target.orgId, table, eventId);
   const checked = { ...stamp, dmContactChecked: true };
-  if (getDocumentSize({ ...event, ...checked }) > 1024 * 1024) {
+  // A patch removes a draft link when its value is undefined. Size the stored document.
+  const { manualReplyAiDraftId: _prior, ...stored } = event;
+  const { manualReplyAiDraftId, ...fields } = checked;
+  const projected = { ...stored, ...fields, ...(manualReplyAiDraftId ? { manualReplyAiDraftId } : {}) };
+  if (getDocumentSize(projected) > 1024 * 1024) {
     // Never lose a receipt to the new marker. The operator can see and resolve the unchecked row.
     console.error("DM contact marker at document limit", eventId);
-    await ctx.db.patch(eventId, stamp);
+    await ctx.db.patch(eventId, { ...stamp, dmContactChecked: undefined });
     return;
   }
   await ctx.db.patch(eventId, checked);

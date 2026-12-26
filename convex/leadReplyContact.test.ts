@@ -1,10 +1,11 @@
 import { getDocumentSize } from "convex/values";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { registerRateLimiter } from "../test-utils/convexTest";
 import { adsModules } from "../test-utils/metaAdsFixtures";
 import { connectedAdsOrg } from "../test-utils/metaOwnershipFixtures";
 import { readSocialConversationSyncCount, resetSocialConversationSyncCount } from "./aggregates";
 import { saveDeliveredReply, socialLeadAtIntake } from "./utils/socialDmAccess";
-import { internal } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 
 const modules = adsModules(import.meta.glob("./**/*.*s"));
 
@@ -19,14 +20,14 @@ afterEach(() => {
 });
 
 async function setup() {
-  const { t, orgId, otherOrgId } = await connectedAdsOrg(modules);
+  const { t, orgId, otherOrgId, owner } = await connectedAdsOrg(modules);
   const actor = await t.run(async ctx => (await ctx.db.query("users").take(5)).find(user => user.clerkId === "ads_owner"));
   if (!actor) throw new Error("Missing actor");
-  return { t, orgId, otherOrgId, actor: actor._id };
+  return { t, orgId, otherOrgId, owner, actor: actor._id };
 }
 
 async function historySetup() {
-  const { t, orgId, otherOrgId, actor } = await setup();
+  const { t, orgId, otherOrgId, actor, owner } = await setup();
   const ids = await t.run(async ctx => {
     const customerId = await ctx.db.insert("customers", { orgId, firstName: "Buyer", lastName: "Test" });
     const leadId = await ctx.db.insert("leads", { orgId, customerId, stage: "NEW", source: "Messenger",
@@ -35,7 +36,7 @@ async function historySetup() {
       senderInstagramId: "buyer", externalId: "existing" });
     return { orgId, otherOrgId, customerId, leadId, eventId };
   });
-  return { ...ids, t, actor };
+  return { ...ids, t, actor, owner };
 }
 
 async function repair(t: Awaited<ReturnType<typeof setup>>["t"], platform: "instagram" | "facebook") {
@@ -217,17 +218,39 @@ test.each(["deleted", "full"] as const)("a %s lead keeps a DM receipt without ga
   expect((await t.run(ctx => ctx.db.get(leadId)))?.lastDmContact).toBeUndefined();
 });
 
-test("a receipt that fits without a marker stays recorded for operator review", async () => {
+test.each(["before", "during", "after"] as const)(
+  "restoration preserves only a reply delivered outside the removed window (%s)", async when => {
+    const { t, owner, orgId, customerId, leadId, eventId, actor } = await historySetup();
+    registerRateLimiter(t);
+    const start = Date.now();
+    const at = start + ({ before: 1, during: 3, after: 5 }[when] * 1000);
+    vi.setSystemTime(start + 2000);
+    await owner.mutation(api.leads.softDelete, { orgId, leadId });
+    vi.setSystemTime(start + 4000);
+    await owner.mutation(api.leadLifecycle.bringBack, { orgId, leadId, action: "restore" });
+    vi.setSystemTime(start + 6000);
+    await t.run(ctx => ctx.db.patch(eventId, { leadId, adReferral: { adId: "9001", at: start },
+      manualRepliedByUserId: actor, manualRepliedAt: at }));
+    const expected = when === "during" ? undefined : at;
+    await t.mutation(internal.leadReplies.finishDmContact, { eventId, customerId, leadId, at });
+    expect((await t.run(ctx => ctx.db.get(leadId)))?.lastDmContact?.at).toBe(expected);
+    await t.run(ctx => ctx.db.patch(leadId, { lastDmContact: undefined }));
+    expect(await repair(t, "instagram")).toBe(when === "during" ? 0 : 1);
+    expect((await t.run(ctx => ctx.db.get(leadId)))?.lastDmContact?.at).toBe(expected);
+  });
+
+test.each([false, true])("a receipt that fits only without the marker stays recorded (repeat %s)", async repeat => {
   const { t, eventId, orgId, leadId, customerId, actor } = await historySetup();
-  const reply = { manualRepliedAt: Date.now(), manualReplyText: "OK", manualRepliedByUserId: actor };
+  const reply = { manualRepliedAt: Date.now(), manualReplyText: "OK".repeat(30), manualRepliedByUserId: actor };
   await t.runUnwrapped(async ctx => {
     const event = await ctx.db.get(eventId);
     if (!event) throw new Error("Missing event");
     const length = 1024 * 1024 - getDocumentSize({ ...event, ...reply, leadId, text: "" }) - 2;
-    await ctx.db.patch(eventId, { leadId, text: "x".repeat(length) });
+    await ctx.db.patch(eventId, { leadId, text: "x".repeat(length),
+      ...(repeat ? { ...reply, manualReplyText: "OK", dmContactChecked: true } : {}) });
   });
   await t.mutation(internal.instagramEngagement.saveManualReply, {
-    instagramEventId: eventId, manualRepliedByUserId: actor, manualReplyText: "OK", dmTarget: { orgId, customerId, leadId },
+    instagramEventId: eventId, manualRepliedByUserId: actor, manualReplyText: reply.manualReplyText, dmTarget: { orgId, customerId, leadId },
   });
   const event = await t.run(ctx => ctx.db.get(eventId));
   expect(event?.manualRepliedAt).toBe(reply.manualRepliedAt);

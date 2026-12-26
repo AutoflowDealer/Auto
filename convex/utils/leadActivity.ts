@@ -17,6 +17,17 @@ export async function recordDmContact(ctx: MutationCtx, event: Doc<"instagramEve
   if (lead?.orgId !== orgId || lead.customerId !== customerId ||
       at < Math.floor(lead._creationTime) || at < (lead.adAttribution?.capturedAt ?? 0)) return false;
   if (lead.isDeleted && (lead.deletedAt === undefined || at >= lead.deletedAt)) return false;
+  // Restoring clears deletedAt. A delayed reply must use the removal window at delivery.
+  if (lead.updatedAt !== undefined && lead.updatedAt >= at) {
+    const latest = (action: "DELETED" | "RESTORED") => ctx.db.query("leadActivities")
+      .withIndex("by_org_lead_action_time", q => q.eq("orgId", orgId).eq("leadId", leadId)
+        .eq("action", action).lte("createdAt", at)).order("desc").first();
+    const removal = await latest("DELETED");
+    if (removal) {
+      const restored = await latest("RESTORED");
+      if (!restored || restored.createdAt <= removal.createdAt) return false;
+    }
+  }
   if (lead.lastDmContact?.customerId === customerId && lead.lastDmContact.at >= at) return false;
   // Intake used to choose the first open lead even when several existed. A current
   // customer lookup cannot prove past membership. Only the original first-touch referral proves a legacy link.

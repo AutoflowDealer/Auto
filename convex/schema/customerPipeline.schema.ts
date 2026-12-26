@@ -140,6 +140,7 @@ export const customerPipelineTables = {
     createdAt: v.number(),
   })
     .index("by_org_lead", ["orgId", "leadId", "createdAt"])
+    .index("by_org_lead_action_time", ["orgId", "leadId", "action", "createdAt"])
     .index("by_org_created", ["orgId", "createdAt"]),
 
   leadAssignmentCursors: defineTable({
