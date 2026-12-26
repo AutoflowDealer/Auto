@@ -17,7 +17,10 @@ const messages = defineBilingualMessages({
   AdsAiExplanation: ["AI explanation", "توضيح بالذكاء الاصطناعي"],
   AdsSuggestionsOff: ["AI suggestions are off for this dealership.", "اقتراحات الذكاء الاصطناعي متوقفة لهذا المعرض."],
   AdsSuggestionsUnavailable: ["Suggestions will resume after a successful sync.", "بترجع الاقتراحات بعد ما تتحدّث الأرقام بنجاح."],
-  AdsSuggestionsEmpty: ["No suggestions yet.", "لسا ما في اقتراحات."],
+  AdsSuggestionsEmpty: [
+    "No suggestions yet. We check your campaigns daily at 8 AM and flag unusual costs or qualification rates.",
+    "لسّا ما في اقتراحات. بنراجع حملاتكم كل يوم الساعة ٨ الصبح وبننبّهكم إذا لفتتنا تكلفة أو نسبة تأهيل.",
+  ],
   AdsCampaigns: ["Campaigns", "الحملات"],
   AdsCampaignsPending: ["Campaigns appear here once the spending arrives from Facebook.", "الحملات بتبيّن هون بس يوصل المصروف من فيسبوك."],
   AdsCampaignsEmpty: ["No campaigns reported spending in this period.", "ما في حملات ظهر إلها مصروف بهالفترة."],

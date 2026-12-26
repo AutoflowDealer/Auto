@@ -185,8 +185,11 @@ test.each([["en", en], ["ar", ar]] as const)("opens and focuses only the suggest
 });
 
 test("AI off, a failed sync and a rules-only review stay distinct", () => {
-  dailyReport(null);
+  dailyReport([]);
   const { rerender } = render(<AdsPage />);
+  expect(screen.getByText(en.AdsSuggestionsEmpty)).not.toBeNull();
+  dailyReport(null);
+  rerender(<AdsPage />);
   expect(screen.getByText(en.AdsSuggestionsOff)).not.toBeNull();
   dailyReport([daily], true);
   rerender(<AdsPage />);
