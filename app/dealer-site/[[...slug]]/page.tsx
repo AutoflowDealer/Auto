@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/sonner";
+import { isDealerWebsiteHost } from "@/lib/dealerHost";
 import { Id } from "@/convex/_generated/dataModel";
 import { PREMIUM_THEME_COMPONENTS } from "./themes/theme-registry";
 import { StandardCatalog } from "./themes/standard-catalog";
@@ -308,18 +309,14 @@ export default function DealerSitePage() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const submitLead = useAction(api.websites.submitPublicLead);
 
-  // Host detection
+  // A platform page may resolve ?host only after the browser address is known.
   const hostParam = searchParams.get("host");
-  const [browserHost, setBrowserHost] = useState("");
+  const [browserHost, setBrowserHost] = useState<string | null>(null);
   useEffect(() => {
-    if (!hostParam) {
-      const h = window.location.hostname;
-      if (h && !h.includes("localhost") && !h.includes("vercel.app") && h !== "autoflowdealer.com" && !h.startsWith("www.")) {
-        setBrowserHost(h);
-      }
-    }
-  }, [hostParam]);
-  const liveHost = hostParam ?? browserHost;
+    const hostname = window.location.hostname;
+    setBrowserHost(isDealerWebsiteHost(hostname) ? hostname : "");
+  }, []);
+  const liveHost = browserHost === "" ? hostParam : browserHost;
   const previewOrgId = searchParams.get("previewOrgId") as Id<"organizations"> | null;
   const liveSite = useQuery(api.websites.resolveDomain, !previewOrgId && liveHost ? { host: liveHost } : "skip");
   const previewSite = useQuery(api.websites.preview, previewOrgId ? { orgId: previewOrgId } : "skip");

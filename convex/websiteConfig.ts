@@ -1,7 +1,15 @@
 export const WEBSITE_PLATFORM_DOMAIN = "autoflowdealer.com";
-export const WEBSITE_DOMAIN_TARGET = "sites.autoflowdealer.com";
+const DEALER_FALLBACK_SLUG = "sites";
+export const WEBSITE_DOMAIN_TARGET = `${DEALER_FALLBACK_SLUG}.${WEBSITE_PLATFORM_DOMAIN}`;
 
 export const RESERVED_WEBSITE_SUBDOMAINS = new Set([
+  // The SaaS fallback and dedicated service hosts cannot serve a dealer subdomain.
+  DEALER_FALLBACK_SLUG,
+  "convex",
+  "convex-site",
+  "clerk",
+  "accounts",
+  "clkmail",
   "www",
   "app",
   "admin",
@@ -116,11 +124,15 @@ export const WEBSITE_FORM_TYPES = [
 ] as const;
 
 export function normalizedWebsiteHost(host: string): string {
-  return host.trim().toLowerCase().replace(/:\d+$/, "").replace(/^www\./, "");
+  // An external hostname is verified individually. www and the apex have distinct ownership records.
+  const normalized = host.trim().toLowerCase().replace(/:\d+$/, "");
+  // AutoFlow alone redirects its apex to www while analytics is configured with the apex.
+  return normalized === "www." + WEBSITE_PLATFORM_DOMAIN ? WEBSITE_PLATFORM_DOMAIN : normalized;
 }
 
 export function normalizedCustomDomain(domain: string): string {
-  return normalizedWebsiteHost(domain).replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  // Registrar searches keep the existing bare-domain convention.
+  return normalizedWebsiteHost(domain).replace(/^www\./, "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
 }
 
 export function platformDomainForSlug(slug: string): string {
