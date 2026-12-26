@@ -12,7 +12,7 @@ import "./bloom-showroom.css";
 import { BloomHome } from "./bloom-showroom-home";
 import { CONDITIONS, conditionName, matchesFilters, readFilters, sortedVehicles, VehicleCard, type Filters, type Localize, type Payment, type SiteHref } from "./bloom-showroom-inventory";
 
-export function BloomShowroomTheme(props: ThemeProps) {
+export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
   const copy: Localize = (ar, en) => props.isArabic ? ar : en;
   const search = useSearchParams();
   const router = useRouter();
@@ -93,10 +93,11 @@ export function BloomShowroomTheme(props: ThemeProps) {
     props={props} saved={saved.includes(vehicle.id)} onSave={() => setSaved(current => current.includes(vehicle.id)
       ? current.filter(id => id !== vehicle.id) : [...current, vehicle.id])} />;
 
-  const inventoryNav = <Link href={href("/inventory")}>{copy("السيارات", "Cars")}</Link>;
-  const nav = <>{inventoryNav}{financeEnabled && <Link href={href("/finance")}>{copy("التمويل", "Finance")}</Link>}
-    {tradeEnabled && <Link href={href("/#trade")}>{copy("استبدال سيارتك", "Trade in")}</Link>}
-    <Link href={href("/branches")}>{copy("المعرض", "Showroom")}</Link></>;
+  const closeMenu = () => props.setMobileNavOpen(false);
+  const inventoryNav = <Link onClick={closeMenu} href={href("/inventory")}>{copy("السيارات", "Cars")}</Link>;
+  const nav = <>{inventoryNav}{financeEnabled && <Link onClick={closeMenu} href={href("/finance")}>{copy("التمويل", "Finance")}</Link>}
+    {tradeEnabled && <Link onClick={closeMenu} href={href("/#trade")}>{copy("استبدال سيارتك", "Trade in")}</Link>}
+    <Link onClick={closeMenu} href={href("/branches")}>{copy("المعرض", "Showroom")}</Link></>;
 
   const logo = <Link className="logo" href={href("/")} aria-label={profile.dealershipName}>
     {profile.logoUrl ? <img src={profile.logoUrl} alt={profile.dealershipName} /> : <strong>{profile.dealershipName}</strong>}
@@ -151,7 +152,7 @@ export function BloomShowroomTheme(props: ThemeProps) {
       {props.showLangToggle && <button type="button" className="icon" onClick={props.onToggleLang} lang={props.isArabic ? "en" : "ar"}>{copy("English", "العربية")}</button>}
       <button type="button" className="icon" id="menuBtn" aria-controls="menu" aria-expanded={props.mobileNavOpen} aria-label={copy("القائمة", "Menu")}
         onClick={() => props.setMobileNavOpen(!props.mobileNavOpen)}><Menu className="i" /></button>
-    </div><div id="menu" hidden={!props.mobileNavOpen} onClick={() => props.setMobileNavOpen(false)}>{nav}</div></header>
+    </div><div id="menu" hidden={!props.mobileNavOpen}>{nav}</div></header>
     {home ? <BloomHome {...{ props, copy, payment, effectiveFilters, heroVehicle, publishedPrice, financeEnabled, searchInventory, conditionControls, filters, changeFilters, makeField, fuelOptions, results, makeOptions, href, featured, card, tradeEnabled, renderShowroom }} />
       : page === "inventory" ? detail ? <BloomDetail key={detail.id} props={props} copy={copy} vehicle={detail} contact={contact}
         listHref={href("/inventory", filters)} financeHref={href("/finance")} driveEnabled={driveEnabled}

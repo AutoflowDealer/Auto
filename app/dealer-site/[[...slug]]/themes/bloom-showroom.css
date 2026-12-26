@@ -3,14 +3,14 @@
 /* Colours sampled from the Bloom Cars lotus wave banner. One radius (12px), one accent (--blue). */
 .bloom-showroom {
   color-scheme: light;
+  scroll-padding-top: 88px;
+  background: var(--paper); color: var(--ink); font: 16px/1.65 'IBM Plex Sans Arabic', Tahoma, Arial, sans-serif; overflow-x: clip;
   --navy: #001830; --deep: #000c24; --wave: #003c78; --blue: #0a5ae6; --sky: #9cc6ff;
   --ink: #0b1a2c; --mute: #51606f; --line: #d5dae0; --chrome: #eceef1; --paper: #fbfcfd;
   --wa: #25d366; --ok: #0b6b4f; --warn: #8a4b00; --bad: #b3261e; --r: 12px;
   --head: Alexandria, 'IBM Plex Sans Arabic', Tahoma, sans-serif;
 }
 .bloom-showroom * { box-sizing: border-box; min-width: 0; }
-.bloom-showroom { scroll-padding-top: 88px; }
-.bloom-showroom { background: var(--paper); color: var(--ink); font: 16px/1.65 'IBM Plex Sans Arabic', Tahoma, Arial, sans-serif; overflow-x: clip; }
 .bloom-showroom img { display: block; max-width: 100%; }
 .bloom-showroom h1, .bloom-showroom h2, .bloom-showroom h3, .bloom-showroom p, .bloom-showroom ul, .bloom-showroom dl, .bloom-showroom dd, .bloom-showroom figure { margin: 0; padding: 0; }
 .bloom-showroom ul { list-style: none; }
@@ -21,7 +21,7 @@
 .bloom-showroom button, .bloom-showroom input, .bloom-showroom select { font: inherit; color: inherit; }
 .bloom-showroom button { cursor: pointer; }
 .bloom-showroom bdi { unicode-bidi: isolate; }
-.bloom-showroom svg.i { width: 22px; height: 22px; fill: currentColor; flex: none; }
+.bloom-showroom svg.i { width: 22px; height: 22px; fill: none; flex: none; }
 .bloom-showroom :focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
 .bloom-showroom .wrap { width: min(1240px, 100% - 40px); margin-inline: auto; }
 .bloom-showroom .sec { padding-block: clamp(48px, 6vw, 88px); }
@@ -193,7 +193,6 @@
 .bloom-showroom textarea { padding: 12px 14px; border: 1px solid #8693a0; border-radius: var(--r); }
 .bloom-showroom button:disabled { cursor: default; opacity: .65; }
 @media (max-width: 760px) { .bloom-showroom .find.no-budget { grid-template-columns: repeat(2,minmax(0,1fr)); } }
-.bloom-showroom svg.i { fill: none; }
 .bloom-showroom .fav[aria-pressed=true] svg.i { fill: currentColor; }
 .bloom-showroom [hidden] { display: none !important; }
 @media (min-width: 1081px) {
