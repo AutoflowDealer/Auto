@@ -22,7 +22,8 @@ function normalized(s: string) {
   return s
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[\s_.()ّ\u064B-\u0652-]+/gu, "");
+    .replace(/[\s_.()-]+/gu, "")
+    .replace(/[\u064B-\u0652]+/gu, "");
 }
 function customKey(code: number) {
   return equipment[code][0]
@@ -60,11 +61,10 @@ function matchFields(fields: Doc<"orgCustomFields">[] | null) {
       blocked: true,
     }));
   return equipment.map(([en, ar], code) => {
-    const names = [en, ar, customKey(code)].map(normalized);
+    const names = new Set([en, ar, customKey(code)].map(normalized));
     const matches = fields.filter(
       (f) =>
-        names.includes(normalized(f.fieldName)) ||
-        names.includes(normalized(f.fieldKey)),
+        names.has(normalized(f.fieldName)) || names.has(normalized(f.fieldKey)),
     );
     const f = matches[0];
     if (!f)
@@ -136,57 +136,63 @@ async function validateFields(
     invalid();
   const targets = matchFields(definitions);
   const seen = new Set<string>();
-  const result: Proposal[] = [];
-  for (const { code, fieldId, value } of items) {
-    if (
-      !Number.isInteger(code) ||
-      code < -1 ||
-      code >= equipment.length ||
-      !value.trim() ||
-      value.length > 256
-    )
-      invalid();
-    const key = fieldId ?? "new" + code;
+  const proposals: Proposal[] = [];
+  for (const item of items) {
+    const key = item.fieldId ?? "new" + item.code;
     if (seen.has(key)) invalid();
     seen.add(key);
-    const def = fieldId
-      ? await requireOwnedRow(ctx, orgId, "orgCustomFields", fieldId)
-      : null;
-    if (def && (!def.isActive || def.entityType !== "vehicle")) invalid();
-    if (code === -1) {
-      if (
-        !def ||
-        (def.fieldType === "select" && !def.options?.includes(value)) ||
-        (def.fieldType === "number" && !Number.isFinite(Number(value))) ||
-        (def.fieldType === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(value))
-      )
-        invalid();
-      result.push({
-        code,
-        value,
-        fieldId: def._id,
-        name: def.fieldName,
-        existing: true,
-      });
-      continue;
-    }
-    const target = targets[code];
-    if (
-      !target ||
-      target.blocked ||
-      ("fieldId" in target ? target.fieldId : undefined) !== fieldId
-    )
-      invalid();
-    checkValue(code, value);
-    result.push({
-      code,
-      value,
-      name: target.name,
-      existing: target.existing,
-      ...(fieldId ? { fieldId } : {}),
-    });
+    proposals.push(await validateField(ctx, orgId, item, targets));
   }
-  return { proposals: result, definitions };
+  return { proposals, definitions };
+}
+
+function existingFieldProposal(
+  code: number,
+  value: string,
+  def: Doc<"orgCustomFields"> | null,
+): Proposal {
+  if (!def) invalid();
+  if (def.fieldType === "select" && !def.options?.includes(value)) invalid();
+  if (def.fieldType === "number" && !Number.isFinite(Number(value))) invalid();
+  if (def.fieldType === "date" && !/^\d{4}-\d{2}-\d{2}$/.test(value)) invalid();
+  return { code, value, fieldId: def._id, name: def.fieldName, existing: true };
+}
+
+async function validateField(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  { code, fieldId, value }: Choice,
+  targets: ReturnType<typeof matchFields>,
+): Promise<Proposal> {
+  if (
+    !Number.isInteger(code) ||
+    code < -1 ||
+    code >= equipment.length ||
+    !value.trim() ||
+    value.length > 256
+  )
+    invalid();
+  const def = fieldId
+    ? await requireOwnedRow(ctx, orgId, "orgCustomFields", fieldId)
+    : null;
+  if (def && (!def.isActive || def.entityType !== "vehicle")) invalid();
+  if (code === -1) return existingFieldProposal(code, value, def);
+
+  const target = targets[code];
+  if (
+    !target ||
+    target.blocked ||
+    ("fieldId" in target ? target.fieldId : undefined) !== fieldId
+  )
+    invalid();
+  checkValue(code, value);
+  return {
+    code,
+    value,
+    name: target.name,
+    existing: target.existing,
+    ...(fieldId ? { fieldId } : {}),
+  };
 }
 
 export async function applyFields(
