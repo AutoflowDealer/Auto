@@ -1,8 +1,11 @@
 "use client";
 
-import Link from "next/link";
+import { RequestAlternative } from "./request-alternative";
+import Link, { DealerAnchor } from "../dealer-link";
 import { ArrowRight, Car, CheckCircle2, Globe2, Mail, MapPin, Menu, Phone, ShieldCheck, X } from "lucide-react";
-import type { ThemeProps, PublicVehicle, FormState, SiteStrings } from "./theme-props";
+import { AvantVehicleGrid } from "./avant-vehicle-grid";
+import { heroDescription, mileageText, vehicleLabel } from "./vehicle-copy";
+import type { ThemeProps, FormState, SiteStrings } from "./theme-props";
 import { TurnstileWidget } from "../turnstile-widget";
 
 export function AvantTheme(props: ThemeProps) {
@@ -23,7 +26,7 @@ export function AvantTheme(props: ThemeProps) {
   ] as const;
 
   return (
-    <main dir={dir} style={{ backgroundColor: "#fff", color: "#1a1a2e" }}>
+    <main lang={lang} dir={dir} style={{ backgroundColor: "#fff", color: "#1a1a2e" }}>
       <style>{`
         .av-nav { background: ${primary}; position: sticky; top: 0; z-index: 50; }
         .av-nav-link { color: rgba(255,255,255,0.75); font-size: 14px; font-weight: 500; text-decoration: none; transition: color 0.15s; }
@@ -34,6 +37,7 @@ export function AvantTheme(props: ThemeProps) {
         .av-card { background: #fff; border-radius: 16px; overflow: hidden; box-shadow: 0 2px 16px rgba(0,0,0,0.08); transition: transform 0.28s ease, box-shadow 0.28s ease; text-decoration: none; display: block; }
         .av-card:hover { transform: translateY(-6px); box-shadow: 0 16px 44px rgba(0,0,0,0.15); }
         .av-card-featured { border-radius: 16px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.12); transition: transform 0.28s ease, box-shadow 0.28s ease; text-decoration: none; display: block; }
+        @media (min-width: 650px) { .av-card-featured { grid-column: span 2; } }
         .av-card-featured:hover { transform: translateY(-6px); box-shadow: 0 20px 56px rgba(0,0,0,0.18); }
         .av-input { width: 100%; padding: 11px 14px; border: 1.5px solid #e8ecf0; border-radius: 8px; font-size: 14px; color: #1a1a2e; outline: none; background: #fff; transition: border-color 0.2s, box-shadow 0.2s; }
         .av-input:focus { border-color: ${primary}; box-shadow: 0 0 0 3px ${primary}22; }
@@ -81,7 +85,7 @@ export function AvantTheme(props: ThemeProps) {
 
           <nav style={{ display: "flex", gap: 28, alignItems: "center" }} className="av-desktop-nav">
             {navLinks.map(([label, href]) => (
-              <a key={label} href={href} className="av-nav-link">{label}</a>
+              <DealerAnchor key={label} href={href} className="av-nav-link">{label}</DealerAnchor>
             ))}
           </nav>
 
@@ -95,7 +99,7 @@ export function AvantTheme(props: ThemeProps) {
             <Link href="/contact" style={{ background: "#fff", color: primary, borderRadius: 8, padding: "8px 18px", fontSize: 13, fontWeight: 700, textDecoration: "none" }}>
               {t.nav.contact}
             </Link>
-            <button onClick={() => setMobileNavOpen(!mobileNavOpen)} className="av-mobile-toggle" style={{ display: "none", background: "rgba(255,255,255,0.15)", border: "1px solid rgba(255,255,255,0.2)", borderRadius: 6, padding: "7px 9px", cursor: "pointer", color: "#fff" }}>
+            <button aria-label={isArabic ? "القائمة" : "Menu"} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(!mobileNavOpen)} className="av-mobile-toggle" style={{ display: "none", background: "rgba(255,255,255,0.15)", border: "1px solid rgba(255,255,255,0.2)", borderRadius: 6, padding: "7px 9px", cursor: "pointer", color: "#fff" }}>
               {mobileNavOpen ? <X size={18} /> : <Menu size={18} />}
             </button>
           </div>
@@ -108,10 +112,10 @@ export function AvantTheme(props: ThemeProps) {
         {mobileNavOpen && (
           <div style={{ borderTop: "1px solid rgba(255,255,255,0.1)", background: "rgba(0,0,0,0.15)" }}>
             {navLinks.map(([label, href]) => (
-              <a key={label} href={href} className="av-nav-link" onClick={() => setMobileNavOpen(false)}
+              <DealerAnchor key={label} href={href} className="av-nav-link" onClick={() => setMobileNavOpen(false)}
                 style={{ display: "block", padding: "12px 24px", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
                 {label}
-              </a>
+              </DealerAnchor>
             ))}
           </div>
         )}
@@ -128,10 +132,10 @@ export function AvantTheme(props: ThemeProps) {
                   {profile.dealershipName}
                 </span>
                 <h1 style={{ fontSize: "clamp(38px, 5.5vw, 72px)", fontWeight: 900, lineHeight: 1.05, marginBottom: 18 }}>
-                  {profile.heroTitle ?? "Move Forward"}
+                  {profile.heroTitle || (isArabic ? "انطلق نحو المستقبل" : "Move Forward")}
                 </h1>
                 <p style={{ fontSize: 17, color: "rgba(255,255,255,0.8)", lineHeight: 1.7, maxWidth: 460, marginBottom: 36 }}>
-                  {profile.heroSubtitle ?? "Discover vehicles built for those who value performance, comfort, and innovation."}
+                  {heroDescription(profile.heroSubtitle, isArabic ? t.inventorySub : "Discover vehicles built for those who value performance, comfort, and innovation.")}
                 </p>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
                   <Link href="/inventory" className="av-btn-white">
@@ -141,9 +145,9 @@ export function AvantTheme(props: ThemeProps) {
                 </div>
               </div>
               <div style={{ position: "relative" }}>
-                {featuredVehicles[0]?.imageUrls[0] ? (
+                {featuredVehicles[0]?.imageUrls?.[0] ? (
                   <img
-                    src={featuredVehicles[0].imageUrls[0]}
+                    src={featuredVehicles[0].imageUrls?.[0]}
                     alt=""
                     className="av-float"
                     style={{ width: "100%", maxHeight: 360, objectFit: "cover", borderRadius: 20, boxShadow: "0 24px 64px rgba(0,0,0,0.3)" }}
@@ -160,11 +164,11 @@ export function AvantTheme(props: ThemeProps) {
           {/* Featured Vehicles */}
           <section style={{ padding: "72px 24px", maxWidth: 1280, margin: "0 auto" }}>
             <div style={{ textAlign: "center", marginBottom: 48 }}>
-              <span className="av-badge" style={{ display: "inline-block", marginBottom: 14 }}>{t.featuredVehicles}</span>
+              <span className="av-badge" style={{ display: "inline-block", marginBottom: 14 }}>{profile.dealershipName}</span>
               <h2 className="av-section-title">{t.featuredVehicles}</h2>
               <p style={{ fontSize: 15, color: "#64748b" }}>{t.featuredSub}</p>
             </div>
-            <AvantVehicleGrid vehicles={featuredVehicles} primary={primary} secondary={secondary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} featured />
+            <AvantVehicleGrid isArabic={isArabic} vehicles={featuredVehicles} primary={primary} secondary={secondary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} featured />
             <div style={{ textAlign: "center", marginTop: 40 }}>
               <Link href="/inventory" className="av-btn-primary">
                 {t.viewAll} <ArrowRight size={14} style={isArabic ? { transform: "rotate(180deg)" } : {}} />
@@ -175,9 +179,9 @@ export function AvantTheme(props: ThemeProps) {
           {/* CTA Band */}
           <section className="av-cta-block" style={{ padding: "64px 24px" }}>
             <div style={{ maxWidth: 760, margin: "0 auto", textAlign: "center", color: "#fff" }}>
-              <h2 style={{ fontSize: "clamp(24px, 3.5vw, 38px)", fontWeight: 900, marginBottom: 14 }}>Your next vehicle is waiting</h2>
+              <h2 style={{ fontSize: "clamp(24px, 3.5vw, 38px)", fontWeight: 900, marginBottom: 14 }}>{isArabic ? "سيارتك القادمة بانتظارك" : "Your next vehicle is waiting"}</h2>
               <p style={{ fontSize: 16, color: "rgba(255,255,255,0.82)", marginBottom: 32, lineHeight: 1.7 }}>
-                Speak with our team today and let us help you drive home your perfect match.
+                {isArabic ? "تواصل مع فريقنا لمساعدتك في اختيار السيارة المناسبة لك." : "Speak with our team today and let us help you drive home your perfect match."}
               </p>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 12, justifyContent: "center" }}>
                 <Link href="/contact" className="av-btn-white">{t.nav.contact}</Link>
@@ -196,7 +200,7 @@ export function AvantTheme(props: ThemeProps) {
             <h1 className="av-section-title">{t.inventoryTitle}</h1>
             <p className="av-section-sub">{t.inventorySub}</p>
           </div>
-          <AvantVehicleGrid vehicles={vehicles} primary={primary} secondary={secondary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
+          <AvantVehicleGrid isArabic={isArabic} vehicles={vehicles} primary={primary} secondary={secondary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
         </section>
       )}
 
@@ -205,8 +209,8 @@ export function AvantTheme(props: ThemeProps) {
         <section style={{ padding: "56px 24px 72px", maxWidth: 1280, margin: "0 auto" }}>
           <div style={{ display: "grid", gap: 48, gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
             <div style={{ borderRadius: 20, overflow: "hidden", boxShadow: "0 8px 32px rgba(0,0,0,0.12)", aspectRatio: "4/3", background: "#f1f5f9" }}>
-              {detailVehicle.imageUrls[0] ? (
-                <img src={detailVehicle.imageUrls[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+              {detailVehicle.imageUrls?.[0] ? (
+                <img src={detailVehicle.imageUrls?.[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
               ) : (
                 <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "#cbd5e1" }}>
                   <Car size={48} />
@@ -214,7 +218,7 @@ export function AvantTheme(props: ThemeProps) {
               )}
             </div>
             <div>
-              <span className="av-badge">{detailVehicle.status}</span>
+              <span className="av-badge">{vehicleLabel(detailVehicle, isArabic)}</span>
               <h1 style={{ fontSize: "clamp(26px, 3.5vw, 42px)", fontWeight: 900, color: "#1a1a2e", marginTop: 14, marginBottom: 6 }}>
                 {detailVehicle.year} {detailVehicle.make} {detailVehicle.model}
               </h1>
@@ -222,7 +226,7 @@ export function AvantTheme(props: ThemeProps) {
               <p className="av-price" style={{ marginTop: 14, display: "block" }}>{formatPrice(detailVehicle.price)}</p>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 20 }}>
                 {([
-                  detailVehicle.mileage ? `${detailVehicle.mileage.toLocaleString()} km` : null,
+                  mileageText(detailVehicle.mileage, isArabic),
                   detailVehicle.transmission,
                   detailVehicle.fuelType,
                   detailVehicle.exteriorColor,
@@ -231,7 +235,9 @@ export function AvantTheme(props: ThemeProps) {
                 ))}
               </div>
 
-              {formSuccess === "vehicle_inquiry" ? (
+              {site.sections?.["forms.vehicleInquiry"] === false ? (
+                <RequestAlternative t={t} />
+              ) : formSuccess === "vehicle_inquiry" ? (
                 <AvantSuccess t={t} primary={primary} secondary={secondary} onReset={() => setFormSuccess(null)} />
               ) : (
                 <form
@@ -252,13 +258,15 @@ export function AvantTheme(props: ThemeProps) {
       {page === "finance" && (
         <section style={{ padding: "56px 24px 72px", maxWidth: 760, margin: "0 auto" }}>
           <div style={{ textAlign: "center", marginBottom: 40 }}>
-            <span className="av-badge" style={{ display: "inline-block", marginBottom: 14 }}>Finance</span>
+            <span className="av-badge" style={{ display: "inline-block", marginBottom: 14 }}>{t.nav.finance}</span>
             <h1 className="av-section-title">{t.financeTitle}</h1>
           </div>
           {site.legal.financingDisclaimer && (
             <p style={{ fontSize: 14, color: "#64748b", marginBottom: 32, lineHeight: 1.7, textAlign: "center" }}>{site.legal.financingDisclaimer}</p>
           )}
-          {formSuccess === "financing" ? (
+          {site.sections?.["forms.financing"] === false ? (
+            <RequestAlternative t={t} />
+          ) : formSuccess === "financing" ? (
             <AvantSuccess t={t} primary={primary} secondary={secondary} onReset={() => setFormSuccess(null)} />
           ) : (
             <form className="av-form-card" onSubmit={(e) => onSubmit(e, "financing")}>
@@ -272,7 +280,7 @@ export function AvantTheme(props: ThemeProps) {
       {page === "branches" && (
         <section style={{ padding: "56px 24px 72px", maxWidth: 960, margin: "0 auto" }}>
           <div style={{ textAlign: "center", marginBottom: 48 }}>
-            <span className="av-badge" style={{ display: "inline-block", marginBottom: 14 }}>Locations</span>
+            <span className="av-badge" style={{ display: "inline-block", marginBottom: 14 }}>{t.nav.branches}</span>
             <h1 className="av-section-title">{t.branchesTitle}</h1>
           </div>
           <div style={{ display: "grid", gap: 20, gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}>
@@ -304,7 +312,7 @@ export function AvantTheme(props: ThemeProps) {
       {page === "contact" && (
         <section style={{ padding: "56px 24px 72px", maxWidth: 1100, margin: "0 auto" }}>
           <div style={{ textAlign: "center", marginBottom: 48 }}>
-            <span className="av-badge" style={{ display: "inline-block", marginBottom: 14 }}>Contact</span>
+            <span className="av-badge" style={{ display: "inline-block", marginBottom: 14 }}>{t.nav.contact}</span>
             <h1 className="av-section-title">{t.contactTitle}</h1>
           </div>
           <div style={{ display: "grid", gap: 40, gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
@@ -329,7 +337,9 @@ export function AvantTheme(props: ThemeProps) {
                 <ShieldCheck size={13} style={{ flexShrink: 0, marginTop: 1 }} />{t.contactDisclaimer}
               </p>
             </div>
-            {formSuccess === "contact" ? (
+            {site.sections?.["forms.contact"] === false ? (
+              <RequestAlternative t={t} contact />
+            ) : formSuccess === "contact" ? (
               <AvantSuccess t={t} primary={primary} secondary={secondary} onReset={() => setFormSuccess(null)} />
             ) : (
               <form className="av-form-card" onSubmit={(e) => onSubmit(e, "contact")}>
@@ -343,7 +353,7 @@ export function AvantTheme(props: ThemeProps) {
       {/* LEGAL */}
       {(page === "privacy" || page === "terms" || page === "data-deletion") && (
         <section style={{ padding: "56px 24px 72px", maxWidth: 760, margin: "0 auto" }}>
-          <span className="av-badge" style={{ display: "inline-block", marginBottom: 16 }}>Legal</span>
+          <span className="av-badge" style={{ display: "inline-block", marginBottom: 16 }}>{isArabic ? "معلومات قانونية" : "Legal"}</span>
           <h1 className="av-section-title">
             {page === "privacy" ? t.privacyTitle : page === "terms" ? t.termsTitle : t.dataDeletionTitle}
           </h1>
@@ -371,7 +381,7 @@ export function AvantTheme(props: ThemeProps) {
             </div>
             <nav style={{ display: "flex", gap: 20, flexWrap: "wrap", alignItems: "center" }}>
               {navLinks.map(([label, href]) => (
-                <a key={label} href={href} style={{ fontSize: 13, color: "#64748b", textDecoration: "none" }}>{label}</a>
+                <DealerAnchor key={label} href={href} style={{ fontSize: 13, color: "#64748b", textDecoration: "none" }}>{label}</DealerAnchor>
               ))}
             </nav>
           </div>
@@ -390,62 +400,6 @@ export function AvantTheme(props: ThemeProps) {
         </div>
       </footer>
     </main>
-  );
-}
-
-function AvantVehicleGrid({ vehicles, primary, secondary, formatPrice, noVehiclesLabel, featured }: {
-  vehicles: PublicVehicle[];
-  primary: string;
-  secondary: string;
-  formatPrice: (p: number | null) => string;
-  noVehiclesLabel: string;
-  featured?: boolean;
-}) {
-  if (!vehicles.length) {
-    return (
-      <div style={{ border: "2px dashed #e2e8f0", borderRadius: 16, padding: 64, textAlign: "center", color: "#94a3b8" }}>
-        {noVehiclesLabel}
-      </div>
-    );
-  }
-
-  return (
-    <div style={{ display: "grid", gap: 20, gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}>
-      {vehicles.map((v, i) => (
-        <a
-          key={v.id}
-          href={`/inventory/${v.slug}`}
-          className={featured && i === 0 ? "av-card-featured" : "av-card"}
-          style={featured && i === 0 ? { gridColumn: "span 2" } : {}}
-        >
-          <div style={{ aspectRatio: featured && i === 0 ? "21/9" : "16/10", overflow: "hidden", position: "relative", background: "#f1f5f9" }}>
-            {v.imageUrls[0] ? (
-              <img src={v.imageUrls[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-            ) : (
-              <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "#cbd5e1" }}>
-                <Car size={48} />
-              </div>
-            )}
-            <span style={{ position: "absolute", top: 12, left: 12, background: `linear-gradient(135deg, ${primary}, ${secondary})`, color: "#fff", fontSize: 9, fontWeight: 700, letterSpacing: "0.12em", textTransform: "uppercase", padding: "3px 10px", borderRadius: 100 }}>
-              {v.status}
-            </span>
-          </div>
-          <div style={{ padding: "16px 20px 20px" }}>
-            <h3 style={{ fontWeight: 800, fontSize: featured && i === 0 ? 22 : 17, color: "#1a1a2e", marginBottom: 6 }}>
-              {v.year} {v.make} {v.model}
-            </h3>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
-              {[v.trim, v.mileage ? `${v.mileage.toLocaleString()} km` : null].filter(Boolean).map((s) => (
-                <span key={s} style={{ background: "#f1f5f9", color: "#64748b", fontSize: 11, fontWeight: 500, padding: "3px 10px", borderRadius: 100 }}>{s}</span>
-              ))}
-            </div>
-            <p style={{ fontWeight: 900, fontSize: featured && i === 0 ? 22 : 18, background: `linear-gradient(135deg, ${primary}, ${secondary})`, WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text" }}>
-              {formatPrice(v.price)}
-            </p>
-          </div>
-        </a>
-      ))}
-    </div>
   );
 }
 

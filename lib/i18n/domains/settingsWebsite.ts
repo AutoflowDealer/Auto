@@ -140,7 +140,7 @@ const settingsWebsiteMessages = defineBilingualMessages({
   SiteShow_chassis: ["Chassis number", "رقم الشاصي"],
   SiteChassisNote: ["No page writes it, but the page's data holds it. Better switched off.", "ما في صفحة بتكتبه، بس موجود ببيانات الصفحة. الأحسن تطفيه."],
   SiteForms: ["What visitors can ask for", "شو بيقدر يطلب الزائر"],
-  SiteFormsNote: ["A form you switch off stays on the page, but what is sent from it is refused.", "النموذج اللي بتطفيه بيضل بالصفحة، بس اللي بينبعت منه بينرفض."],
+  SiteFormsNote: ["After publishing, visitors only see the forms you leave on.", "بعد النشر، زوار موقعك بيشوفوا بس النماذج اللي خليتها شغالة."],
   SiteForm_contact: ["A general question", "سؤال عام"],
   SiteForm_vehicle_inquiry: ["A question about a car", "سؤال عن سيارة"],
   SiteShow_calculator: ["Finance calculator", "حاسبة التمويل"],

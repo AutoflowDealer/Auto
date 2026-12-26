@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import { RequestAlternative } from "./request-alternative";
+import Link from "../dealer-link";
 import type { ThemeProps } from "./theme-props";
 import { TurnstileWidget } from "../turnstile-widget";
 import { DEFAULT_FINANCE_TERMS, KineticBrand, estimateMonthlyInstallment, useKineticStrings, waLink } from "./kinetic-shared";
@@ -156,7 +157,9 @@ export function KineticFinanceCalculator(props: ThemeProps) {
             </div>
 
             <div className="bg-surface-container-low p-6 rounded-xl border border-outline-variant/30">
-              {formSuccess === "financing" ? (
+              {site.sections?.["forms.financing"] === false ? (
+                <RequestAlternative t={t} />
+              ) : formSuccess === "financing" ? (
                 <div className="text-center py-4">
                   <span className="material-symbols-outlined text-secondary text-4xl mb-2" style={{ fontVariationSettings: "'FILL' 1" }}>check_circle</span>
                   <h3 className="font-bold text-lg mb-1">{t.thankYou}</h3>

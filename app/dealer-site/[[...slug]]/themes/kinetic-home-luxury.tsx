@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "../dealer-link";
 import type { ThemeProps } from "./theme-props";
 import { KineticBrand, KineticVehicleImage, useKineticStrings, waLink } from "./kinetic-shared";
 

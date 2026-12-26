@@ -1,8 +1,11 @@
 "use client";
 
-import Link from "next/link";
-import { ArrowRight, Car, CheckCircle2, Globe2, Mail, MapPin, Menu, Phone, ShieldCheck, X, Zap } from "lucide-react";
-import type { ThemeProps, PublicVehicle, FormState, SiteStrings } from "./theme-props";
+import { RequestAlternative } from "./request-alternative";
+import Link, { DealerAnchor } from "../dealer-link";
+import { ArrowRight, Car, CheckCircle2, Globe2, Mail, MapPin, Menu, Phone, ShieldCheck, X } from "lucide-react";
+import { VelocityVehicleGrid } from "./velocity-vehicle-grid";
+import { heroDescription, mileageText, vehicleLabel } from "./vehicle-copy";
+import type { ThemeProps, FormState, SiteStrings } from "./theme-props";
 import { TurnstileWidget } from "../turnstile-widget";
 
 export function VelocityTheme(props: ThemeProps) {
@@ -23,7 +26,7 @@ export function VelocityTheme(props: ThemeProps) {
   ] as const;
 
   return (
-    <main dir={dir} style={{ backgroundColor: "#fff", color: "#0f172a", fontFamily: "system-ui, sans-serif" }}>
+    <main lang={lang} dir={dir} style={{ backgroundColor: "#fff", color: "#0f172a", fontFamily: "system-ui, sans-serif" }}>
       <style>{`
         .vl-nav { background: #fff; border-bottom: 1px solid #e8ecf0; position: sticky; top: 0; z-index: 50; }
         .vl-nav-link { font-size: 14px; font-weight: 500; color: #475569; text-decoration: none; position: relative; padding-bottom: 3px; transition: color 0.15s; }
@@ -78,7 +81,7 @@ export function VelocityTheme(props: ThemeProps) {
 
           <nav style={{ display: "flex", gap: 28, alignItems: "center" }} className="vl-desktop-nav">
             {navLinks.map(([label, href]) => (
-              <a key={label} href={href} className="vl-nav-link">{label}</a>
+              <DealerAnchor key={label} href={href} className="vl-nav-link">{label}</DealerAnchor>
             ))}
           </nav>
 
@@ -92,7 +95,7 @@ export function VelocityTheme(props: ThemeProps) {
             <Link href="/contact" className="vl-btn vl-btn-primary" style={{ padding: "8px 20px", fontSize: 13 }}>
               {t.nav.contact}
             </Link>
-            <button onClick={() => setMobileNavOpen(!mobileNavOpen)} className="vl-mobile-toggle" style={{ display: "none", background: "none", border: "1px solid #e2e8f0", borderRadius: 6, padding: "7px 9px", cursor: "pointer", color: "#475569" }}>
+            <button aria-label={isArabic ? "القائمة" : "Menu"} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(!mobileNavOpen)} className="vl-mobile-toggle" style={{ display: "none", background: "none", border: "1px solid #e2e8f0", borderRadius: 6, padding: "7px 9px", cursor: "pointer", color: "#475569" }}>
               {mobileNavOpen ? <X size={18} /> : <Menu size={18} />}
             </button>
           </div>
@@ -105,10 +108,10 @@ export function VelocityTheme(props: ThemeProps) {
         {mobileNavOpen && (
           <div style={{ borderTop: "1px solid #f1f5f9", background: "#fff" }}>
             {navLinks.map(([label, href]) => (
-              <a key={label} href={href} className="vl-nav-link" onClick={() => setMobileNavOpen(false)}
+              <DealerAnchor key={label} href={href} className="vl-nav-link" onClick={() => setMobileNavOpen(false)}
                 style={{ display: "block", padding: "12px 24px", borderBottom: "1px solid #f8fafc" }}>
                 {label}
-              </a>
+              </DealerAnchor>
             ))}
           </div>
         )}
@@ -126,10 +129,10 @@ export function VelocityTheme(props: ThemeProps) {
                   <span style={{ fontSize: 12, fontWeight: 700, color: primary, letterSpacing: "0.15em", textTransform: "uppercase" }}>{profile.dealershipName}</span>
                 </div>
                 <h1 style={{ fontSize: "clamp(36px, 5vw, 64px)", fontWeight: 900, lineHeight: 1.08, color: "#0f172a", marginBottom: 20 }}>
-                  {profile.heroTitle ?? "Drive Your Dream"}
+                  {profile.heroTitle || (isArabic ? "قد سيارة أحلامك" : "Drive Your Dream")}
                 </h1>
                 <p style={{ fontSize: 16, color: "#64748b", lineHeight: 1.75, maxWidth: 440, marginBottom: 36 }}>
-                  {profile.heroSubtitle ?? "Browse our curated inventory and connect with our sales team."}
+                  {heroDescription(profile.heroSubtitle, isArabic ? t.inventorySub : "Browse our curated inventory and connect with our sales team.")}
                 </p>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
                   <Link href="/inventory" className="vl-btn vl-btn-primary">
@@ -139,8 +142,8 @@ export function VelocityTheme(props: ThemeProps) {
                 </div>
               </div>
               <div className="vl-hero-panel" style={{ overflow: "hidden", minHeight: 360, background: "#e2e8f0", position: "relative" }}>
-                {featuredVehicles[0]?.imageUrls[0] ? (
-                  <img src={featuredVehicles[0].imageUrls[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", position: "absolute", inset: 0 }} />
+                {featuredVehicles[0]?.imageUrls?.[0] ? (
+                  <img src={featuredVehicles[0].imageUrls?.[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", position: "absolute", inset: 0 }} />
                 ) : (
                   <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", color: "#cbd5e1" }}>
                     <Car size={64} />
@@ -154,9 +157,9 @@ export function VelocityTheme(props: ThemeProps) {
           <section style={{ borderBottom: "1px solid #e8ecf0" }}>
             <div style={{ maxWidth: 1280, margin: "0 auto", padding: "0 24px", display: "flex", alignItems: "center", justifyContent: "center", flexWrap: "wrap" }}>
               {[
-                { icon: <Car size={18} style={{ color: primary }} />, value: `${vehicles.length}+`, label: "Vehicles in stock" },
-                { icon: <Zap size={18} style={{ color: primary }} />, value: "Fast", label: "Response time" },
-                { icon: <ShieldCheck size={18} style={{ color: primary }} />, value: "Trusted", label: "Dealership" },
+                { icon: <Car size={18} style={{ color: primary }} />, value: vehicles.length, label: isArabic ? "السيارات المعروضة" : "Listed vehicles" },
+                { icon: <Car size={18} style={{ color: primary }} />, value: new Set(vehicles.map(v => v.make).filter(Boolean)).size, label: isArabic ? "الماركات" : "Makes" },
+                { icon: <MapPin size={18} style={{ color: primary }} />, value: profile.branches?.length ?? 0, label: t.nav.branches },
               ].map((stat) => (
                 <div key={stat.label} className="vl-stat" style={{ display: "flex", alignItems: "center", gap: 12, padding: "20px 32px" }}>
                   {stat.icon}
@@ -181,17 +184,17 @@ export function VelocityTheme(props: ThemeProps) {
                 {t.viewAll} <ArrowRight size={14} style={isArabic ? { transform: "rotate(180deg)" } : {}} />
               </Link>
             </div>
-            <VelocityVehicleGrid vehicles={featuredVehicles} primary={primary} secondary={secondary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
+            <VelocityVehicleGrid isArabic={isArabic} vehicles={featuredVehicles} primary={primary} secondary={secondary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
           </section>
 
           {/* CTA */}
           <section className="vl-cta-section" style={{ padding: "72px 24px" }}>
             <div style={{ maxWidth: 720, margin: "0 auto", textAlign: "center" }}>
               <h2 style={{ fontSize: "clamp(26px, 3.5vw, 40px)", fontWeight: 800, color: "#fff", marginBottom: 14 }}>
-                Ready to find your vehicle?
+                {isArabic ? "جاهز لاختيار سيارتك؟" : "Ready to find your vehicle?"}
               </h2>
               <p style={{ fontSize: 16, color: "rgba(255,255,255,0.8)", marginBottom: 32 }}>
-                Our team is ready to help you find the perfect match.
+                {isArabic ? "فريقنا جاهز لمساعدتك في اختيار السيارة المناسبة لك." : "Our team is ready to help you find the perfect match."}
               </p>
               <Link href="/contact" className="vl-btn" style={{ background: "#fff", color: primary, padding: "14px 36px", fontSize: 15, margin: "0 auto" }}>
                 {t.nav.contact} <ArrowRight size={15} style={isArabic ? { transform: "rotate(180deg)" } : {}} />
@@ -207,7 +210,7 @@ export function VelocityTheme(props: ThemeProps) {
           <div className="vl-accent-bar" />
           <h1 style={{ fontSize: "clamp(28px, 4vw, 48px)", fontWeight: 800, marginBottom: 8 }}>{t.inventoryTitle}</h1>
           <p style={{ fontSize: 15, color: "#64748b", marginBottom: 48 }}>{t.inventorySub}</p>
-          <VelocityVehicleGrid vehicles={vehicles} primary={primary} secondary={secondary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
+          <VelocityVehicleGrid isArabic={isArabic} vehicles={vehicles} primary={primary} secondary={secondary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
         </section>
       )}
 
@@ -216,8 +219,8 @@ export function VelocityTheme(props: ThemeProps) {
         <section style={{ padding: "56px 24px 72px", maxWidth: 1280, margin: "0 auto" }}>
           <div style={{ display: "grid", gap: 48, gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
             <div style={{ borderRadius: 12, overflow: "hidden", background: "#f1f5f9", aspectRatio: "4/3" }}>
-              {detailVehicle.imageUrls[0] ? (
-                <img src={detailVehicle.imageUrls[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+              {detailVehicle.imageUrls?.[0] ? (
+                <img src={detailVehicle.imageUrls?.[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
               ) : (
                 <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "#cbd5e1" }}>
                   <Car size={48} />
@@ -226,7 +229,7 @@ export function VelocityTheme(props: ThemeProps) {
             </div>
             <div>
               <span style={{ display: "inline-block", background: `${primary}15`, color: primary, fontSize: 12, fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", padding: "4px 12px", borderRadius: 100 }}>
-                {detailVehicle.status}
+                {vehicleLabel(detailVehicle, isArabic)}
               </span>
               <h1 style={{ fontSize: "clamp(26px, 3.5vw, 40px)", fontWeight: 900, color: "#0f172a", marginTop: 14, marginBottom: 4 }}>
                 {detailVehicle.year} {detailVehicle.make} {detailVehicle.model}
@@ -237,7 +240,7 @@ export function VelocityTheme(props: ThemeProps) {
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 24 }}>
                 {([
-                  detailVehicle.mileage ? `${detailVehicle.mileage.toLocaleString()} km` : null,
+                  mileageText(detailVehicle.mileage, isArabic),
                   detailVehicle.transmission,
                   detailVehicle.fuelType,
                   detailVehicle.exteriorColor,
@@ -246,7 +249,9 @@ export function VelocityTheme(props: ThemeProps) {
                 ))}
               </div>
 
-              {formSuccess === "vehicle_inquiry" ? (
+              {site.sections?.["forms.vehicleInquiry"] === false ? (
+                <RequestAlternative t={t} />
+              ) : formSuccess === "vehicle_inquiry" ? (
                 <VelocitySuccess t={t} primary={primary} onReset={() => setFormSuccess(null)} />
               ) : (
                 <form
@@ -270,7 +275,9 @@ export function VelocityTheme(props: ThemeProps) {
           {site.legal.financingDisclaimer && (
             <p style={{ fontSize: 14, color: "#64748b", marginBottom: 36, lineHeight: 1.7 }}>{site.legal.financingDisclaimer}</p>
           )}
-          {formSuccess === "financing" ? (
+          {site.sections?.["forms.financing"] === false ? (
+            <RequestAlternative t={t} />
+          ) : formSuccess === "financing" ? (
             <VelocitySuccess t={t} primary={primary} onReset={() => setFormSuccess(null)} />
           ) : (
             <form
@@ -341,7 +348,9 @@ export function VelocityTheme(props: ThemeProps) {
                 <ShieldCheck size={13} style={{ flexShrink: 0, marginTop: 1 }} />{t.contactDisclaimer}
               </p>
             </div>
-            {formSuccess === "contact" ? (
+            {site.sections?.["forms.contact"] === false ? (
+              <RequestAlternative t={t} contact />
+            ) : formSuccess === "contact" ? (
               <VelocitySuccess t={t} primary={primary} onReset={() => setFormSuccess(null)} />
             ) : (
               <form
@@ -387,7 +396,7 @@ export function VelocityTheme(props: ThemeProps) {
             </div>
             <nav style={{ display: "flex", gap: 20, alignItems: "center", flexWrap: "wrap" }}>
               {navLinks.map(([label, href]) => (
-                <a key={label} href={href} style={{ fontSize: 13, color: "#64748b", textDecoration: "none" }}>{label}</a>
+                <DealerAnchor key={label} href={href} style={{ fontSize: 13, color: "#64748b", textDecoration: "none" }}>{label}</DealerAnchor>
               ))}
             </nav>
           </div>
@@ -402,56 +411,6 @@ export function VelocityTheme(props: ThemeProps) {
         </div>
       </footer>
     </main>
-  );
-}
-
-function VelocityVehicleGrid({ vehicles, primary, secondary, formatPrice, noVehiclesLabel }: {
-  vehicles: PublicVehicle[];
-  primary: string;
-  secondary: string;
-  formatPrice: (p: number | null) => string;
-  noVehiclesLabel: string;
-}) {
-  if (!vehicles.length) {
-    return (
-      <div style={{ border: "2px dashed #e2e8f0", borderRadius: 10, padding: 64, textAlign: "center", color: "#94a3b8" }}>
-        {noVehiclesLabel}
-      </div>
-    );
-  }
-  return (
-    <div style={{ display: "grid", gap: 20, gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}>
-      {vehicles.map((v) => (
-        <a key={v.id} href={`/inventory/${v.slug}`} className="vl-card">
-          <div style={{ aspectRatio: "16/10", overflow: "hidden", background: "#f1f5f9", position: "relative" }}>
-            {v.imageUrls[0] ? (
-              <img src={v.imageUrls[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", transition: "transform 0.4s ease", display: "block" }}
-                onMouseEnter={e => (e.currentTarget.style.transform = "scale(1.04)")}
-                onMouseLeave={e => (e.currentTarget.style.transform = "scale(1)")}
-              />
-            ) : (
-              <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "#cbd5e1" }}>
-                <Car size={40} />
-              </div>
-            )}
-            <span style={{ position: "absolute", top: 10, left: 10, background: `${primary}e8`, color: "#fff", fontSize: 10, fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", padding: "3px 8px", borderRadius: 100 }}>
-              {v.status}
-            </span>
-          </div>
-          <div style={{ padding: "16px 18px", borderLeft: `3px solid ${primary}` }}>
-            <h3 style={{ fontWeight: 700, fontSize: 16, color: "#0f172a", marginBottom: 4 }}>
-              {v.year} {v.make} {v.model}
-            </h3>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
-              {[v.trim, v.mileage ? `${v.mileage.toLocaleString()} km` : null, v.transmission].filter(Boolean).map((spec) => (
-                <span key={spec} style={{ background: "#f1f5f9", color: "#64748b", fontSize: 11, fontWeight: 500, padding: "2px 8px", borderRadius: 100 }}>{spec}</span>
-              ))}
-            </div>
-            <p style={{ fontWeight: 800, fontSize: 18, color: primary }}>{formatPrice(v.price)}</p>
-          </div>
-        </a>
-      ))}
-    </div>
   );
 }
 

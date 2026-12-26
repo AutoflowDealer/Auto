@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import type { CSSProperties, FormEvent, ReactNode } from "react";
-import Link from "next/link";
+import { RequestAlternative } from "./request-alternative";
+import Link, { DealerAnchor } from "../dealer-link";
 import {
   ArrowRight,
   Car,
@@ -24,7 +25,8 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import type { FormState, PublicVehicle, SiteStrings, ThemeProps } from "./theme-props";
+import { LeadFields } from "./showcase-lead-fields";
+import type { PublicVehicle, SiteStrings, ThemeProps } from "./theme-props";
 import { TurnstileWidget } from "../turnstile-widget";
 
 type ShowcaseDesignId =
@@ -526,7 +528,7 @@ function vehicleName(vehicle: PublicVehicle) {
 function vehicleSpecs(vehicle: PublicVehicle, copy: ShowcaseCopy) {
   return [
     vehicle.trim,
-    vehicle.mileage ? `${vehicle.mileage.toLocaleString()} ${copy.mileageShort}` : null,
+    vehicle.mileage != null ? `${vehicle.mileage.toLocaleString()} ${copy.mileageShort}` : null,
     vehicle.transmission,
     vehicle.fuelType,
   ].filter((value): value is string => Boolean(value));
@@ -816,9 +818,9 @@ function ShowcaseHeader({
 
         <nav className="wf-desktop-nav">
           {navLinks.map(([label, href]) => (
-            <a key={href} href={href} className="wf-nav-link">
+            <DealerAnchor key={href} href={href} className="wf-nav-link">
               {label}
-            </a>
+            </DealerAnchor>
           ))}
         </nav>
 
@@ -845,14 +847,14 @@ function ShowcaseHeader({
       {props.mobileNavOpen && (
         <div className="wf-mobile-nav">
           {navLinks.map(([label, href]) => (
-            <a
+            <DealerAnchor
               key={href}
               href={href}
               className="wf-mobile-link"
               onClick={() => props.setMobileNavOpen(false)}
             >
               {label}
-            </a>
+            </DealerAnchor>
           ))}
         </div>
       )}
@@ -1980,7 +1982,7 @@ function ShowcaseVehicleDetail({
   const variant = design.vehicleVariant;
   const specs = [
     [props.t.trim, vehicle.trim],
-    [props.t.mileage, vehicle.mileage ? `${vehicle.mileage.toLocaleString()} ${copy.mileageShort}` : null],
+    [props.t.mileage, vehicle.mileage != null ? `${vehicle.mileage.toLocaleString()} ${copy.mileageShort}` : null],
     [props.t.transmission, vehicle.transmission],
     [props.t.fuelType, vehicle.fuelType],
     [props.t.color, vehicle.exteriorColor],
@@ -2027,8 +2029,11 @@ function VehicleDetailLeadPanel({
   copy: ShowcaseCopy;
   vehicle: PublicVehicle;
 }) {
+  if (props.site.sections?.["forms.vehicleInquiry"] === false) {
+    return <RequestAlternative t={props.t} id="vehicle-lead-form" />;
+  }
   if (props.formSuccess === "vehicle_inquiry") {
-    return <SuccessPanel t={props.t} onReset={() => props.setFormSuccess(null)} />;
+    return <div id="vehicle-lead-form"><SuccessPanel t={props.t} onReset={() => props.setFormSuccess(null)} /></div>;
   }
 
   return (
@@ -2217,7 +2222,7 @@ function MobileVehicleActions({
         </a>
       )}
       <a href="#vehicle-lead-form" className="wf-mobile-sticky-primary">
-        {props.t.sendInquiry}
+        {props.site.sections?.["forms.vehicleInquiry"] === false ? props.t.contactSales : props.t.sendInquiry}
       </a>
     </div>
   );
@@ -2239,7 +2244,9 @@ function ShowcaseFinance({
         <h1>{props.t.financeTitle}</h1>
         <p>{props.site.legal.financingDisclaimer}</p>
       </div>
-      {props.formSuccess === "financing" ? (
+      {props.site.sections?.["forms.financing"] === false ? (
+        <RequestAlternative t={props.t} />
+      ) : props.formSuccess === "financing" ? (
         <SuccessPanel t={props.t} onReset={() => props.setFormSuccess(null)} />
       ) : (
         <LeadPanel
@@ -2349,7 +2356,9 @@ function ShowcaseContact({
           {props.t.contactDisclaimer}
         </p>
       </div>
-      {props.formSuccess === "contact" ? (
+      {props.site.sections?.["forms.contact"] === false ? (
+        <RequestAlternative t={props.t} contact />
+      ) : props.formSuccess === "contact" ? (
         <SuccessPanel t={props.t} onReset={() => props.setFormSuccess(null)} />
       ) : (
         <LeadPanel
@@ -2415,68 +2424,6 @@ function LeadPanel({
   );
 }
 
-function LeadFields({
-  form,
-  setForm,
-  t,
-}: {
-  form: FormState;
-  setForm: (form: FormState) => void;
-  t: SiteStrings;
-}) {
-  return (
-    <div className="wf-fields">
-      <div className="wf-field-row wf-field-row--two">
-        <input
-          required
-          dir="auto"
-          value={form.firstName}
-          onChange={(event) => setForm({ ...form, firstName: event.target.value })}
-          placeholder={t.placeholderFirstName}
-        />
-        <input
-          dir="auto"
-          value={form.lastName}
-          onChange={(event) => setForm({ ...form, lastName: event.target.value })}
-          placeholder={t.placeholderLastName}
-        />
-      </div>
-      <div className="wf-field-row wf-field-row--three">
-        <input
-          type="email"
-          dir="auto"
-          value={form.email}
-          onChange={(event) => setForm({ ...form, email: event.target.value })}
-          placeholder={t.placeholderEmail}
-        />
-        <input
-          dir="auto"
-          value={form.phone}
-          onChange={(event) => setForm({ ...form, phone: event.target.value })}
-          placeholder={t.placeholderPhone}
-        />
-        <input
-          dir="auto"
-          value={form.whatsapp}
-          onChange={(event) => setForm({ ...form, whatsapp: event.target.value })}
-          placeholder={t.placeholderWhatsApp}
-        />
-      </div>
-      <textarea
-        dir="auto"
-        value={form.message}
-        onChange={(event) => setForm({ ...form, message: event.target.value })}
-        placeholder={t.placeholderMessage}
-        rows={4}
-      />
-      <p className="wf-form-hint">
-        <Mail size={13} />
-        {t.contactMethodHint}
-      </p>
-    </div>
-  );
-}
-
 function SuccessPanel({ t, onReset }: { t: SiteStrings; onReset: () => void }) {
   return (
     <div className="wf-success">
@@ -2514,7 +2461,7 @@ function ShowcaseFooter({
         </div>
         <nav>
           {navLinks.map(([label, href]) => (
-            <a key={href} href={href}>{label}</a>
+            <DealerAnchor key={href} href={href}>{label}</DealerAnchor>
           ))}
         </nav>
         <div className="wf-footer-legal">

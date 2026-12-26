@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
+import Link from "../dealer-link";
 import type { PublicSite, PublicVehicle, ThemeProps } from "./theme-props";
 import { DEFAULT_FINANCE_TERMS, KineticBrand, KineticVehicleImage, estimateMonthlyInstallment, telLink, useKineticStrings, vehicleTitle, waLink } from "./kinetic-shared";
 

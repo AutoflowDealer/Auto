@@ -7,12 +7,14 @@ import { designKey, websiteFormsFor } from "./siteFacts";
 
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { dealerHref } from "@/app/dealer-site/[[...slug]]/dealer-link";
 import DealerSitePage from "@/app/dealer-site/[[...slug]]/page";
 
 const fixture = vi.hoisted(() => ({
   slug: [] as string[],
   response: {} as Record<string, unknown>,
 }));
+vi.mock("@/app/dealer-site/[[...slug]]/themes/standard-catalog.css", () => ({}));
 vi.mock("@/app/dealer-site/[[...slug]]/themes/bloom-showroom.css", () => ({}));
 vi.mock("@/hooks/useSiteVisitorTracking", () => ({ useSiteVisitorTracking: () => undefined }));
 vi.mock("next/navigation", () => ({
@@ -21,6 +23,12 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock("convex/react", () => ({ useQuery: () => fixture.response, useAction: () => vi.fn() }));
+
+test("draft links keep query and fragment while public and external URLs stay unchanged", () => {
+  expect(dealerHref("/inventory?q=Sedan#results", "org-a")).toBe("/dealer-site/inventory?q=Sedan&previewOrgId=org-a#results");
+  for (const url of ["https://example.org", "//example.org", "tel:123", "#contact"]) expect(dealerHref(url, "org-a")).toBe(url);
+  expect(dealerHref("/inventory/sample", null)).toBe("/inventory/sample");
+});
 
 test("every signature template has a renderer and both pickers have the same unique IDs and tiers", () => {
   expect(new Set(web.map(({ id }) => id)).size).toBe(web.length);
@@ -41,7 +49,7 @@ test.each(web)("$id has names and request controls in both languages", ({ id, fo
   }
 });
 
-test.each(web)("$id renders both languages with empty inventory and a partial listing", ({ id }) => {
+test.each(web)("$id renders both languages with empty inventory and a partial listing", ({ id, forms }) => {
   const car = { id: "sample", slug: "sample", make: "Sample", model: "Sedan", year: 2025,
     imageUrls: [], price: null, financePrice: null, mileage: null, status: "AVAILABLE" };
   for (const language of ["ar", "en"]) {
@@ -56,6 +64,33 @@ test.each(web)("$id renders both languages with empty inventory and a partial li
       };
       const html = renderToStaticMarkup(createElement(DealerSitePage));
       expect(html, language + "/" + path).toContain(language === "ar" ? 'dir="rtl"' : 'dir="ltr"');
+      if (path === "" && web.find(template => template.id === id)?.tier === "standard") {
+        expect(html.includes('data-catalog="' + id + '"')).toBe(true);
+      }
+      if (language === "ar" && ["prestige", "velocity", "avant"].includes(id)) {
+        expect(html).not.toMatch(/Ready to find|Speak with our team|Call us|Visit us|Your next vehicle|Response time/);
+      }
+      const links = [...html.matchAll(/<a\b[^>]*?\shref="(\/[^"]*)"/g)].map(match => match[1].replaceAll("&amp;", "&"));
+      expect(links.length, id + " " + path).toBeGreaterThan(0);
+      const lostPreview = links.filter(link => {
+        const url = new URL(link, "https://example.test");
+        return !/^\/dealer-site(?:\/|$)/.test(url.pathname) || url.searchParams.get("previewOrgId") !== "sample";
+      });
+      expect(lostPreview, id + " " + path).toEqual([]);
+      if (path === "inventory/sample" && forms.some(name => name === "vehicle_inquiry")) {
+        fixture.response.vehicles = [{ ...car, mileage: 0, websiteCondition: "new" }];
+        const zero = renderToStaticMarkup(createElement(DealerSitePage)).replaceAll(/<[^>]*>/g, " ");
+        expect((language === "ar" ? /[0٠]\s*كم/ : /0\s*km/).test(zero), id + " zero mileage").toBe(true);
+      }
+      const form = path === "inventory/sample" ? "vehicle_inquiry" : path === "finance" ? "financing" : path;
+      if (form && forms.some(name => name === form)) {
+        expect(html.includes("<form"), id + " " + path + " on").toBe(true);
+        const key = form === "vehicle_inquiry" ? "forms.vehicleInquiry" : "forms." + form;
+        fixture.response.sections = { [key]: false };
+        const disabled = renderToStaticMarkup(createElement(DealerSitePage));
+        expect(disabled.includes("<form"), id + " " + path + " off").toBe(false);
+        if (disabled.includes('href="#vehicle-lead-form"')) expect(disabled.includes('id="vehicle-lead-form"')).toBe(true);
+      }
       expect(html.includes("NaN"), language + "/" + path).toBe(false);
     }
   }

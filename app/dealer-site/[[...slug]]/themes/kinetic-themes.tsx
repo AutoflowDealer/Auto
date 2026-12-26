@@ -1,6 +1,7 @@
 "use client";
 
-import Link from "next/link";
+import { RequestAlternative } from "./request-alternative";
+import Link from "../dealer-link";
 import type { ChangeEvent, ReactElement } from "react";
 import type { FormState, PublicSite, ThemeProps } from "./theme-props";
 import { TurnstileWidget } from "../turnstile-widget";
@@ -148,7 +149,9 @@ function ContactContent({ props }: { props: ThemeProps }) {
         ))}
       </div>
       <div className="rounded-xl border border-outline-variant bg-surface-container-lowest p-8 lg:col-span-7">
-        {props.formSuccess === "contact" ? (
+        {props.site.sections?.["forms.contact"] === false ? (
+          <RequestAlternative t={props.t} contact />
+        ) : props.formSuccess === "contact" ? (
           <div className="text-center">
             <h2 className="font-headline-lg text-2xl text-primary">{props.t.thankYou}</h2>
             <p className="mt-2 text-on-surface-variant">{props.t.messageReceived}</p>
