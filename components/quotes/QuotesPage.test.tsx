@@ -52,6 +52,11 @@ vi.mock("convex/react", async () => {
       const name = getFunctionName(ref);
       state.sent.push({ name, args });
       if (state.refuse) throw new Error(state.refuse);
+      if (name === "wizardDrafts:clearDraft") {
+        const current = state.answers["wizardDrafts:getMyDraft"] as { _id: string; savedAt: number } | null;
+        const expected = args.expected as { id: string; savedAt: number };
+        return current && (current._id !== expected.id || current.savedAt !== expected.savedAt) ? "changed" : "cleared";
+      }
       return "app1";
     },
   };
@@ -72,7 +77,6 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
 vi.mock("@/components/ui/sonner", () => ({
   toast: { success: (text: string) => state.said.push(text), error: (text: string) => state.said.push(text) },
 }));
-// Other screens, opened from here with what this page gives them.
 vi.mock("@/components/sales/SalesWizard", () => ({
   SalesWizard: (props: Record<string, unknown>) => {
     state.wizard = props;
@@ -234,7 +238,7 @@ describe("the board", () => {
     expect(askedFor("quoteBoard:open")).toBeUndefined();
     expect(askedFor("approvals:listMyPendingApprovals")).toBeUndefined();
     expect(screen.getByText(/for people who may see customers/)).toBeTruthy();
-    press("New cash sale");
+    press("New sale");
     expect(screen.getByText("the wizard")).toBeTruthy();
   });
 
@@ -414,37 +418,46 @@ describe("the next step", () => {
 });
 
 describe("a new sale", () => {
-  test("only the ways to pay that are switched on are offered", () => {
+  test("one button starts it, and none when no way to pay is switched on", () => {
     state.answers["orgSettings:get"] = { enabledPaymentTypes: ["CASH"] };
-    render(<SalesHomePage />);
-    expect(document.getElementById("btn-new-cash-sale")).toBeTruthy();
-    expect(document.getElementById("btn-new-installment-sale")).toBeNull();
+    const view = render(<SalesHomePage />);
+    expect(document.querySelectorAll("#btn-new-sale")).toHaveLength(1);
+    state.answers["orgSettings:get"] = { enabledPaymentTypes: [] };
+    view.rerender(<SalesHomePage />);
+    expect(document.getElementById("btn-new-sale")).toBeNull();
   });
 
   test("a customer in the address goes into the wizard, and the page says for whom", () => {
     state.search = "customerId=c1&leadId=l1";
     render(<SalesHomePage />);
-    expect(screen.getByRole("heading", { name: /A quote for .?Sample Buyer.?\. Cash or financed\?/ })).toBeTruthy();
-    press("New financed sale");
-    expect(state.wizard).toMatchObject({
-      paymentType: "INSTALLMENT", saveOnOpen: true, initialDraft: { leadId: "l1" }, initialCustomerId: "c1",
-    });
+    expect(screen.getByRole("heading", { name: /A quote for .?Sample Buyer.?$/ })).toBeTruthy();
+    press("New sale");
+    expect(state.wizard).toMatchObject({ paymentType: null, initialDraft: { leadId: "l1" }, initialCustomerId: "c1" });
   });
 
   test("a car to copy blocks the start until its details are here", () => {
     state.search = "sourceLikeVehicleId=v9";
     const view = render(<SalesHomePage />);
-    expect((document.getElementById("btn-new-cash-sale") as HTMLButtonElement).disabled).toBe(true);
+    expect((document.getElementById("btn-new-sale") as HTMLButtonElement).disabled).toBe(true);
     state.answers["vehicles:get"] = { _id: "v9", make: "Kia", model: "Rio", year: 2020, color: "White" };
     view.rerender(<SalesHomePage />);
-    press("New cash sale");
+    press("New sale");
     expect(state.wizard).toMatchObject({ initialDraft: { sourceLikeVehicle: { make: "Kia", model: "Rio", year: 2020 } } });
   });
 
+  test.each([["customerId=c1", "customers:get"], ["sourceLikeVehicleId=v9", "vehicles:get"]])(
+    "a refused prefill read for %s leaves the new sale available", (search, query) => {
+      state.search = search;
+      state.answers[query] = new Error("synthetic prefill refusal");
+      render(<SalesHomePage />);
+      press("New sale");
+      expect(state.wizard).toMatchObject({ paymentType: null, initialCustomerId: undefined });
+    });
+
   test("a plain start carries nothing over", () => {
     render(<SalesHomePage />);
-    press("New cash sale");
-    expect(state.wizard).toMatchObject({ paymentType: "CASH", initialDraft: undefined, initialCustomerId: undefined });
+    press("New sale");
+    expect(state.wizard).toMatchObject({ paymentType: null, initialDraft: undefined, initialCustomerId: undefined });
   });
 
   test("an approved request starts with no customer, never the one in the address", () => {
@@ -455,23 +468,23 @@ describe("a new sale", () => {
     }];
     render(<SalesHomePage />);
     press("Carry on with it: 2020 Kia Rio");
-    expect(state.wizard).toMatchObject({ paymentType: "CASH", initialDraft: { vehicleId: "v1" } });
-    expect((state.wizard as Record<string, unknown>).initialCustomer).toBeUndefined();
-    expect((state.wizard as Record<string, unknown>).initialCustomerId).toBeUndefined();
+    expect(state.wizard).toMatchObject({ paymentType: "CASH", initialDraft: { vehicleId: "v1" }, initialCustomerId: undefined });
   });
 
   test("the unfinished one goes on where it stopped, and is deleted only after a question", async () => {
     state.answers["wizardDrafts:getMyDraft"] = {
-      paymentType: "INSTALLMENT", currentStep: 2, wizardData: { vehicleId: "v1" }, savedAt: NOW - DAY,
+      _id: "d1", paymentType: "INSTALLMENT", currentStep: 2, wizardData: { vehicleId: "v1" }, savedAt: NOW - DAY,
     };
     render(<SalesHomePage />);
+    expect(screen.getByText("One car · Payment not chosen · No customer yet")).toBeTruthy();
     press("Delete the draft");
     expect(state.sent).toEqual([]);
     await act(async () => press("Delete it", dialog()));
-    expect(state.sent).toEqual([{ name: "wizardDrafts:clearDraft", args: { orgId: "org1" } }]);
+    expect(state.sent).toEqual([{ name: "wizardDrafts:clearDraft", args: { orgId: "org1", expected: { id: "d1", savedAt: NOW - DAY } } }]);
     press("Carry on");
     expect(state.wizard).toMatchObject({
-      paymentType: "INSTALLMENT", resumeDraft: { currentStep: 2, wizardData: { vehicleId: "v1" }, selectedCustomerId: null },
+      paymentType: null,
+      resumeDraft: { paymentType: "INSTALLMENT", currentStep: 2, wizardData: { vehicleId: "v1" }, selectedCustomerId: null },
     });
   });
 
@@ -483,7 +496,7 @@ describe("a new sale", () => {
     // Another tab saved it again while the question was open.
     state.answers["wizardDrafts:getMyDraft"] = { ...draft, savedAt: NOW };
     await act(async () => press("Delete it", dialog()));
-    expect(state.sent).toEqual([]);
+    expect(state.sent).toEqual([{ name: "wizardDrafts:clearDraft", args: { orgId: "org1", expected: { id: "d1", savedAt: NOW - DAY } } }]);
     expect(within(dialog()).getByRole("alert").textContent).toContain("it was not deleted");
   });
 

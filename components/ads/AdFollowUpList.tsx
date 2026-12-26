@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery } from "convex/react";
 import { toast } from "sonner";
+import { DashboardPanel } from "@/components/dashboard/showroom/ReadFailure";
 import { outlineButton, panel } from "@/components/page-kit/styles";
 import { useNow, When } from "@/components/page-kit/When";
 import { useLanguage } from "@/components/providers/LanguageProvider";
@@ -11,6 +12,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
 import { AdsLeadPagination } from "./AdsLeadPagination";
+import { AdConversations, OpenAdChat } from "./AdConversations";
 
 export function AdFollowUpList({ orgId, canRecord }: Readonly<{ orgId: Id<"organizations">; canRecord: boolean }>) {
   const { t } = useLanguage();
@@ -29,7 +31,7 @@ export function AdFollowUpList({ orgId, canRecord }: Readonly<{ orgId: Id<"organ
       )}
       {Boolean(result?.waiting.length) && (
         <ul className="divide-y">
-          {result?.waiting.map(({ leadId, name, waitingSince, attemptedAt }) => (
+          {result?.waiting.map(({ leadId, name, waitingSince, attemptedAt, conversation }) => (
             <li key={leadId} className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2">
               <div className="min-w-0 [overflow-wrap:anywhere]">
                 <Link className="font-semibold underline-offset-4 hover:underline" href={`/${orgId}/leads/${leadId}`}>
@@ -40,12 +42,18 @@ export function AdFollowUpList({ orgId, canRecord }: Readonly<{ orgId: Id<"organ
                   <p className="text-sm text-muted-foreground">{t("AdsLastNoAnswer")} <When at={attemptedAt} now={now} /></p>
                 )}
               </div>
-              {canRecord && <FollowUpActions orgId={orgId} leadId={leadId} />}
+              <div className="flex flex-wrap items-center gap-2">
+                <OpenAdChat orgId={orgId} thread={conversation} />
+                {canRecord && <FollowUpActions orgId={orgId} leadId={leadId} />}
+              </div>
             </li>
           ))}
         </ul>
       )}
       {result && <AdsLeadPagination page={result.page} lastPage={result.lastPage} onPageChange={setPage} />}
+      <DashboardPanel label={t("AdsRecentConversations")}>
+        <AdConversations orgId={orgId} />
+      </DashboardPanel>
     </section>
   );
 }

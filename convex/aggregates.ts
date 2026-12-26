@@ -1,3 +1,4 @@
+import { compareValues } from "convex/values";
 import { TableAggregate } from "@convex-dev/aggregate";
 import { customMutation } from "convex-helpers/server/customFunctions";
 import { Triggers } from "convex-helpers/server/triggers";
@@ -719,17 +720,8 @@ export async function syncSocialConversation(
 }
 
 /**
- * Keeps `socialConversations` in step with an event write.
- *
- * Registered as a trigger for the same reason `recordSocialContact` is: these
- * tables are written from five modules and some twenty call sites, and a
- * materialised view maintained at the call sites is a view that one of them
- * eventually forgets.
- *
- * Both sides of the write are synced, because an update can *move* an event
- * between threads — `socialInboxBackfill` patches `postId`, which re-keys a
- * comment, and a customer merge repoints `customerId`. Syncing only the new
- * thread would leave the old one counting an event it no longer holds.
+ * Centralize event writes here. Sync both threads when post repair changes postId or
+ * a customer merge moves an event, so the original thread loses the moved event.
  */
 async function syncConversationsForEventWrite(
   ctx: { db: GenericDatabaseWriter<DataModel> },
@@ -739,23 +731,19 @@ async function syncConversationsForEventWrite(
     newDoc: Doc<"instagramEvents"> | Doc<"facebookEvents"> | null;
   }
 ): Promise<void> {
-  const affected: SocialConversationIdentity[] = [];
-  const seen = new Set<string>();
-  for (const doc of [change.oldDoc, change.newDoc]) {
+  // Skip only the backfill marker. A simultaneous message change still updates the thread.
+  const { oldDoc, newDoc } = change;
+  if (oldDoc && oldDoc.dmContactChecked === undefined && newDoc?.dmContactChecked === true &&
+      compareValues({ ...oldDoc, dmContactChecked: true }, newDoc) === 0) return;
+
+  const affected = new Map<string, SocialConversationIdentity>();
+  for (const doc of [oldDoc, newDoc]) {
     if (!doc) continue;
     const id = socialConversationIdentity(platform, doc);
-    if (!id) continue;
-    // Namespaced by org: `socialConversationKey` deliberately carries no
-    // orgId, so an update that moved an event between orgs would collide here
-    // and rebuild only the old org's thread. Nothing does that today —
-    // `adminData.assertPatchDoesNotRetenant` blocks it — but the set is free to
-    // make correct and this is a trap for whoever adds an org-move tool.
-    const key = namespacedThreadKey(id);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    affected.push(id);
+    // Conversation keys alone omit the org. Deduplicate only within a tenant.
+    if (id) affected.set(namespacedThreadKey(id), id);
   }
-  for (const id of affected) {
+  for (const id of affected.values()) {
     await syncSocialConversation(ctx, id);
   }
 }

@@ -1,5 +1,6 @@
 import { carName, counted, dayAndMonth } from "@/components/dashboard/showroom/wording";
 import { needsOwnershipDecision } from "@/components/vehicles/ApprovalOwnershipChooser";
+import { translateWebsiteCondition } from "@/lib/i18n/statusLabels";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { formatMoneyAmount, formatMoneyDisplay } from "@/lib/moneyDisplay";
 import { isOnOrder, isOver, missingOn, type Fact, type LotCar, type LotCounts } from "./lotView";
@@ -144,7 +145,12 @@ export function changedFields(said: LotSaid, request: EditRequest, access: Pick<
     if (JSON.stringify(value) === JSON.stringify(before[field])) continue;
     if (field === "sellingPrice" && typeof value === "number") names.add(interpolate(t("LotFieldPrice"), { price: money(said, value) }));
     else if (field === "status" && typeof value === "string") names.add(interpolate(t("LotFieldStatus"), { status: stateWord(said, value) }));
-    else if (!COST_FIELDS.has(field)) names.add(t(FIELD_NAMES[field as keyof Payload] ?? "LotFieldOther"));
+    else if (field === "websiteCondition") {
+      names.add(interpolate(t("LotFieldWebsiteCondition"), {
+        before: translateWebsiteCondition(before[field], t),
+        after: translateWebsiteCondition(value, t),
+      }));
+    } else if (!COST_FIELDS.has(field)) names.add(t(FIELD_NAMES[field as keyof Payload] ?? "LotFieldOther"));
     else if (access.cost) names.add(t("LotMissingCost"));
   }
   return [...names];
@@ -161,6 +167,7 @@ export function editRequestText(said: LotSaid, request: EditRequest, access: Pic
       line: interpolate(t("LotAskCreate"), { who, car: isolated(name) }),
       about: [
         t(createNeedsOwner(request) ? "LotNeedsOwner" : "LotCheckFirst"),
+        ...(payload.websiteCondition ? [t("ApvField_websiteCondition") + ": " + translateWebsiteCondition(payload.websiteCondition, t)] : []),
         ...(payload.sellingPrice ? [interpolate(t("LotFieldPrice"), { price: money(said, payload.sellingPrice) })] : []),
       ],
     };

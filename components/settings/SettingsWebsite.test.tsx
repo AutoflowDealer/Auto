@@ -2,6 +2,7 @@
  * SCRUM-1207: the "Your website" settings page. Real page, dialogs and words; only the server is
  * replaced. A save must hold the owner's own changes and nothing else, so what is sent is the point.
  */
+import { server } from "./website/mockWebsiteServer";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
@@ -9,46 +10,6 @@ import WebsitePage from "@/app/(dashboard)/[orgId]/settings/website/page";
 import { PERMISSIONS } from "@/lib/permissions";
 import { PLANS } from "@/convex/utils/subscriptionFeatures";
 import { dictionaries } from "@/lib/i18n/dictionaries";
-
-const server = vi.hoisted(() => ({
-  rows: {} as Record<string, unknown>,
-  read: [] as string[],
-  sent: [] as [string, Record<string, unknown>][],
-  answers: {} as Record<string, () => Promise<unknown>>,
-  version: 0,
-  listeners: new Set<() => void>(),
-}));
-
-vi.mock("convex/react", async () => {
-  const { getFunctionName } = await import("convex/server");
-  const { useSyncExternalStore } = await import("react");
-  const subscribe = (listener: () => void) => {
-    server.listeners.add(listener);
-    return () => server.listeners.delete(listener);
-  };
-  return {
-    useQuery: (ref: never, args: unknown) => {
-      useSyncExternalStore(subscribe, () => server.version);
-      if (args === "skip") return undefined;
-      const name = getFunctionName(ref);
-      server.read.push(name);
-      const row = server.rows[name];
-      if (row instanceof Error) throw row;
-      return row;
-    },
-    useConvex: () => ({ watchQuery: (ref: never) => ({ localQueryResult: () => server.rows[getFunctionName(ref)] }) }),
-    useMutation: (ref: never) => (args: Record<string, unknown>) => {
-      const name = getFunctionName(ref);
-      server.sent.push([name, args]);
-      return (server.answers[name] ?? (async () => null))();
-    },
-  };
-});
-vi.mock("next/navigation", () => ({ usePathname: () => "/org-a/settings/website" }));
-vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org-a" }) }));
-vi.mock("@/components/providers/LanguageProvider", () => ({
-  useLanguage: () => ({ locale: "en", isRtl: false, t: (key: string) => (dictionaries.en as Record<string, string>)[key] ?? key }),
-}));
 
 const STATUS = "websites:getStatus";
 const SAVE = "websites:saveDraft";
@@ -174,6 +135,46 @@ describe("a save holds only what the owner changed", () => {
       orgId: "org-a",
       routing: [{ formType: "vehicle_inquiry", createTask: true, notifyByEmail: true, notifyByWhatsApp: false }],
     });
+  });
+
+  test("Bloom switches match the public defaults and save just the changed settings", async () => {
+    server.rows[STATUS] = { ...withSettings({ templateId: "bloom-showroom" }), canUseBloom: true };
+    open(SHOW);
+    for (const label of ["Available cars", "Show logo", "Show phone links", "Show WhatsApp links", "Show showroom addresses"]) {
+      expect(toggle(label).getAttribute("aria-checked")).toBe("true");
+    }
+    expect(toggle("Show branches").getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle("Show branches"));
+    press("Save and continue");
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    expect(given(server.sent[0][1])).toEqual({ orgId: "org-a", sections: [{ sectionKey: "dealership.branches", enabled: true }] });
+  });
+
+  test("Bloom revocation hides the live link and allows choosing the first design", async () => {
+    server.rows[STATUS] = { ...withSettings({ templateId: "bloom-showroom" }), canUseBloom: false, publicationUnavailable: true };
+    render(<WebsitePage />);
+    expect(screen.queryByRole("link", { name: /Open the site/ })).toBeNull();
+    expect(screen.getByText(/The published site is unavailable/)).toBeTruthy();
+    press(LOOK);
+    const design = screen.getByRole<HTMLSelectElement>("combobox", { name: "Design" });
+    expect(design.value).toBe("");
+    expect(design.options[0].text).toBe("Choose another design");
+    const templateId = design.options[1].value;
+    fireEvent.change(design, { target: { value: templateId } });
+    press("Save and continue");
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    expect(given(server.sent[0][1])).toEqual({ orgId: "org-a", templateId });
+    expect(screen.queryByRole("link", { name: /Open the site/ })).toBeNull();
+  });
+
+  test("Bloom Showroom appears only when the server grants this dealership access", () => {
+    open(LOOK);
+    const bloom = () => screen.queryByRole("option", { name: "Bloom Showroom" });
+    expect(bloom()).toBeNull();
+    push({ ...site, canUseBloom: true });
+    expect(bloom()?.getAttribute("value")).toBe("bloom-showroom");
+    push({ ...site, canUseBloom: false });
+    expect(bloom()).toBeNull();
   });
 
   test("the finance company can be taken off, and one that is switched off cannot be chosen", async () => {
@@ -414,6 +415,13 @@ describe("the address", () => {
     press("Save and continue");
     await waitFor(() => expect(sentTo(SAVE)).toHaveLength(1));
     expect(given(sentTo(SAVE)[0])).toEqual({ orgId: "org-a", secondaryColor: "#445566" });
+  });
+
+  test("an older published address stays linked outside the domain list", () => {
+    server.rows[STATUS] = { ...site, primaryDomain: OWN, domains: [], publishedAddress: FREE.domain };
+    render(<WebsitePage />);
+    expect(screen.getByText(/does not open until you publish/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /^Open the site/ }).getAttribute("href")).toBe("https://" + FREE.domain);
   });
 
   test("a new address that is not published yet is not called the live one", () => {

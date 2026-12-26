@@ -14,30 +14,10 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/sonner";
 import { Id } from "@/convex/_generated/dataModel";
-import { PrestigeTheme } from "./themes/prestige-theme";
-import { VelocityTheme } from "./themes/velocity-theme";
-import { AvantTheme } from "./themes/avant-theme";
-import {
-  AtlasRallyTheme,
-  CarbonTrackTheme,
-  CinemaNoirTheme,
-  ConciergeEditorialTheme,
-  DesertGrandTourerTheme,
-  GlassHorizonTheme,
-  LucentStudioTheme,
-  NeonGridTheme,
-  ObsidianAtelierTheme,
-  PearlMajlisTheme,
-  PixelShowroomTheme,
-  PrismMotionTheme,
-  SolarisBayTheme,
-  TorqueLabTheme,
-  VelocityCommandTheme,
-} from "./themes/showcase-themes";
-import { KineticLuxuryTheme, KineticModernEvTheme, KineticSalesTheme } from "./themes/kinetic-themes";
+import { PREMIUM_THEME_COMPONENTS } from "./themes/theme-registry";
 import { TurnstileWidget } from "./turnstile-widget";
 import { DEFAULT_WEBSITE_TEMPLATE_ID } from "@/lib/website/websiteTemplates";
-import type { PublicVehicle } from "./themes/theme-props";
+import type { PublicVehicle, SubmitLeadOptions } from "./themes/theme-props";
 import { useSiteVisitorTracking } from "@/hooks/useSiteVisitorTracking";
 
 type PublicBranch = {
@@ -151,10 +131,6 @@ type TurnstileWindow = Window & {
   turnstile?: { reset: (container?: HTMLElement | string) => void };
 };
 
-type SubmitLeadOptions = {
-  vehicleId?: Id<"vehicles">;
-};
-
 type StoredHeadLink = {
   rel: string;
   href: string | null;
@@ -195,30 +171,6 @@ const EXPECTED_PUBLIC_SUBMISSION_ERRORS = [
   "This form is not enabled.",
   "Vehicle not found.",
 ] as const;
-const PREMIUM_THEME_COMPONENTS = {
-  prestige: PrestigeTheme,
-  velocity: VelocityTheme,
-  avant: AvantTheme,
-  "obsidian-atelier": ObsidianAtelierTheme,
-  "desert-grand-tourer": DesertGrandTourerTheme,
-  "velocity-command": VelocityCommandTheme,
-  "lucent-studio": LucentStudioTheme,
-  "concierge-editorial": ConciergeEditorialTheme,
-  "neon-grid": NeonGridTheme,
-  "cinema-noir": CinemaNoirTheme,
-  "atlas-rally": AtlasRallyTheme,
-  "glass-horizon": GlassHorizonTheme,
-  "torque-lab": TorqueLabTheme,
-  "pearl-majlis": PearlMajlisTheme,
-  "prism-motion": PrismMotionTheme,
-  "carbon-track": CarbonTrackTheme,
-  "solaris-bay": SolarisBayTheme,
-  "pixel-showroom": PixelShowroomTheme,
-  "kinetic-luxury": KineticLuxuryTheme,
-  "kinetic-ev": KineticModernEvTheme,
-  "kinetic-sales": KineticSalesTheme,
-};
-
 // crypto.randomUUID() only exists in secure contexts (HTTPS/localhost). A
 // dealer's custom domain can be reached over plain HTTP before its
 // certificate is provisioned, so fall back to crypto.getRandomValues (which
@@ -271,8 +223,8 @@ function publicSubmissionErrorMessage(error: unknown, lang: Lang) {
 
 function resetTurnstile(formElement: HTMLFormElement) {
   const turnstile = (window as TurnstileWindow).turnstile;
-  const widget = formElement.querySelector<HTMLElement>(".cf-turnstile");
-  if (turnstile && widget) turnstile.reset(widget);
+  const widget = formElement.querySelector<HTMLElement>(".cf-turnstile, [data-turnstile-widget]");
+  if (turnstile && widget) turnstile.reset(widget.dataset.turnstileWidget || widget);
 }
 
 function publicSiteOrigin(host: string) {
@@ -344,7 +296,7 @@ function DealerBrowserChrome({
 export default function DealerSitePage() {
   const params = useParams<{ slug?: string[] }>();
   const searchParams = useSearchParams();
-  const [form, setForm] = useState({ firstName: "", lastName: "", email: "", phone: "", whatsapp: "", message: "" });
+  const [leadForm, setForm] = useState({ firstName: "", lastName: "", email: "", phone: "", whatsapp: "", message: "" });
   const [selectedVehicleId, setSelectedVehicleId] = useState<Id<"vehicles"> | undefined>();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
@@ -406,19 +358,14 @@ export default function DealerSitePage() {
   const templateId = site?.settings?.templateId ?? DEFAULT_WEBSITE_TEMPLATE_ID;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>, formType: string, options: SubmitLeadOptions = {}) {
+    const form = options.message === undefined ? leadForm : { ...leadForm, message: options.message };
     event.preventDefault();
     if (isPreviewMode) { toast.error(t.previewNoSubmit); return; }
     if (![form.email, form.phone, form.whatsapp].some((value) => value.trim())) {
       toast.error(missingContactMethodMessage(lang));
       return;
     }
-    if (!host) {
-      console.error("Dealer website lead submission attempted without a resolved host.");
-      toast.error(formUnavailableMessage(lang));
-      return;
-    }
-    if (!turnstileSiteKey) {
-      console.error("NEXT_PUBLIC_TURNSTILE_SITE_KEY is not configured for dealer website lead forms.");
+    if (!host || !turnstileSiteKey) {
       toast.error(formUnavailableMessage(lang));
       return;
     }
@@ -426,13 +373,13 @@ export default function DealerSitePage() {
     const token = new FormData(formElement).get("cf-turnstile-response");
     const turnstileToken = typeof token === "string" ? token : "";
     if (!turnstileToken) {
-      toast.error("Please complete the verification challenge.");
+      toast.error(isArabic ? "أكمل التحقق أولاً." : "Please complete the verification challenge.");
       return;
     }
     setIsSubmitting(true);
     try {
       const submittedVehicleId = options.vehicleId ?? selectedVehicleId;
-      await submitLead({
+      const result = await submitLead({
         host, formType,
         vehicleId: submittedVehicleId,
         firstName: form.firstName,
@@ -444,12 +391,17 @@ export default function DealerSitePage() {
         turnstileToken,
         clientFingerprint: publicLeadFingerprint(),
       });
+      if (result?.duplicate) {
+        toast.error(isArabic
+          ? "سبق استلام طلب مشابه. لم تُرسل التفاصيل الجديدة. تواصل مع المعرض لتعديل طلبك."
+          : "A similar request was already received. Your new details were not sent. Contact the dealership to update your request.");
+        return;
+      }
       toast.success(t.requestSent);
       setForm({ firstName: "", lastName: "", email: "", phone: "", whatsapp: "", message: "" });
       setSelectedVehicleId(undefined);
       setFormSuccess(formType);
     } catch (error) {
-      console.error("Website lead submission failed", error);
       toast.error(publicSubmissionErrorMessage(error, lang));
     } finally {
       resetTurnstile(formElement);
@@ -488,7 +440,7 @@ export default function DealerSitePage() {
     dir,
     showLangToggle,
     isPreviewMode,
-    form,
+    form: leadForm,
     setForm,
     setSelectedVehicleId,
     isSubmitting,
@@ -513,6 +465,7 @@ export default function DealerSitePage() {
       async
       defer
       strategy="afterInteractive"
+      onReady={() => { window.dispatchEvent(new Event("dealer-turnstile-ready")); }}
     />
   ) : null;
 
@@ -724,7 +677,7 @@ export default function DealerSitePage() {
                   }}
                 >
                   <h2 className="font-bold">{t.askAbout}</h2>
-                  <LeadFields form={form} setForm={setForm} t={t} />
+                  <LeadFields form={leadForm} setForm={setForm} t={t} />
                   <TurnstileWidget siteKey={turnstileSiteKey} />
                   <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto" style={{ backgroundColor: primary }}>
                     <Send className="h-4 w-4" />
@@ -751,7 +704,7 @@ export default function DealerSitePage() {
               className="mt-8 space-y-3 rounded-md border p-4"
               onSubmit={(event) => void handleSubmit(event, "financing")}
             >
-              <LeadFields form={form} setForm={setForm} t={t} />
+              <LeadFields form={leadForm} setForm={setForm} t={t} />
               <TurnstileWidget siteKey={turnstileSiteKey} />
               <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto" style={{ backgroundColor: primary }}>
                 {t.requestFinancing}
@@ -829,7 +782,7 @@ export default function DealerSitePage() {
                 className="space-y-3 rounded-md border p-4"
                 onSubmit={(event) => void handleSubmit(event, "contact")}
               >
-                <LeadFields form={form} setForm={setForm} t={t} />
+                <LeadFields form={leadForm} setForm={setForm} t={t} />
                 <TurnstileWidget siteKey={turnstileSiteKey} />
                 <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto" style={{ backgroundColor: primary }}>
                   {t.sendMessage}

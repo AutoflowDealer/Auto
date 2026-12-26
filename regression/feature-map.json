@@ -1547,6 +1547,7 @@
         "app/(dashboard)/[orgId]/ads/page.tsx",
         "app/(dashboard)/[orgId]/ads/campaigns/[campaignId]/leads/page.tsx",
         "components/ads/**",
+        "components/social-inbox/conversation.ts",
         "components/settings/ads/**",
         "convex/ads/campaignLeadReads.ts",
         "convex/ads/metaConnection.ts",
@@ -1576,7 +1577,7 @@
           "SENIOR_ACCOUNTANT"
         ]
       },
-      "primaryTask": "See which Meta ad accounts are connected and whether spending is available",
+      "primaryTask": "Review campaign spending and open verified ad conversations in Social Inbox",
       "languages": [
         "en",
         "ar"
@@ -1603,6 +1604,8 @@
       "sources": [
         "app/(dashboard)/[orgId]/ads/campaigns/[campaignId]/leads/page.tsx",
         "components/ads/AdsLeadPagination.tsx",
+        "components/ads/AdConversations.tsx",
+        "components/social-inbox/conversation.ts",
         "convex/ads/campaignLeadReads.ts",
         "convex/memberships.ts",
         "convex/organizations.ts"

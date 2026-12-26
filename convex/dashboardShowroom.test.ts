@@ -4,12 +4,7 @@ import { approved, readyDeal, seedFinancedDealership } from "../test-utils/finan
 import { api } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { ACTIVE_LEADS_CAP } from "./utils/leadStageHelpers";
-import {
-  AVAILABLE_VEHICLES_CAP,
-  SOLD_CARS_PER_MONTH_CAP,
-  WAITING_APPLICATIONS_CAP,
-  WAITING_ITEMS_CAP,
-} from "./dashboardShowroom";
+import { AVAILABLE_VEHICLES_CAP, SOLD_CARS_PER_MONTH_CAP, WAITING_APPLICATIONS_CAP, WAITING_ITEMS_CAP } from "./dashboardShowroom";
 import schema from "./schema";
 import { PERMISSIONS } from "./utils/permissions";
 
@@ -31,12 +26,12 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-async function setup() {
+async function setup(timezone?: string) {
   const t = convexTestWithComponents(schema, modules);
   const dealer = async (name: string) => {
     const ids = await t.run(async (ctx) => {
       const orgId = await ctx.db.insert("organizations", { name, createdAt: 0 });
-      await ctx.db.insert("orgSettings", { orgId, currency: "JOD", currencySymbol: "JD", enabledPaymentTypes: ["CASH"] });
+      await ctx.db.insert("orgSettings", { orgId, currency: "JOD", currencySymbol: "JD", enabledPaymentTypes: ["CASH"], timezone });
       const userId = await ctx.db.insert("users", { clerkId: `${name}_seller`, email: `${name}@example.test`, name: `${name} seller` });
       const sellerRoleId = await ctx.db.insert("roles", { orgId, name: "seller", permissions: [] });
       await ctx.db.insert("memberships", { orgId, userId, roleId: sellerRoleId });
@@ -368,7 +363,7 @@ describe("quietLeads", () => {
     vi.setSystemTime(NOW);
 
     await expect(mine.owner.query(api.dashboardShowroom.quietLeads, { orgId: mine.orgId })).resolves.toEqual({
-      activeCount: 5, quietCount: 3, unassignedQuietCount: 2, longestQuietDays: 30, complete: true,
+      activeCount: 5, quietCount: 3, unassignedQuietCount: 2, longestQuietDays: 30, nextQuietAt: NOW + HOUR, complete: true,
     });
   });
 
@@ -402,6 +397,27 @@ describe("quietLeads", () => {
 describe("agingStock", () => {
   const aged = (days: number) => ({ createdAt: NOW - days * DAY });
 
+  test.each([
+    ["Asia/Amman", NOW, 12, Date.UTC(2027, 0, 5)],
+    ["UTC", NOW, 15, Date.UTC(2027, 0, 5)],
+    ["America/New_York", Date.parse("2026-10-31T04:30Z"), 23.5, Date.UTC(2026, 10, 21)], // clocks go back
+  ] as const)("uses arrival and dealership days in %s", async (zone, now, hours, thresholdDateUtc) => {
+    vi.setSystemTime(now);
+    const { mine } = await setup(zone);
+    const sourced = { createdAt: now - 75 * DAY, sourceType: "SOURCED" as const };
+    await mine.vehicle({ ...sourced, arrivedAt: now - 3 * DAY });
+    // An arrival one millisecond before local midnight qualifies a day earlier.
+    const midnight = now - 39 * DAY + hours * HOUR;
+    await mine.vehicle({ ...sourced, arrivedAt: midnight });
+    const soon = await mine.vehicle({ ...sourced, arrivedAt: midnight - 1 });
+    const old = await mine.vehicle({ ...sourced, arrivedAt: now - 60 * DAY + HOUR });
+    const result = await mine.owner.query(api.dashboardShowroom.agingStock, { orgId: mine.orgId });
+    expect(result).toMatchObject({
+      availableCount: 4, agedCount: 1, pricedCount: 2, askingTotal: 20_000, thresholdDateUtc,
+      cars: [{ vehicleId: old, ageDays: 60 }, { vehicleId: soon, ageDays: 39 }],
+    });
+  });
+
   test("lists cars reaching 60 days within 21 and sums their asking prices exactly", async () => {
     const { mine, other } = await setup();
     await mine.vehicle({ ...aged(38), sellingPrice: 999 });
@@ -419,7 +435,7 @@ describe("agingStock", () => {
         { vehicleId: old, make: "Kia", model: "Sportage", year: 2024, ageDays: 60 },
         { vehicleId: soon, make: "Kia", model: "Sportage", year: 2024, ageDays: 39 },
       ],
-      agedCount: 1,
+      agedCount: 1, thresholdDateUtc: Date.UTC(2027, 0, 5),
       // Float addition would give 0.30000000000000004.
       askingTotal: 0.3,
       pricedCount: 2,

@@ -52,3 +52,41 @@ line only to those who could see it before.
 ## Not decided here
 
 The lowest allowed price on cash sales is a separate change with its own server rule.
+
+## Amendment for Part C1 — web step order
+
+The web wizard asks for the cars and prices, payment, customer, and review in that order. A cash-only dealership skips
+the payment question. A dealership with only instalments goes directly to the finance terms. The recipient name belongs
+with the customer information.
+
+The existing sale draft reducer is the precedent for keeping one answer per car. The web wizard applies the same principle
+to navigation. `readiness` derives the first unfinished step and the reason for it from the current draft and current
+read results. Continue, resume, and Generate use that result. A car or approval result for a different car or price
+cannot open a step. A negative first payment has its own message, and zero is allowed when the other terms allow it.
+The existing server mutations still enforce their own rules and permissions.
+
+Only an inventory link that omits a price can take the asking price. A stored blank price stays blank. Replacing a
+customer clears that customer's eligibility choices and recipient name, and requires a fresh customer lookup before
+review. A failed financing read keeps the quote from advancing and shows a message in the wizard. When a quote is
+saved and its draft cannot be cleared, the ready page retains the quote and retries only the draft cleanup.
+The backend clears a web draft only when its id and save time match the revision the wizard opened or wrote.
+If another client saves a newer revision, the ready page keeps it. The unfinished-quote prompt asks before
+discarding that newer revision. Existing mobile callers can continue using the legacy draft interface.
+
+While quote generation or a car-sourcing request is pending, the wizard holds navigation until the server
+answers. A rejected customer or source-car link lookup leaves the new-sale path available, and a failed
+customer search reports the error without closing the page.
+
+Web progress is derived when a draft is opened. The stored shape is shared with the mobile wizard, so the stored
+step stays at 1 or 2 and remains at 1 for several cars. A financed draft without a company reopens at the payment
+question. A draft spanning several cars also reopens at that question, even though the compatible stored payment type
+is cash. A cash draft carries no financing terms.
+
+Evidence for review: `readiness.test.ts` covers stale and unreadable facts, negative first payment, and old draft resume.
+`saleDraft.test.ts` and `CarStep.sourcing.test.tsx` cover the price and sourcing transitions. `quotePayload.test.ts`
+covers the amount and payment mode sent for quote creation. The signed-in browser checks exercise the sale entry paths.
+The saved price, customer replacement and null-read cases are in `SalesWizardOpening.test.tsx`. Financing refusal and
+quote cleanup retry are in `SalesWizard.test.tsx`.
+
+[React guidance on consolidating related updates in a reducer](https://react.dev/learn/extracting-state-logic-into-a-reducer)
+[Convex transaction semantics](https://docs.convex.dev/database/advanced/occ)

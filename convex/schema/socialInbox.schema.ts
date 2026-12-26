@@ -2,6 +2,7 @@ import { defineTable } from "convex/server";
 import { v } from "convex/values";
 
 const socialEventReplyFields = {
+  adReferral: v.optional(v.object({ adId: v.string(), at: v.number() })),
   vehicleMatchHintText: v.optional(v.string()),
   vehicleMatchHintSource: v.optional(v.union(v.literal("message"), v.literal("post"))),
   autoRepliedAt: v.optional(v.number()),
@@ -14,6 +15,9 @@ const socialEventReplyFields = {
   autoReplyRetryCount: v.optional(v.number()),
   manualReplyText: v.optional(v.string()),
   manualRepliedAt: v.optional(v.number()),
+  // Missing on legacy events. Null means the original conversation did not identify one lead.
+  dmContactLeadId: v.optional(v.union(v.id("leads"), v.null())),
+  dmContactChecked: v.optional(v.boolean()),
   manualRepliedByUserId: v.optional(v.id("users")),
   manualReplyAiDraftId: v.optional(v.id("aiDrafts")),
 };
@@ -114,6 +118,8 @@ export const socialInboxTables = {
     postId: v.optional(v.string()),
     ...socialEventReplyFields,
   })
+    .index("by_kind_manual_reply", ["kind", "dmContactChecked", "manualRepliedAt"])
+    .index("by_org_ad_time", ["orgId", "adReferral.at"])
     .index("by_org_external", ["orgId", "externalId"])
     .index("by_org_sender", ["orgId", "senderInstagramId"])
     .index("by_org", ["orgId"])
@@ -136,6 +142,8 @@ export const socialInboxTables = {
     sourceSurface: v.optional(v.union(v.literal("post"), v.literal("reel"), v.literal("story"), v.literal("ad"), v.literal("unknown"))),
     ...socialEventReplyFields,
   })
+    .index("by_kind_manual_reply", ["kind", "dmContactChecked", "manualRepliedAt"])
+    .index("by_org_ad_time", ["orgId", "adReferral.at"])
     .index("by_org_external", ["orgId", "externalId"])
     .index("by_org_sender", ["orgId", "senderFacebookId"])
     .index("by_org", ["orgId"])

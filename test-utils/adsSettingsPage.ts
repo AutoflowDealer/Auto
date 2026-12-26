@@ -64,6 +64,7 @@ export const server = {
   membership: undefined as { isSystemOwnerRole: boolean } | undefined,
   connection: undefined as Connection | Error | undefined,
   spend: undefined as unknown,
+  adThreads: undefined as unknown,
   adFollowUp: undefined as unknown,
   campaignLeads: undefined as unknown,
   asked: [] as Call[],
@@ -82,6 +83,7 @@ export const server = {
     server.membership = { isSystemOwnerRole: true };
     server.connection = connection();
     server.spend = undefined;
+    server.adThreads = undefined;
     server.adFollowUp = undefined;
     server.campaignLeads = undefined;
     server.asked = [];
@@ -94,6 +96,7 @@ function read(reference: never, args: Record<string, unknown>) {
   const name = getFunctionName(reference);
   server.asked.push([name, args]);
   if (name === "ads/metaSpend:dashboardSpend") return server.spend;
+  if (name === "ads/campaignLeadReads:recentAdConversations") return server.adThreads;
   if (name === "ads/campaignLeadReads:followUpQueue") return server.adFollowUp;
   if (name === "ads/campaignLeadReads:listCampaignLeads") return server.campaignLeads;
   return name === "memberships:getMyMembership" ? server.membership : server.connection;

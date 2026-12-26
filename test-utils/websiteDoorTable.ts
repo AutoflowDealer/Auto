@@ -67,8 +67,13 @@ export const UNPROVEN_GET_REASONS: Record<string, string> = {
     "websiteDomains.websiteSettingsId is written only by saveDraft and purchaseDomain from the caller org's own settings row, and activePublishedSnapshot then requires snapshot.orgId === domain.orgId and snapshot.websiteSettingsId === settings._id",
 };
 
+const BLOOM_ORG = "orgId === process.env.BLOOM_SHOWROOM_ORG_ID";
+
 export const WEBSITE_DOOR_TABLE: readonly DoorFacts[] = [
-  row("getStatus", "query", gated("website.view")),
+  row("getStatus", "query", gated("website.view", {
+    orgGuards: [BLOOM_ORG, "domain.orgId !== settings.orgId", "snapshot.orgId !== settings.orgId"],
+    dbGets: ["snapshotId [compared]"],
+  })),
   row(
     "startSetup",
     "mutation",
@@ -98,7 +103,7 @@ export const WEBSITE_DOOR_TABLE: readonly DoorFacts[] = [
     "saveDraft",
     "mutation",
     gated("website.manage", {
-      orgGuards: ["branch.orgId !== orgId", "company.orgId !== args.orgId", "existing.orgId !== orgId"],
+      orgGuards: [BLOOM_ORG, "branch.orgId !== orgId", "company.orgId !== args.orgId", "existing.orgId !== orgId"],
       dbGets: [
         "args.activeFinanceCompanyId [compared]",
         "insert websiteSettings [orgId=args.orgId]",
@@ -127,6 +132,7 @@ export const WEBSITE_DOOR_TABLE: readonly DoorFacts[] = [
     "publish",
     "mutation",
     gated("website.publish", {
+      orgGuards: [BLOOM_ORG],
       orgArgs: ["args.orgId [args]", "orgId [param]"],
       dbGets: [
         "orgId [org]",
@@ -140,11 +146,11 @@ export const WEBSITE_DOOR_TABLE: readonly DoorFacts[] = [
     }),
   ),
   row("unpublish", "mutation", gated("website.publish", { orgArgs: ["args.orgId [args]", "orgId [param]"], dbGets: ["patch settings._id [row]"] })),
-  row("preview", "query", gated("website.view", { orgArgs: ["args.orgId [args]", "orgId [param]"], dbGets: ["orgId [org]", "storage.getUrl", "websiteSettings.activeFinanceCompanyId [unproven]"] })),
+  row("preview", "query", gated("website.view", { orgGuards: [BLOOM_ORG], orgArgs: ["args.orgId [args]", "orgId [param]"], dbGets: ["orgId [org]", "storage.getUrl", "websiteSettings.activeFinanceCompanyId [unproven]"] })),
   row("resolveDomain", "query", {
     planGates: ["has:websiteBuilder"],
     orgArgs: ["domain.orgId [host]"],
-    orgGuards: ["settings.orgId !== domain.orgId", "snapshot.orgId !== domain.orgId"],
+    orgGuards: [BLOOM_ORG, "settings.orgId !== domain.orgId", "snapshot.orgId !== domain.orgId"],
     dbGets: ["domain.websiteSettingsId [compared]", "snapshotId [compared]"],
   }),
   row("resolveOrgIdForHost", "internalQuery"),
@@ -157,7 +163,7 @@ export const WEBSITE_DOOR_TABLE: readonly DoorFacts[] = [
     planGates: ["has:websiteBuilder"],
     orgArgs: ["domain.orgId [host]"],
     rateLimits: ["websiteLeadContact", "websiteLeadFingerprint", "websiteLeadHost", "websiteLeadOrg"],
-    orgGuards: ["snapshot.orgId !== domain.orgId", "vehicle.orgId !== domain.orgId"],
+    orgGuards: [BLOOM_ORG, "snapshot.orgId !== domain.orgId", "vehicle.orgId !== domain.orgId"],
     dbGets: [
       "insert websiteLeadAbuseEvents [orgId=args.orgId as Id<\"organizations\">]",
       "domain.websiteSettingsId [unproven]",

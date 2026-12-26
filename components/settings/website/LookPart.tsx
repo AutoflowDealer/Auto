@@ -14,7 +14,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { WEBSITE_TEMPLATE_OPTIONS } from "@/lib/website/websiteTemplates";
 import { PartFrame } from "./PartFrame";
-import { designKey, FIRST_COLOURS, isKinetic, showsBadge, type Part } from "./siteFacts";
+import { designKey, FIRST_COLOURS, isBloom, isKinetic, showsBadge, type Part } from "./siteFacts";
 import type { SiteEdits } from "./useSite";
 
 export function LookPart({ orgId, site, onGo }: Readonly<{
@@ -27,15 +27,18 @@ export function LookPart({ orgId, site, onGo }: Readonly<{
   const { settings } = site.site;
   const { defaultLanguage, supportedLanguages } = values.languages;
   const both = supportedLanguages.length > 1;
+  const designs = WEBSITE_TEMPLATE_OPTIONS.filter(({ id }) => !isBloom(id) || site.site.canUseBloom === true);
+  const available = designs.some(({ id }) => id === values.templateId);
+  const options = designs.map(({ id }) => [id, t(designKey(id))] as const);
   return (
     <PartFrame site={site} part="look" note={t("SiteWaits")} onGo={onGo}>
       <div className="grid gap-5 sm:grid-cols-2">
         <SelectField
           wide
           label={t("SiteDesign")}
-          value={values.templateId}
+          value={available ? values.templateId : ""}
           onChange={(templateId) => change("templateId", templateId)}
-          options={WEBSITE_TEMPLATE_OPTIONS.map(({ id }) => [id, t(designKey(id))] as const)}
+          options={available ? options : [["", t("SiteChooseAnother")], ...options]}
         />
         <div className="space-y-2 sm:col-span-full">
           <ChoiceField
@@ -60,7 +63,7 @@ export function LookPart({ orgId, site, onGo }: Readonly<{
           value={values.secondaryColor ?? FIRST_COLOURS.secondaryColor}
           onChange={(colour) => change("secondaryColor", colour)}
         />
-        {isKinetic(values.templateId) && <Hint className="-mt-2 sm:col-span-full">{t("SiteColoursUnused")}</Hint>}
+        {(isKinetic(values.templateId) || isBloom(values.templateId)) && <Hint className="-mt-2 sm:col-span-full">{t("SiteColoursUnused")}</Hint>}
         <EditText
           label={t("SiteHeadline")}
           value={values.heroTitle}

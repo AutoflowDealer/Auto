@@ -11,8 +11,9 @@ import { cn } from "@/lib/utils";
 import { Part } from "./CarBones";
 import { choiceText, dateText, isCut, ready, type CarPageProps } from "./carPage";
 import { Record, RecordList, Records } from "./Records";
+import { VehicleWebsiteCondition } from "./VehicleWebsiteCondition";
 
-export function DetailsRow({ access, said, car, open }: CarPageProps) {
+export function DetailsRow({ orgId, access, said, car, open }: CarPageProps) {
   const { t } = said;
   if (!access.info) return null;
   const photos = (car.imageUrls ?? []).filter(Boolean).length;
@@ -42,6 +43,7 @@ export function DetailsRow({ access, said, car, open }: CarPageProps) {
           </div>
         ))}
       </dl>
+      <VehicleWebsiteCondition key={car._id} orgId={orgId} access={access} car={car} said={said} />
       <button type="button" aria-haspopup="dialog" onClick={() => open({ kind: "gallery" })} className={cn(outlineButton, "px-4")}>
         {t("LotPhotos")}
       </button>

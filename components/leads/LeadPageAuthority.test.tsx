@@ -1,5 +1,5 @@
 /** The list of leads, with the real page, words and permissions. Only Convex, the address and the toasts are replaced. */
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import LeadsPage from "@/app/(dashboard)/[orgId]/leads/page";
 import { OrgProvider } from "@/components/providers/OrgProvider";
@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   leads: [] as Record<string, unknown>[],
   status: "Exhausted",
   waiting: null as unknown,
+  cachedQuiet: null as Map<string, unknown> | null,
   asked: [] as string[],
   sent: [] as { name: string; args: unknown }[],
   refuse: "",
@@ -40,9 +41,17 @@ vi.mock("convex/react", async () => {
       }
       case "leadReplies:waiting": return state.waiting;
       case "dashboardShowroom:quietLeads": {
+        const key = JSON.stringify(args);
+        if (state.cachedQuiet?.has(key)) return state.cachedQuiet.get(key);
         const open = state.leads.filter(({ stage }) => stage !== "WON" && stage !== "LOST");
-        const quiet = open.filter(({ updatedAt }) => Date.now() - Number(updatedAt) >= 7 * 86_400_000);
-        return { activeCount: open.length, quietCount: quiet.length, unassignedQuietCount: 0, longestQuietDays: null, complete: true };
+        const quiet = open.filter(({ workedAt, updatedAt }) => Date.now() - Number(workedAt ?? updatedAt) >= 7 * 86_400_000);
+        const future = open.map(({ workedAt, updatedAt }) => Number(workedAt ?? updatedAt) + 7 * DAY).filter((at) => at > Date.now());
+        const result = {
+          activeCount: open.length, quietCount: quiet.length, unassignedQuietCount: quiet.filter((row) => !row.assignedUserId).length,
+          longestQuietDays: null, nextQuietAt: future.length ? Math.min(...future) : undefined, complete: true,
+        };
+        state.cachedQuiet?.set(key, result);
+        return result;
       }
       case "memberships:list": return people;
       case "customers:get": return { firstName: "Dana", lastName: "Omar" };
@@ -105,15 +114,87 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = () => {};
 });
 afterEach(() => {
+  state.cachedQuiet = null;
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+test("confirmed Ads contact on a new lead shows recent work instead of quiet or first call", () => {
+  state.leads = [lead("Dana", { stage: "NEW", _creationTime: Date.now() - 9 * DAY, updatedAt: undefined, workedAt: Date.now(), needsFirstCall: false })];
+  state.waiting = { complete: true, leads: [] };
+  render(page());
+  expect(document.body.textContent).toContain("Updated less than an hour ago");
+  expect(document.body.textContent).not.toContain("no first call recorded");
+  expect(document.body.textContent).not.toContain("No update for");
+});
+
 const page = () => <OrgProvider><LanguageProvider><LeadsPage /></LanguageProvider></OrgProvider>;
 const press = (name: string | RegExp, within_: Pick<typeof screen, "getByRole"> = screen) => fireEvent.click(within_.getByRole("button", { name }));
 const dialog = () => within(screen.getByRole("dialog"));
 const top = () => document.querySelector<HTMLElement>("section[aria-labelledby=lead-status]")!;
 const plain = (text: string | null) => (text ?? "").replace(/[\u2068\u2069]/g, "");
+
+test("an idle tab refreshes the cached headline when a confirmed contact turns seven days old", () => {
+  vi.useFakeTimers();
+  try {
+    const boundary = Date.UTC(2027, 0, 12, 9);
+    vi.setSystemTime(boundary - 120_000);
+    state.leads = [lead("Dana", { stage: "NEW", _creationTime: boundary - 16 * DAY,
+      updatedAt: undefined, workedAt: boundary - 7 * DAY, needsFirstCall: false })];
+    state.waiting = { complete: true, leads: [] };
+    state.cachedQuiet = new Map();
+    render(page());
+    expect(top().textContent).not.toContain("no update for a week");
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(state.cachedQuiet.size).toBe(1);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(top().textContent).toContain("1 lead has had no update for a week");
+    expect(state.cachedQuiet.size).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a delayed quiet refresh and retry keep an open draft mounted", () => {
+  vi.useFakeTimers();
+  try {
+    const boundary = Date.UTC(2027, 0, 12, 9);
+    vi.setSystemTime(boundary - 60_000);
+    state.leads = [lead("Dana", { workedAt: boundary - 7 * DAY })];
+    state.waiting = { complete: true, leads: [] };
+    state.cachedQuiet = new Map();
+    const view = render(page());
+    press("Add a lead");
+    const note = () => dialog().getByRole("textbox", { name: /Note/ });
+    fireEvent.change(note(), { target: { value: "Wants a red one" } });
+    const key = JSON.stringify({ orgId: "org1", refreshKey: boundary / 60_000 });
+    state.cachedQuiet.set(key, undefined);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(note()).toHaveProperty("value", "Wants a red one");
+    expect(document.body.textContent).not.toContain("Nothing is needed now");
+
+    expect(screen.getByText("Loading the leads", { selector: "output" })).toBeTruthy();
+
+    // A server clock slightly behind this tab can still answer with the expired count.
+    state.cachedQuiet.set(key, { activeCount: 1, quietCount: 0, nextQuietAt: boundary, complete: true });
+    view.rerender(page());
+    expect(document.body.textContent).not.toContain("Nothing is needed now");
+    expect(note()).toHaveProperty("value", "Wants a red one");
+    state.cachedQuiet.set(key, new Error("Delayed quiet count"));
+    view.rerender(page());
+    expect(note()).toHaveProperty("value", "Wants a red one");
+    const retry = top().querySelector("button");
+    if (!retry) throw new Error("Missing retry button");
+    fireEvent.click(retry);
+    expect(note()).toHaveProperty("value", "Wants a red one");
+    state.cachedQuiet.delete(key);
+    act(() => vi.advanceTimersByTime(50));
+    expect(top().textContent).toContain("1 lead has had no update for a week");
+    expect(note()).toHaveProperty("value", "Wants a red one");
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test("the page starts with whose turn it is, who has waited longest, and one way to answer them", () => {
   render(page());
@@ -154,6 +235,27 @@ test.each([
   expect(top().textContent).toContain(words);
   expect(screen.queryByText(/nobody is waiting/)).toBeNull();
   expect(screen.getAllByRole("link", { name: /Anas/ }).length).toBeGreaterThan(0);
+});
+
+test("the Waiting filter withholds its total through an incomplete chat read and retry", () => {
+  vi.useFakeTimers();
+  try {
+    state.leads = [lead("Anas")];
+    state.waiting = { complete: true, leads: [waits("Anas", 2)] };
+    const view = render(page());
+    press(/^Waiting/);
+    state.waiting = new Error("no chats");
+    view.rerender(page());
+    expect(document.body.textContent).not.toContain("Nobody matches.");
+    press("Try again");
+    expect(document.body.textContent).toContain("Loading the leads");
+    expect(document.body.textContent).not.toContain("Nobody matches.");
+    state.waiting = { complete: true, leads: [] };
+    act(() => vi.advanceTimersByTime(50));
+    expect(document.body.textContent).toContain("Nobody matches.");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("with everything read and nothing to do, the page is calm", () => {

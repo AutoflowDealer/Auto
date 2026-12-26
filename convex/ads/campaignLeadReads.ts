@@ -1,13 +1,15 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import { query, type QueryCtx } from "../_generated/server";
-import { mutation } from "../functions";
-import { recordLeadActivity } from "../utils/leadActivity";
+import { internalMutation, mutation } from "../functions";
+import { hasPlanFeature } from "../utils/subscriptionFeatures";
+import { conversationFields, leadConversation, platform, recentThreads, restoreDelivery } from "./adConversations";
+import { manualContact, recordLeadActivity } from "../utils/leadActivity";
 import { readOpenLeads } from "../utils/leadStageHelpers";
 import { PERMISSIONS } from "../utils/permissions";
 import { requireOwnedRow, requireTenantAuth } from "../utils/tenancy";
 import { hasReadHeadroom, readBoundedStream } from "../utils/transactionReadHeadroom";
-import { findConnection, orgAccounts } from "./metaConnectionInternal";
+import { findConnection, isCheckableOrg, orgAccounts } from "./metaConnectionInternal";
 import { rethrowFixed } from "./metaConnectionErrors";
 import { readTrackedCampaignLeads } from "./metaLeadAttribution";
 import { requireMetaAdsPilotOrg } from "./metaPilot";
@@ -20,7 +22,7 @@ const MAX_CONTACT_EVENTS = 20;
 const MAX_CAMPAIGN_PAGE_SIZE = 50;
 const outcome = v.union(v.literal("no_answer"), v.literal("contacted"));
 const unavailable = "Ad lead details are unavailable.";
-const leadSummary = { leadId: v.id("leads"), name: v.union(v.string(), v.null()) };
+const leadSummary = { conversation: v.union(v.null(), v.object(conversationFields)), leadId: v.id("leads"), name: v.union(v.string(), v.null()) };
 const pageFields = { page: v.number(), lastPage: v.number() };
 
 function currentSnapshot(connection: Doc<"metaAdConnections"> | null, account: Doc<"metaAdAccounts">) {
@@ -39,20 +41,18 @@ function currentSnapshot(connection: Doc<"metaAdConnections"> | null, account: D
   return { window, attribution };
 }
 
-async function describeLead(ctx: QueryCtx, lead: Doc<"leads">) {
+async function describeLead(ctx: QueryCtx, lead: Doc<"leads">, inbox: boolean) {
   const customer = await ctx.db.get(lead.customerId);
-  const name = customer?.orgId === lead.orgId && !customer.isDeleted
+  const active = customer?.orgId === lead.orgId && !customer.isDeleted;
+  const name = active
     ? [customer.firstName, customer.lastName].filter(Boolean).join(" ").trim()
     : "";
-  return { leadId: lead._id, name: name || null };
+  const conversation = active && inbox ? await leadConversation(ctx, lead) : null;
+  return { leadId: lead._id, name: name || null, conversation };
 }
 
 function pageNumber(page: number, lastPage: number) {
   return Number.isSafeInteger(page) ? Math.min(lastPage, Math.max(0, page)) : 0;
-}
-
-function manualContact(lead: Doc<"leads">) {
-  return lead.adFollowUp?.customerId === lead.customerId ? lead.adFollowUp : undefined;
 }
 
 export const listCampaignLeads = query({
@@ -76,10 +76,11 @@ export const listCampaignLeads = query({
       const lastPage = Math.max(0, Math.ceil(leads.length / MAX_CAMPAIGN_PAGE_SIZE) - 1);
       const currentPage = pageNumber(page, lastPage);
       const start = currentPage * MAX_CAMPAIGN_PAGE_SIZE;
+      const inbox = await hasPlanFeature(ctx, orgId, "socialInbox");
       const pageLeads = [];
       for (const { lead } of leads.slice(start, start + MAX_CAMPAIGN_PAGE_SIZE)) {
         if (!(await hasReadHeadroom(ctx))) return null;
-        pageLeads.push(await describeLead(ctx, lead));
+        pageLeads.push(await describeLead(ctx, lead, inbox));
       }
       return {
         name: campaign.name,
@@ -147,6 +148,7 @@ export const followUpQueue = query({
       const currentPage = pageNumber(page, lastPage);
       const start = currentPage * MAX_FOLLOW_UP_READS;
       let complete = verification.complete && open.complete;
+      const inbox = await hasPlanFeature(ctx, orgId, "socialInbox");
       const waiting = [];
       for (const lead of candidates.slice(start, start + MAX_FOLLOW_UP_READS)) {
         const manual = manualContact(lead);
@@ -158,7 +160,7 @@ export const followUpQueue = query({
           complete = false;
           break;
         }
-        waiting.push({ ...await describeLead(ctx, lead), waitingSince: lead._creationTime,
+        waiting.push({ ...await describeLead(ctx, lead, inbox), waitingSince: lead._creationTime,
           attemptedAt: manual?.attemptedAt ?? null });
       }
       return { waiting, complete, page: currentPage, lastPage };
@@ -192,6 +194,40 @@ export const recordFollowUp = mutation({
       return null;
     } catch (error) {
       return rethrowFixed("Ads follow-up record failed", error);
+    }
+  },
+});
+
+export const recentAdConversations = query({
+  args: { orgId: v.id("organizations") },
+  returns: v.union(v.null(), v.array(v.object({
+    ...conversationFields, name: v.union(v.string(), v.null()), at: v.number(),
+  }))),
+  handler: async (ctx, { orgId }) => {
+    try {
+      await requireTenantAuth(ctx, orgId, leadAccess);
+      requireMetaAdsPilotOrg(orgId);
+      if (!(await hasPlanFeature(ctx, orgId, "socialInbox"))) return null;
+      const verified = await verifiedAds(ctx, orgId);
+      return verified ? await recentThreads(ctx, orgId, verified.ids) : null;
+    } catch (error) {
+      return rethrowFixed("Ads conversations failed", error);
+    }
+  },
+});
+
+export const restoreAdConversation = internalMutation({
+  args: { orgId: v.id("organizations"), source: platform, hash: v.string() },
+  returns: v.number(),
+  handler: async (ctx, { orgId, source, hash }) => {
+    try {
+      if (!(await isCheckableOrg(ctx, orgId)) || !(await hasPlanFeature(ctx, orgId, "socialInbox"))) return 0;
+      const connection = await findConnection(ctx, orgId);
+      const verified = await verifiedAds(ctx, orgId);
+      if (!connection?.identityPageId || !verified?.complete) return 0;
+      return await restoreDelivery(ctx, orgId, source, hash, verified.ids, connection.identityPageId);
+    } catch (error) {
+      return rethrowFixed("Ads conversation recovery failed", error);
     }
   },
 });

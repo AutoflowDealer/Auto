@@ -4,6 +4,7 @@ import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Doc, Id } from "@/convex/_generated/dataModel";
 import { useOrg } from "@/components/providers/OrgProvider";
+import { translateWebsiteCondition } from "@/lib/i18n/statusLabels";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import {
   Dialog,
@@ -37,6 +38,7 @@ const PAYLOAD_FIELD_LABEL_KEYS: Record<string, string> = {
   purchasePrice: "PurchasePrice",
   minimumProfit: "MinimumPriceUplift",
   sellingPrice: "SellingPrice",
+  websiteCondition: "ApvField_websiteCondition",
   status: "Status",
   sourceType: "VehicleSource",
   sourcedFromName: "SourceDealerName",
@@ -92,13 +94,14 @@ export function VehicleHistoryDialog({ open, onOpenChange, vehicle }: VehicleHis
                     <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
                       {Object.entries(edit.payload || {}).map(([key, value]) => {
                         if (key === "imageIds") return null;
+                        const shown = key === "websiteCondition" ? translateWebsiteCondition(value, t) : String(value);
                         const labelKey = PAYLOAD_FIELD_LABEL_KEYS[key];
                         const label = labelKey ? t(labelKey as any) : key.replace(/([A-Z])/g, ' $1').trim();
                         return (
                           <li key={key} className="flex justify-between items-center gap-2 py-0.5 border-b border-border/50 last:border-0">
                             <span className="text-muted-foreground shrink-0">{label}:</span>
-                            <span className="font-medium truncate max-w-[150px]" title={String(value)}>
-                              {String(value) || "N/A"}
+                            <span className="font-medium truncate max-w-[150px]" title={shown}>
+                              {shown || "N/A"}
                             </span>
                           </li>
                         );

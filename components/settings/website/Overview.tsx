@@ -56,7 +56,7 @@ export function Overview({ orgId, site, onGo, onPublish, onTakeDown }: Props) {
               )}
             </>
           ) : (
-            <p>{t(standing.down ? "SiteDownNote" : "SiteDraftNote")}</p>
+            <p>{t(standing.publicationUnavailable ? "SiteUnavailableNote" : standing.down ? "SiteDownNote" : "SiteDraftNote")}</p>
           )}
         </div>
         <button type="button" onClick={standing.live ? onPublish : () => onGo("publish")} className={cn(mainButton, "mt-5")}>
@@ -76,7 +76,7 @@ export function Overview({ orgId, site, onGo, onPublish, onTakeDown }: Props) {
             {t("SiteOwnWrite")}
           </Link>
         </ClosedRow>
-        {standing.live && (
+        {(standing.live || standing.publicationUnavailable) && (
           <ClosedRow title={t("SiteTakeDown")} summary={interpolate(t("SiteTakeDownSince"), { date: publishedOn })}>
             <p className="text-pretty">{t("SiteTakeDownNote")}</p>
             <button type="button" onClick={onTakeDown} className={cn(outlineButton, "text-(--show-accent-text)")}>

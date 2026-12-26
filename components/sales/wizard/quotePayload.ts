@@ -1,10 +1,4 @@
-import { fromStored, toStored } from "./saleDraft";
 import { OTHER_COMPANY_ID, PaymentType, WizardData } from "./types";
-
-/** Autosave transports only the governed durable draft fields. */
-export function buildWizardDraftData(data: WizardData) {
-  return toStored(fromStored(data));
-}
 
 export type QuoteMode =
   | "CASH"

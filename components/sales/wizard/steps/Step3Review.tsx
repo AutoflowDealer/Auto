@@ -1,37 +1,52 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Id, Doc } from "@/convex/_generated/dataModel";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { toast } from "@/components/ui/sonner";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { panel } from "@/components/page-kit/styles";
+import { quietLink } from "@/components/tasks/TaskBoard";
 import { cn } from "@/lib/utils";
+import { getLocalizedErrorMessage } from "@/lib/errors";
+import { interpolate } from "@/lib/i18n/interpolate";
 import { calculateUnifiedMurabaha, isRequestedFinancingTermValid } from "@/lib/financing";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { StepFooter, STEP_NAMES } from "../components/WizardFrame";
+import { blockerWords } from "../reasonWords";
+import type { Blocker, WizardStep } from "../readiness";
 import { OTHER_COMPANY_ID } from "../types";
 
-import { ArrowLeft, CheckCircle2, Car, User, TrendingUp, FileText } from "lucide-react";
+import { FileText } from "lucide-react";
 
-import  ReviewVehicleCard  from "../components/ReviewVehicleCard";
-import  ReviewVehicleListCard  from "../components/ReviewVehicleListCard";
-import  ReviewCustomerCard  from "../components/ReviewCustomerCard";
-import  ReviewFinanceSummary, { documentDisplayName }  from "../components/ReviewFinanceSummary";
+import ReviewVehicleCard from "../components/ReviewVehicleCard";
+import ReviewVehicleListCard from "../components/ReviewVehicleListCard";
+import ReviewCustomerCard from "../components/ReviewCustomerCard";
+import ReviewFinanceSummary, { documentDisplayName } from "../components/ReviewFinanceSummary";
 import { buildWizardQuotePayload } from "../quotePayload";
+import type { QuoteCompletionLock } from "./quoteCompletionLock";
 
 export function Step3Review({
+  canChangePayment,
   paymentType,
   wizardData,
   selectedCustomer,
+  unfinished,
+  onStep,
   onBack,
+  submission,
   onSuccess,
 }: {
+  canChangePayment: boolean;
   paymentType: "CASH" | "INSTALLMENT";
   wizardData: any;
   selectedCustomer: Doc<"customers">;
+  /** The first step that is not finished (`readiness`): the quote is not made until it is. */
+  unfinished: { step: 1 | 2 | 3; blocker: Blocker | null } | null;
+  onStep: (step: WizardStep) => void;
   onBack: () => void;
+  submission: QuoteCompletionLock<"QUOTE">;
   onSuccess: (data: {
     quoteId: Id<"quotes">;
     selectedVehicle?: Doc<"vehicles">;
@@ -43,7 +58,7 @@ export function Step3Review({
   const { activeOrgId } = useOrg();
   const { t, isRtl } = useLanguage();
   const saveQuote = useMutation(api.quotes.saveQuote);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmitting = submission.busy !== null;
 
   // SCRUM-689: resolve the quoted car(s) from the org's whole live stock rather
   // than per-status lists, so a held, sold or sourced car still reviews and
@@ -56,7 +71,9 @@ export function Step3Review({
 
   const financeCompanies = useQuery(
     api.finance.listCompanies,
-    activeOrgId ? { orgId: activeOrgId } : "skip"
+    activeOrgId && paymentType === "INSTALLMENT" && wizardData.selectedCompanyId !== OTHER_COMPANY_ID
+      ? { orgId: activeOrgId }
+      : "skip"
   );
 
   const documentRules = useQuery(
@@ -76,6 +93,10 @@ export function Step3Review({
         })
         .filter(Boolean) as Array<{ vehicle: Doc<"vehicles">; unitPrice: number }>)
     : undefined;
+
+  const carsReady = selectedVehicles
+    ? selectedVehicles.length === wizardData.vehicleItems.length
+    : !!selectedVehicle;
 
   const isManualFinance = wizardData.selectedCompanyId === OTHER_COMPANY_ID;
 
@@ -190,81 +211,59 @@ export function Step3Review({
     t,
   ]);
 
-  const [recipientName, setRecipientName] = useState("");
+  const recipientName = wizardData.recipientName?.trim() ?? "";
 
+  const blocked = isSubmitting || !!unfinished || !carsReady || downPaymentCoversPrice;
   const handleGenerate = async () => {
-    if (!activeOrgId || !selectedResult || downPaymentCoversPrice) return;
-
-    setIsSubmitting(true);
+    if (blocked || !activeOrgId || !selectedResult) return;
 
     try {
-      const quotePayload = buildWizardQuotePayload({
-        orgId: activeOrgId,
-        customerId: selectedCustomer._id,
-        paymentType,
-        wizardData,
-        selectedResult,
-        recipientName,
-        manualProviderName: t("OtherFinanceOption" as any),
-      });
+      await submission.run("QUOTE", async () => {
+        const quotePayload = buildWizardQuotePayload({
+          orgId: activeOrgId,
+          customerId: selectedCustomer._id,
+          paymentType,
+          wizardData,
+          selectedResult,
+          recipientName,
+          manualProviderName: t("OtherFinanceOption" as any),
+        });
 
-      const quoteId = await saveQuote({
-        ...quotePayload,
-        orgId: quotePayload.orgId as Id<"organizations">,
-        vehicleId: quotePayload.vehicleId as Id<"vehicles">,
-        vehicleItems: quotePayload.vehicleItems as
-          | Array<{ vehicleId: Id<"vehicles">; unitPrice: number }>
-          | undefined,
-        customerId: quotePayload.customerId as Id<"customers">,
-        leadId: quotePayload.leadId as Id<"leads"> | undefined,
-        companyId: quotePayload.companyId as Id<"financeCompanies"> | undefined,
-        customerEligibilityStatusIds: quotePayload.customerEligibilityStatusIds as
-          | Id<"orgCustomerStatuses">[]
-          | undefined,
-      });
+        const quoteId = await saveQuote({
+          ...quotePayload,
+          orgId: quotePayload.orgId as Id<"organizations">,
+          vehicleId: quotePayload.vehicleId as Id<"vehicles">,
+          vehicleItems: quotePayload.vehicleItems as
+            | Array<{ vehicleId: Id<"vehicles">; unitPrice: number }>
+            | undefined,
+          customerId: quotePayload.customerId as Id<"customers">,
+          leadId: quotePayload.leadId as Id<"leads"> | undefined,
+          companyId: quotePayload.companyId as Id<"financeCompanies"> | undefined,
+          customerEligibilityStatusIds: quotePayload.customerEligibilityStatusIds as
+            | Id<"orgCustomerStatuses">[]
+            | undefined,
+        });
 
-      toast.success(t("QuoteSavedSuccess"));
-      onSuccess({
-        quoteId: quoteId as Id<"quotes">,
-        selectedVehicle,
-        selectedVehicles,
-        selectedCompany,
-        selectedResult: {
-          ...selectedResult,
-          recipientName: recipientName.trim() || `${selectedCustomer.firstName} ${selectedCustomer.lastName}`,
-        },
+        toast.success(t("QuoteSavedSuccess"));
+        onSuccess({
+          quoteId: quoteId as Id<"quotes">,
+          selectedVehicle,
+          selectedVehicles,
+          selectedCompany,
+          selectedResult: {
+            ...selectedResult,
+            recipientName: recipientName || `${selectedCustomer.firstName} ${selectedCustomer.lastName}`,
+          },
+        });
       });
-    } catch (err: any) {
-      toast.error(err);
-    } finally {
-      setIsSubmitting(false);
+    } catch (error) {
+      console.error(error);
+      toast.error(getLocalizedErrorMessage(error, t));
     }
   };
 
-  const accentClass =
-    paymentType === "CASH"
-      ? "border-teal-500/30 bg-teal-500/5"
-      : "border-indigo-500/30 bg-indigo-500/5";
-
   return (
     <div className="space-y-6">
-      {/* HEADER SUMMARY GRID */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {selectedVehicles ? (
-          <ReviewVehicleListCard vehicles={selectedVehicles} />
-        ) : (
-          selectedVehicle && (
-            <ReviewVehicleCard
-              vehicle={selectedVehicle}
-              basePrice={wizardData.vehiclePrice}
-              desiredProfit={wizardData.desiredProfit}
-            />
-          )
-        )}
-
-        <ReviewCustomerCard customer={selectedCustomer} />
-      </div>
-
       {/* FINANCE SUMMARY */}
       {downPaymentCoversPrice ? (
         <div
@@ -281,16 +280,58 @@ export function Step3Review({
             salePrice={effectivePrice}
             downPayment={wizardData.downPayment || 0}
             termMonths={wizardData.termMonths}
-            // The documents box below is the one list, with its loading and empty states.
-            companyDocs={[]}
           />
         )
       )}
 
+      <div className="divide-y border-y [overflow-wrap:anywhere]">
+        <div className="space-y-2 py-4">
+          {!carsReady ? (
+            !unfinished?.blocker && (
+              orgVehicles === undefined
+                ? <p role="status">{t("WizChecking")}</p>
+                : <p role="alert" className="text-(--show-amber-text)">{t("WizReviewCarsMissing")}</p>
+            )
+          ) : selectedVehicles ? (
+            <ReviewVehicleListCard vehicles={selectedVehicles} />
+          ) : (
+            selectedVehicle && (
+              <ReviewVehicleCard
+                vehicle={selectedVehicle}
+                basePrice={wizardData.vehiclePrice}
+                desiredProfit={wizardData.desiredProfit}
+              />
+            )
+          )}
+          <div className="flex flex-wrap gap-x-6">
+            <button type="button" disabled={isSubmitting} onClick={() => onStep(1)} className={quietLink}>
+              {t("WizReviewCar")}
+            </button>
+            {canChangePayment && (
+              <button type="button" disabled={isSubmitting} onClick={() => onStep(2)} className={quietLink}>
+                {t("WizReviewPayment")}
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="space-y-2 py-4">
+          <ReviewCustomerCard customer={selectedCustomer} />
+          {recipientName && (
+            <p>
+              <span className="text-muted-foreground">{t("QuoteTo")}: </span>
+              <bdi className="font-bold">{recipientName}</bdi>
+            </p>
+          )}
+          <button type="button" disabled={isSubmitting} onClick={() => onStep(3)} className={quietLink}>
+            {t("WizReviewCustomer")}
+          </button>
+        </div>
+      </div>
+
       {/* DOCUMENTS */}
       {selectedResult && !selectedResult.isCash && !downPaymentCoversPrice && (
-        <div className={cn("border rounded-xl p-4", accentClass)}>
-          <p className="text-xs font-semibold uppercase text-muted-foreground mb-2 flex items-center gap-1">
+        <div className="space-y-3 [overflow-wrap:anywhere]">
+          <p className="text-lg font-extrabold flex items-center gap-1">
             <FileText className="w-3.5 h-3.5" />
             {t("RequiredDocuments")}
           </p>
@@ -300,8 +341,8 @@ export function Step3Review({
           ) : (selectedResult.companyDocs?.length ?? 0) === 0 ? (
             <p className="text-sm text-muted-foreground">{t("NoRequiredDocuments" as any)}</p>
           ) : (
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-2 text-sm">
-              {selectedResult.companyDocs?.map((doc: any) => (
+            <div className="grid gap-3 @min-[540px]:grid-cols-2">
+              {selectedResult.companyDocs?.map((doc: Doc<"companyDocumentRules">) => (
                 <div key={doc._id} className="flex items-center gap-2">
                   <span
                     className={cn(
@@ -312,7 +353,7 @@ export function Step3Review({
                   <span className={doc.isRequired ? "text-foreground/80" : "text-muted-foreground"}>
                     {documentDisplayName(doc.documentName, isRtl)}
                     {doc.isRequired && (
-                      <span className="text-amber-400 ms-1" data-testid="doc-required-marker">*</span>
+                      <span className="text-(--show-amber-text) ms-1" data-testid="doc-required-marker">*</span>
                     )}
                   </span>
                 </div>
@@ -322,41 +363,25 @@ export function Step3Review({
         </div>
       )}
 
-      {/* RECIPIENT INPUT */}
-      <div className="border-t pt-4">
-        <label className="text-sm font-medium mb-1.5 block">
-          {t("QuoteTo" as any)}
-        </label>
-        <input
-          type="text"
-          placeholder={`${selectedCustomer.firstName} ${selectedCustomer.lastName}`}
-          value={recipientName}
-          onChange={(e) => setRecipientName(e.target.value)}
-          className="flex h-9 w-full sm:max-w-md rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        />
-      </div>
+      {unfinished?.blocker && unfinished.blocker.kind !== "pending" && (
+        <div role="alert" data-testid="review-not-ready" className={cn(panel, "p-4 @min-[640px]:p-5")}>
+          <p className="font-extrabold text-(--show-amber-text)">{t("WizNotReady")}</p>
+          <p>{blockerWords(unfinished.blocker, t)}</p>
+          <button type="button" disabled={isSubmitting} onClick={() => onStep(unfinished.step)} className={quietLink}>
+            {interpolate(t("WizGoToStep"), { step: t(STEP_NAMES[unfinished.step]) })}
+          </button>
+        </div>
+      )}
 
-      {/* ACTIONS */}
-      <div className="flex flex-col-reverse sm:flex-row justify-between gap-3 pt-4 border-t">
-        <Button variant="outline" onClick={onBack} disabled={isSubmitting} className="w-full sm:w-auto">
-          <ArrowLeft className="w-4 h-4 me-2 rtl:-scale-x-100" />
-          {t("Back")}
-        </Button>
-
-        <Button
-          onClick={handleGenerate}
-          disabled={isSubmitting || !selectedResult || downPaymentCoversPrice}
-          className={cn(
-            "w-full sm:w-auto",
-            paymentType === "CASH"
-              ? "bg-teal-600 hover:bg-teal-700"
-              : "bg-indigo-600 hover:bg-indigo-700"
-          )}
-        >
-          <CheckCircle2 className="w-4 h-4 me-2" />
-          {isSubmitting ? t("GeneratingQuote") : t("GenerateQuote")}
-        </Button>
-      </div>
+      <StepFooter
+        onBack={onBack}
+        back={t("Back")}
+        backDisabled={isSubmitting}
+        onNext={handleGenerate}
+        next={t(isSubmitting ? "GeneratingQuote" : "GenerateQuote")}
+        disabled={blocked || !activeOrgId || !selectedResult}
+        note={unfinished?.blocker?.kind === "pending" ? t("WizChecking") : null}
+      />
     </div>
   );
 }

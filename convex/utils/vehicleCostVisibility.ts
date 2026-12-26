@@ -64,6 +64,7 @@ export const VEHICLE_READ_TIER = {
   inspectionStatus: "OPEN",
   accidentDisclosed: "OPEN",
   ownerCount: "OPEN",
+  websiteCondition: "OPEN",
   dealerGuarantee: "OPEN",
   createdAt: "OPEN",
   addedBy: "OPEN",
@@ -109,6 +110,7 @@ export const VEHICLE_EDIT_PAYLOAD_TIER = {
   inspectionStatus: "OPEN",
   accidentDisclosed: "OPEN",
   ownerCount: "OPEN",
+  websiteCondition: "OPEN",
   dealerGuarantee: "OPEN",
 } as const satisfies Record<keyof VehicleEditPayload, VehicleReadTier>;
 

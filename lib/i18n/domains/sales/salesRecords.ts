@@ -17,6 +17,7 @@ const saleFinancingInputs = defineBilingualMessages({
   TaxAmount: ["Tax Amount", "مبلغ الضريبة"],
   DealerFees: ["Dealer Fees", "رسوم المعرض"],
   DownPayment: ["Down Payment", "الدفعة المقدمة"],
+  DownPaymentCannotBeNegative: ["The down payment cannot be below zero.", "لا يمكن أن تكون الدفعة المقدمة أقل من صفر."],
   DownPaymentMustBeBelowPrice: [
     "The down payment must be less than the sale price for a financed quote.",
     "يجب أن تكون الدفعة المقدمة أقل من سعر البيع لعروض التمويل.",

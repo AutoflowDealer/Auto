@@ -2,10 +2,9 @@ import { ConvexError, v } from "convex/values";
 import { ActionCtx, MutationCtx, QueryCtx, action, internalQuery, query } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
-import { Doc, Id } from "./_generated/dataModel";
+import { Id } from "./_generated/dataModel";
 import { domainRegistrarService } from "./domainRegistrar";
 import {
-  DEFAULT_ENABLED_WEBSITE_SECTIONS,
   DEFAULT_WEBSITE_SECTION_KEYS,
   WEBSITE_DOMAIN_TARGET,
   WEBSITE_FORM_TYPES,
@@ -16,7 +15,8 @@ import {
   validateCustomDomain,
   validateSubdomainSlug,
 } from "./websiteConfig";
-import { websitePublicProjection, websiteSectionMap } from "./websiteProjection";
+import { publicDealerWebsiteResponse, websitePublicProjection } from "./websiteProjection";
+import { activePublishedSnapshot, publishedWebsiteAddress, optionalRecord, snapshotSectionMap, canUseBloom, requireTemplateAccess, sectionDefaults, routingInputValidator, sectionInputValidator } from "./utils/websites/templateAccess";
 import { PERMISSIONS } from "./utils/permissions";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { writeAuditLog } from "./utils/auditLog";
@@ -76,29 +76,6 @@ type PublicLeadResult = { success: true; leadId: Id<"leads">; duplicate?: true }
 type PublicLeadRejection = { success: false; message: string };
 type PublicLeadOutcome = PublicLeadResult | PublicLeadRejection;
 type BlocklistKind = "fingerprint" | "ipHash" | "email" | "emailDomain" | "phone";
-
-const sectionInputValidator = v.object({
-  sectionKey: v.string(),
-  enabled: v.boolean(),
-  configJson: v.optional(v.any()),
-});
-
-const routingInputValidator = v.object({
-  formType: v.string(),
-  routeToUserId: v.optional(v.id("users")),
-  routeToRole: v.optional(v.string()),
-  routeToBranchId: v.optional(v.id("branches")),
-  createTask: v.boolean(),
-  notifyByEmail: v.boolean(),
-  notifyByWhatsApp: v.boolean(),
-  configJson: v.optional(v.any()),
-});
-
-function optionalRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -353,14 +330,6 @@ async function findWebsiteLeadBlock(
   return null;
 }
 
-function sectionDefaults() {
-  return DEFAULT_WEBSITE_SECTION_KEYS.map((sectionKey) => ({
-    sectionKey,
-    enabled: DEFAULT_ENABLED_WEBSITE_SECTIONS.has(sectionKey),
-    configJson: undefined,
-  }));
-}
-
 export async function getSettingsByOrg(ctx: QueryCtx | MutationCtx, orgId: Id<"organizations">) {
   return await ctx.db
     .query("websiteSettings")
@@ -440,32 +409,6 @@ export async function activePrimaryDomain(ctx: QueryCtx | MutationCtx, orgId: Id
     .query("websiteDomains")
     .withIndex("by_org_primary", (q) => q.eq("orgId", orgId).eq("isPrimary", true))
     .first();
-}
-
-async function activePublishedSnapshot(
-  ctx: QueryCtx | MutationCtx,
-  domain: Doc<"websiteDomains">,
-  settings: Doc<"websiteSettings">,
-) {
-  const snapshotId = domain.publishedSnapshotId ?? settings.publishedSnapshotId;
-  if (!snapshotId) return null;
-
-  const snapshot = await ctx.db.get(snapshotId);
-  if (!snapshot) return null;
-  if (snapshot.orgId !== domain.orgId) return null;
-  if (snapshot.websiteSettingsId !== settings._id) return null;
-  if (snapshot.domain !== domain.domain) return null;
-  return snapshot;
-}
-
-function snapshotSectionMap(snapshotJson: unknown): Record<string, boolean> {
-  const root = optionalRecord(snapshotJson);
-  const sections = optionalRecord(root?.sections);
-  const result: Record<string, boolean> = {};
-  for (const [key, value] of Object.entries(sections ?? {})) {
-    if (typeof value === "boolean") result[key] = value;
-  }
-  return result;
 }
 
 async function ensureDomainAvailableForOrg(ctx: QueryCtx | MutationCtx, domain: string, orgId: Id<"organizations">) {
@@ -571,6 +514,7 @@ export const getStatus = query({
     const settings = await getSettingsByOrg(ctx, args.orgId);
     if (!settings) {
       return {
+        canUseBloom: canUseBloom(args.orgId), publicationUnavailable: false, publishedAddress: null,
         settings: null,
         primaryDomain: null,
         domains: [],
@@ -591,7 +535,9 @@ export const getStatus = query({
       activePrimaryDomain(ctx, args.orgId),
     ]);
 
-    return { settings, primaryDomain, domains, sections, routing };
+    const publishedAddress = await publishedWebsiteAddress(ctx, settings);
+    const publicationUnavailable = settings.status === "active" && settings.enabled && Boolean(settings.publishedSnapshotId) && !publishedAddress;
+    return { canUseBloom: canUseBloom(args.orgId), publicationUnavailable, publishedAddress, settings, primaryDomain, domains, sections, routing };
   },
 });
 
@@ -745,6 +691,7 @@ export const saveDraft = mutation({
     }
 
     let settings = await getSettingsByOrg(ctx, args.orgId);
+    requireTemplateAccess(args.orgId, args.templateId ?? settings?.templateId);
     if (!settings) {
       const settingsId = await ctx.db.insert("websiteSettings", {
         orgId: args.orgId,
@@ -926,6 +873,7 @@ export const publish = mutation({
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.WEBSITE_PUBLISH]);
     await requireFeature(ctx, args.orgId, "websiteBuilder");
     const settings = await requireWebsiteSettings(ctx, args.orgId);
+    requireTemplateAccess(args.orgId, settings.templateId);
     const primaryDomain = await activePrimaryDomain(ctx, args.orgId);
     if (!primaryDomain) throw new ConvexError("Choose a website address before publishing.");
     if (primaryDomain.status !== "active") throw new ConvexError("The selected domain is not active yet.");
@@ -998,8 +946,9 @@ export const preview = query({
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.WEBSITE_VIEW]);
     await requireFeature(ctx, args.orgId, "websiteBuilder");
     const settings = await requireWebsiteSettings(ctx, args.orgId);
+    requireTemplateAccess(args.orgId, settings.templateId);
     const projection = await websitePublicProjection(ctx, args.orgId, settings);
-    return { ...projection, previewedBy: user._id };
+    return { ...publicDealerWebsiteResponse(projection), previewedBy: user._id };
   },
 });
 
@@ -1019,7 +968,7 @@ export const resolveDomain = query({
     const snapshot = await activePublishedSnapshot(ctx, domain, settings);
     if (!snapshot) return null;
     return {
-      ...snapshot.snapshotJson,
+      ...publicDealerWebsiteResponse(snapshot.snapshotJson),
       publishedSnapshot: {
         id: snapshot._id,
         domain: snapshot.domain,

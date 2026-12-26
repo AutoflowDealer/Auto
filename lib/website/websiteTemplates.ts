@@ -1,4 +1,5 @@
 export const DEFAULT_WEBSITE_TEMPLATE_ID = "modern-showroom";
+export const BLOOM_WEBSITE_TEMPLATE_ID = "bloom-showroom";
 
 export const WEBSITE_TEMPLATE_OPTIONS = [
   { id: DEFAULT_WEBSITE_TEMPLATE_ID, tier: "standard" },
@@ -25,6 +26,7 @@ export const WEBSITE_TEMPLATE_OPTIONS = [
   { id: "kinetic-luxury", tier: "signature" },
   { id: "kinetic-ev", tier: "signature" },
   { id: "kinetic-sales", tier: "signature" },
+  { id: BLOOM_WEBSITE_TEMPLATE_ID, tier: "signature" },
 ] as const;
 
 export type WebsiteTemplateId = (typeof WEBSITE_TEMPLATE_OPTIONS)[number]["id"];
