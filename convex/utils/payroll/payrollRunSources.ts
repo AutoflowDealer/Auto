@@ -1,5 +1,5 @@
 import type { Doc, Id } from "../../_generated/dataModel";
-import type { MutationCtx } from "../../_generated/server";
+import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { toMinorUnits } from "../money";
 import { isCommissionOwed } from "../commission";
 import { saleHasActiveDealUnwind } from "../dealUnwindGuard";
@@ -16,7 +16,7 @@ import { assertSameCurrency } from "../payrollRunGuards";
  * fabricate wages. All amounts must already be in the run currency.
  */
 export async function resolveSalariesForPeriod(
-  ctx: MutationCtx,
+  ctx: QueryCtx,
   orgId: Id<"organizations">,
   periodEndMs: number,
   currency: string,
@@ -98,7 +98,7 @@ export async function collectUnpaidCommissions(
  * three cannot disagree about what a payslip carries.
  */
 export async function isDealLineOwed(
-  ctx: MutationCtx,
+  ctx: QueryCtx,
   orgId: Id<"organizations">,
   line: Doc<"dealCommissionLines">,
   currency: string

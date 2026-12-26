@@ -1,3 +1,4 @@
+import { planTotal } from "./advancePlan";
 import { ConvexError } from "convex/values";
 import type { Id } from "../../_generated/dataModel";
 import type { MutationCtx } from "../../_generated/server";
@@ -193,6 +194,10 @@ export async function recoverAdvanceHandler(
         const recoverMinor = requestedMinor ?? outstandingMinor;
         if (recoverMinor > outstandingMinor) {
           throw new ConvexError("Repayment amount exceeds the outstanding balance.");
+        }
+
+        if (planTotal(current.repaymentPlan ?? []) > outstandingMinor - recoverMinor) {
+          throw new ConvexError("Reduce the scheduled payroll deductions before recording this repayment.");
         }
 
         // An inbound CHEQUE is held in CHEQUES_IN_HAND until clearance; it

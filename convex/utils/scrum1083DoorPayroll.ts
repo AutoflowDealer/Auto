@@ -72,7 +72,7 @@ async function advanceProblem(ctx: ReadCtx, orgId: Org, raw: string, expect: { u
   const id = ctx.db.normalizeId("employeeAdvances", raw);
   const row = id === null ? null : await ctx.db.get(id);
   if (row === null || row.orgId !== orgId || row.isDeleted === true) return `advance ${raw} is missing`;
-  const same = String(row.userId) === expect.userId && row.amountMinor === expect.amountMinor && row.recoveredMinor === expect.recoveredMinor
+  const same = !row.repaymentPlan?.length && String(row.userId) === expect.userId && row.amountMinor === expect.amountMinor && row.recoveredMinor === expect.recoveredMinor
     && row.status === expect.status && row.method === expect.method && row.currency === CURRENCY && row.date <= PAID_AT;
   return same ? null : `advance ${raw} is not in its pinned state (found user ${String(row.userId)}, amount ${row.amountMinor}, recovered ${row.recoveredMinor}, status ${row.status}, method ${String(row.method)}, expected user ${expect.userId}, amount ${expect.amountMinor}, recovered ${expect.recoveredMinor}, status ${expect.status}, method ${String(expect.method)})`;
 }

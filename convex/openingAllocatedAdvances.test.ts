@@ -59,8 +59,9 @@ test.each([false, true])("native payroll deducts the verified opening debt once 
   const clock = queued ? vi.spyOn(Date, "now").mockReturnValue(Date.UTC(year, 0, 2)) : null;
   try {
     await seed.owner.mutation(api.payroll.setCompensation, { orgId: seed.orgId, userId: seed.employeeId, monthlySalary: 40 });
+    await seed.owner.mutation(api.payroll.setAdvancePlan, { orgId: seed.orgId, advanceId: advance._id, expectedRevision: 0, expectedRecoveredMinor: 0, installments: [{ date: Math.floor(Date.now() / 86400000) * 86400000, amount: 40 }] });
     const runId = await seed.owner.mutation(api.payroll.createRun, { orgId: seed.orgId, periodYear: year, periodMonth: month });
-    await seed.owner.mutation(api.payroll.approveRun, { orgId: seed.orgId, runId });
+    await seed.owner.mutation(api.payroll.approveRun, { orgId: seed.orgId, runId, reviewed: (await seed.owner.query(api.payroll.listRunItems, { orgId: seed.orgId, runId })).map(i => i.reviewKey) });
     const items = await seed.owner.query(api.payroll.listRunItems, { orgId: seed.orgId, runId });
     const item = items.find((row) => row.userId === seed.employeeId);
     expect(item).toMatchObject({ baseSalaryMinor: 40_000, advanceDeductionMinor: 40_000, netMinor: 0 });
@@ -432,13 +433,25 @@ test("payroll run cannot recover a future opening advance before its basis", asy
     { ...seed.payload, asOfDate: futureDate });
   await seed.owner.mutation(api.payroll.setCompensation,
     { orgId: seed.orgId, userId: seed.employeeId, monthlySalary: 40 });
-  const now = new Date();
-  const runId = await seed.owner.mutation(api.payroll.createRun,
-    { orgId: seed.orgId, periodYear: now.getUTCFullYear(), periodMonth: now.getUTCMonth() + 1 });
-  await seed.owner.mutation(api.payroll.approveRun, { orgId: seed.orgId, runId });
+  const advance = (await state(seed)).advances[0];
+  await expect(seed.owner.mutation(api.payroll.setAdvancePlan, { orgId: seed.orgId, advanceId: advance._id,
+    expectedRevision: 0, expectedRecoveredMinor: 0, installments: [{ date: futureDate - 86400000, amount: 40 }] }))
+    .rejects.toThrow("on or after");
+  const later = vi.spyOn(Date, "now").mockReturnValue(futureDate);
+  const runId = await (async () => {
+    try {
+      await seed.owner.mutation(api.payroll.setAdvancePlan, { orgId: seed.orgId, advanceId: advance._id, expectedRevision: 0, expectedRecoveredMinor: 0, installments: [{ date: futureDate, amount: 40 }] });
+      const runId = await seed.owner.mutation(api.payroll.createRun,
+        { orgId: seed.orgId, periodYear: futureYear, periodMonth: 1 });
+      await seed.owner.mutation(api.payroll.approveRun, { orgId: seed.orgId, runId, reviewed: (await seed.owner.query(api.payroll.listRunItems, { orgId: seed.orgId, runId })).map(i => i.reviewKey) });
+      return runId;
+    } finally {
+      later.mockRestore();
+    }
+  })();
   const before = await state(seed);
   await expect(seed.owner.mutation(api.payroll.payRun, { orgId: seed.orgId, runId,
-    method: "CASH" })).rejects.toThrow("before its posted opening date");
+    method: "CASH" })).rejects.toThrow(/before its posted opening date/);
   expect(await state(seed)).toEqual(before);
   const snapshot = await seed.owner.query(api.accountingReports.trialBalance,
     { orgId: seed.orgId, toDate: futureDate - 1 });

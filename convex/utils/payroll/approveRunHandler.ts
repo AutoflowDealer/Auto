@@ -1,32 +1,25 @@
 import { ConvexError } from "convex/values";
 import type { Id } from "../../_generated/dataModel";
 import type { MutationCtx } from "../../_generated/server";
-import { requireTenantAuth } from "../tenancy";
+import { requireTenantAuth, requireOwnedRow } from "../tenancy";
 import { PERMISSIONS } from "../permissions";
 import { toMinorUnits } from "../money";
-import { isCommissionOwed } from "../commission";
-import { commissionHeldForUnsettledBalance } from "../commissionBalanceHold";
-import { createOpeningSettlementReader } from "../openingSettlementBasis";
-import { openingCommissionsForItem } from "../openingCommissionBasis";
+import { approvalPreview } from "./approvalPreview";
 import {
   commissionAccountingDate,
-  commissionAccrualStrandedReason,
   hookCommissionAccrued,
   hookPayrollAccrued,
 } from "../../accounting/workflowHooks";
-import { outstandingAdvanceMinor } from "./advanceBalances";
-import { isDealLineOwed, resolveSalariesForPeriod } from "./payrollRunSources";
 import { assertNotSelfBeneficiary } from "./selfBeneficiary";
 
 export async function approveRunHandler(
   ctx: MutationCtx,
-  args: { orgId: Id<"organizations">; runId: Id<"payrollRuns"> }
+  args: { orgId: Id<"organizations">; runId: Id<"payrollRuns">; reviewed?: string[] }
 ) {
   try {
     const authCtx = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_PAYROLL]);
     const { user } = authCtx;
-    const run = await ctx.db.get(args.runId);
-    if (!run || run.orgId !== args.orgId) throw new ConvexError("Payroll run not found.");
+    const run = await requireOwnedRow(ctx, args.orgId, "payrollRuns", args.runId, "Payroll run not found.");
     // A DRAFT is approved for the first time; a NEEDS_REAPPROVAL run (payment
     // found its payable drifted from the approved figures) is re-approved.
     const isReapproval = run.status === "NEEDS_REAPPROVAL";
@@ -45,62 +38,22 @@ export async function approveRunHandler(
     // Separation of duties: a non-owner cannot approve a run that pays them.
     for (const item of items) assertNotSelfBeneficiary(authCtx, item.userId, "approve a payroll run that pays you");
 
-    // A draft is NOT a frozen authorization. Revalidate membership and
-    // re-derive salary from live compensation at approval time:
-    //  - an employee offboarded/removed after drafting must not be accrued or
-    //    paid (their period settlement is a separate manual adjustment), and
-    //  - a salary corrected (up, down, or to zero) between draft and approval
-    //    must be the amount that actually accrues and is approved — the draft's
-    //    baseSalaryMinor snapshot is not trusted.
-    const activeMemberIds = new Set(
-      (
-        await ctx.db
-          .query("memberships")
-          .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
-          .collect()
-      )
-        .filter((m) => !m.offboardingStatus)
-        .map((m) => m.userId)
-    );
-    for (const item of items) {
-      if (!activeMemberIds.has(item.userId)) {
-        throw new ConvexError(
-          "An employee on this draft is no longer an active member. Cancel this draft and create a fresh run for the period."
-        );
-      }
+    const { rows, skippedCommissionSaleIds } = await approvalPreview(ctx, run, items);
+    if (rows.some(r => !r.active)) {
+      throw new ConvexError("An employee on this draft is no longer an active member. Cancel this draft and create a fresh run for the period.");
     }
-    const salaryByUser = await resolveSalariesForPeriod(
-      ctx,
-      args.orgId,
-      accrualDate,
-      run.currency,
-      activeMemberIds
-    );
+    if (rows.some(r => r.figures.netMinor < 0)) throw new ConvexError("Reduce or defer installments exceeding gross pay.");
+    // Retain the legacy live salary and commission refresh only for runs without deductions.
+    const reviewed = args.reviewed;
+    const matches = reviewed
+      ? reviewed.length === rows.length && rows.every((r, i) => r.reviewKey === reviewed[i])
+      : rows.every(r => r.figures.advanceDeductionMinor === 0 && r.item.advanceDeductionMinor === 0);
+    if (!matches) throw new ConvexError("Payroll changed. Review the current payslips before approving.");
 
-    // Approval RE-DERIVES each item from live state and freezes it, so the
-    // amount accrued to the GL, the amount stored on the payslip, and the
-    // approved run total can never disagree — e.g. a MANUAL commission edited
-    // between draft and approval accrues, and is approved, at its live value.
-    const openingReader = createOpeningSettlementReader(ctx, args.orgId);
-    const openingByItem = new Map<Id<"payrollItems">, Awaited<ReturnType<typeof openingCommissionsForItem>>>();
-    // Validate every opening source before the first salary/commission accrual or item write.
-    for (const item of items) {
-      if (item.orgId !== args.orgId) throw new ConvexError("Payroll item is unavailable in this organization.");
-      openingByItem.set(item._id, await openingCommissionsForItem(ctx, item, openingReader));
-    }
     let approvedGross = 0;
     let approvedNet = 0;
-    // Sales dropped from this run because their commission cannot be
-    // recognized yet. Reported back rather than only logged: approval silently
-    // paying less than the draft showed is exactly the kind of change an
-    // approver must be told about.
-    const skippedCommissionSaleIds: Id<"sales">[] = [];
-    for (const item of items) {
-      // On re-approval the salary was already accrued at the first approval —
-      // keep that frozen amount (its accrual key is idempotent, so re-resolving
-      // a since-changed salary here could not update the posted accrual and
-      // would desync the payable). Only a first DRAFT approval resolves salary.
-      const baseSalaryMinor = isReapproval ? item.baseSalaryMinor : (salaryByUser.get(item.userId) ?? 0);
+    for (const { item, figures, sales } of rows) {
+      const { baseSalaryMinor, grossMinor, netMinor } = figures;
       if (baseSalaryMinor > 0) {
         await hookPayrollAccrued(ctx, {
           orgId: args.orgId,
@@ -113,59 +66,8 @@ export async function approveRunHandler(
           occurredAt: accrualDate,
         });
       }
-      let commissionMinor = 0;
-      const liveSaleIds: Id<"sales">[] = [];
-      for (const saleId of item.commissionSaleIds) {
-        const sale = await ctx.db.get(saleId);
-        // A sale can leave the payable population between draft and approval:
-        // cancelled/voided sales get their accrual REVERSED by the void hook,
-        // so accruing (or later paying) them here would corrupt the payable.
-        // Same shared rule as the sweep and the settlement path.
-        if (!sale || !isCommissionOwed(sale)) continue;
-        // SCRUM-968: a balance sale whose customer invoice is no longer settled is dropped, not accrued or paid here.
-        if (await commissionHeldForUnsettledBalance(ctx, sale)) continue;
-        // The last accrual path that dated itself independently. For a sale
-        // that already accrued this is a no-op on the shared key — but for a
-        // BACKLOG sale that never did, this creates the first accrual, and
-        // dating it at the payroll period rather than the sale defeats the
-        // whole point of earned-time recognition for exactly the population
-        // the backfill exists to fix. Whichever runs first wins the key, so
-        // approval racing the backfill decided the date.
-        // A backlog sale that never accrued, whose own period is CLOSED or
-        // LOCKED, cannot be recognized at all: the entry below would queue,
-        // burn every retry and dead-letter into a row that blocks payment and
-        // every future close. So it is skipped, exactly like the cancelled
-        // sale above — dropped from commissionMinor and liveSaleIds, so this
-        // run neither accrues nor pays it.
-        //
-        // Skipped, NOT refused. Throwing here aborts approveRun for every
-        // payslip in the run, and the sweep that builds a run
-        // (collectUnpaidCommissions) filters on isCommissionOwed, active
-        // membership and saleDate only — it has no period filter — so the same
-        // stranded sale returns in every future draft. Cancelling the draft
-        // does not break that loop. One sale in a LOCKED period, which cannot
-        // be reopened, would have held the whole organization's salaries
-        // hostage with no in-product way out.
-        //
-        // The commission is not lost or hidden: the sale still reads as owed
-        // on the commissions page, and the recognition-divergence control
-        // counts it under unrecognizedCount at every period close.
-        //
-        // Already-accrued sales are unaffected — the hook is a no-op for them,
-        // and so is this check.
-        const strandedReason = await commissionAccrualStrandedReason(
-          ctx,
-          args.orgId,
-          saleId,
-          sale.saleDate
-        );
-        if (strandedReason !== null) {
-          console.warn(
-            `[payroll] org ${args.orgId}: skipping sale ${saleId} — ${strandedReason}`
-          );
-          skippedCommissionSaleIds.push(saleId);
-          continue;
-        }
+      for (const sale of sales) {
+        const saleId = sale._id;
         await hookCommissionAccrued(ctx, {
           orgId: args.orgId,
           saleId,
@@ -175,41 +77,9 @@ export async function approveRunHandler(
           actorId: user._id,
           occurredAt: await commissionAccountingDate(ctx, args.orgId, saleId, sale.saleDate),
         });
-        commissionMinor += toMinorUnits(sale.commissionAmount, item.currency);
-        liveSaleIds.push(saleId);
       }
-
-      // Extra deal commission lines were accrued when they were registered;
-      // approval only keeps the ones that are still owed.
-      const liveLineIds: Id<"dealCommissionLines">[] = [];
-      for (const lineId of item.commissionLineIds ?? []) {
-        const line = await ctx.db.get(lineId);
-        if (!line || line.employeeId !== item.userId || !(await isDealLineOwed(ctx, args.orgId, line, item.currency))) continue;
-        commissionMinor += line.amountMinor;
-        liveLineIds.push(lineId);
-      }
-
-      const opening = openingByItem.get(item._id);
-      if (!opening) throw new ConvexError("Opening commission approval proof is unavailable.");
-      const grossMinor = baseSalaryMinor + commissionMinor + opening.minor;
-      const advanceDeductionMinor = Math.min(
-        await outstandingAdvanceMinor(ctx, args.orgId, item.userId, item.currency),
-        grossMinor
-      );
-      const netMinor = grossMinor - advanceDeductionMinor;
       await ctx.db.patch(item._id, {
-        baseSalaryMinor,
-        commissionMinor,
-        commissionSaleIds: liveSaleIds,
-        commissionLineIds: liveLineIds,
-        ...(item.openingCommissionLiabilityIds !== undefined ? { openingCommissionMinor: opening.minor, openingCommissionLiabilityIds: opening.settlements.map(row => row.liabilityId) } : {}),
-        advanceDeductionMinor,
-        grossMinor,
-        netMinor,
-        // Immutable authorization snapshot (payment overwrites grossMinor/
-        // netMinor with the paid figures; these stay put for the drift check).
-        approvedGrossMinor: grossMinor,
-        approvedNetMinor: netMinor,
+        ...figures, approvedGrossMinor: grossMinor, approvedNetMinor: netMinor,
       });
       approvedGross += grossMinor;
       approvedNet += netMinor;

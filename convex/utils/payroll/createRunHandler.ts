@@ -5,7 +5,7 @@ import { requireTenantAuth } from "../tenancy";
 import { PERMISSIONS } from "../permissions";
 import { getOrgCurrency } from "../../accounting/workflowHooks";
 import { collectOpeningCommissions } from "../openingCommissionBasis";
-import { outstandingAdvanceMinor } from "./advanceBalances";
+import { allocationsForMonth, planTotal, type Allocations } from "./advancePlan";
 import { collectUnpaidCommissionLines, collectUnpaidCommissions, resolveSalariesForPeriod } from "./payrollRunSources";
 
 export async function createRunHandler(
@@ -74,6 +74,7 @@ export async function createRunHandler(
 
     const openingByUser = await collectOpeningCommissions(ctx, args.orgId, currency, activeMemberIds, periodEndMs);
     const userIds = new Set<string>([
+      ...activeMemberIds,
       ...openingByUser.keys(),
       ...salaryByUser.keys(),
       ...commissionByUser.keys(),
@@ -90,6 +91,7 @@ export async function createRunHandler(
       baseSalaryMinor: number;
       commissionMinor: number;
       advanceDeductionMinor: number;
+      advanceAllocations: Allocations;
       grossMinor: number;
       netMinor: number;
       commissionSaleIds: Id<"sales">[];
@@ -105,16 +107,18 @@ export async function createRunHandler(
       const commissionTotalMinor = commission.minor + lineCommission.minor;
       const opening = openingByUser.get(uid) ?? { minor: 0, liabilityIds: [] };
       const grossMinor = baseSalaryMinor + commissionTotalMinor + opening.minor;
-      if (grossMinor <= 0) continue;
 
-      const outstanding = await outstandingAdvanceMinor(ctx, args.orgId, userId, currency);
-      const advanceDeductionMinor = Math.min(outstanding, grossMinor);
+      const advanceAllocations = await allocationsForMonth(ctx, args.orgId, userId, currency, args);
+      const advanceDeductionMinor = planTotal(advanceAllocations);
+      if (advanceDeductionMinor > grossMinor) throw new ConvexError("Reduce or defer installments exceeding gross pay.");
+      if (grossMinor <= 0) continue;
       const netMinor = grossMinor - advanceDeductionMinor;
       itemPayloads.push({
         userId,
         baseSalaryMinor,
         commissionMinor: commissionTotalMinor,
         advanceDeductionMinor,
+        advanceAllocations,
         grossMinor,
         netMinor,
         commissionSaleIds: commission.saleIds,
@@ -153,6 +157,7 @@ export async function createRunHandler(
         commissionMinor: p.commissionMinor,
         otherEarningsMinor: 0,
         advanceDeductionMinor: p.advanceDeductionMinor,
+        advanceAllocations: p.advanceAllocations,
         otherDeductionMinor: 0,
         grossMinor: p.grossMinor,
         netMinor: p.netMinor,

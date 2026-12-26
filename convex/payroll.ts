@@ -1,8 +1,9 @@
+import { paginationOptsValidator } from "convex/server";
 import { v, ConvexError } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
-import { PERMISSIONS } from "./utils/permissions";
+import { isSystemOwnerRole, PERMISSIONS } from "./utils/permissions";
 import {
   getOrgCurrency,
   hookEmployeeAdvancePaid,
@@ -22,6 +23,9 @@ import { createRunHandler } from "./utils/payroll/createRunHandler";
 import { computeCurrentPayable, payItem } from "./utils/payroll/payslipSettlement";
 import { recoverAdvanceHandler } from "./utils/payroll/recoverAdvanceHandler";
 import { assertNotSelfBeneficiary } from "./utils/payroll/selfBeneficiary";
+
+import { saveAdvancePlan } from "./utils/payroll/advancePlan";
+import { runReview } from "./utils/payroll/approvalPreview";
 
 // ─── Employee compensation (fixed monthly salary) ──────────────────────────────
 
@@ -137,7 +141,10 @@ export const recordAdvance = mutation({
       const authCtx = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_PAYROLL]);
       const { user } = authCtx;
       assertNotSelfBeneficiary(authCtx, args.userId, "issue yourself an advance");
-      if (!(args.amount > 0)) {
+      if (args.date !== undefined && (!Number.isSafeInteger(args.date) || args.date < Date.UTC(2000, 0, 1) || args.date > Date.now())) {
+        throw new ConvexError("Choose a valid advance date that is not in the future.");
+      }
+      if (!(args.amount > 0) || !Number.isFinite(args.amount)) {
         throw new ConvexError("Advance amount must be a positive number.");
       }
       const membership = await ctx.db
@@ -174,9 +181,13 @@ export const recordAdvance = mutation({
           }),
         },
         async () => {
+          if (membership.offboardingStatus) throw new ConvexError("Choose an active employee.");
           const currency = await getOrgCurrency(ctx, args.orgId);
           const now = Date.now();
           const date = args.date ?? now;
+          if (!Number.isFinite(args.amount) || fromMinorUnits(toMinorUnits(args.amount, currency), currency) !== args.amount) {
+            throw new ConvexError("Use an exact advance amount in your currency.");
+          }
           const method = normalizePaymentMethod(args.method);
           if (method !== "CASH") {
             await requireActiveBankInCurrency(ctx, {
@@ -246,6 +257,17 @@ export const recoverAdvance = mutation({
   handler: (ctx, args) => recoverAdvanceHandler(ctx, args),
 });
 
+export const setAdvancePlan = mutation({
+  args: {
+    orgId: v.id("organizations"),
+    advanceId: v.id("employeeAdvances"),
+    expectedRevision: v.number(),
+    expectedRecoveredMinor: v.number(),
+    installments: v.array(v.object({ date: v.number(), amount: v.number() })),
+  },
+  handler: (ctx, args) => saveAdvancePlan(ctx, args),
+});
+
 /** Lists advances (optionally only outstanding), amounts shown in major units. */
 export const listAdvances = query({
   args: {
@@ -253,25 +275,49 @@ export const listAdvances = query({
     onlyOutstanding: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_PAYROLL]);
+    const auth = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_PAYROLL]);
     const rows = await ctx.db
       .query("employeeAdvances")
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
       .filter((q) => q.neq(q.field("isDeleted"), true))
       .collect();
+    const memberships = await ctx.db.query("memberships").withIndex("by_org", q => q.eq("orgId", args.orgId)).collect();
+    const members = new Map(memberships.map(m => [m.userId, m]));
+    const names = new Map(await Promise.all([...new Set(rows.map(r => r.userId))].map(async userId => {
+      const user = members.has(userId) ? await ctx.db.get(userId) : null;
+      return [userId, user?.name ?? user?.email ?? "Unknown"] as const;
+    })));
     const filtered = args.onlyOutstanding ? rows.filter((r) => r.status === "OUTSTANDING") : rows;
-    return await Promise.all(
-      filtered.map(async (r) => {
-        const u = await ctx.db.get(r.userId);
+    return filtered.map(r => {
+        const membership = members.get(r.userId);
         return {
           ...r,
+          eligibleEmployee: Boolean(membership && !membership.offboardingStatus),
+          selfRestricted: auth.user._id === r.userId && !isSystemOwnerRole(auth.role),
+          installments: (r.repaymentPlan ?? []).map(i => ({ date: i.date, amount: fromMinorUnits(i.amountMinor, r.currency) })),
           amount: fromMinorUnits(r.amountMinor, r.currency),
           recovered: fromMinorUnits(r.recoveredMinor, r.currency),
           outstanding: fromMinorUnits(r.amountMinor - r.recoveredMinor, r.currency),
-          userName: u?.name ?? u?.email ?? "Unknown",
+          userName: names.get(r.userId) ?? "Unknown",
         };
-      })
-    );
+    });
+  },
+});
+
+export const listAdvanceRepayments = query({
+  args: { orgId: v.id("organizations"), advanceId: v.id("employeeAdvances"), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, args) => {
+    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_PAYROLL]);
+    const a = await requireOwnedRow(ctx, args.orgId, "employeeAdvances", args.advanceId);
+    if (a.isDeleted) throw new ConvexError("Advance unavailable.");
+    const history = await ctx.db.query("employeeAdvanceRecoveries")
+      .withIndex("by_advance_date", q => q.eq("advanceId", a._id)).order("desc")
+      .filter(q => q.and(q.eq(q.field("orgId"), args.orgId), q.eq(q.field("userId"), a.userId),
+        q.eq(q.field("currency"), a.currency))).paginate(args.paginationOpts);
+    return { ...history, page: history.page.map(h => ({
+      id: h._id, amount: fromMinorUnits(h.amountMinor, h.currency), source: h.source,
+      date: h.recoveredAt, plannedDate: h.plannedDate, method: h.method,
+    })) };
   },
 });
 
@@ -279,7 +325,7 @@ export const listAdvances = query({
 
 /**
  * Builds a DRAFT payroll run for a period: one payslip item per active employee
- * who has a salary and/or unpaid commissions. Advances are deducted up to gross.
+ * who has a salary and/or unpaid commissions. Only dealer-scheduled amounts are included.
  * Nothing posts to the GL yet — that happens on approve (accrue) and pay.
  */
 export const createRun = mutation({
@@ -333,12 +379,12 @@ export const cancelRun = mutation({
  * for MANUAL), so the payable exists before the payment clears it.
  */
 export const approveRun = mutation({
-  args: { orgId: v.id("organizations"), runId: v.id("payrollRuns") },
+  args: { orgId: v.id("organizations"), runId: v.id("payrollRuns"), reviewed: v.optional(v.array(v.string())) },
   handler: (ctx, args) => approveRunHandler(ctx, args),
 });
 
 /**
- * Pays an APPROVED run: for each payslip, recovers advances (oldest first),
+ * Pays an APPROVED run: for each payslip, recovers its approved installments,
  * posts the payslip payment (clears salary + commission payables, credits
  * Employee Advances, pays net cash), and marks the consumed commissions paid.
  * The commission payable is cleared by the payroll payment itself, so
@@ -376,12 +422,19 @@ export const payRun = mutation({
       // authorized is a control failure, so if any payslip's live payable differs
       // from its immutable approved snapshot, send the run back for re-approval
       // instead of paying. Returning (not throwing) so the transition persists.
+      const prepared = [];
+      const employees = new Set<string>();
       let drifted = false;
       for (const item of items) {
-        const cur = await computeCurrentPayable(ctx, args.orgId, item, openingReader);
+        if (item.orgId !== args.orgId || item.currency !== run.currency || employees.has(item.userId)) {
+          throw new ConvexError("Check the employees on this payroll run.");
+        }
+        employees.add(item.userId);
+        const cur = await computeCurrentPayable(ctx, args.orgId, item, openingReader, run);
+        prepared.push({ item, cur });
         const approvedGross = item.approvedGrossMinor ?? item.grossMinor;
         const approvedNet = item.approvedNetMinor ?? item.netMinor;
-        if (cur.grossMinor !== approvedGross || cur.netMinor !== approvedNet) {
+        if (!cur.matches || cur.grossMinor !== approvedGross || cur.netMinor !== approvedNet) {
           drifted = true;
           break;
         }
@@ -447,8 +500,8 @@ export const payRun = mutation({
 
       let paidGrossMinor = 0;
       let paidNetMinor = 0;
-      for (const item of items) {
-        const paid = await payItem(ctx, { orgId: args.orgId, item, method, bankAccountId: args.bankAccountId, actorId: user._id, now, openingReader });
+      for (const { item, cur } of prepared) {
+        const paid = await payItem(ctx, { orgId: args.orgId, item, prepared: cur, method, bankAccountId: args.bankAccountId, actorId: user._id, now, openingReader });
         paidGrossMinor += paid.grossMinor;
         paidNetMinor += paid.netMinor;
       }
@@ -482,7 +535,7 @@ export const listRuns = query({
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
       .order("desc")
       .collect();
-    return runs.map((r) => ({
+    return runs.map(r => ({
       ...r,
       totalGross: fromMinorUnits(r.totalGrossMinor, r.currency),
       totalNet: fromMinorUnits(r.totalNetMinor, r.currency),
@@ -495,17 +548,21 @@ export const listRunItems = query({
   args: { orgId: v.id("organizations"), runId: v.id("payrollRuns") },
   handler: async (ctx, args) => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_PAYROLL]);
-    const run = await ctx.db.get(args.runId);
-    if (!run || run.orgId !== args.orgId) throw new ConvexError("Payroll run not found.");
-    const items = await ctx.db
-      .query("payrollItems")
-      .withIndex("by_run", (q) => q.eq("runId", args.runId))
-      .collect();
+    const run = await requireOwnedRow(ctx, args.orgId, "payrollRuns", args.runId, "Payroll run not found.");
+    const items = await runReview(ctx, run);
+    const reviewNet = fromMinorUnits(items.reduce((sum, i) => sum + i.netMinor, 0), run.currency);
+    const reviewGross = fromMinorUnits(items.reduce((sum, i) => sum + i.grossMinor, 0), run.currency);
     return await Promise.all(
       items.map(async (i) => {
-        const u = await ctx.db.get(i.userId);
+        const member = await ctx.db.query("memberships").withIndex("by_org_user",
+          q => q.eq("orgId", args.orgId).eq("userId", i.userId)).first();
+        const u = member ? await ctx.db.get(i.userId) : null;
         return {
           ...i,
+          reviewNet, reviewGross,
+          deductions: (i.advanceAllocations ?? []).map(row => ({
+            advanceId: row.advanceId, date: row.date, amount: fromMinorUnits(row.amountMinor, i.currency),
+          })),
           userName: u?.name ?? u?.email ?? "Unknown",
           baseSalary: fromMinorUnits(i.baseSalaryMinor, i.currency),
           commission: fromMinorUnits(i.commissionMinor + (i.openingCommissionMinor ?? 0), i.currency),

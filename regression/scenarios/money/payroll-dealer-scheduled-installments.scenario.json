@@ -1,0 +1,71 @@
+{
+  "id": "payroll-dealer-scheduled-installments",
+  "domain": "money",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1207-payroll",
+    "firstSeen": "2026-12-26"
+  },
+  "matrixRow": "payroll-dealer-directed-advances",
+  "steps": [
+    {
+      "actor": {
+        "role": "owner",
+        "org": "A"
+      },
+      "action": "payroll.recordAdvance",
+      "input": {
+        "amount": 300
+      }
+    },
+    {
+      "actor": {
+        "role": "owner",
+        "org": "A"
+      },
+      "action": "payroll.setAdvancePlan",
+      "input": {
+        "january": 50,
+        "march": 100,
+        "april": 150
+      }
+    },
+    {
+      "actor": {
+        "role": "owner",
+        "org": "A"
+      },
+      "action": "payroll.payRun",
+      "input": {
+        "months": "JAN_APR"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "employeeAdvanceRecoveries.delta",
+      "value": 3
+    },
+    {
+      "observable": "payroll.february.deductionMinor",
+      "value": 0
+    },
+    {
+      "observable": "employeeAdvances.outstandingMinor",
+      "value": 0
+    }
+  ],
+  "impl": {
+    "file": "convex/payrollPlans.test.ts",
+    "testName": "300 JOD follows 50 in January, zero in February, 100 in March and 150 in April once"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-1141#c27887",
+      "digest": "ccd6d7f6a847d2b529b9a35d8819e66473ea4c3992ad1eb1ed620e5ad1b59f09"
+    }
+  ],
+  "fingerprint": "ee951931578256e5ccdf6ceb42e9625aa553828adc75267fbb4579c675c80afd"
+}

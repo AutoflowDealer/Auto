@@ -35,6 +35,7 @@ import { isScrum1083Event } from "../utils/scrum1083CloseEntryPayload";
 import { refuseNovemberCloseReversal } from "./scrum1083CloseEntry";
 import { isEstarRetiredEvent } from "../utils/scrum1082EstarPayload";
 import { refuseEstarRetiredReversal } from "./scrum1082EstarEvent";
+import { assertNoPlannedAdvanceReversal } from "../utils/payrollSourceLedger";
 import { assertNotNovemberCloseOccurrence } from "./scrum1083CloseOccurrence";
 import { AppErrorCode } from "../utils/errors";
 import { resolvePrepaidScheduleSource } from "../utils/openingPrepaidBasis";
@@ -249,6 +250,7 @@ export async function reverseAccountingEvent(
   // SCRUM-1083: the payroll and advance events the close wrote through the ordinary hooks are just as permanent. They share
   // their event types with every other payroll event, so the original is classified by the row it points at, not by type.
   await assertNotNovemberCloseOccurrence(ctx, original);
+  await assertNoPlannedAdvanceReversal(ctx, original);
   await assertNoActiveCorrectionOn(ctx, original.orgId, original._id);
   // SCRUM-1057 D4: a manual journal is undone only through its two-person request (engine-level, for every caller).
   await requireManualJournalReversal(ctx, { ...original, journalEntryId: original.journalEntryId }, cmd);

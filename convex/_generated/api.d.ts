@@ -644,6 +644,8 @@ import type * as utils_paymentMethods from "../utils/paymentMethods.js";
 import type * as utils_paymentWebhook from "../utils/paymentWebhook.js";
 import type * as utils_payroll_accrualGuards from "../utils/payroll/accrualGuards.js";
 import type * as utils_payroll_advanceBalances from "../utils/payroll/advanceBalances.js";
+import type * as utils_payroll_advancePlan from "../utils/payroll/advancePlan.js";
+import type * as utils_payroll_approvalPreview from "../utils/payroll/approvalPreview.js";
 import type * as utils_payroll_approveRunHandler from "../utils/payroll/approveRunHandler.js";
 import type * as utils_payroll_createRunHandler from "../utils/payroll/createRunHandler.js";
 import type * as utils_payroll_payrollRunSources from "../utils/payroll/payrollRunSources.js";
@@ -1478,6 +1480,8 @@ declare const fullApi: ApiFromModules<{
   "utils/paymentWebhook": typeof utils_paymentWebhook;
   "utils/payroll/accrualGuards": typeof utils_payroll_accrualGuards;
   "utils/payroll/advanceBalances": typeof utils_payroll_advanceBalances;
+  "utils/payroll/advancePlan": typeof utils_payroll_advancePlan;
+  "utils/payroll/approvalPreview": typeof utils_payroll_approvalPreview;
   "utils/payroll/approveRunHandler": typeof utils_payroll_approveRunHandler;
   "utils/payroll/createRunHandler": typeof utils_payroll_createRunHandler;
   "utils/payroll/payrollRunSources": typeof utils_payroll_payrollRunSources;
