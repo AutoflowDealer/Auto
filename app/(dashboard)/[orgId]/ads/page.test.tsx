@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import { ar, en, MAIN, server } from "@/test-utils/adsSettingsPage";
@@ -26,10 +26,7 @@ test.each([["en", en], ["ar", ar]] as const)("shows the connected account and pe
   expect(server.sent).toEqual([]);
 });
 
-test.each([["en", en], ["ar", ar]] as const)("expands a campaign inside the existing Ads list in %s", (locale, words) => {
-  server.reset();
-  server.locale = locale;
-  Object.assign(server.membership ?? {}, { permissions: [PERMISSIONS.VIEW_ADS_PERFORMANCE] });
+function reportCampaigns() {
   server.spend = [{
     accountId: MAIN.accountId, name: MAIN.name, currency: "USD", syncFailed: false,
     report: { since: "2026-11-27", until: "2026-12-24", fetchedAt: 0, totalMinor: 1200,
@@ -39,6 +36,13 @@ test.each([["en", en], ["ar", ar]] as const)("expands a campaign inside the exis
         { id: "campaign-b", name: "New Campaign", spendMinor: 500, attribution: null },
       ] },
   }];
+}
+
+test.each([["en", en], ["ar", ar]] as const)("expands a campaign inside the existing Ads list in %s", (locale, words) => {
+  server.reset();
+  server.locale = locale;
+  Object.assign(server.membership ?? {}, { permissions: [PERMISSIONS.VIEW_ADS_PERFORMANCE, PERMISSIONS.VIEW_LEADS] });
+  reportCampaigns();
 
   render(<AdsPage />);
 
@@ -62,6 +66,30 @@ test.each([["en", en], ["ar", ar]] as const)("expands a campaign inside the exis
   expect(disclosure.textContent).toContain(words.AdsTrackedLeads);
   expect(disclosure.textContent).toContain(words.AdsLeadTrackingPeriod);
   expect(disclosure.textContent).toContain("2026-12-20 – 2026-12-24");
-  expect(screen.getByText("New Campaign").closest("summary")?.textContent).toContain(words.AdsLeadTrackingPending);
+  expect(within(disclosure).getByRole("link", { name: words.AdsViewCampaignLeads }).getAttribute("href"))
+    .toBe("/org-a/ads/campaigns/campaign-a/leads");
+  const pendingSummary = screen.getByText("New Campaign").closest("summary");
+  const pendingDisclosure = pendingSummary?.closest("details");
+  if (!pendingSummary || !pendingDisclosure) throw new Error("Expected a pending campaign disclosure.");
+  expect(pendingSummary.textContent).toContain(words.AdsLeadTrackingPending);
+  fireEvent.click(pendingSummary);
+  expect(within(pendingDisclosure).getByRole("link", { name: words.AdsViewCampaignLeads }).getAttribute("href"))
+    .toBe("/org-a/ads/campaigns/campaign-b/leads");
   expect(screen.queryByText(words.AdsSpendingPending)).toBeNull();
+});
+
+test("Ads-only operators can see figures and do not subscribe to or link to lead details", () => {
+  server.reset();
+  server.membership = { isSystemOwnerRole: false };
+  Object.assign(server.membership, { permissions: [PERMISSIONS.VIEW_ADS_PERFORMANCE] });
+  reportCampaigns();
+
+  render(<AdsPage />);
+
+  const summary = screen.getByText("Bloom Campaign").closest("summary");
+  if (!summary) throw new Error("Expected an expandable campaign");
+  fireEvent.click(summary);
+  expect(screen.getByText(en.AdsQualifiedLeads)).not.toBeNull();
+  expect(screen.queryByRole("link", { name: en.AdsViewCampaignLeads })).toBeNull();
+  expect(server.asked.some(([name]) => name === "ads/campaignLeadReads:followUpQueue")).toBe(false);
 });

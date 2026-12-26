@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useQuery } from "convex/react";
 import { ChevronDown } from "lucide-react";
+import { AdFollowUpList } from "@/components/ads/AdFollowUpList";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { DashboardPanel } from "@/components/dashboard/showroom/ReadFailure";
 import { lowerGrid } from "@/components/dashboard/showroom/Frame";
@@ -54,6 +55,8 @@ function AdsConnection({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
 
   const accounts = connection.accounts.filter((account) => account.reasonCode !== "deselected");
   const owner = membership?.isSystemOwnerRole === true;
+  const canReadLeads = owner || membership?.permissions?.includes(PERMISSIONS.VIEW_LEADS) === true;
+  const canRecordFollowUp = owner || membership?.permissions?.includes(PERMISSIONS.EDIT_LEADS) === true;
   const connected = connection.status === "healthy" && accounts.length > 0;
   const connectionTitle = {
     disconnected: "SetAdsOffTitle",
@@ -79,16 +82,25 @@ function AdsConnection({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
           </ul>
         )}
       </section>
+      {connected && canReadLeads && (
+        <DashboardPanel label={t("AdsFollowUp")}>
+          <AdFollowUpList orgId={orgId} canRecord={canRecordFollowUp} />
+        </DashboardPanel>
+      )}
       {connection.status !== "disconnected" && accounts.length > 0 && (
         <DashboardPanel label={t("AdsFiguresFailed")}>
-          <AdsFigures orgId={orgId} connected={connected} />
+          <AdsFigures orgId={orgId} connected={connected} canReadLeads={canReadLeads} />
         </DashboardPanel>
       )}
     </div>
   );
 }
 
-function AdsFigures({ orgId, connected }: Readonly<{ orgId: Id<"organizations">; connected: boolean }>) {
+function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
+  orgId: Id<"organizations">;
+  connected: boolean;
+  canReadLeads: boolean;
+}>) {
   const { isRtl, t } = useLanguage();
   const result = useQuery(api.ads.metaSpend.dashboardSpend, { orgId });
   const accounts = Array.isArray(result) ? result : [];
@@ -167,6 +179,13 @@ function AdsFigures({ orgId, connected }: Readonly<{ orgId: Id<"organizations">;
                           </>
                         )}
                       </dl>
+                      {connected && canReadLeads && (
+                        <div className="pb-3 ps-6">
+                          <Link href={`/${orgId}/ads/campaigns/${id}/leads`} className={outlineButton}>
+                            {t("AdsViewCampaignLeads")}
+                          </Link>
+                        </div>
+                      )}
                     </details>
                   </li>
                 ))}

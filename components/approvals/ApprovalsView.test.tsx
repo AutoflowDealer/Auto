@@ -90,6 +90,7 @@ test("the oldest request is asked in full, the others wait under it in order", (
   expect([...document.querySelectorAll("summary")].map((row) => row.textContent)).toEqual([
     expect.stringContaining("Layla"),
     expect.stringContaining("Sara"),
+    expect.stringContaining("Already decided"),
   ]);
   expect(page()).toContain("VIN1");
   expect(page()).toContain("The car may be sold at this price");
@@ -254,7 +255,9 @@ test("a request somebody else decided meanwhile is said plainly and leaves the l
   expect(dialog().getByRole("alert").textContent).toContain("already decided or withdrawn");
   expect(dialog().queryByRole("button", { name: /^Approve/ })).toBeNull();
   expect(page()).toContain("One request is waiting");
-  expect(page()).not.toContain("What you decided now");
+  fireEvent.click(screen.getByText("Already decided"));
+  await screen.findByText("Loading the decisions…");
+  expect(screen.queryByTestId("approvals-decided")).toBeNull();
 });
 
 test("a new car whose owner is not named cannot be approved without naming them", async () => {
@@ -310,11 +313,11 @@ test("what is decided elsewhere comes after everything that is decided here", ()
   expect(screen.queryByRole("button", { name: /Approve|Refuse/ })).toBeNull();
 });
 
-test("what was decided since the page opened stays in a closed list", async () => {
+test("what was decided since the page opened stays in the closed row at the foot", async () => {
   show([price]);
   press("Refuse");
   await send("Refuse");
-  fireEvent.click(screen.getByText("What you decided now"));
+  fireEvent.click(screen.getByText("Already decided"));
   expect((await screen.findByTestId("approvals-decided")).textContent).toMatch(/Kia Sportage.*Refused/);
 });
 
