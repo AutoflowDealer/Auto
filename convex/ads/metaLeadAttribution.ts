@@ -1,6 +1,7 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { startOfCalendarDateInZone } from "../utils/orgBusinessDay";
+import { readBoundedStream } from "../utils/transactionReadHeadroom";
 import { metaAdId } from "../utils/metaText";
 import { isMetaAdsPilotOrg } from "./metaPilot";
 
@@ -60,16 +61,33 @@ export async function readTrackedCampaignLeads(ctx: QueryCtx, account: Doc<"meta
   };
 }
 
+// Attribute only a completed, live sale with an explicit link to this customer's lead.
+// Sale date can follow the spend window. A reopened or cancelled deal no longer counts.
+async function linkedSales(ctx: QueryCtx, lead: Doc<"leads">) {
+  const limit = 10;
+  const source = ctx.db.query("sales").withIndex("by_lead", (q) => q.eq("leadId", lead._id));
+  const { docs, outOfHeadroom } = await readBoundedStream(ctx, source, limit);
+  if (outOfHeadroom || docs.length > limit) return null;
+  return docs.filter((sale) => sale.orgId === lead.orgId && sale.customerId === lead.customerId &&
+    !sale.isDeleted && sale.status === "COMPLETED").length;
+}
+
+type CampaignCounts = { leads: number; qualified: number; sales: number | null };
+
 export async function readCampaignLeadCohort(ctx: QueryCtx, account: Doc<"metaAdAccounts">, budget: LeadReadBudget) {
   const cohort = await readTrackedCampaignLeads(ctx, account, budget);
   if (!cohort) return null;
-  const counts = new Map<Id<"adCampaigns">, { leads: number; qualified: number }>();
+  const counts = new Map<Id<"adCampaigns">, CampaignCounts>();
   for (const { lead, campaignId } of cohort.leads) {
-    const tally = counts.get(campaignId) ?? { leads: 0, qualified: 0 };
+    const tally = counts.get(campaignId) ?? { leads: 0, qualified: 0, sales: 0 };
     tally.leads++;
     const reached = await qualified(ctx, lead, budget);
     if (reached === null) return null;
     if (reached) tally.qualified++;
+    if (tally.sales !== null) {
+      const sold = await linkedSales(ctx, lead);
+      tally.sales = sold === null ? null : tally.sales + sold;
+    }
     counts.set(campaignId, tally);
   }
   return { since: cohort.since, counts };

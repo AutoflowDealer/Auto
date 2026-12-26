@@ -12,7 +12,7 @@ import { logMetaAdsFailure, rethrowFixed } from "./metaConnectionErrors";
 import { findConnection, orgAccounts } from "./metaConnectionInternal";
 import { enumerateAccountAds, readAdsAccountTimeZone, readVerifiedAdSpend } from "./metaGraph";
 import { requireMetaAdsPilotOrg } from "./metaPilot";
-import { groupCampaignDays, isCurrentSpendFence, MAX_SPEND_ROWS, reportingWindow, type DailySpend } from "./metaSpendData";
+import { groupCampaignDays, isCurrentSpendFence, MAX_SPEND_ROWS, reportingWindow, sumConversations, type DailySpend } from "./metaSpendData";
 import { windowRows } from "./metaSpendInternal";
 import { readCampaignLeadCohort, type LeadReadBudget } from "./metaLeadAttribution";
 
@@ -102,6 +102,23 @@ export const syncAccount = internalAction({
   },
 });
 
+function costPerResult(spendMinor: number, count: number | null) {
+  return count !== null && count > 0 ? Math.round(spendMinor / count) : null;
+}
+
+type Cohort = Awaited<ReturnType<typeof readCampaignLeadCohort>>;
+
+function campaignAttribution(cohort: Cohort, id: Id<"adCampaigns">, trackedSpend: number) {
+  if (!cohort) return null;
+  const { leads, qualified, sales } = cohort.counts.get(id) ?? { leads: 0, qualified: 0, sales: 0 };
+  return {
+    since: cohort.since, leads, qualified, sales,
+    qualificationRate: leads > 0 ? Math.round(1000 * qualified / leads) / 10 : null,
+    costPerQualifiedMinor: costPerResult(trackedSpend, qualified),
+    costPerSaleMinor: costPerResult(trackedSpend, sales),
+  };
+}
+
 async function accountSpend(ctx: QueryCtx, account: Doc<"metaAdAccounts">, connection: Doc<"metaAdConnections">, budget: LeadReadBudget) {
   const window = account.spendWindow;
   const fetchedAt = account.lastSpendSyncAt;
@@ -115,27 +132,32 @@ async function accountSpend(ctx: QueryCtx, account: Doc<"metaAdAccounts">, conne
   }
   const daily = await windowRows(ctx, account.orgId, account._id, window);
   if (daily.length > MAX_SPEND_ROWS) return { ...state, report: null };
-  const byCampaign = new Map<Id<"adCampaigns">, number>();
+  const byCampaign = new Map<Id<"adCampaigns">, { spendMinor: number; conversations?: number }>();
   const cohort = await readCampaignLeadCohort(ctx, account, budget);
   const cohortSpend = new Map<Id<"adCampaigns">, number>();
   let totalMinor = 0;
   for (const row of daily) {
     if (row.fetchedAt !== fetchedAt || row.currency !== account.currency) continue;
     totalMinor += row.spendMinor;
-    byCampaign.set(row.campaignId, (byCampaign.get(row.campaignId) ?? 0) + row.spendMinor);
+    const prior = byCampaign.get(row.campaignId);
+    byCampaign.set(row.campaignId, {
+      spendMinor: (prior?.spendMinor ?? 0) + row.spendMinor,
+      conversations: prior ? sumConversations(prior.conversations, row.conversations) : row.conversations,
+    });
     if (cohort && row.date >= cohort.since) {
       cohortSpend.set(row.campaignId, (cohortSpend.get(row.campaignId) ?? 0) + row.spendMinor);
     }
   }
   if (!Number.isSafeInteger(totalMinor)) return { ...state, report: null };
-  const campaigns = await Promise.all([...byCampaign].map(async ([id, spendMinor]) => {
+  const campaigns = await Promise.all([...byCampaign].map(async ([id, totals]) => {
     const campaign = await ctx.db.get(id);
-    const stats = cohort?.counts.get(id);
-    const qualified = stats?.qualified ?? 0;
-    const attribution = cohort ? { since: cohort.since, leads: stats?.leads ?? 0, qualified,
-      costPerQualifiedMinor: qualified > 0 ? Math.round((cohortSpend.get(id) ?? 0) / qualified) : null } : null;
-    return campaign?.orgId === account.orgId && campaign.accountId === account._id ?
-      { id, name: campaign.name, spendMinor, attribution } : null;
+    if (campaign?.orgId !== account.orgId || campaign.accountId !== account._id) return null;
+    const { spendMinor, conversations = null } = totals;
+    return {
+      id, name: campaign.name, spendMinor, conversations,
+      costPerConversationMinor: costPerResult(spendMinor, conversations),
+      attribution: campaignAttribution(cohort, id, cohortSpend.get(id) ?? 0),
+    };
   }));
   if (campaigns.some((campaign) => campaign === null)) return { ...state, report: null };
   return { ...state, report: { since: window.since, until: window.until, fetchedAt, totalMinor,
@@ -155,7 +177,10 @@ export const dashboardSpend = query({
       fetchedAt: v.number(),
       totalMinor: v.number(),
       campaigns: v.array(v.object({ id: v.id("adCampaigns"), name: v.string(), spendMinor: v.number(),
+        conversations: v.union(v.number(), v.null()), costPerConversationMinor: v.union(v.number(), v.null()),
         attribution: v.union(v.null(), v.object({ since: v.string(), leads: v.number(), qualified: v.number(),
+          qualificationRate: v.union(v.number(), v.null()), sales: v.union(v.number(), v.null()),
+          costPerSaleMinor: v.union(v.number(), v.null()),
           costPerQualifiedMinor: v.union(v.number(), v.null()) })) })),
     })),
   })),

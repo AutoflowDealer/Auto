@@ -125,7 +125,7 @@ export const publishSpend = internalMutation({
       }
       const key = `${campaignId}:${day.date}`;
       const existing = remaining.get(key);
-      const values = { spendMinor: day.spendMinor, currency: args.currency, fetchedAt: now };
+      const values = { spendMinor: day.spendMinor, conversations: day.conversations, currency: args.currency, fetchedAt: now };
       if (existing) await ctx.db.patch(existing._id, values);
       else await ctx.db.insert("adInsightsDaily", { ...values, orgId: args.orgId, accountId: args.accountId,
         campaignId, date: day.date, metaLeads: 0 });
@@ -133,7 +133,7 @@ export const publishSpend = internalMutation({
     }
     for (const previousRow of remaining.values()) {
       // Keep other consumers' lead history. Only this run's rows appear in the spend report.
-      await ctx.db.patch(previousRow._id, { spendMinor: 0 });
+      await ctx.db.patch(previousRow._id, { spendMinor: 0, conversations: undefined });
     }
     const previousAttribution = account.spendAttribution;
     const prior = account.spendWindow;
