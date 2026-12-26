@@ -57,7 +57,8 @@ async function setup(suffix = "cash") {
   const advanceId = await issue();
   const create = (periodMonth: number) => asAdmin.mutation(api.payroll.createRun, { orgId, periodYear: 2026, periodMonth });
   const items = (runId: Id<"payrollRuns">) => asAdmin.query(api.payroll.listRunItems, { orgId, runId });
-  const pay = (runId: Id<"payrollRuns">) => asAdmin.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" });
+  const pay = async (runId: Id<"payrollRuns">) => asAdmin.mutation(api.payroll.payRun, {
+    orgId, runId, approvalRevision: (await t.run(ctx => ctx.db.get(runId)))?.approvalRevision, method: "CASH" });
   const plan = (installments: {date:number; amount:number}[], revision = 0, id = advanceId, recovered = 0) =>
     asAdmin.mutation(api.payroll.setAdvancePlan, {
       orgId, advanceId: id, expectedRevision: revision, expectedRecoveredMinor: recovered, installments,
@@ -173,9 +174,16 @@ describe("Dealer-directed payroll repayments (SCRUM-1207)", () => {
     await expect(pay(id)).rejects.toThrow(/eligibility/);
     expect((await list()).find(a => a._id === advanceId)?.outstanding).toBe(100);
     expect((await t.run(ctx => ctx.db.get(id)))?.status).toBe("APPROVED");
-    await setPending(false);
+    await t.run(ctx => ctx.db.delete(employee.membership));
+    await asAdmin.mutation(api.payroll.setAdvancePlan, {
+      orgId, advanceId, expectedRevision: 1, expectedRecoveredMinor: 0, installments: [],
+    });
+    expect((await pay(id)).status).toBe("NEEDS_REAPPROVAL");
+    await approve(id);
     expect((await pay(id)).status).toBe("PAID");
-    expect((await list()).find(a => a._id === advanceId)?.outstanding).toBe(60);
+    expect((await list()).find(a => a._id === advanceId)?.outstanding).toBe(100);
+    expect((await t.run(ctx => ctx.db.get(id)))?.totalNetMinor).toBe(800000);
+    await expect(pay(id)).rejects.toThrow(/approved/);
   });
 
   test("paid months stay closed and a new unscheduled advance leaves approval intact", async () => {
@@ -204,6 +212,9 @@ describe("Dealer-directed payroll repayments (SCRUM-1207)", () => {
     expect((await pay(runId)).status).toBe("NEEDS_REAPPROVAL");
     expect((await list()).every(a => a.outstanding === 300)).toBe(true);
     await approve(runId);
+    await expect(asAdmin.mutation(api.payroll.payRun, {orgId, runId, method:"CASH", approvalRevision:1})).rejects.toThrow(/approval changed/);
+    await expect(asAdmin.mutation(api.payroll.payRun, {orgId, runId, method:"CASH"})).rejects.toThrow(/approval changed/);
+    expect((await list()).every(a => a.outstanding === 300)).toBe(true);
     await pay(runId);
     expect((await list()).find(a => a._id === second)?.outstanding).toBe(255);
     await expect(plan([row(1, 20)], 3)).rejects.toThrow(/paid/);
@@ -230,6 +241,7 @@ describe("Dealer-directed payroll repayments (SCRUM-1207)", () => {
   test("a partial direct repayment protects scheduled money and stable replay", async () => {
     const { orgId, advanceId, asAdmin, list, plan } = await setup();
     const direct = { orgId, advanceId, amount: 10, method: "CASH" as const, idempotencyKey: "direct" };
+    await expect(asAdmin.mutation(api.payroll.recoverAdvance, { ...direct, amount:10.0004 })).rejects.toThrow(/represented/);
     const id = await asAdmin.mutation(api.payroll.recoverAdvance, direct);
     await expect(plan([row(1, 5)])).rejects.toThrow(/changed/);
     await plan([row(3, 290)], 0, advanceId, 10000);
@@ -252,7 +264,7 @@ describe("Dealer-directed payroll repayments (SCRUM-1207)", () => {
   });
 
   test("self-benefit, unauthorized edits and cross-tenant plan changes are refused", async () => {
-    const { t, plan, roleId, advanceId, orgId, asAdmin } = await setup();
+    const { t, plan, roleId, advanceId, orgId, asAdmin, create, items, approve } = await setup();
     const other = await t.run(ctx => ctx.db.insert("organizations", {name:"other", createdAt:Date.now()}));
     const foreign = await t.run(async ctx => {
       const original = await ctx.db.get(advanceId);
@@ -260,6 +272,14 @@ describe("Dealer-directed payroll repayments (SCRUM-1207)", () => {
       return ctx.db.insert("employeeAdvances", { orgId:other, userId:original.userId, currency:"JOD", amountMinor:100000,
         recoveredMinor:0, status:"OUTSTANDING", date:1, updatedAt:1, createdAt:1 });
     });
+    const runId = await create(1);
+    await approve(runId);
+    const item = (await items(runId))[0];
+    await t.run(ctx => ctx.db.patch(item._id, { advanceAllocations: [{advanceId:foreign,date:row(1,1).date,amountMinor:5000}] }));
+    for (const status of ["APPROVED","PAID","CANCELLED"] as const) {
+      await t.run(ctx => ctx.db.patch(runId, {status}));
+      await expect(items(runId)).rejects.toThrow(/verified/);
+    }
     await expect(plan([row(1, 5)], 0, foreign)).rejects.toThrow(/organization/);
     await t.run(ctx => ctx.db.patch(roleId, {isSystemOwnerRole:false}));
     await expect(plan([row(1,5)])).rejects.toThrow(/owner/);

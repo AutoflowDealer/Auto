@@ -413,7 +413,7 @@ describe("payroll: monthly run (Option A — commissions paid through payroll)",
     expect(accruals.salary).not.toBeNull();
     expect(accruals.commission).not.toBeNull();
 
-    await asAdmin.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" });
+    await asAdmin.mutation(api.payroll.payRun, { orgId, runId, approvalRevision: 1, method: "CASH" });
 
     // Run paid, advance recovered, commission marked paid, payslip payment posted.
     const after = await t.run(async (ctx) => {
@@ -665,7 +665,7 @@ describe("payroll: monthly run (Option A — commissions paid through payroll)",
     await asAdmin.mutation(api.payroll.recoverAdvance, { idempotencyKey: crypto.randomUUID(), orgId, advanceId, method: "CASH" });
 
     await asAdmin.mutation(api.payroll.approveRun, { orgId, runId, reviewed: (await asAdmin.query(api.payroll.listRunItems, { orgId, runId })).map(i => i.reviewKey) });
-    await asAdmin.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" });
+    await asAdmin.mutation(api.payroll.payRun, { orgId, runId, approvalRevision: 1, method: "CASH" });
 
     // Nothing outstanding to recover now → full salary paid, no advance leg.
     const after = await asAdmin.query(api.payroll.listRunItems, { orgId, runId });
@@ -1174,7 +1174,7 @@ describe("payroll: fourth audit (cross-flow integrity)", () => {
     // Pre-fix, this posts PAYROLL_PAID crediting Employee Advances below a debit
     // that is still queued (negative balance). The guard must block it instead.
     await expect(
-      asAdmin.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" })
+      asAdmin.mutation(api.payroll.payRun, { orgId, runId, approvalRevision: 1, method: "CASH" })
     ).rejects.toThrow(/issuance hasn't posted/i);
   });
 
@@ -1241,7 +1241,7 @@ describe("payroll: fifth audit (approval immutability + idempotency)", () => {
     run = await t.run((ctx) => ctx.db.get(runId));
     expect(run?.status).toBe("APPROVED");
     expect(run?.approvedNetMinor).toBe(300000);
-    const paid = await asAdmin.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" });
+    const paid = await asAdmin.mutation(api.payroll.payRun, { orgId, runId, approvalRevision: 1, method: "CASH" });
     expect(paid.status).toBe("PAID");
     run = await t.run((ctx) => ctx.db.get(runId));
     expect(run?.status).toBe("PAID");

@@ -41,7 +41,7 @@ test("a payroll run recovers both reclassified advances: recoveries, PAYROLL_PAI
   await s.owner.mutation(api.payroll.approveRun, { orgId: s.orgId, runId, reviewed: (await s.owner.query(api.payroll.listRunItems, { orgId: s.orgId, runId })).map(i => i.reviewKey) });
   const items = await s.owner.query(api.payroll.listRunItems, { orgId: s.orgId, runId });
   expect(items.map((item) => [item.userId, item.advanceDeductionMinor]).sort()).toEqual([[s.firstId, 470_000], [s.secondId, 150_000]].sort());
-  await s.owner.mutation(api.payroll.payRun, { orgId: s.orgId, runId, method: "CASH" });
+  await s.owner.mutation(api.payroll.payRun, { orgId: s.orgId, runId, approvalRevision: 1, method: "CASH" });
   const after = await payrollState(s);
   expect(after.advances.map((row) => [row.userId, row.recoveredMinor, row.status]).sort())
     .toEqual([[s.firstId, 470_000, "RECOVERED"], [s.secondId, 150_000, "RECOVERED"]].sort());
@@ -49,7 +49,7 @@ test("a payroll run recovers both reclassified advances: recoveries, PAYROLL_PAI
   // One payment posting per employee on the run, each clearing that person's own advance.
   expect(after.events.filter((row) => row.eventType === "PAYROLL_PAID")).toHaveLength(2);
   expect(await advanceBalance(s)).toBe(0);
-  await expect(s.owner.mutation(api.payroll.payRun, { orgId: s.orgId, runId, method: "CASH" })).rejects.toThrow("Only an approved payroll run can be paid");
+  await expect(s.owner.mutation(api.payroll.payRun, { orgId: s.orgId, runId, approvalRevision: 1, method: "CASH" })).rejects.toThrow("Only an approved payroll run can be paid");
   expect(await payrollState(s)).toEqual(after);
 }));
 
@@ -69,7 +69,7 @@ test("a reclassified advance whose marker was stripped cannot be recovered by pa
   await expect((async () => {
     const runId = await s.owner.mutation(api.payroll.createRun, { orgId: s.orgId, ...today() });
     await s.owner.mutation(api.payroll.approveRun, { orgId: s.orgId, runId, reviewed: (await s.owner.query(api.payroll.listRunItems, { orgId: s.orgId, runId })).map(i => i.reviewKey) });
-    await s.owner.mutation(api.payroll.payRun, { orgId: s.orgId, runId, method: "CASH" });
+    await s.owner.mutation(api.payroll.payRun, { orgId: s.orgId, runId, approvalRevision: 1, method: "CASH" });
   })()).rejects.toThrow("The opening advance basis cannot be verified");
   const after = await payrollState(s);
   expect(after.advances).toEqual(before.advances);

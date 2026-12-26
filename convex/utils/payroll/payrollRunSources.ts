@@ -79,10 +79,7 @@ export async function collectUnpaidCommissions(
     if (!isCommissionOwed(s)) continue;
     if (!activeMemberIds.has(s.salespersonId)) continue;
     if (s.saleDate > periodEndMs) continue; // earned after this period
-    // SCRUM-693 D1: a deal being unwound is not swept into a run.
-    if (await saleHasActiveDealUnwind(ctx, orgId, s._id)) continue;
-    // SCRUM-968: a balance sale's commission is held until its customer invoice is settled.
-    if (await commissionHeldForUnsettledBalance(ctx, s)) continue;
+    if (await commissionOnHold(ctx, s)) continue;
     const entry = byUser.get(s.salespersonId) ?? { minor: 0, saleIds: [] };
     entry.minor += toMinorUnits(s.commissionAmount, currency);
     entry.saleIds.push(s._id);
@@ -140,4 +137,9 @@ export async function collectUnpaidCommissionLines(
     }
   }
   return byUser;
+}
+
+/** Sweep, review and payment must agree even when a deal starts unwinding mid-run. */
+export async function commissionOnHold(ctx: QueryCtx, sale: Doc<"sales">) {
+  return await saleHasActiveDealUnwind(ctx, sale.orgId, sale._id) || await commissionHeldForUnsettledBalance(ctx, sale);
 }

@@ -648,6 +648,7 @@ import type * as utils_payroll_advancePlan from "../utils/payroll/advancePlan.js
 import type * as utils_payroll_approvalPreview from "../utils/payroll/approvalPreview.js";
 import type * as utils_payroll_approveRunHandler from "../utils/payroll/approveRunHandler.js";
 import type * as utils_payroll_createRunHandler from "../utils/payroll/createRunHandler.js";
+import type * as utils_payroll_payrollReadModels from "../utils/payroll/payrollReadModels.js";
 import type * as utils_payroll_payrollRunSources from "../utils/payroll/payrollRunSources.js";
 import type * as utils_payroll_payslipSettlement from "../utils/payroll/payslipSettlement.js";
 import type * as utils_payroll_recoverAdvanceHandler from "../utils/payroll/recoverAdvanceHandler.js";
@@ -1484,6 +1485,7 @@ declare const fullApi: ApiFromModules<{
   "utils/payroll/approvalPreview": typeof utils_payroll_approvalPreview;
   "utils/payroll/approveRunHandler": typeof utils_payroll_approveRunHandler;
   "utils/payroll/createRunHandler": typeof utils_payroll_createRunHandler;
+  "utils/payroll/payrollReadModels": typeof utils_payroll_payrollReadModels;
   "utils/payroll/payrollRunSources": typeof utils_payroll_payrollRunSources;
   "utils/payroll/payslipSettlement": typeof utils_payroll_payslipSettlement;
   "utils/payroll/recoverAdvanceHandler": typeof utils_payroll_recoverAdvanceHandler;

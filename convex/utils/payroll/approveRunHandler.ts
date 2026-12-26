@@ -39,7 +39,8 @@ export async function approveRunHandler(
     for (const item of items) assertNotSelfBeneficiary(authCtx, item.userId, "approve a payroll run that pays you");
 
     const { rows, skippedCommissionSaleIds } = await approvalPreview(ctx, run, items);
-    if (rows.some(r => !r.active)) {
+    if (rows.some(r => !r.eligible)) {
+      if (isReapproval) throw new ConvexError("Clear the inactive employee's plan and review their accrued pay.");
       throw new ConvexError("An employee on this draft is no longer an active member. Cancel this draft and create a fresh run for the period.");
     }
     if (rows.some(r => r.figures.netMinor < 0)) throw new ConvexError("Reduce or defer installments exceeding gross pay.");
@@ -47,7 +48,7 @@ export async function approveRunHandler(
     const reviewed = args.reviewed;
     const matches = reviewed
       ? reviewed.length === rows.length && rows.every((r, i) => r.reviewKey === reviewed[i])
-      : rows.every(r => r.figures.advanceDeductionMinor === 0 && r.item.advanceDeductionMinor === 0);
+      : run.approvalRevision === undefined && rows.every(r => r.figures.advanceDeductionMinor === 0 && r.item.advanceDeductionMinor === 0);
     if (!matches) throw new ConvexError("Payroll changed. Review the current payslips before approving.");
 
     let approvedGross = 0;
@@ -107,6 +108,7 @@ export async function approveRunHandler(
       status: "APPROVED",
       approvedBy: user._id,
       approvedAt: now,
+      approvalRevision: reviewed ? (run.approvalRevision ?? 0) + 1 : undefined,
       // Freeze the re-derived totals: approved == accrued == item snapshots.
       totalGrossMinor: approvedGross,
       totalNetMinor: approvedNet,

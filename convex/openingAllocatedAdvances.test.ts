@@ -65,7 +65,7 @@ test.each([false, true])("native payroll deducts the verified opening debt once 
     const items = await seed.owner.query(api.payroll.listRunItems, { orgId: seed.orgId, runId });
     const item = items.find((row) => row.userId === seed.employeeId);
     expect(item).toMatchObject({ baseSalaryMinor: 40_000, advanceDeductionMinor: 40_000, netMinor: 0 });
-    await seed.owner.mutation(api.payroll.payRun, { orgId: seed.orgId, runId, method: "CASH" });
+    await seed.owner.mutation(api.payroll.payRun, { orgId: seed.orgId, runId, approvalRevision: 1, method: "CASH" });
     if (queued) {
       expect((await state(seed)).lines).toHaveLength(2);
       await seed.owner.mutation(api.accountingPeriods.create, { orgId: seed.orgId, startDate: Date.UTC(year, 0, 1),
@@ -82,7 +82,7 @@ test.each([false, true])("native payroll deducts the verified opening debt once 
     expect(after.events.map((row) => row.eventType).sort()).toEqual(["PAYROLL_ACCRUED", "PAYROLL_PAID"]);
     expect(after.lines.filter((row) => row.accountId === seed.advanceAccount._id)
       .reduce((sum, row) => sum + row.debitMinor - row.creditMinor, 0)).toBe(60_000);
-    await expect(seed.owner.mutation(api.payroll.payRun, { orgId: seed.orgId, runId, method: "CASH" }))
+    await expect(seed.owner.mutation(api.payroll.payRun, { orgId: seed.orgId, runId, approvalRevision: 1, method: "CASH" }))
       .rejects.toThrow("Only an approved payroll run can be paid");
     expect(await state(seed)).toEqual(after);
   } finally { clock?.mockRestore(); }
@@ -450,7 +450,7 @@ test("payroll run cannot recover a future opening advance before its basis", asy
     }
   })();
   const before = await state(seed);
-  await expect(seed.owner.mutation(api.payroll.payRun, { orgId: seed.orgId, runId,
+  await expect(seed.owner.mutation(api.payroll.payRun, { orgId: seed.orgId, runId, approvalRevision: 1,
     method: "CASH" })).rejects.toThrow(/before its posted opening date/);
   expect(await state(seed)).toEqual(before);
   const snapshot = await seed.owner.query(api.accountingReports.trialBalance,

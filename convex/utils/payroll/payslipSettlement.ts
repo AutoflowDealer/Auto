@@ -5,13 +5,11 @@ import { hookPayrollPaid } from "../../accounting/workflowHooks";
 import { toMinorUnits } from "../money";
 import type { PaymentMethod } from "../paymentMethods";
 import { isCommissionOwed } from "../commission";
-import { saleHasActiveDealUnwind } from "../dealUnwindGuard";
-import { commissionHeldForUnsettledBalance } from "../commissionBalanceHold";
 import { openingCommissionsForItem } from "../openingCommissionBasis";
 import type { OpeningSettlementReader } from "../openingSettlementBasis";
 import { allocationsForMonth, planTotal, sameAllocations } from "./advancePlan";
 import { recoverItemAdvances } from "./advanceBalances";
-import { isDealLineOwed } from "./payrollRunSources";
+import { commissionOnHold, isDealLineOwed } from "./payrollRunSources";
 
 // Settling one payslip: live commission re-derivation, drift preview and payment.
 
@@ -42,12 +40,7 @@ async function settleItemCommissions(
     // exists to prevent.
     if (!sale || !isCommissionOwed(sale)) continue;
     if (sale.orgId !== item.orgId || sale.salespersonId !== item.userId) throw new ConvexError("Review the commission employee.");
-    // SCRUM-693 D1: nor paid while it is being unwound. The live payable then
-    // differs from the approved snapshot, so payRun's drift check sends the run
-    // back for re-approval instead of silently dropping the line.
-    if (await saleHasActiveDealUnwind(ctx, sale.orgId, sale._id)) continue;
-    // SCRUM-968: nor paid while the balance sale's customer invoice is unsettled; same drift handling as an unwind.
-    if (await commissionHeldForUnsettledBalance(ctx, sale)) continue;
+    if (await commissionOnHold(ctx, sale)) continue;
     commissionMinor += toMinorUnits(sale.commissionAmount, item.currency);
     saleIdsToSettle.push(saleId);
   }

@@ -1,9 +1,9 @@
-import { paginationOptsValidator } from "convex/server";
+import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { v, ConvexError } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
-import { isSystemOwnerRole, PERMISSIONS } from "./utils/permissions";
+import { PERMISSIONS } from "./utils/permissions";
 import {
   getOrgCurrency,
   hookEmployeeAdvancePaid,
@@ -25,7 +25,9 @@ import { recoverAdvanceHandler } from "./utils/payroll/recoverAdvanceHandler";
 import { assertNotSelfBeneficiary } from "./utils/payroll/selfBeneficiary";
 
 import { saveAdvancePlan } from "./utils/payroll/advancePlan";
-import { runReview } from "./utils/payroll/approvalPreview";
+import {
+  compensationRows, advanceRows, repaymentPage, payslipRows,
+} from "./utils/payroll/payrollReadModels";
 
 // ─── Employee compensation (fixed monthly salary) ──────────────────────────────
 
@@ -95,24 +97,7 @@ export const setCompensation = mutation({
 /** Lists the active compensation for every member (salary shown in major units). */
 export const listCompensation = query({
   args: { orgId: v.id("organizations") },
-  handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_PAYROLL]);
-    const rows = await ctx.db
-      .query("employeeCompensation")
-      .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
-      .filter((q) => q.eq(q.field("active"), true))
-      .collect();
-    return await Promise.all(
-      rows.map(async (r) => {
-        const u = await ctx.db.get(r.userId);
-        return {
-          ...r,
-          monthlySalary: fromMinorUnits(r.monthlySalaryMinor, r.currency),
-          userName: u?.name ?? u?.email ?? "Unknown",
-        };
-      })
-    );
-  },
+  handler: compensationRows,
 });
 
 // ─── Employee advances (سلفة) — a recoverable ASSET, not an expense ─────────────
@@ -265,6 +250,7 @@ export const setAdvancePlan = mutation({
     expectedRecoveredMinor: v.number(),
     installments: v.array(v.object({ date: v.number(), amount: v.number() })),
   },
+  returns: v.number(),
   handler: (ctx, args) => saveAdvancePlan(ctx, args),
 });
 
@@ -274,51 +260,17 @@ export const listAdvances = query({
     orgId: v.id("organizations"),
     onlyOutstanding: v.optional(v.boolean()),
   },
-  handler: async (ctx, args) => {
-    const auth = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_PAYROLL]);
-    const rows = await ctx.db
-      .query("employeeAdvances")
-      .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
-      .filter((q) => q.neq(q.field("isDeleted"), true))
-      .collect();
-    const memberships = await ctx.db.query("memberships").withIndex("by_org", q => q.eq("orgId", args.orgId)).collect();
-    const members = new Map(memberships.map(m => [m.userId, m]));
-    const names = new Map(await Promise.all([...new Set(rows.map(r => r.userId))].map(async userId => {
-      const user = members.has(userId) ? await ctx.db.get(userId) : null;
-      return [userId, user?.name ?? user?.email ?? "Unknown"] as const;
-    })));
-    const filtered = args.onlyOutstanding ? rows.filter((r) => r.status === "OUTSTANDING") : rows;
-    return filtered.map(r => {
-        const membership = members.get(r.userId);
-        return {
-          ...r,
-          eligibleEmployee: Boolean(membership && !membership.offboardingStatus),
-          selfRestricted: auth.user._id === r.userId && !isSystemOwnerRole(auth.role),
-          installments: (r.repaymentPlan ?? []).map(i => ({ date: i.date, amount: fromMinorUnits(i.amountMinor, r.currency) })),
-          amount: fromMinorUnits(r.amountMinor, r.currency),
-          recovered: fromMinorUnits(r.recoveredMinor, r.currency),
-          outstanding: fromMinorUnits(r.amountMinor - r.recoveredMinor, r.currency),
-          userName: names.get(r.userId) ?? "Unknown",
-        };
-    });
-  },
+  handler: advanceRows,
 });
 
 export const listAdvanceRepayments = query({
   args: { orgId: v.id("organizations"), advanceId: v.id("employeeAdvances"), paginationOpts: paginationOptsValidator },
-  handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_PAYROLL]);
-    const a = await requireOwnedRow(ctx, args.orgId, "employeeAdvances", args.advanceId);
-    if (a.isDeleted) throw new ConvexError("Advance unavailable.");
-    const history = await ctx.db.query("employeeAdvanceRecoveries")
-      .withIndex("by_advance_date", q => q.eq("advanceId", a._id)).order("desc")
-      .filter(q => q.and(q.eq(q.field("orgId"), args.orgId), q.eq(q.field("userId"), a.userId),
-        q.eq(q.field("currency"), a.currency))).paginate(args.paginationOpts);
-    return { ...history, page: history.page.map(h => ({
-      id: h._id, amount: fromMinorUnits(h.amountMinor, h.currency), source: h.source,
-      date: h.recoveredAt, plannedDate: h.plannedDate, method: h.method,
-    })) };
-  },
+  returns: paginationResultValidator(v.object({
+    id: v.id("employeeAdvanceRecoveries"), amount: v.number(), date: v.number(),
+    source: v.union(v.literal("DIRECT"), v.literal("PAYROLL")),
+    plannedDate: v.optional(v.number()), method: v.optional(paymentMethodValidator),
+  })),
+  handler: repaymentPage,
 });
 
 // ─── Monthly payroll run (Option A: commissions paid through payroll) ───────────
@@ -394,6 +346,7 @@ export const payRun = mutation({
   args: {
     orgId: v.id("organizations"),
     runId: v.id("payrollRuns"),
+    approvalRevision: v.optional(v.number()),
     method: v.optional(paymentMethodValidator),
     bankAccountId: v.optional(v.id("bankAccounts")),
   },
@@ -404,6 +357,9 @@ export const payRun = mutation({
       const run = await requireOwnedRow(ctx, args.orgId, "payrollRuns", args.runId, "Payroll run not found.");
       if (run.status !== "APPROVED") throw new ConvexError("Only an approved payroll run can be paid.");
 
+      if (args.approvalRevision !== run.approvalRevision) {
+        throw new ConvexError("Payroll approval changed. Review the approved payslips again.");
+      }
       const openingReader = createOpeningSettlementReader(ctx, args.orgId);
       const now = Date.now();
       const method = normalizePaymentMethod(args.method);
@@ -546,32 +502,5 @@ export const listRuns = query({
 /** Lists the payslip items of one run (amounts in major units). */
 export const listRunItems = query({
   args: { orgId: v.id("organizations"), runId: v.id("payrollRuns") },
-  handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_PAYROLL]);
-    const run = await requireOwnedRow(ctx, args.orgId, "payrollRuns", args.runId, "Payroll run not found.");
-    const items = await runReview(ctx, run);
-    const reviewNet = fromMinorUnits(items.reduce((sum, i) => sum + i.netMinor, 0), run.currency);
-    const reviewGross = fromMinorUnits(items.reduce((sum, i) => sum + i.grossMinor, 0), run.currency);
-    return await Promise.all(
-      items.map(async (i) => {
-        const member = await ctx.db.query("memberships").withIndex("by_org_user",
-          q => q.eq("orgId", args.orgId).eq("userId", i.userId)).first();
-        const u = member ? await ctx.db.get(i.userId) : null;
-        return {
-          ...i,
-          reviewNet, reviewGross,
-          deductions: (i.advanceAllocations ?? []).map(row => ({
-            advanceId: row.advanceId, date: row.date, amount: fromMinorUnits(row.amountMinor, i.currency),
-          })),
-          userName: u?.name ?? u?.email ?? "Unknown",
-          baseSalary: fromMinorUnits(i.baseSalaryMinor, i.currency),
-          commission: fromMinorUnits(i.commissionMinor + (i.openingCommissionMinor ?? 0), i.currency),
-          openingCommission: fromMinorUnits(i.openingCommissionMinor ?? 0, i.currency),
-          advanceDeduction: fromMinorUnits(i.advanceDeductionMinor, i.currency),
-          gross: fromMinorUnits(i.grossMinor, i.currency),
-          net: fromMinorUnits(i.netMinor, i.currency),
-        };
-      })
-    );
-  },
+  handler: payslipRows,
 });

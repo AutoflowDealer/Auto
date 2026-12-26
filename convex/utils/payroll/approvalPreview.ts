@@ -3,7 +3,7 @@ import type { Doc, Id } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
 import { toMinorUnits } from "../money";
 import { isCommissionOwed } from "../commission";
-import { commissionHeldForUnsettledBalance } from "../commissionBalanceHold";
+import { commissionOnHold } from "./payrollRunSources";
 import { createOpeningSettlementReader } from "../openingSettlementBasis";
 import { openingCommissionsForItem } from "../openingCommissionBasis";
 import { commissionAccrualStrandedReason } from "../../accounting/workflowHooks";
@@ -37,7 +37,7 @@ export async function approvalPreview(
       const sale = await ctx.db.get(saleId);
       if (!sale || !isCommissionOwed(sale)) continue;
       if (sale.orgId !== orgId || sale.salespersonId !== item.userId) throw new ConvexError("Review the commission employee.");
-      if (await commissionHeldForUnsettledBalance(ctx, sale)) continue;
+      if (await commissionOnHold(ctx, sale)) continue;
       // A backlog sale in a closed period cannot accrue. Leave it owed for later.
       if (await commissionAccrualStrandedReason(ctx, orgId, saleId, sale.saleDate) !== null) {
         skippedCommissionSaleIds.push(saleId);
@@ -64,9 +64,14 @@ export async function approvalPreview(
       } : {}),
       advanceDeductionMinor, advanceAllocations, grossMinor, netMinor,
     };
-    const reviewKey = JSON.stringify([item._id, run.status, baseSalaryMinor, commissionMinor, opening.minor,
+    // Once wages are accrued, removing the former employee's schedule can
+    // release that same liability. Never add wages or collect a new installment.
+    const inactive = !active.has(item.userId);
+    const eligible = !inactive || (isReapproval && advanceDeductionMinor === 0 &&
+      item.approvedGrossMinor !== undefined && grossMinor <= item.approvedGrossMinor);
+    const reviewKey = JSON.stringify([item._id, run.status, run.approvalRevision, inactive, baseSalaryMinor, commissionMinor, opening.minor,
       figures.commissionSaleIds, commissionLineIds, figures.openingCommissionLiabilityIds, allocationKey(advanceAllocations)]);
-    rows.push({ item, figures, sales, reviewKey, active: active.has(item.userId) });
+    rows.push({ item, figures, sales, reviewKey, eligible, inactive });
   }
   return { rows, skippedCommissionSaleIds };
 }
@@ -74,9 +79,19 @@ export async function approvalPreview(
 export async function runReview(ctx: QueryCtx, run: Doc<"payrollRuns">) {
   const items = await ctx.db.query("payrollItems").withIndex("by_run", q => q.eq("runId", run._id)).collect();
   if (items.some(i => i.orgId !== run.orgId)) throw new ConvexError("Payroll item is unavailable.");
-  if (!editable(run)) return items.map(item => ({ ...item, reviewKey: "", reviewBlocked: false }));
+  if (!editable(run)) {
+    for (const item of items) {
+      for (const allocation of item.advanceAllocations ?? []) {
+        const source = await ctx.db.get(allocation.advanceId);
+        if (!source || source.orgId !== run.orgId || source.userId !== item.userId || source.currency !== item.currency) {
+          throw new ConvexError("The payslip's advance details could not be verified.");
+        }
+      }
+    }
+    return items.map(item => ({ ...item, reviewKey: "", reviewBlocked: false, inactive: false }));
+  }
   const { rows } = await approvalPreview(ctx, run, items);
-  return rows.map(({ item, figures, reviewKey, active }) => ({
-    ...item, ...figures, reviewKey, reviewBlocked: !active || figures.netMinor < 0,
+  return rows.map(({ item, figures, reviewKey, eligible, inactive }) => ({
+    ...item, ...figures, reviewKey, inactive, reviewBlocked: !eligible || figures.netMinor < 0,
   }));
 }

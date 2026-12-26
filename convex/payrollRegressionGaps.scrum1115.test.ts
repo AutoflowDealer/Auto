@@ -138,7 +138,7 @@ describe("a payslip that only partly covers advances follows the dealer’s plan
     await asAdmin.mutation(api.payroll.setAdvancePlan, { orgId, advanceId: newer, expectedRevision: 0, expectedRecoveredMinor: 0, installments: [{ date: Date.UTC(2026, 6, 1), amount: 40 }] });
     const runId = await asAdmin.mutation(api.payroll.createRun, { orgId, periodYear: 2026, periodMonth: 7 });
     await asAdmin.mutation(api.payroll.approveRun, { orgId, runId, reviewed: (await asAdmin.query(api.payroll.listRunItems, { orgId, runId })).map(i => i.reviewKey) });
-    const paid = await asAdmin.mutation(api.payroll.payRun, { orgId, runId, method: "CASH" });
+    const paid = await asAdmin.mutation(api.payroll.payRun, { orgId, runId, approvalRevision: 1, method: "CASH" });
     expect(paid.status).toBe("PAID");
 
     const read = async (id: Id<"employeeAdvances">) => {

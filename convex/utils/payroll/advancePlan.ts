@@ -113,13 +113,13 @@ export async function saveAdvancePlan(ctx: MutationCtx, args: PlanRequest) {
 export async function allocationsForMonth(
   ctx: QueryCtx, orgId: Id<"organizations">, userId: Id<"users">, currency: string, period: Period,
 ): Promise<Allocations> {
-  const rows = await ctx.db.query("employeeAdvances").withIndex("by_org_user",
-    q => q.eq("orgId", orgId).eq("userId", userId))
-    .filter(q => q.and(q.eq(q.field("status"), "OUTSTANDING"), q.neq(q.field("isDeleted"), true))).collect();
+  const rows = await ctx.db.query("employeeAdvances").withIndex("by_org_user_status",
+    q => q.eq("orgId", orgId).eq("userId", userId).eq("status","OUTSTANDING")).collect();
   const start = Date.UTC(period.periodYear, period.periodMonth - 1, 1);
   const end = Date.UTC(period.periodYear, period.periodMonth, 1);
   const result: Allocations = [];
   for (const a of rows) {
+    if (a.isDeleted) continue;
     const plan = a.repaymentPlan ?? [];
     const due = plan.filter(i => i.date >= start && i.date < end);
     if (!due.length) continue;

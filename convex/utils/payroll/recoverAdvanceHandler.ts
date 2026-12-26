@@ -4,7 +4,7 @@ import type { Id } from "../../_generated/dataModel";
 import type { MutationCtx } from "../../_generated/server";
 import { requireOwnedRow, requireTenantAuth } from "../tenancy";
 import { PERMISSIONS } from "../permissions";
-import { assertFiniteNumber, toMinorUnits } from "../money";
+import { assertFiniteNumber, assertMajorAmountRepresentable, toMinorUnits } from "../money";
 import { assertValidAccountingDate } from "../accountingDate";
 import { SCRUM1083_CLOSE_INSTANT } from "../scrum1083CloseEntryPayload";
 import { normalizePaymentMethod, type PaymentMethod } from "../paymentMethods";
@@ -93,6 +93,7 @@ export async function recoverAdvanceHandler(
       if (requestedMinor <= 0) {
         throw new ConvexError("Repayment amount is smaller than the smallest unit of currency.");
       }
+      assertMajorAmountRepresentable(args.amount, advance.currency, "Repayment amount", 0);
     }
 
     // ONE authoritative replay boundary.

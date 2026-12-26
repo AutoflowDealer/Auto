@@ -110,6 +110,7 @@ export const payrollAndCommissionsTables = {
   })
     .index("by_org", ["orgId"])
     .index("by_org_user", ["orgId", "userId"])
+    .index("by_org_user_status", ["orgId", "userId", "status"])
     .index("by_org_status", ["orgId", "status"]),
 
   // One immutable row per advance recovery event (direct repayment or payroll
@@ -192,6 +193,7 @@ export const payrollAndCommissionsTables = {
     createdAt: v.number(),
     approvedBy: v.optional(v.id("users")),
     approvedAt: v.optional(v.number()),
+    approvalRevision: v.optional(v.number()),
     paidBy: v.optional(v.id("users")),
     paidAt: v.optional(v.number()),
     cancelledBy: v.optional(v.id("users")),
