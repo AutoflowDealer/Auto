@@ -5,7 +5,7 @@ import { RouteLoadingState } from "../../../components/RouteState";
 import { GuidedStepFlow, type GuidedStep } from "../../../components/GuidedStepFlow";
 import { api, type MobileWebsiteLanguage } from "../../../convexApi";
 import { useLocale } from "../../../providers/LocaleProvider";
-import { type SelectableOption, type WebsiteColorPreset, WEBSITE_COLOR_PRESETS, HERO_TITLE_PRESETS, HERO_SUBTITLE_PRESETS, compactNumber, maybeText, useGenericError, PrimaryButton, FormField, SelectField, RecordCard, MetricCard, getOptionLabel, websiteTemplateLabel, websiteTemplateOptions, heroPresetOptions, websiteAddressPreview, websiteEnabledCount, DetailPill, SummaryRow, SummaryPanel, WizardActions, ModuleScroll, LockedFeature } from "./moduleShared";
+import { type SelectableOption, type WebsiteColorPreset, WEBSITE_TEMPLATE_OPTIONS, WEBSITE_COLOR_PRESETS, HERO_TITLE_PRESETS, HERO_SUBTITLE_PRESETS, compactNumber, maybeText, useGenericError, PrimaryButton, FormField, SelectField, RecordCard, MetricCard, getOptionLabel, websiteTemplateLabel, websiteTemplateOptions, heroPresetOptions, websiteAddressPreview, websiteEnabledCount, DetailPill, SummaryRow, SummaryPanel, WizardActions, ModuleScroll, LockedFeature } from "./moduleShared";
 import { useStyles } from "./moduleStyles";
 
 export function WebsiteModule({ orgId }: { orgId: string }) {
@@ -37,7 +37,7 @@ export function WebsiteModule({ orgId }: { orgId: string }) {
   });
   const [sections, setSections] = useState<Array<{ sectionKey: string; enabled: boolean }>>([]);
   const [routing, setRouting] = useState<Array<{ formType: string; createTask: boolean; notifyByEmail: boolean; notifyByWhatsApp: boolean }>>([]);
-  const templateOptions = websiteTemplateOptions(locale, status);
+  const templateOptions = websiteTemplateOptions(locale);
   const financeCompanyOptions: SelectableOption[] = [
     { label: locale === "ar" ? "بدون شركة تمويل" : "No finance company", value: "none" },
     ...(companies ?? [])
@@ -183,7 +183,7 @@ export function WebsiteModule({ orgId }: { orgId: string }) {
           title={locale === "ar" ? "موقع المعرض جاهز للبناء" : "Your dealer website is ready to build"}
           subtitle={locale === "ar" ? "ابدأ إعدادا موجها بدل تعبئة كل شيء يدويا." : "Start a guided setup instead of manually entering every field."}
         >
-          <SummaryRow label={locale === "ar" ? "القوالب" : "Templates"} value={`${templateOptions.length}`} />
+          <SummaryRow label={locale === "ar" ? "القوالب" : "Templates"} value={`${WEBSITE_TEMPLATE_OPTIONS.length}`} />
           <SummaryRow label={locale === "ar" ? "النماذج" : "Forms"} value="6" />
           <SummaryRow label={locale === "ar" ? "اللغات" : "Languages"} value="EN / AR" />
         </SummaryPanel>

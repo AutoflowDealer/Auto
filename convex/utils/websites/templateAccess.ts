@@ -1,3 +1,5 @@
+import type { Doc } from "../../_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { ConvexError, v } from "convex/values";
 import { DEFAULT_ENABLED_WEBSITE_SECTIONS, DEFAULT_WEBSITE_SECTION_KEYS } from "../../websiteConfig";
 
@@ -49,4 +51,22 @@ export function snapshotSectionMap(snapshotJson: unknown): Record<string, boolea
     if (typeof value === "boolean") result[key] = value;
   }
   return result;
+}
+
+export async function activePublishedSnapshot(
+  ctx: QueryCtx | MutationCtx,
+  domain: Doc<"websiteDomains">,
+  settings: Doc<"websiteSettings">,
+) {
+  const snapshotId = domain.publishedSnapshotId ?? settings.publishedSnapshotId;
+  if (!snapshotId) return null;
+
+  const snapshot = await ctx.db.get(snapshotId);
+  if (!snapshot) return null;
+  if (snapshot.orgId !== domain.orgId) return null;
+  if (snapshot.websiteSettingsId !== settings._id) return null;
+  if (snapshot.domain !== domain.domain) return null;
+  const template = optionalRecord(optionalRecord(snapshot.snapshotJson)?.settings)?.templateId;
+  if (template === "bloom-showroom" && !canUseBloom(domain.orgId)) return null;
+  return snapshot;
 }

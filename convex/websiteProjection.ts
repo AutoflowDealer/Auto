@@ -1,7 +1,7 @@
 import { Doc, Id } from "./_generated/dataModel";
 import { MutationCtx, QueryCtx } from "./_generated/server";
 
-/** Human-readable public URL segment for a vehicle's detail page — always ends in its raw `_id`, so it's reversible without a stored slug column. */
+/** Human-readable public URL segment for a vehicle's detail page â€” always ends in its raw `_id`, so it's reversible without a stored slug column. */
 export function vehicleSlug(vehicle: { year: number; make: string; model: string; _id: string }): string {
   return `${vehicle.year}-${vehicle.make}-${vehicle.model}-${vehicle._id}`.toLowerCase().replace(/[^a-z0-9]+/g, "-");
 }
@@ -198,14 +198,40 @@ export async function websitePublicProjection(
   };
 }
 
-/** Snapshot consumers inside the backend, including Marketplace matching, retain their finance inputs. */
+type PublicContact = { phone?: string | null; phones?: string[]; address?: string | null };
+type WebsiteProfile = PublicContact & { logoUrl?: string | null; branches?: PublicContact[] };
+type VisibleVehicle = { price?: number | null; financePrice?: number | null; status?: string };
+
+function visibleProfile(profile: WebsiteProfile, sections: Record<string, boolean>) {
+  const visibleContact = (contact: PublicContact) => ({
+    ...contact,
+    address: sections["dealership.address"] === false ? null : contact.address,
+    phone: sections["dealership.phone"] === false ? null : contact.phone,
+    phones: sections["dealership.phone"] === false ? [] : contact.phones ?? [],
+  });
+  return {
+    ...visibleContact(profile),
+    logoUrl: sections["dealership.logo"] === false ? null : profile.logoUrl,
+    whatsappNumber: sections["dealership.whatsapp"] === false ? null : profile.phone || profile.phones?.[0] || null,
+    branches: sections["dealership.branches"] === true ? (profile.branches ?? []).map(visibleContact) : [],
+  };
+}
+
+/** Apply public visibility only to the browser response. Marketplace uses the original snapshot. */
 export function publicDealerWebsiteResponse<T extends {
   settings?: { templateId?: string };
-  vehicles?: Array<{ price?: number | null; financePrice?: number | null }>;
+  sections?: Record<string, boolean>;
+  profile?: WebsiteProfile;
+  vehicles?: VisibleVehicle[];
 }>(site: T): T {
-  if (site.settings?.templateId !== "bloom-showroom" || !site.vehicles) return site;
+  if (site.settings?.templateId !== "bloom-showroom") return site;
+  const sections = site.sections ?? {};
+  const rows = (site.vehicles ?? []).filter(vehicle => vehicle.status === "SOLD"
+    ? sections["inventory.soldVehicles"] === true
+    : sections["inventory.availableVehicles"] !== false);
   return {
     ...site,
-    vehicles: site.vehicles.map(vehicle => vehicle.price == null ? { ...vehicle, financePrice: null } : vehicle),
+    ...(site.profile && { profile: visibleProfile(site.profile, sections) }),
+    vehicles: rows.map(vehicle => vehicle.price == null ? { ...vehicle, financePrice: null } : vehicle),
   };
 }

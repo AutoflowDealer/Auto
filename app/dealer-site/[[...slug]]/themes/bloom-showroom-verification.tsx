@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 
 type TurnstileClient = Window & {
   turnstile?: {
-    render: (container: HTMLElement, config: { sitekey: string; action: string; theme: "auto" }) => string;
+    render: (container: HTMLElement, config: { sitekey: string; action: string; theme: "auto"; size: "normal" | "compact" }) => string;
     remove: (widgetId: string) => void;
   };
 };
@@ -17,6 +17,7 @@ export function BloomVerification({ siteKey }: { siteKey?: string }) {
       if (element.dataset.turnstileWidget || !client.turnstile) return;
       element.dataset.turnstileWidget = client.turnstile.render(element, {
         sitekey: siteKey, action: "turnstile-spin-v1", theme: "auto",
+        size: element.clientWidth < 300 ? "compact" : "normal",
       });
     };
     window.addEventListener("dealer-turnstile-ready", render);

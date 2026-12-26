@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { ActionCtx, MutationCtx, QueryCtx, action, internalQuery, query } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
-import { Doc, Id } from "./_generated/dataModel";
+import { Id } from "./_generated/dataModel";
 import { domainRegistrarService } from "./domainRegistrar";
 import {
   DEFAULT_WEBSITE_SECTION_KEYS,
@@ -16,7 +16,7 @@ import {
   validateSubdomainSlug,
 } from "./websiteConfig";
 import { publicDealerWebsiteResponse, websitePublicProjection } from "./websiteProjection";
-import { optionalRecord, snapshotSectionMap, canUseBloom, requireTemplateAccess, sectionDefaults, routingInputValidator, sectionInputValidator } from "./utils/websites/templateAccess";
+import { activePublishedSnapshot, optionalRecord, snapshotSectionMap, canUseBloom, requireTemplateAccess, sectionDefaults, routingInputValidator, sectionInputValidator } from "./utils/websites/templateAccess";
 import { PERMISSIONS } from "./utils/permissions";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { writeAuditLog } from "./utils/auditLog";
@@ -411,24 +411,6 @@ export async function activePrimaryDomain(ctx: QueryCtx | MutationCtx, orgId: Id
     .first();
 }
 
-async function activePublishedSnapshot(
-  ctx: QueryCtx | MutationCtx,
-  domain: Doc<"websiteDomains">,
-  settings: Doc<"websiteSettings">,
-) {
-  const snapshotId = domain.publishedSnapshotId ?? settings.publishedSnapshotId;
-  if (!snapshotId) return null;
-
-  const snapshot = await ctx.db.get(snapshotId);
-  if (!snapshot) return null;
-  if (snapshot.orgId !== domain.orgId) return null;
-  if (snapshot.websiteSettingsId !== settings._id) return null;
-  if (snapshot.domain !== domain.domain) return null;
-  const template = optionalRecord(optionalRecord(snapshot.snapshotJson)?.settings)?.templateId;
-  if (template === "bloom-showroom" && !canUseBloom(domain.orgId)) return null;
-  return snapshot;
-}
-
 async function ensureDomainAvailableForOrg(ctx: QueryCtx | MutationCtx, domain: string, orgId: Id<"organizations">) {
   const existing = await ctx.db
     .query("websiteDomains")
@@ -532,7 +514,7 @@ export const getStatus = query({
     const settings = await getSettingsByOrg(ctx, args.orgId);
     if (!settings) {
       return {
-        canUseBloom: canUseBloom(args.orgId),
+        canUseBloom: canUseBloom(args.orgId), publicationUnavailable: false,
         settings: null,
         primaryDomain: null,
         domains: [],
@@ -553,7 +535,10 @@ export const getStatus = query({
       activePrimaryDomain(ctx, args.orgId),
     ]);
 
-    return { canUseBloom: canUseBloom(args.orgId), settings, primaryDomain, domains, sections, routing };
+    const published = domains.find(domain => domain.publishedSnapshotId === settings.publishedSnapshotId);
+    const publicationUnavailable = settings.status === "active" && settings.enabled && Boolean(settings.publishedSnapshotId)
+      && (!published || published.status !== "active" || !(await activePublishedSnapshot(ctx, published, settings)));
+    return { canUseBloom: canUseBloom(args.orgId), publicationUnavailable, settings, primaryDomain, domains, sections, routing };
   },
 });
 

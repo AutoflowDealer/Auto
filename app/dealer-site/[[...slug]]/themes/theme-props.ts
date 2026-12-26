@@ -99,6 +99,7 @@ export type PublicSite = {
     dealershipName: string;
     logoUrl?: string | null;
     phone?: string | null;
+    whatsappNumber?: string | null;
     phones: string[];
     address?: string | null;
     heroTitle?: string;

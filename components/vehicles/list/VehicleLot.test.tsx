@@ -429,6 +429,13 @@ const colourAndPrice = {
   payload: { sellingPrice: 9_000, color: "Blue", purchasePrice: 6_500 },
 };
 
+test("website condition is explicit in a waiting change", () => {
+  state.answers["vehicleEdits:listPending"] = [{ ...colourAndPrice, payload: { websiteCondition: "used" } }];
+  render(<VehiclesPage />);
+  press("Review the requests");
+  expect(screen.getByRole("dialog").textContent).toContain("website condition from Unspecified to Used");
+});
+
 test("requests that stop being readable while they are being answered are not called answered", () => {
   state.answers["vehicleEdits:listPending"] = [colourAndPrice];
   const view = render(<VehiclesPage />);

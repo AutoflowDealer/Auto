@@ -26,9 +26,10 @@ export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
   const phoneList = site.sections?.["dealership.phone"] === false ? [] : profile.phones ?? [];
   const dealerNumber = profile.phone || profile.phones?.[0];
   const phone = site.sections?.["dealership.phone"] === false ? undefined : dealerNumber;
-  const digits = dealerNumber?.replace(/\D/g, "") ?? "";
+  const whatsappNumber = profile.whatsappNumber ?? dealerNumber;
+  const digits = whatsappNumber?.replace(/\D/g, "") ?? "";
   const jordanMobile = /^07[789]\d{7}$/.test(digits) ? "962" + digits.slice(1) : "";
-  const international = dealerNumber?.trim().startsWith("+") && /^[1-9]\d{7,14}$/.test(digits) ? digits : jordanMobile;
+  const international = whatsappNumber?.trim().startsWith("+") && /^[1-9]\d{7,14}$/.test(digits) ? digits : jordanMobile;
   const whatsapp = site.sections?.["dealership.whatsapp"] !== false ? international : "";
   const publishedPrice = site.sections?.["vehicle.price"] === true;
   const financeEnabled = site.sections?.["finance.calculator"] === true;
@@ -89,7 +90,7 @@ export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
     </select>
   </label>;
 
-  const card = (vehicle: PublicVehicle) => <VehicleCard key={vehicle.id} vehicle={vehicle} copy={copy} href={href}
+  const card = (vehicle: PublicVehicle) => <VehicleCard key={vehicle.id} vehicle={vehicle} copy={copy} href={path => href(path, home ? undefined : effectiveFilters)}
     props={props} saved={saved.includes(vehicle.id)} onSave={() => setSaved(current => current.includes(vehicle.id)
       ? current.filter(id => id !== vehicle.id) : [...current, vehicle.id])} />;
 
@@ -100,7 +101,7 @@ export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
     <Link onClick={closeMenu} href={href("/branches")}>{copy("المعرض", "Showroom")}</Link></>;
 
   const logo = <Link className="logo" href={href("/")} aria-label={profile.dealershipName}>
-    {profile.logoUrl ? <img src={profile.logoUrl} alt={profile.dealershipName} /> : <strong>{profile.dealershipName}</strong>}
+    {site.sections?.["dealership.logo"] !== false && profile.logoUrl ? <img src={profile.logoUrl} alt={profile.dealershipName} /> : <strong>{profile.dealershipName}</strong>}
   </Link>;
 
   const contact = whatsapp ? <a className="btn wa" href={waLink(whatsapp, copy("مرحباً، أستفسر عن سيارة", "Hello, I am asking about a car"))}
@@ -112,7 +113,7 @@ export function BloomShowroomTheme(props: Readonly<ThemeProps>) {
       <address>{site.sections?.["dealership.address"] !== false && profile.address && <div><MapPin className="i" />{profile.address}</div>}
         {phoneList.map(number => <div key={number}><Phone className="i" /><a href={telLink(number)}><bdi>{number}</bdi></a></div>)}
       </address>{contact}
-      </div><div>{profile.branches?.map(branch => <details key={branch.id}><summary>{branch.name}</summary>
+      </div><div>{site.sections?.["dealership.branches"] === true && profile.branches?.map(branch => <details key={branch.id}><summary>{branch.name}</summary>
         {site.sections?.["dealership.address"] !== false && branch.address && <p>{branch.address}</p>}{site.sections?.["dealership.phone"] !== false && branch.phone && <a href={telLink(branch.phone)}><bdi>{branch.phone}</bdi></a>}
       </details>)}</div></section>;
   }
