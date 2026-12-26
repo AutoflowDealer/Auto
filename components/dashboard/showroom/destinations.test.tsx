@@ -37,6 +37,7 @@ vi.mock("convex/react", async () => {
     },
     // Nobody waits for a reply, and the server counted no quiet lead: both beside what these tests are about.
     useQueries: (asked: object) => ({
+      ...("rows0" in asked && { rows0: state.answers["vehicleStock:rows"] }),
       ...("waiting" in asked && { waiting: { complete: true, leads: [] } }),
       ...("quiet" in asked && { quiet: { activeCount: 0, quietCount: 0, unassignedQuietCount: 0, longestQuietDays: null, complete: true } }),
     }),
@@ -185,17 +186,27 @@ const vehicle = (model: string, days: number, extra: object = {}) => ({
   _id: model, _creationTime: Date.now() - days * DAY, make: "Make", model, year: 2025, status: "AVAILABLE", sellingPrice: 1, ...extra,
 });
 
+function stockRows(daysById: Record<string, number>) {
+  state.answers["vehicleStock:rows"] = {
+    cars: Object.entries(daysById).map(([vehicleId, days]) => ({
+      vehicleId, stock: { since: Date.now() - days * DAY, basis: "ARRIVED", days }, lastPriceChange: null, waiting: [],
+    })),
+    notRead: [], waitingComplete: true,
+  };
+}
+
 test("the stock link lists the counted cars oldest first, consigned ones included, and can be cleared", () => {
   state.permissions = ["view:vehicles"];
   state.pages["vehicles:list"] = {
     results: [
-      vehicle("Young", 10),
-      vehicle("Forty", 40),
+      vehicle("Young", 75),
+      vehicle("Forty", 38),
       vehicle("Seventy", 70, { sourceType: "SOURCED" }),
       vehicle("Sold", 80, { status: "SOLD" }),
     ],
     status: "CanLoadMore",
   };
+  stockRows({ Young: 3, Forty: 40, Seventy: 70 });
   const { container, redraw } = open(VehiclesPage, showroomLinks.stock("org-a", 39));
   const text = () => container.textContent ?? "";
   // Older pages come last and belong on top, so the rows wait for them.
@@ -204,13 +215,13 @@ test("the stock link lists the counted cars oldest first, consigned ones include
   expect(text()).not.toContain("Seventy");
   state.pages["vehicles:list"].status = "Exhausted";
   redraw();
-  expect(text()).toContain("Added 39 days ago or more");
+  expect(text()).toContain("In stock for 39 days or more");
   expect(text().indexOf("Seventy")).toBeGreaterThan(-1);
   expect(text().indexOf("Seventy")).toBeLessThan(text().indexOf("Forty"));
   expect(text()).not.toContain("Young");
   fireEvent.click(screen.getByRole("button", { name: "Show every age" }));
   expect(text()).toContain("Young");
-  expect(text()).not.toContain("39 days ago or more");
+  expect(text()).not.toContain("In stock for 39 days or more");
 });
 
 test("lists still loading pages by themselves say so instead of none found", () => {
@@ -225,6 +236,7 @@ test("lists still loading pages by themselves say so instead of none found", () 
   cleanup();
 
   state.pages["vehicles:list"] = { results: [vehicle("Young", 1)], status: "LoadingMore" };
+  stockRows({ Young: 1 });
   const vehicles = open(VehiclesPage, showroomLinks.stock("org-a", 39));
   expect(screen.queryByText("No car matches")).toBeNull();
   expect(screen.getByText("Loading inventory...")).toBeTruthy();
@@ -254,16 +266,18 @@ test("a saved view with a minimum age loads every page, as the link that made it
 test("the age box names the link's own age, and picking another replaces it", () => {
   state.permissions = ["view:vehicles"];
   state.pages["vehicles:list"] = { results: [vehicle("Young", 10), vehicle("Forty", 40)], status: "Exhausted" };
+  stockRows({ Young: 10, Forty: 40 });
   const { container } = open(VehiclesPage, showroomLinks.stock("org-a", 39));
   // The number says how many of the hidden choices are in use: here the age.
   fireEvent.click(screen.getByRole("button", { name: "More 1" }));
-  const box = screen.getByLabelText("How long since it was added") as HTMLSelectElement;
+  const box = screen.getByLabelText("Days in stock") as HTMLSelectElement;
   const chosen = () => box.selectedOptions[0]?.textContent;
-  expect(chosen()).toBe("Added 39 days ago or more");
+  expect(chosen()).toBe("In stock for 39 days or more");
   fireEvent.change(box, { target: { value: "ALL" } });
   expect(chosen()).toBe("Any time");
   expect(container.textContent).toContain("Young");
-  expect(container.textContent).not.toContain("39 days ago or more");
+  expect(container.textContent).not.toContain("In stock for 39 days or more");
+  expect(screen.getByLabelText("How long since it was added")).toBe(box);
 });
 
 test.each([
