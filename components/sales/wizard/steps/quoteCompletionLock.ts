@@ -4,7 +4,7 @@ import { useCallback, useRef, useState } from "react";
 export type QuoteCompletion = "SALE" | "CASH_DEAL";
 
 /**
- * SCRUM-455 PR 2 (Seat 2): ONE in-flight lock for every way of finishing this quote.
+ * The route owning a quote holds one action lock across its steps and read interruptions.
  *
  * The standalone "Submit Sale" (`sales.completeFromQuote`) and "Open cash deal" (`applications.createFromQuote`) compete:
  * once either commits, the server refuses the other (SALE_COMPLETES_THROUGH_FINANCE_APPLICATION, or the quote has
@@ -16,11 +16,11 @@ export type QuoteCompletion = "SALE" | "CASH_DEAL";
  * - A refusal (the action throws) releases the lock so the operator can retry either action, and rethrows for the caller
  *   to show. A success keeps it held: the quote is finished, and the screen withdraws both buttons.
  */
-export function useQuoteCompletionLock() {
+export function useQuoteCompletionLock<Action extends string = QuoteCompletion>() {
   const held = useRef(false);
-  const [busy, setBusy] = useState<QuoteCompletion | null>(null);
+  const [busy, setBusy] = useState<Action | null>(null);
 
-  const run = useCallback(async (which: QuoteCompletion, action: () => Promise<void>): Promise<void> => {
+  const run = useCallback(async (which: Action, action: () => Promise<void>): Promise<void> => {
     if (held.current) return;
     held.current = true;
     setBusy(which);
@@ -37,4 +37,4 @@ export function useQuoteCompletionLock() {
   return { busy, run };
 }
 
-export type QuoteCompletionLock = ReturnType<typeof useQuoteCompletionLock>;
+export type QuoteCompletionLock<Action extends string = QuoteCompletion> = ReturnType<typeof useQuoteCompletionLock<Action>>;

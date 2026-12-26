@@ -84,7 +84,7 @@ export default function ReviewFinanceSummary({
       {showDealTerms && (
         <dl
           data-testid="review-deal-terms"
-          className="grid grid-cols-3 gap-3 rounded-lg bg-muted/40 px-3 py-2 text-sm"
+          className="grid grid-cols-[repeat(auto-fit,minmax(5.5rem,1fr))] gap-3 rounded-lg bg-muted/40 px-3 py-2 text-sm"
         >
           <div>
             <dt className="text-xs text-muted-foreground">{t("SalePrice" as any)}</dt>

@@ -9,6 +9,7 @@
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 
 const ORG = "org_1" as Id<"organizations">;
@@ -70,14 +71,28 @@ vi.mock("../components/ReviewVehicleListCard", () => ({ default: () => null }));
 vi.mock("../components/ReviewCustomerCard", () => ({ default: () => null }));
 
 import { Step3Review } from "./Step3Review";
+import { useQuoteCompletionLock } from "./quoteCompletionLock";
 import { OTHER_COMPANY_ID } from "../types";
 import { fromStored, toStored } from "../saleDraft";
 
 const customer = { _id: "customer_1", firstName: "QA", lastName: "TEST" } as unknown as Doc<"customers">;
 
-function renderReview(downPayment: number, selectedCompanyId: string = COMPANY, price = { vehiclePrice: 11_100, desiredProfit: 500 }) {
+const onStep = vi.fn();
+type Unfinished = ComponentProps<typeof Step3Review>["unfinished"];
+
+function ReviewWithLock(props: Omit<ComponentProps<typeof Step3Review>, "submission">) {
+  const submission = useQuoteCompletionLock<"QUOTE">();
+  return <Step3Review {...props} submission={submission} />;
+}
+
+function renderReview(
+  downPayment: number,
+  selectedCompanyId: string = COMPANY,
+  price = { vehiclePrice: 11_100, desiredProfit: 500 },
+  unfinished: Unfinished = null
+) {
   return render(
-    <Step3Review
+    <ReviewWithLock
       paymentType="INSTALLMENT"
       wizardData={{
         vehicleId: VEHICLE,
@@ -90,6 +105,8 @@ function renderReview(downPayment: number, selectedCompanyId: string = COMPANY, 
         customerStatuses: [],
       }}
       selectedCustomer={customer}
+      unfinished={unfinished}
+      onStep={onStep}
       onBack={vi.fn()}
       onSuccess={vi.fn()}
     />
@@ -98,6 +115,7 @@ function renderReview(downPayment: number, selectedCompanyId: string = COMPANY, 
 
 afterEach(() => {
   cleanup();
+  onStep.mockClear();
   stubs.saveQuote.mockClear();
   stubs.orgSettings = null;
   stubs.rules = [];
@@ -203,6 +221,26 @@ describe("Step3Review — required documents (SCRUM-628 F-08)", () => {
     expect(screen.getAllByText("QA National ID")).toHaveLength(1);
     expect(screen.queryByText("QA Bindar Form")).toBeNull();
     expect(screen.queryByText("NoRequiredDocuments")).toBeNull();
+  });
+});
+
+describe("Step3Review — a sale that is not ready (SCRUM-1255 D4)", () => {
+  const generate = () => screen.getByRole("button", { name: /GenerateQuote/ }) as HTMLButtonElement;
+
+  test("names what is missing, leads to its step, and generates nothing", () => {
+    renderReview(3_000, COMPANY, undefined, { step: 2, blocker: { kind: "blocked", reason: "APPROVAL_NEEDED" } });
+    expect(screen.getByRole("alert").textContent).toContain("WizApprovalNeeded");
+    expect(generate().disabled).toBe(true);
+    fireEvent.click(generate());
+    expect(stubs.saveQuote).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "WizGoToStep" }));
+    expect(onStep).toHaveBeenCalledWith(2);
+  });
+
+  test("a check still running refuses too, without calling it a mistake", () => {
+    renderReview(3_000, COMPANY, undefined, { step: 2, blocker: { kind: "pending" } });
+    expect(generate().disabled).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

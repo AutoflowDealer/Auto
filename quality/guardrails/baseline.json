@@ -54,8 +54,6 @@
     "components/marketing/home/content.ts": 801,
     "components/sales/QuoteDialog.tsx": 618,
     "components/sales/SaleDialog.tsx": 888,
-    "components/sales/wizard/components/VehiclePicker.tsx": 625,
-    "components/sales/wizard/steps/Step1QuoteSetup.tsx": 811,
     "components/sales/wizard/steps/Step4QuoteSuccess.tsx": 739,
     "components/suppliers/management/SupplierDetailScreen.tsx": 681,
     "components/suppliers/management/SupplierStatementSection.tsx": 614,
