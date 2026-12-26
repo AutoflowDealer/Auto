@@ -15,6 +15,18 @@ describe("review-only vehicle intake", () => {
       cars.every((c) => c.standard.every((n) => !c.optional.includes(n))),
     ).toBe(true);
   });
+  it("reads a fenced JSON response and deduplicates visible equipment", () => {
+    const fence = String.fromCharCode(96).repeat(3);
+    const response = JSON.stringify({
+      make: "  Kia  ",
+      model: "unknown",
+      features: [18, 18, -1],
+    });
+    expect(parsePhoto(fence + "json\n" + response + "\n" + fence)).toEqual({
+      make: "Kia",
+      fields: [{ code: 18, value: "Yes" }],
+    });
+  });
   it("does not propose money, identity documents, arbitrary keys or empty answers", () => {
     expect(
       parsePhoto(

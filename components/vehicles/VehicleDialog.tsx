@@ -534,7 +534,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
           const fields = [
             ...reviewed.map(({ code, value, fieldId }) => ({ code, value, fieldId })),
             ...Object.entries(customFieldValues ?? {}).flatMap(([id, value]) =>
-              value.trim() && !intake.some(item => item.fieldId === id)
+              value.trim() && !intake.some(item => item.fieldId !== undefined && String(item.fieldId) === id)
                 ? [{ code: -1, value, fieldId: id as Id<"orgCustomFields"> }] : []),
           ];
           reviewKeyRef.current ??= `vehicle-review:${crypto.randomUUID()}`;
