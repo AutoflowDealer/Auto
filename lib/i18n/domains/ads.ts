@@ -17,6 +17,13 @@ const messages = defineBilingualMessages({
   AdsCampaignsPending: ["Campaigns appear here once the spending arrives from Facebook.", "الحملات بتبيّن هون بس يوصل المصروف من فيسبوك."],
   AdsCampaignsEmpty: ["No campaigns reported spending in this period.", "ما في حملات ظهر إلها مصروف بهالفترة."],
   AdsFiguresFailed: ["Meta figures could not be refreshed.", "ما قدرنا نحدّث الأرقام من ميتا."],
+  AdsTrackedLeads: ["Tracked ad leads", "عملاء من الإعلان تم تتبّعهم"],
+  AdsSpendPeriod: ["Spend period", "فترة الإنفاق"],
+  AdsLeadTrackingPeriod: ["Lead tracking period", "فترة تتبّع العملاء"],
+  AdsQualifiedLeads: ["Qualified", "مؤهّلين"],
+  AdsCostPerQualified: ["Cost per tracked qualified lead", "تكلفة العميل المؤهّل المتتبّع"],
+  AdsNoQualifiedLeadCost: ["—", "—"],
+  AdsLeadTrackingPending: ["Lead figures are waiting for a tracked reporting period.", "أرقام العملاء بتظهر بعد ما تكتمل فترة فيها تتبّع."],
 });
 
 export const adsEn = messages.en;
