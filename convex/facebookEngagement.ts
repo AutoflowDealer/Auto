@@ -214,6 +214,7 @@ export const handleIncomingFacebookEvent = internalMutation({
           : sourceSurface === "ad" ? " Ad"
             : "";
     const label = kind === "dm" ? `Facebook${surfaceLabel} DM` : `Facebook${surfaceLabel} Comment`;
+    const touch = kind === "dm" ? firstMetaTouch(orgId, args.adId, "messenger") : undefined;
     let leadId: Id<"leads"> | undefined;
     if (leadCreationEnabled) {
       const existingLeads = await ctx.db
@@ -231,7 +232,7 @@ export const handleIncomingFacebookEvent = internalMutation({
           assignedUserId,
           vehicleId,
           source: label,
-          adAttribution: kind === "dm" ? firstMetaTouch(orgId, args.adId, "messenger") : undefined,
+          adAttribution: touch,
           stage: "NEW",
           notes: text ? `First ${label}: "${text.slice(0, 200)}"` : `Lead created from ${label}`,
         });
@@ -362,13 +363,12 @@ export const handleIncomingFacebookEvent = internalMutation({
         }
       }
     }
-
     const autoReplySource = smartReplySource ? ("smart" as const) : ("canned" as const);
     const autoReplyChannel = smartReplyVisibility === "dm" ? "dm" : kind;
-
     const eventId = await ctx.db.insert("facebookEvents", {
       orgId,
       externalId,
+      adReferral: touch && { adId: touch.adId, at: touch.capturedAt },
       kind,
       senderFacebookId,
       senderName,
@@ -383,7 +383,6 @@ export const handleIncomingFacebookEvent = internalMutation({
       pendingAutoReply: shouldAutoReply ? true : undefined,
       pendingAutoReplyChannel: shouldAutoReply ? autoReplyChannel : undefined,
     });
-
     await scheduleLeadShadow(ctx, args, { platform: "facebook", eventId });
 
     // For DMs, also store in facebookMessages for the full-thread view.
