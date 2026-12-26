@@ -2,6 +2,8 @@
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const QUIET_LEAD_DAYS = 7;
 
+export const quietAt = (workedAt: number) => workedAt + QUIET_LEAD_DAYS * DAY_MS;
+
 type LeadActivity = { stage: string; workedAt: number };
 
 export function daysSinceLeadActivity(workedAt: number, now: number): number {
@@ -9,5 +11,5 @@ export function daysSinceLeadActivity(workedAt: number, now: number): number {
 }
 
 export function isStaleLead(lead: LeadActivity, now: number): boolean {
-  return lead.stage !== "WON" && lead.stage !== "LOST" && daysSinceLeadActivity(lead.workedAt, now) >= QUIET_LEAD_DAYS;
+  return lead.stage !== "WON" && lead.stage !== "LOST" && now >= quietAt(lead.workedAt);
 }

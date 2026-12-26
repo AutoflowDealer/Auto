@@ -1,5 +1,5 @@
 /** The list of leads, with the real page, words and permissions. Only Convex, the address and the toasts are replaced. */
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import LeadsPage from "@/app/(dashboard)/[orgId]/leads/page";
 import { OrgProvider } from "@/components/providers/OrgProvider";
@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   leads: [] as Record<string, unknown>[],
   status: "Exhausted",
   waiting: null as unknown,
+  cachedQuiet: null as Map<string, unknown> | null,
   asked: [] as string[],
   sent: [] as { name: string; args: unknown }[],
   refuse: "",
@@ -40,9 +41,17 @@ vi.mock("convex/react", async () => {
       }
       case "leadReplies:waiting": return state.waiting;
       case "dashboardShowroom:quietLeads": {
+        const key = JSON.stringify(args);
+        if (state.cachedQuiet?.has(key)) return state.cachedQuiet.get(key);
         const open = state.leads.filter(({ stage }) => stage !== "WON" && stage !== "LOST");
         const quiet = open.filter(({ workedAt, updatedAt }) => Date.now() - Number(workedAt ?? updatedAt) >= 7 * 86_400_000);
-        return { activeCount: open.length, quietCount: quiet.length, unassignedQuietCount: quiet.filter((row) => !row.assignedUserId).length, longestQuietDays: null, complete: true };
+        const future = open.map(({ workedAt, updatedAt }) => Number(workedAt ?? updatedAt) + 7 * DAY).filter((at) => at > Date.now());
+        const result = {
+          activeCount: open.length, quietCount: quiet.length, unassignedQuietCount: quiet.filter((row) => !row.assignedUserId).length,
+          longestQuietDays: null, nextQuietAt: future.length ? Math.min(...future) : undefined, complete: true,
+        };
+        state.cachedQuiet?.set(key, result);
+        return result;
       }
       case "memberships:list": return people;
       case "customers:get": return { firstName: "Dana", lastName: "Omar" };
@@ -105,6 +114,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = () => {};
 });
 afterEach(() => {
+  state.cachedQuiet = null;
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -123,6 +133,27 @@ const press = (name: string | RegExp, within_: Pick<typeof screen, "getByRole"> 
 const dialog = () => within(screen.getByRole("dialog"));
 const top = () => document.querySelector<HTMLElement>("section[aria-labelledby=lead-status]")!;
 const plain = (text: string | null) => (text ?? "").replace(/[\u2068\u2069]/g, "");
+
+test("an idle tab refreshes the cached headline when a confirmed contact turns seven days old", () => {
+  vi.useFakeTimers();
+  try {
+    const boundary = Date.UTC(2027, 0, 12, 9);
+    vi.setSystemTime(boundary - 120_000);
+    state.leads = [lead("Dana", { stage: "NEW", _creationTime: boundary - 16 * DAY,
+      updatedAt: undefined, workedAt: boundary - 7 * DAY, needsFirstCall: false })];
+    state.waiting = { complete: true, leads: [] };
+    state.cachedQuiet = new Map();
+    render(page());
+    expect(top().textContent).not.toContain("no update for a week");
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(state.cachedQuiet.size).toBe(1);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(top().textContent).toContain("1 lead has had no update for a week");
+    expect(state.cachedQuiet.size).toBe(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test("the page starts with whose turn it is, who has waited longest, and one way to answer them", () => {
   render(page());

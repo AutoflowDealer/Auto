@@ -23,7 +23,7 @@ import { createOrgUserReader, requireTenantAuth } from "./utils/tenancy";
 import { AGED_STOCK_DAYS, daysInStockReader } from "./utils/vehicleAgingRead";
 import { applicationReason, type DealReason } from "../lib/deals/applicationReason";
 import { leadWork } from "./utils/leadActivity";
-import { daysSinceLeadActivity, isStaleLead } from "../lib/leads/staleLead";
+import { daysSinceLeadActivity, isStaleLead, quietAt } from "../lib/leads/staleLead";
 
 export const SOLD_CARS_PER_MONTH_CAP = 200;
 /**
@@ -305,23 +305,32 @@ export const quietLeads = query({
     quietCount: v.number(),
     unassignedQuietCount: v.number(),
     longestQuietDays: nullableNumber,
+    nextQuietAt: v.optional(v.number()),
     complete: v.boolean(),
   }),
   handler: async (ctx, args) => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_LEADS]);
     const { rows, complete } = await activeLeads(ctx, args.orgId);
     const now = Date.now();
-    const quiet = rows
-      .map((lead) => ({ stage: lead.stage, assignedUserId: lead.assignedUserId, workedAt: leadWork(lead).workedAt }))
-      .filter((lead) => isStaleLead(lead, now));
+    let quietCount = 0;
+    let unassignedQuietCount = 0;
+    let longestQuietDays = 0;
+    let nextQuietAt: number | undefined;
+    for (const lead of rows) {
+      const { workedAt } = leadWork(lead);
+      if (isStaleLead({ stage: lead.stage, workedAt }, now)) {
+        quietCount++;
+        if (!lead.assignedUserId) unassignedQuietCount++;
+        longestQuietDays = Math.max(longestQuietDays, daysSinceLeadActivity(workedAt, now));
+      } else {
+        const at = quietAt(workedAt);
+        if (nextQuietAt === undefined || at < nextQuietAt) nextQuietAt = at;
+      }
+    }
     return {
-      activeCount: rows.length,
-      quietCount: quiet.length,
-      unassignedQuietCount: quiet.filter((lead) => !lead.assignedUserId).length,
-      longestQuietDays: quiet.length
-        ? Math.max(...quiet.map((lead) => daysSinceLeadActivity(lead.workedAt, now)))
-        : null,
-      complete,
+      activeCount: rows.length, quietCount, unassignedQuietCount,
+      longestQuietDays: quietCount ? longestQuietDays : null,
+      nextQuietAt, complete,
     };
   },
 });
