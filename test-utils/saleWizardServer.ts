@@ -1,4 +1,5 @@
 import { getFunctionName } from "convex/server";
+import type { Id } from "../convex/_generated/dataModel";
 import { PERMISSIONS } from "../convex/utils/permissions";
 
 /**
@@ -90,6 +91,8 @@ export const FINANCE_CHOICE = {
 };
 /** An unfinished sale as the server keeps it. */
 export const storedDraft = (wizardData: object, over: object = {}) => ({
+  _id: "draft_1" as Id<"wizardDrafts">,
+  id: "draft_1" as Id<"wizardDrafts">,
   paymentType: "INSTALLMENT",
   currentStep: 2,
   selectedCustomerId: "customer_1",
@@ -134,7 +137,10 @@ export const saleServer = {
   sent: [] as { name: string; args: Args }[],
   reset() {
     this.answers = openAnswers();
-    this.mutations = {};
+    this.mutations = {
+      "wizardDrafts:saveDraft": async () => ({ id: "draft_1", savedAt: this.to("wizardDrafts:saveDraft").length + 1 }),
+      "wizardDrafts:clearDraft": async () => "cleared",
+    };
     this.sent.length = 0;
   },
   /** What was sent to one mutation. */

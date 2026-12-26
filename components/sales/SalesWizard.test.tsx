@@ -117,12 +117,32 @@ describe("the four steps", () => {
     expect(screen.getByText("ready quote_1 CASH Nour")).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toBe("The quote was created, but its draft could not be cleared.");
     expect(button(words("QuoTitle")).disabled).toBe(true);
-    saleServer.mutations["wizardDrafts:clearDraft"] = async () => null;
+    saleServer.mutations["wizardDrafts:clearDraft"] = async () => "changed";
     await act(async () => press(words("WorkRetry")));
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText(words("WizNewerDraftKept"))).toBeTruthy();
     expect(button(words("QuoTitle")).disabled).toBe(false);
     expect(saleServer.to("quotes:saveQuote")).toHaveLength(1);
-    expect(saleServer.to("wizardDrafts:clearDraft")).toHaveLength(2);
+    expect(saleServer.to("wizardDrafts:clearDraft")).toEqual([
+      { orgId: "org_1", expected: { id: "draft_1", savedAt: 1 } },
+      { orgId: "org_1", expected: { id: "draft_1", savedAt: 1 } },
+    ]);
+  });
+
+  test("Review keeps its navigation locked until quote generation answers", async () => {
+    let complete: (id: string) => void = () => undefined;
+    saleServer.mutations["quotes:saveQuote"] = () => new Promise((resolve) => { complete = resolve; });
+    const onClose = vi.fn();
+    open({ onClose, resumeDraft: stored(CAR, { paymentType: "CASH" }) });
+    press("Generate Quote");
+    fireEvent.click(button(/^Customer/));
+    fireEvent.click(button(words("QuoTitle")));
+    expect(title()).toBe("Review the quote before you send it");
+    expect(onClose).not.toHaveBeenCalled();
+    expect(button(/^Generating/).disabled).toBe(true);
+    expect(saleServer.to("quotes:saveQuote")).toHaveLength(1);
+    await act(async () => complete("quote_1"));
+    expect(screen.getByText("ready quote_1 CASH Nour")).toBeTruthy();
   });
 
   test("a cash sale: car, cash, customer, review, ready", async () => {
@@ -141,7 +161,7 @@ describe("the four steps", () => {
     await act(async () => press("Generate Quote"));
     expect(title()).toBe("The quote is ready");
     expect(screen.getByText("ready quote_1 CASH Nour")).toBeTruthy();
-    expect(saleServer.to("wizardDrafts:clearDraft")).toEqual([{ orgId: "org_1" }]);
+    expect(saleServer.to("wizardDrafts:clearDraft")).toEqual([]);
     const [quote] = saleServer.to("quotes:saveQuote");
     expect(quote).toMatchObject({ vehicleId: "car_1", vehiclePrice: 15_000, customerId: "customer_1" });
     for (const figure of ["financeCompanyId", "monthlyPayment", "termMonths", "totalProfit"]) {

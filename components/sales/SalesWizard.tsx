@@ -42,32 +42,36 @@ export interface WizardDraft {
   wizardData: WizardData;
   selectedCustomerId: string | null;
   savedAt: number;
+  id: Id<"wizardDrafts">;
 }
 
 type Seed = Partial<WizardData> & WizardLaunchSeed;
+type DraftRevision = { id: Id<"wizardDrafts">; savedAt: number };
+type HeldRevision = Promise<DraftRevision | undefined>;
 
 const AUTOSAVE_DELAY_MS = 1500;
 
 function useDraftCleanup(orgId: Id<"organizations"> | null | undefined) {
   const clearDraft = useMutation(api.wizardDrafts.clearDraft);
   const busy = useRef(false);
-  const [state, setState] = useState<"idle" | "clearing" | "failed" | "cleared">("idle");
+  const [state, setState] = useState<"idle" | "clearing" | "failed" | "cleared" | "changed">("idle");
 
-  async function discard() {
-    if (busy.current) return false;
+  async function discard(revision: DraftRevision | HeldRevision) {
+    if (busy.current) return "busy";
     if (!orgId) {
       setState("failed");
-      return false;
+      return "failed";
     }
     busy.current = true;
     setState("clearing");
     try {
-      await clearDraft({ orgId });
-      setState("cleared");
-      return true;
+      const expected = await revision;
+      const result = expected ? await clearDraft({ orgId, expected }) : "cleared";
+      setState(result === "changed" ? "changed" : "cleared");
+      return result === "changed" ? "changed" : "cleared";
     } catch {
       setState("failed");
-      return false;
+      return "failed";
     } finally {
       busy.current = false;
     }
@@ -121,11 +125,16 @@ export function SalesWizard({ paymentType, onClose, initialDraft, resumeDraft, i
   const [opening, setOpening] = useState<SaleState | null>(() => (resumeDraft ? openStored(resumeDraft) : null));
   const saved = useQuery(api.wizardDrafts.getMyDraft, activeOrgId && !opening ? { orgId: activeOrgId } : "skip");
   const [carriedOn, setCarriedOn] = useState(!!resumeDraft);
+  const discardTarget = useRef<DraftRevision | undefined>(undefined);
+  const [revision, setRevision] = useState<DraftRevision | undefined>(
+    () => resumeDraft ? { id: resumeDraft.id, savedAt: resumeDraft.savedAt } : undefined,
+  );
 
   if (opening)
     return (
       <SaleInProgress
         opening={opening}
+        openedRevision={revision}
         seed={carriedOn ? undefined : initialDraft?.sourceLikeVehicle}
         unpricedLink={carriedOn || initialDraft?.vehiclePrice !== undefined ? undefined : initialDraft?.vehicleId}
         onClose={onClose}
@@ -138,23 +147,28 @@ export function SalesWizard({ paymentType, onClose, initialDraft, resumeDraft, i
     wizardData: saved.wizardData as WizardData,
     selectedCustomerId: saved.selectedCustomerId ?? null,
   };
-  if (unfinished && hasContent(unfinished))
+  if (saved && unfinished && hasContent(unfinished))
     return (
       <WizardFrame title={t("WizTitleUnfinished")} onClose={onClose} closeDisabled={cleanup.state === "clearing"}>
         <div data-testid="unfinished-sale" className={cn(panel, "p-5")}>
           <p className="text-lg font-extrabold">{draftWords(unfinished, t, (amount) => money.format(amount)).join(" · ")}</p>
           <p className="mt-1 text-muted-foreground">{t("WizStartAgainNote")}</p>
           {cleanup.state === "failed" && <p role="alert" className="mt-2 text-destructive">{t("WizDiscardFailed")}</p>}
+          {cleanup.state === "changed" && <p role="status" className="mt-2">{t("QuoDraftMoved")}</p>}
         </div>
         <StepFooter
           onBack={async () => {
-            if (await cleanup.discard()) startNew();
+            discardTarget.current ??= { id: saved._id, savedAt: saved.savedAt };
+            const result = await cleanup.discard(discardTarget.current);
+            if (result === "cleared") startNew();
+            if (result === "changed") discardTarget.current = undefined;
           }}
           back={t(cleanup.state === "clearing" ? "Loading" : "WizStartAgain")}
           backDisabled={cleanup.state === "clearing"}
           disabled={cleanup.state === "clearing"}
           onNext={() => {
             setCarriedOn(true);
+            setRevision({ id: saved._id, savedAt: saved.savedAt });
             setOpening(openStored(unfinished));
           }}
           next={t("WizCarryOn")}
@@ -179,7 +193,12 @@ type FinishedQuote = {
   selectedResult: any;
 };
 /** The ready page keeps what the quote was made with, whatever changes after. */
-type ReadyQuote = FinishedQuote & { paymentType: PaymentType; wizardData: WizardData; customer: Doc<"customers"> };
+type ReadyQuote = FinishedQuote & {
+  paymentType: PaymentType;
+  wizardData: WizardData;
+  customer: Doc<"customers">;
+  revision: HeldRevision;
+};
 
 /** The customer is held by id and the record is read. An id that cannot be read selects nobody. */
 function useSaleCustomer(openedWith: string | null) {
@@ -209,8 +228,9 @@ function useSaleCustomer(openedWith: string | null) {
   };
 }
 
-function SaleInProgress({ opening, seed: openedSeed, unpricedLink, onClose }: Readonly<{
+function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLink, onClose }: Readonly<{
   opening: SaleState;
+  openedRevision: DraftRevision | undefined;
   seed: WizardLaunchSeed["sourceLikeVehicle"];
   unpricedLink?: string;
   onClose: () => void;
@@ -239,6 +259,10 @@ function SaleInProgress({ opening, seed: openedSeed, unpricedLink, onClose }: Re
   /** Back from the finance page returns to the question, with the answer kept. */
   const [asking, setAsking] = useState(false);
   const [ready, setReady] = useState<ReadyQuote | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [pendingSources, setPendingSources] = useState(0);
+  const working = submitting || pendingSources > 0;
+  const savedRevision = useRef<HeldRevision>(Promise.resolve(openedRevision));
 
   const sale = useMemo(() => ({ draft, payment, customerId }), [draft, payment, customerId]);
   const facts = useSaleFacts(orgId, sale, customerState);
@@ -256,18 +280,22 @@ function SaleInProgress({ opening, seed: openedSeed, unpricedLink, onClose }: Re
 
   function save() {
     if (!orgId) return Promise.resolve(null);
-    return saveDraft({
+    const previous = savedRevision.current;
+    const saved = saveDraft({
       orgId,
       paymentType: stored.paymentType,
       currentStep: stored.currentStep,
       wizardData: stored.wizardData,
       selectedCustomerId: customerId ?? undefined,
     });
+    // Cleanup can use only the revision written by this wizard or explicitly opened by it.
+    savedRevision.current = saved.then((next) => next ?? previous, () => previous);
+    return saved;
   }
   const autosave = useEffectEvent(save);
   const reportSaveFailure = useEffectEvent(() => toast.error(t("FailedToSave")));
   useEffect(() => {
-    if (!orgId || !touched || ready) return;
+    if (!orgId || !touched || ready || submitting) return;
     let active = true;
     const timer = setTimeout(() => {
       autosave().catch(() => {
@@ -278,7 +306,7 @@ function SaleInProgress({ opening, seed: openedSeed, unpricedLink, onClose }: Re
       active = false;
       clearTimeout(timer);
     };
-  }, [orgId, touched, ready, stored, customerId]);
+  }, [orgId, touched, ready, stored, customerId, submitting]);
 
   function edit(action: SaleDraftAction) {
     if ((action.type === "setLine" && action.index === 0) || (action.type === "setPrice" && action.vehicleId === unpricedVehicleId)) {
@@ -288,6 +316,7 @@ function SaleInProgress({ opening, seed: openedSeed, unpricedLink, onClose }: Re
     dispatch(action);
   }
   function go(to: WizardStep) {
+    if (working) return;
     setTouched(true);
     setAsking(false);
     // The dealership may allow only finance, so nobody was asked: finance starts here.
@@ -301,26 +330,30 @@ function SaleInProgress({ opening, seed: openedSeed, unpricedLink, onClose }: Re
     if (chosen === "CASH") setStep(3);
   }
   function close() {
+    if (working) return;
     // Closing does not wait for the save, but the last edit is not left behind.
     if (touched && !ready) save().catch(() => toast.error(t("FailedToSave")));
     onClose();
   }
   function finish(quote: FinishedQuote) {
     if (!pays || !customer) return;
-    setReady({ ...quote, paymentType: pays, wizardData: stored.wizardData, customer });
-    void cleanup.discard();
+    const revision = savedRevision.current;
+    setReady({ ...quote, paymentType: pays, wizardData: stored.wizardData, customer, revision });
+    void cleanup.discard(revision);
   }
 
-  if (ready)
+  if (ready) {
+    const mayClose = cleanup.state === "cleared" || cleanup.state === "changed";
     return (
-      <WizardFrame title={t("WizTitleReady")} onClose={onClose} closeDisabled={cleanup.state !== "cleared"} wide>
+      <WizardFrame title={t("WizTitleReady")} onClose={onClose} closeDisabled={!mayClose} wide>
         {cleanup.state === "clearing" && <p role="status">{t("WizClearingDraft")}</p>}
         {cleanup.state === "failed" && (
           <div className="mb-4 space-y-2">
             <p role="alert" className="text-destructive">{t("WizQuoteDraftCleanupFailed")}</p>
-            <button type="button" className={outlineButton} onClick={() => void cleanup.discard()}>{t("WorkRetry")}</button>
+            <button type="button" className={outlineButton} onClick={() => void cleanup.discard(ready.revision)}>{t("WorkRetry")}</button>
           </div>
         )}
+        {cleanup.state === "changed" && <p role="status">{t("WizNewerDraftKept")}</p>}
         <Step4QuoteSuccess
           paymentType={ready.paymentType}
           wizardData={ready.wizardData}
@@ -330,11 +363,11 @@ function SaleInProgress({ opening, seed: openedSeed, unpricedLink, onClose }: Re
           selectedVehicles={ready.selectedVehicles}
           selectedCompany={ready.selectedCompany}
           selectedResult={ready.selectedResult}
-          onClose={onClose}
-          closeDisabled={cleanup.state !== "cleared"}
+          onClose={mayClose ? onClose : undefined}
         />
       </WizardFrame>
     );
+  }
 
   const customerRead = orgId && customerId && customerState !== "unavailable" && (
     <MoneySurfaceErrorBoundary
@@ -372,7 +405,7 @@ function SaleInProgress({ opening, seed: openedSeed, unpricedLink, onClose }: Re
   };
 
   return (
-    <WizardFrame title={titles[step]} step={step} onStep={go} onClose={close} wide={step === 4}>
+    <WizardFrame title={titles[step]} step={step} onStep={go} onClose={close} closeDisabled={working} wide={step === 4}>
       {customerRead}
       {step === 1 && (
         <CarStep
@@ -385,6 +418,7 @@ function SaleInProgress({ opening, seed: openedSeed, unpricedLink, onClose }: Re
           blocker={progress.blockers[1]}
           seed={seed}
           onSeedUsed={() => setSeed(undefined)}
+          onSourcePending={(change) => setPendingSources((count) => count + change)}
           onNext={() => go(cashOnly ? 3 : 2)}
           onLater={close}
         />
@@ -448,6 +482,7 @@ function SaleInProgress({ opening, seed: openedSeed, unpricedLink, onClose }: Re
           unfinished={unfinishedStep ? { step: unfinishedStep, blocker: progress.blockers[unfinishedStep] } : null}
           onStep={go}
           onBack={() => go(3)}
+          onSubmitting={setSubmitting}
           onSuccess={finish}
         />
       )}

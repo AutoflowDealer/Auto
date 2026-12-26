@@ -39,8 +39,7 @@ interface Step4QuoteSuccessProps {
   selectedVehicles?: Array<{ vehicle: Doc<"vehicles">; unitPrice: number }>;
   selectedCompany?: Doc<"financeCompanies">;
   selectedResult: any;
-  onClose: () => void;
-  closeDisabled?: boolean;
+  onClose?: () => void;
 }
 
 export function Step4QuoteSuccess({
@@ -53,7 +52,6 @@ export function Step4QuoteSuccess({
   selectedCompany,
   selectedResult,
   onClose,
-  closeDisabled,
 }: Step4QuoteSuccessProps) {
   const { t } = useLanguage();
   const { activeOrgId } = useOrg();
@@ -488,7 +486,7 @@ export function Step4QuoteSuccess({
             </div>
           ) : null}
 
-          <Button onClick={onClose} disabled={closeDisabled} variant="outline" size="lg" className="min-w-[200px]">
+          <Button onClick={onClose} disabled={!onClose} variant="outline" size="lg" className="min-w-[200px]">
             <LogOut className="w-4 h-4 me-2" />
             {t("DoneClose" as any)}
           </Button>

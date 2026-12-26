@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { Id, Doc } from "@/convex/_generated/dataModel";
@@ -33,6 +33,7 @@ export function Step3Review({
   unfinished,
   onStep,
   onBack,
+  onSubmitting,
   onSuccess,
 }: {
   paymentType: "CASH" | "INSTALLMENT";
@@ -42,6 +43,7 @@ export function Step3Review({
   unfinished: { step: 1 | 2 | 3; blocker: Blocker | null } | null;
   onStep: (step: WizardStep) => void;
   onBack: () => void;
+  onSubmitting?: (pending: boolean) => void;
   onSuccess: (data: {
     quoteId: Id<"quotes">;
     selectedVehicle?: Doc<"vehicles">;
@@ -54,6 +56,7 @@ export function Step3Review({
   const { t, isRtl } = useLanguage();
   const saveQuote = useMutation(api.quotes.saveQuote);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const pending = useRef(false);
 
   // SCRUM-689: resolve the quoted car(s) from the org's whole live stock rather
   // than per-status lists, so a held, sold or sourced car still reviews and
@@ -205,9 +208,11 @@ export function Step3Review({
   const recipientName = wizardData.recipientName?.trim() ?? "";
 
   const handleGenerate = async () => {
-    if (isSubmitting || unfinished || !activeOrgId || !selectedResult || downPaymentCoversPrice) return;
+    if (pending.current || unfinished || !activeOrgId || !selectedResult || downPaymentCoversPrice) return;
 
+    pending.current = true;
     setIsSubmitting(true);
+    onSubmitting?.(true);
 
     try {
       const quotePayload = buildWizardQuotePayload({
@@ -250,7 +255,9 @@ export function Step3Review({
       console.error(error);
       toast.error(getLocalizedErrorMessage(error, t));
     } finally {
+      pending.current = false;
       setIsSubmitting(false);
+      onSubmitting?.(false);
     }
   };
 
@@ -341,15 +348,16 @@ export function Step3Review({
         <div role="alert" data-testid="review-not-ready" className={cn(panel, "p-4 @min-[640px]:p-5")}>
           <p className="font-extrabold text-(--show-amber-text)">{t("WizNotReady")}</p>
           <p>{blockerWords(unfinished.blocker, t)}</p>
-          <button type="button" onClick={() => onStep(unfinished.step)} className={quietLink}>
+          <button type="button" disabled={isSubmitting} onClick={() => onStep(unfinished.step)} className={quietLink}>
             {interpolate(t("WizGoToStep"), { step: t(STEP_NAMES[unfinished.step]) })}
           </button>
         </div>
       )}
 
       <StepFooter
-        onBack={() => !isSubmitting && onBack()}
+        onBack={onBack}
         back={t("Back")}
+        backDisabled={isSubmitting}
         onNext={handleGenerate}
         next={t(isSubmitting ? "GeneratingQuote" : "GenerateQuote")}
         disabled={isSubmitting || !!unfinished || !selectedResult || downPaymentCoversPrice}

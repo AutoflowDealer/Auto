@@ -24,7 +24,7 @@ const LOOKS = {
 const WORDS = { DONE: "WizStepDone", NOW: "WizStepNow", LATER: "WizStepLater" } as const;
 
 /** The look of <DealSteps>; here a finished step is also the way back to it. */
-function StepBar({ step, onStep }: Readonly<{ step: WizardStep; onStep: (step: WizardStep) => void }>) {
+function StepBar({ step, onStep, disabled }: Readonly<{ step: WizardStep; onStep: (step: WizardStep) => void; disabled?: boolean }>) {
   const { t } = useLanguage();
   return (
     <ol
@@ -59,8 +59,9 @@ function StepBar({ step, onStep }: Readonly<{ step: WizardStep; onStep: (step: W
             {state === "DONE" ? (
               <button
                 type="button"
+                disabled={disabled}
                 onClick={() => onStep(number)}
-                className="flex min-h-11 w-full flex-col items-start pt-2 text-start hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--show-accent-text)"
+                className="flex min-h-11 w-full flex-col items-start pt-2 text-start enabled:hover:underline hover:underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--show-accent-text)"
               >
                 {words}
               </button>
@@ -109,7 +110,7 @@ export function WizardFrame({ title, step, onStep, onClose, closeDisabled, wide,
           {t("QuoTitle")}
         </button>
         <PageHead title={title} />
-        {step && onStep && <StepBar step={step} onStep={onStep} />}
+        {step && onStep && <StepBar step={step} onStep={onStep} disabled={closeDisabled} />}
         <div className="mt-7">{children}</div>
       </div>
     </PageFrame>

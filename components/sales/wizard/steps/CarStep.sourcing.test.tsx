@@ -133,6 +133,8 @@ describe("while a car is being sourced", () => {
     expect(screen.queryByText(words("CreatingSourcingVehicle"))).toBeNull();
     addBySourcing("12000");
     expect(removers().map((remover) => remover.disabled)).toEqual([true, true]);
+    expect(button(words("WizContinue")).disabled).toBe(true);
+    expect(button(words("WizLater")).disabled).toBe(true);
     fireEvent.click(removers()[1]);
     expect(removers()).toHaveLength(2);
 
@@ -149,6 +151,8 @@ describe("while a car is being sourced", () => {
     await done("car_new");
     expect(button(words("WizAddCar")).disabled).toBe(false);
     expect(button(words("WizSourceCar")).disabled).toBe(false);
+    expect(button(words("WizContinue")).disabled).toBe(false);
+    expect(button(words("WizLater")).disabled).toBe(false);
     expect(removers().map((remover) => remover.disabled)).toEqual([false, false]);
     expect(screen.queryByText(words("CreatingSourcingVehicle"))).toBeNull();
   });

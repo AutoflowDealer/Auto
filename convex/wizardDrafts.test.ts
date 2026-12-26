@@ -2,7 +2,8 @@ import { convexTestWithComponents } from "../test-utils/convexTest";
 import { expect, test, describe, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
-import { buildWizardDraftData, buildWizardQuotePayload } from "../components/sales/wizard/quotePayload";
+import { buildWizardQuotePayload } from "../components/sales/wizard/quotePayload";
+import { fromStored, toStored } from "../components/sales/wizard/saleDraft";
 import type { FunctionArgs } from "convex/server";
 
 vi.mock("./rateLimit", () => ({
@@ -39,8 +40,8 @@ describe("wizardDrafts", () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
     const { orgId, asUser } = await seedMember(t, "draft_resume");
     const refs = await seedReferences(t, orgId);
-    const wizardData = buildWizardDraftData({ ...DRAFT_DATA, vehicleId: refs.vehicleIds[0], leadId: refs.leadId,
-      vehicleItems: refs.vehicleIds.map((vehicleId, index) => ({ vehicleId, unitPrice: index === 0 ? 15000 : 17000 })) });
+    const wizardData = toStored(fromStored({ ...DRAFT_DATA, vehicleId: refs.vehicleIds[0], leadId: refs.leadId,
+      vehicleItems: refs.vehicleIds.map((vehicleId, index) => ({ vehicleId, unitPrice: index === 0 ? 15000 : 17000 })) }));
     await asUser.mutation(api.wizardDrafts.saveDraft, { orgId, paymentType: "CASH", currentStep: 2, wizardData });
     const draft = await asUser.query(api.wizardDrafts.getMyDraft, { orgId });
     expect(draft?.wizardData).toEqual(wizardData);

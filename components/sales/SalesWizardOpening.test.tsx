@@ -121,7 +121,7 @@ describe("an unfinished sale", () => {
     saleServer.answers["wizardDrafts:getMyDraft"] = () => draft;
     open({ paymentType: "CASH", initialDraft: { vehicleId: "car_2" }, initialCustomerId: "customer_2" });
     await act(async () => press("Start again"));
-    expect(saleServer.to("wizardDrafts:clearDraft")).toEqual([{ orgId: "org_1" }]);
+    expect(saleServer.to("wizardDrafts:clearDraft")).toEqual([{ orgId: "org_1", expected: { id: "draft_1", savedAt: 1 } }]);
     // A cash sale of the linked car at its asking price, for the linked customer.
     expect(title()).toBe("Which car, and for how much?");
     expect(price()).toBe("21500");
@@ -134,8 +134,29 @@ describe("an unfinished sale", () => {
     await act(async () => press("Start again"));
     expect(title()).toBe("You have an unfinished quote");
     expect(screen.getByRole("alert").textContent).toBe("The unfinished quote could not be discarded. Try again.");
-    saleServer.mutations["wizardDrafts:clearDraft"] = async () => null;
+    saleServer.mutations["wizardDrafts:clearDraft"] = async () => "cleared";
     await act(async () => press("Start again"));
+    expect(title()).toBe("Which car, and for how much?");
+  });
+
+  test("retrying a failed discard does not target a newer draft", async () => {
+    const first = stored(FINANCED);
+    saleServer.answers["wizardDrafts:getMyDraft"] = () => first;
+    saleServer.mutations["wizardDrafts:clearDraft"] = async () => { throw new Error("synthetic refusal"); };
+    const view = open();
+    await act(async () => press("Start again"));
+    saleServer.answers["wizardDrafts:getMyDraft"] = () => ({ ...first, savedAt: 8 });
+    view.rerender(wizard());
+    saleServer.mutations["wizardDrafts:clearDraft"] = async () => "changed";
+    await act(async () => press("Start again"));
+    expect(title()).toBe("You have an unfinished quote");
+    expect(saleServer.to("wizardDrafts:clearDraft")).toEqual([
+      { orgId: "org_1", expected: { id: "draft_1", savedAt: 1 } },
+      { orgId: "org_1", expected: { id: "draft_1", savedAt: 1 } },
+    ]);
+    saleServer.mutations["wizardDrafts:clearDraft"] = async () => "cleared";
+    await act(async () => press("Start again"));
+    expect(saleServer.to("wizardDrafts:clearDraft").at(-1)).toEqual({ orgId: "org_1", expected: { id: "draft_1", savedAt: 8 } });
     expect(title()).toBe("Which car, and for how much?");
   });
 

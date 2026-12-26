@@ -1,7 +1,7 @@
 "use client";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import { useQuery } from "convex/react";
+import { useQueries, useQuery, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { SalesWizard, type WizardDraft } from "@/components/sales/SalesWizard";
 import { useNewSaleLink } from "@/components/sales/useNewSaleLink";
@@ -55,16 +55,23 @@ export function useSaleWizard(orgId: Id<"organizations">, access: Pick<QuoteAcce
   const vehicleId = search.get("vehicleId");
   // From a sold car's "Source another like this": it fills the form for a car that is not in stock yet.
   const likeId = search.get("sourceLikeVehicleId");
-  const customer = useQuery(
-    api.customers.get,
-    customerId && access.customers ? { orgId, customerId: customerId as Id<"customers"> } : "skip",
+  const customerReads = useMemo(
+    (): RequestForQueries => customerId && access.customers
+      ? { read: { query: api.customers.get, args: { orgId, customerId: customerId as Id<"customers"> } } }
+      : {},
+    [orgId, customerId, access.customers],
   );
-  const likeCar = useQuery(
-    api.vehicles.get,
-    likeId && access.vehicles ? { orgId, vehicleId: likeId as Id<"vehicles"> } : "skip",
+  const carReads = useMemo(
+    (): RequestForQueries => likeId && access.vehicles
+      ? { read: { query: api.vehicles.get, args: { orgId, vehicleId: likeId as Id<"vehicles"> } } }
+      : {},
+    [orgId, likeId, access.vehicles],
   );
+  const customer = useQueries(customerReads).read as FunctionReturnType<typeof api.customers.get> | Error | undefined;
+  const car = useQueries(carReads).read as Vehicle | Error | undefined;
+  const likeCar = car instanceof Error ? undefined : car;
   // The wizard takes its first values once, when it opens, so it does not open before they are here.
-  const likeLoading = !!likeId && access.vehicles && likeCar === undefined;
+  const likeLoading = !!likeId && access.vehicles && car === undefined;
   const customerLoading = !!customerId && access.customers && customer === undefined;
 
   // Only a new sale takes the customer the address names; a resumed one never does.
@@ -112,7 +119,7 @@ export function useSaleWizard(orgId: Id<"organizations">, access: Pick<QuoteAcce
     wizard,
     draft,
     types,
-    prefill: prefillOf({ leadId, customerId, vehicleId, likeId }, customer, likeCar, likeLoading || customerLoading),
+    prefill: prefillOf({ leadId, customerId, vehicleId, likeId }, customer instanceof Error ? null : customer, likeCar, likeLoading || customerLoading),
     /** A new sale waits only for the car it copies, as its form reads that once. */
     blocked: likeLoading,
     start: () => start(null),
@@ -120,6 +127,7 @@ export function useSaleWizard(orgId: Id<"organizations">, access: Pick<QuoteAcce
       setOpened({
         payment: null,
         resume: {
+          id: saved._id,
           paymentType: saved.paymentType,
           currentStep: saved.currentStep,
           wizardData: saved.wizardData as WizardData,

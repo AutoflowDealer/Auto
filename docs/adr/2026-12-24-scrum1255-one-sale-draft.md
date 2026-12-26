@@ -69,6 +69,13 @@ Only an inventory link that omits a price can take the asking price. A stored bl
 customer clears that customer's eligibility choices and recipient name, and requires a fresh customer lookup before
 review. A failed financing read keeps the quote from advancing and shows a message in the wizard. When a quote is
 saved and its draft cannot be cleared, the ready page retains the quote and retries only the draft cleanup.
+The backend clears a web draft only when its id and save time match the revision the wizard opened or wrote.
+If another client saves a newer revision, the ready page keeps it. The unfinished-quote prompt asks before
+discarding that newer revision. Existing mobile callers can continue using the legacy draft interface.
+
+While quote generation or a car-sourcing request is pending, the wizard holds navigation until the server
+answers. A rejected customer or source-car link lookup leaves the new-sale path available, and a failed
+customer search reports the error without closing the page.
 
 Web progress is derived when a draft is opened. The stored shape is shared with the mobile wizard, so the stored
 step stays at 1 or 2 and remains at 1 for several cars. A financed draft without a company reopens at the payment
@@ -82,3 +89,4 @@ The saved price, customer replacement and null-read cases are in `SalesWizardOpe
 quote cleanup retry are in `SalesWizard.test.tsx`.
 
 [React guidance on consolidating related updates in a reducer](https://react.dev/learn/extracting-state-logic-into-a-reducer)
+[Convex transaction semantics](https://docs.convex.dev/database/advanced/occ)

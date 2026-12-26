@@ -128,7 +128,7 @@ function ChosenCar({ car, loading, availability, onChange, onRemove, removeDisab
 }
 
 /** Step 1: which car, and for how much. Every car holds its own price. */
-export function CarStep({ draft, dispatch, unpricedVehicleId, onAskingPrice, payment, verdicts, blocker, seed, onSeedUsed, onNext, onLater }: Readonly<{
+export function CarStep({ draft, dispatch, unpricedVehicleId, onAskingPrice, payment, verdicts, blocker, seed, onSeedUsed, onNext, onLater, onSourcePending }: Readonly<{
   draft: SaleDraft;
   dispatch: Dispatch<SaleDraftAction>;
   /** A new link asked for this car without providing a price. Saved drafts never pass this. */
@@ -143,6 +143,7 @@ export function CarStep({ draft, dispatch, unpricedVehicleId, onAskingPrice, pay
   onSeedUsed: () => void;
   onNext: () => void;
   onLater: () => void;
+  onSourcePending?: (change: 1 | -1) => void;
 }>) {
   const { t } = useLanguage();
   const { activeOrgId } = useOrg();
@@ -153,7 +154,10 @@ export function CarStep({ draft, dispatch, unpricedVehicleId, onAskingPrice, pay
   // While a car is being sourced no row is added or removed: its reply names a row.
   const [pendingSources, setPendingSources] = useState(0);
   const isSourcing = pendingSources > 0;
-  const countSources = (change: 1 | -1) => setPendingSources((count) => count + change);
+  const countSources = (change: 1 | -1) => {
+    setPendingSources((count) => count + change);
+    onSourcePending?.(change);
+  };
   const page = useRef<HTMLDivElement>(null);
   // After choosing, the keyboard goes on to the car's price: the list it was in is gone.
   const [chosenId, setChosenId] = useState<string | null>(null);
@@ -184,6 +188,7 @@ export function CarStep({ draft, dispatch, unpricedVehicleId, onAskingPrice, pay
     onSeedUsed();
   }
   function next() {
+    if (isSourcing) return;
     if (blocker) setAttempted(true);
     else onNext();
   }
@@ -306,9 +311,10 @@ export function CarStep({ draft, dispatch, unpricedVehicleId, onAskingPrice, pay
       <StepFooter
         onBack={onLater}
         back={t("WizLater")}
+        backDisabled={isSourcing}
         onNext={next}
         next={t("WizContinue")}
-        disabled={blocker?.kind === "pending" || blocker?.kind === "blocked"}
+        disabled={isSourcing || blocker?.kind === "pending" || blocker?.kind === "blocked"}
         note={blocker?.kind === "pending" ? t("WizChecking") : null}
       />
     </div>

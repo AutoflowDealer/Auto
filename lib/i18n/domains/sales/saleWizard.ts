@@ -55,6 +55,8 @@ export const saleWizardMessages = defineBilingualMessages({
   WizChecking: ["Checking…", "عم نتأكد…"],
   WizFinanceReadFailed: ["Financing options could not be loaded.", "ما قدرنا نجيب خيارات التمويل."],
   WizDiscardFailed: ["The unfinished quote could not be discarded. Try again.", "ما قدرنا نمسح مسودة عرض السعر. جرّب مرة ثانية."],
+  WizNewerDraftKept: ["A newer draft was saved elsewhere and kept.", "في مسودة أحدث انحفظت بمكان ثاني وضلّت محفوظة."],
+  WizCustomerSearchFailed: ["Customers could not be loaded. Try a different search.", "ما قدرنا نجيب الزباين. جرّب بحث ثاني."],
   WizClearingDraft: ["Clearing the saved draft…", "عم نمسح المسودة المحفوظة…"],
   WizQuoteDraftCleanupFailed: [
     "The quote was created, but its draft could not be cleared.",

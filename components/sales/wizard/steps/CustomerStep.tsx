@@ -1,6 +1,7 @@
 "use client";
-import { useId, useState } from "react";
-import { useQuery } from "convex/react";
+import { useId, useMemo, useState } from "react";
+import { useQueries, type RequestForQueries } from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { ChevronRight, Search } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
@@ -26,7 +27,14 @@ function CustomerSearch({ onSelect, onCreate }: Readonly<{
   const { activeOrgId } = useOrg();
   const [search, setSearch] = useState("");
   const asked = search.trim();
-  const found = useQuery(api.customers.search, activeOrgId && asked ? { orgId: activeOrgId, search: asked } : "skip");
+  const reads = useMemo(
+    (): RequestForQueries => activeOrgId && asked
+      ? { read: { query: api.customers.search, args: { orgId: activeOrgId, search: asked } } }
+      : {},
+    [activeOrgId, asked],
+  );
+  const answer = useQueries(reads).read as FunctionReturnType<typeof api.customers.search> | Error | undefined;
+  const found = answer instanceof Error ? undefined : answer;
   return (
     <div>
       <div className="relative">
@@ -42,7 +50,8 @@ function CustomerSearch({ onSelect, onCreate }: Readonly<{
       </div>
       {asked && (
         <div className="mt-3 border-b">
-          {!found && (
+          {answer instanceof Error && <p role="alert" className="border-t py-4 text-destructive">{t("WizCustomerSearchFailed")}</p>}
+          {answer === undefined && (
             <p role="status" className="border-t py-4 text-muted-foreground">
               {t("Loading")}
             </p>

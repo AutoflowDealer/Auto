@@ -5,22 +5,7 @@
     {
       "surface": "web",
       "file": "components/sales/SalesWizard.tsx",
-      "callSiteId": "components/sales/SalesWizard.tsx:259:12",
-      "functionId": "wizardDrafts:saveDraft",
-      "contractPath": "paymentType",
-      "kind": "TYPE_UNKNOWN",
-      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
-      "fingerprint": "715960b91492a6eb",
-      "multiplicity": 1,
-      "rationale": "SCRUM-1255 implementer source review, not live-spec evidence or an independent seat. Read save in the client file and storedSale in readiness.ts: paymentType is CASH or INSTALLMENT from a typed function result the extractor does not follow. Accepted unverified debt only, not mechanical acceptance or runtime proof.",
-      "issue": "SCRUM-1255",
-      "expires": "2027-03-01",
-      "renewal": "SCRUM-1255 first record, implementer source review, not live-spec evidence or an independent seat. Read save in the client file and storedSale in readiness.ts: paymentType is CASH or INSTALLMENT from a typed function result the extractor does not follow.; SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. evidence-blobs [[\"components/sales/SalesWizard.tsx\",\"a53c1c409cd348d323f1703d5b1578833e783b2f\"],[\"convex/wizardDrafts.ts\",\"b14e2508276a56da6aea0b98010ce8b0a5067711\"]]"
-    },
-    {
-      "surface": "web",
-      "file": "components/sales/SalesWizard.tsx",
-      "callSiteId": "components/sales/SalesWizard.tsx:259:12",
+      "callSiteId": "components/sales/SalesWizard.tsx:284:19",
       "functionId": "wizardDrafts:saveDraft",
       "contractPath": "currentStep",
       "kind": "TYPE_UNKNOWN",
@@ -30,27 +15,27 @@
       "rationale": "SCRUM-1255 implementer source review, not live-spec evidence or an independent seat. Read save in the client file and storedSale in readiness.ts: currentStep is the literal 1 or 2 from a function result the extractor does not follow. Accepted unverified debt only, not mechanical acceptance or runtime proof.",
       "issue": "SCRUM-1255",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1255 first record, implementer source review, not live-spec evidence or an independent seat. Read save in the client file and storedSale in readiness.ts: currentStep is the literal 1 or 2 from a function result the extractor does not follow.; SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. evidence-blobs [[\"components/sales/SalesWizard.tsx\",\"a53c1c409cd348d323f1703d5b1578833e783b2f\"],[\"convex/wizardDrafts.ts\",\"b14e2508276a56da6aea0b98010ce8b0a5067711\"]]"
+      "renewal": "SCRUM-1255 first record, implementer source review, not live-spec evidence or an independent seat. Read save in the client file and storedSale in readiness.ts: currentStep is the literal 1 or 2 from a function result the extractor does not follow.; SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. evidence-blobs [[\"components/sales/SalesWizard.tsx\",\"5ef8691a872858746f857fe442df9cb5b025f8f5\"],[\"convex/wizardDrafts.ts\",\"261bb641e02f09fa786c504230c6f2e8c084b57a\"]]"
     },
     {
       "surface": "web",
       "file": "components/sales/SalesWizard.tsx",
-      "callSiteId": "components/sales/SalesWizard.tsx:259:12",
+      "callSiteId": "components/sales/SalesWizard.tsx:284:19",
       "functionId": "wizardDrafts:saveDraft",
-      "contractPath": "wizardData",
-      "kind": "SHAPE_UNKNOWN",
-      "cause": "value is `any` where the backend declares object: undeclared keys could hide inside it",
-      "fingerprint": "95b50d4fe44cacbf",
+      "contractPath": "paymentType",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "715960b91492a6eb",
       "multiplicity": 1,
-      "rationale": "SCRUM-1255 implementer source review, not live-spec evidence or an independent seat. Read save in the client file, toStored in saleDraft.ts and wizardDraftData.ts: toStored returns only keys the validator declares and satisfies WizardData; the backend validates every vehicle and lead reference in the dealership. Accepted unverified debt only, not mechanical acceptance or runtime proof.",
+      "rationale": "SCRUM-1255 implementer source review, not live-spec evidence or an independent seat. Read save in the client file and storedSale in readiness.ts: paymentType is CASH or INSTALLMENT from a typed function result the extractor does not follow. Accepted unverified debt only, not mechanical acceptance or runtime proof.",
       "issue": "SCRUM-1255",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1255 first record, implementer source review, not live-spec evidence or an independent seat. Read save in the client file, toStored in saleDraft.ts and wizardDraftData.ts: toStored returns only keys the validator declares and satisfies WizardData; the backend validates every vehicle and lead reference in the dealership.; SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. evidence-blobs [[\"components/sales/SalesWizard.tsx\",\"a53c1c409cd348d323f1703d5b1578833e783b2f\"],[\"convex/wizardDrafts.ts\",\"b14e2508276a56da6aea0b98010ce8b0a5067711\"]]"
+      "renewal": "SCRUM-1255 first record, implementer source review, not live-spec evidence or an independent seat. Read save in the client file and storedSale in readiness.ts: paymentType is CASH or INSTALLMENT from a typed function result the extractor does not follow.; SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. evidence-blobs [[\"components/sales/SalesWizard.tsx\",\"5ef8691a872858746f857fe442df9cb5b025f8f5\"],[\"convex/wizardDrafts.ts\",\"261bb641e02f09fa786c504230c6f2e8c084b57a\"]]"
     },
     {
       "surface": "web",
       "file": "components/sales/SalesWizard.tsx",
-      "callSiteId": "components/sales/SalesWizard.tsx:259:12",
+      "callSiteId": "components/sales/SalesWizard.tsx:284:19",
       "functionId": "wizardDrafts:saveDraft",
       "contractPath": "selectedCustomerId",
       "kind": "TYPE_UNKNOWN",
@@ -60,7 +45,22 @@
       "rationale": "SCRUM-1255 implementer source review, not live-spec evidence or an independent seat. Read save in the client file: selectedCustomerId is the chosen customer's string or is left out; the backend declares an optional string. Accepted unverified debt only, not mechanical acceptance or runtime proof.",
       "issue": "SCRUM-1255",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1255 first record, implementer source review, not live-spec evidence or an independent seat. Read save in the client file: selectedCustomerId is the chosen customer's string or is left out; the backend declares an optional string.; SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. evidence-blobs [[\"components/sales/SalesWizard.tsx\",\"a53c1c409cd348d323f1703d5b1578833e783b2f\"],[\"convex/wizardDrafts.ts\",\"b14e2508276a56da6aea0b98010ce8b0a5067711\"]]"
+      "renewal": "SCRUM-1255 first record, implementer source review, not live-spec evidence or an independent seat. Read save in the client file: selectedCustomerId is the chosen customer's string or is left out; the backend declares an optional string.; SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. evidence-blobs [[\"components/sales/SalesWizard.tsx\",\"5ef8691a872858746f857fe442df9cb5b025f8f5\"],[\"convex/wizardDrafts.ts\",\"261bb641e02f09fa786c504230c6f2e8c084b57a\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/sales/SalesWizard.tsx",
+      "callSiteId": "components/sales/SalesWizard.tsx:284:19",
+      "functionId": "wizardDrafts:saveDraft",
+      "contractPath": "wizardData",
+      "kind": "SHAPE_UNKNOWN",
+      "cause": "value is `any` where the backend declares object: undeclared keys could hide inside it",
+      "fingerprint": "95b50d4fe44cacbf",
+      "multiplicity": 1,
+      "rationale": "SCRUM-1255 implementer source review, not live-spec evidence or an independent seat. Read save in the client file, toStored in saleDraft.ts and wizardDraftData.ts: toStored returns only keys the validator declares and satisfies WizardData; the backend validates every vehicle and lead reference in the dealership. Accepted unverified debt only, not mechanical acceptance or runtime proof.",
+      "issue": "SCRUM-1255",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1255 first record, implementer source review, not live-spec evidence or an independent seat. Read save in the client file, toStored in saleDraft.ts and wizardDraftData.ts: toStored returns only keys the validator declares and satisfies WizardData; the backend validates every vehicle and lead reference in the dealership.; SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. SCRUM-1255 source refresh at independent-review candidate. The scoped comparison to production retained this UNKNOWN cause. evidence-blobs [[\"components/sales/SalesWizard.tsx\",\"5ef8691a872858746f857fe442df9cb5b025f8f5\"],[\"convex/wizardDrafts.ts\",\"261bb641e02f09fa786c504230c6f2e8c084b57a\"]]"
     }
   ]
 }

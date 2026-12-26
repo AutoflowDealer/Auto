@@ -52,6 +52,11 @@ vi.mock("convex/react", async () => {
       const name = getFunctionName(ref);
       state.sent.push({ name, args });
       if (state.refuse) throw new Error(state.refuse);
+      if (name === "wizardDrafts:clearDraft") {
+        const current = state.answers["wizardDrafts:getMyDraft"] as { _id: string; savedAt: number } | null;
+        const expected = args.expected as { id: string; savedAt: number };
+        return current && (current._id !== expected.id || current.savedAt !== expected.savedAt) ? "changed" : "cleared";
+      }
       return "app1";
     },
   };
@@ -441,6 +446,17 @@ describe("a new sale", () => {
     expect(state.wizard).toMatchObject({ initialDraft: { sourceLikeVehicle: { make: "Kia", model: "Rio", year: 2020 } } });
   });
 
+  test.each([
+    ["customerId=c1", "customers:get"],
+    ["sourceLikeVehicleId=v9", "vehicles:get"],
+  ])("a refused prefill read for %s leaves the new sale available", (search, query) => {
+    state.search = search;
+    state.answers[query] = new Error("synthetic prefill refusal");
+    render(<SalesHomePage />);
+    press("New sale");
+    expect(state.wizard).toMatchObject({ paymentType: null, initialDraft: { sourceLikeVehicle: undefined } });
+  });
+
   test("a plain start carries nothing over", () => {
     render(<SalesHomePage />);
     press("New sale");
@@ -462,7 +478,7 @@ describe("a new sale", () => {
 
   test("the unfinished one goes on where it stopped, and is deleted only after a question", async () => {
     state.answers["wizardDrafts:getMyDraft"] = {
-      paymentType: "INSTALLMENT", currentStep: 2, wizardData: { vehicleId: "v1" }, savedAt: NOW - DAY,
+      _id: "d1", paymentType: "INSTALLMENT", currentStep: 2, wizardData: { vehicleId: "v1" }, savedAt: NOW - DAY,
     };
     render(<SalesHomePage />);
     // What it holds, not the step it was left on. Finance with no company was never chosen (D5).
@@ -470,7 +486,7 @@ describe("a new sale", () => {
     press("Delete the draft");
     expect(state.sent).toEqual([]);
     await act(async () => press("Delete it", dialog()));
-    expect(state.sent).toEqual([{ name: "wizardDrafts:clearDraft", args: { orgId: "org1" } }]);
+    expect(state.sent).toEqual([{ name: "wizardDrafts:clearDraft", args: { orgId: "org1", expected: { id: "d1", savedAt: NOW - DAY } } }]);
     press("Carry on");
     expect(state.wizard).toMatchObject({
       paymentType: null,
@@ -486,7 +502,7 @@ describe("a new sale", () => {
     // Another tab saved it again while the question was open.
     state.answers["wizardDrafts:getMyDraft"] = { ...draft, savedAt: NOW };
     await act(async () => press("Delete it", dialog()));
-    expect(state.sent).toEqual([]);
+    expect(state.sent).toEqual([{ name: "wizardDrafts:clearDraft", args: { orgId: "org1", expected: { id: "d1", savedAt: NOW - DAY } } }]);
     expect(within(dialog()).getByRole("alert").textContent).toContain("it was not deleted");
   });
 
