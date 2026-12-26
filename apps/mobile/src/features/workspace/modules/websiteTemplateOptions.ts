@@ -1,5 +1,10 @@
 import type { WebsiteTemplateOption } from "./moduleShared";
 
+// Older deployments and loading responses omit this capability.
+export function canShowBloom(status?: object | null): boolean {
+  return !!status && "canUseBloom" in status && status.canUseBloom === true;
+}
+
 export const WEBSITE_TEMPLATE_OPTIONS: WebsiteTemplateOption[] = [
   { id: "modern-showroom", labelEn: "Modern Showroom", labelAr: "معرض عصري", tier: "standard" },
   { id: "classic-inventory", labelEn: "Classic Inventory", labelAr: "مخزون كلاسيكي", tier: "standard" },

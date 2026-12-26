@@ -35,7 +35,7 @@ export function LookPart({ orgId, site, onGo }: Readonly<{
           label={t("SiteDesign")}
           value={values.templateId}
           onChange={(templateId) => change("templateId", templateId)}
-          options={WEBSITE_TEMPLATE_OPTIONS.map(({ id }) => [id, t(designKey(id))] as const)}
+          options={WEBSITE_TEMPLATE_OPTIONS.filter(({ id }) => !isBloom(id) || site.site.canUseBloom === true).map(({ id }) => [id, t(designKey(id))] as const)}
         />
         <div className="space-y-2 sm:col-span-full">
           <ChoiceField

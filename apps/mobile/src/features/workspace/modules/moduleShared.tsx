@@ -1,4 +1,4 @@
-import { WEBSITE_TEMPLATE_OPTIONS } from "./websiteTemplateOptions";
+import { canShowBloom, WEBSITE_TEMPLATE_OPTIONS } from "./websiteTemplateOptions";
 import { isConvexError } from "@autoflow/shared";
 import { calculateUnifiedMurabaha } from "@autoflow/shared/financing";
 import { useRouter } from "expo-router";
@@ -1151,8 +1151,8 @@ export function websiteTemplateLabel(templateId: string, locale: AppLocale): str
   return locale === "ar" ? template.labelAr : template.labelEn;
 }
 
-export function websiteTemplateOptions(locale: AppLocale): SelectableOption[] {
-  return WEBSITE_TEMPLATE_OPTIONS.map((template) => ({
+export function websiteTemplateOptions(locale: AppLocale, status?: object | null): SelectableOption[] {
+  return WEBSITE_TEMPLATE_OPTIONS.filter(({ id }) => id !== "bloom-showroom" || canShowBloom(status)).map((template) => ({
     label: locale === "ar" ? template.labelAr : template.labelEn,
     subLabel: template.tier === "signature"
       ? locale === "ar" ? "قالب مميز" : "Signature template"

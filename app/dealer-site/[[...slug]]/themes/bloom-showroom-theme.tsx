@@ -3,102 +3,14 @@
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Battery, Car, ClipboardCheck, Heart, MapPin, Menu, Phone, Plug, Search, ShieldCheck } from "lucide-react";
-import type { PublicSite, PublicVehicle, ThemeProps } from "./theme-props";
-import { estimateMonthlyInstallment, telLink, waLink } from "./kinetic-shared";
+import { MapPin, Menu, Phone } from "lucide-react";
+import type { PublicVehicle, ThemeProps } from "./theme-props";
+import { telLink, waLink } from "./kinetic-shared";
 import { BloomDetail, BloomFinance, BloomLeadForm } from "./bloom-showroom-details";
 import "./bloom-showroom.css";
 
-type Condition = "" | "new" | "used";
-type Payment = "cash" | "monthly";
-type Filters = { condition: Condition; payment: Payment; make: string; fuel: string; budget: number; query: string; sort: string };
-type Localize = (ar: string, en: string) => string;
-type SiteHref = (path: string, filters?: Filters) => string;
-
-const CONDITIONS = ["", "new", "used"] as const;
-const FINANCE_DOWN_PAYMENT = 0.2;
-const MAX_CASH_BUDGET = 400_000;
-const MAX_MONTHLY_BUDGET = 5_000;
-
-function conditionName(value: Condition, copy: Localize) {
-  if (value === "new") return copy("جديدة", "New");
-  if (value === "used") return copy("مستعملة", "Used");
-  return copy("الكل", "All");
-}
-
-function readFilters(params: URLSearchParams): Filters {
-  const condition = params.get("condition");
-  const budget = Number(params.get("budget"));
-  return {
-    condition: condition === "new" || condition === "used" ? condition : "",
-    payment: params.get("payment") === "monthly" ? "monthly" : "cash",
-    make: params.get("make") ?? "",
-    fuel: params.get("fuel") ?? "",
-    query: params.get("q") ?? "",
-    sort: params.get("sort") ?? "",
-    budget: Number.isFinite(budget) && budget > 0 ? budget : 0,
-  };
-}
-
-function normalize(value: string) {
-  return value.toLowerCase().replace(/[\u064B-\u0652\u0640]/g, "")
-    .replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/[\s-]+/g, "");
-}
-
-export function bloomMonthlyPrice(vehicle: PublicVehicle, financeCompany: PublicSite["financeCompany"]) {
-  if (vehicle.price == null || vehicle.price <= 0) return null;
-  const months = Math.min(financeCompany?.maxTermMonths ?? 60, 60);
-  return estimateMonthlyInstallment({
-    financeCompany,
-    vehiclePrice: vehicle.price,
-    downPayment: vehicle.price * FINANCE_DOWN_PAYMENT,
-    termMonths: months,
-  })?.monthlyInstallment ?? null;
-}
-
-function matchesFilters(vehicle: PublicVehicle, filters: Filters, company: PublicSite["financeCompany"]) {
-  const text = normalize([vehicle.make, vehicle.model, vehicle.year, vehicle.trim].join(" "));
-  if (filters.query && !text.includes(normalize(filters.query))) return false;
-  if (filters.make && vehicle.make !== filters.make) return false;
-  if (filters.fuel && vehicle.fuelType !== filters.fuel) return false;
-  if (!filters.budget) return true;
-  const amount = filters.payment === "cash" ? vehicle.price : bloomMonthlyPrice(vehicle, company);
-  return amount != null && amount <= filters.budget;
-}
-
-function sortedVehicles(vehicles: PublicVehicle[], sort: string) {
-  if (sort === "price") return [...vehicles].sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
-  if (sort === "mileage") return [...vehicles].sort((a, b) => (a.mileage ?? Infinity) - (b.mileage ?? Infinity));
-  return vehicles;
-}
-
-function VehicleCard({ vehicle, copy, href, props, saved, onSave }: {
-  vehicle: PublicVehicle; copy: Localize; href: SiteHref; props: ThemeProps; saved: boolean; onSave: () => void;
-}) {
-  const title = [vehicle.make, vehicle.model, vehicle.year].join(" ");
-  const image = vehicle.imageUrls?.[0];
-  const monthly = props.site.sections?.["finance.calculator"] === true ? bloomMonthlyPrice(vehicle, props.site.financeCompany) : null;
-  return <article className="card">
-    <div className="ph">{image ? <img src={image} alt={title} loading="lazy" /> : <Car aria-hidden="true" />}</div>
-    <div className="in">
-      <h3><Link href={href("/inventory/" + encodeURIComponent(vehicle.slug))}><bdi>{title}</bdi></Link></h3>
-      <p className="meta">
-        {vehicle.websiteCondition && <span>{conditionName(vehicle.websiteCondition, copy)}</span>}
-        {vehicle.mileage != null && <span><bdi>{vehicle.mileage.toLocaleString("en-US")}</bdi> {copy("كم", "km")}</span>}
-        {vehicle.fuelType && <span>{vehicle.fuelType}</span>}
-      </p>
-      <div className="row">
-        <div>
-          <p className="price"><bdi>{props.formatPrice(vehicle.price)}</bdi></p>
-          {monthly != null && <p className="per">{copy("تقديرياً", "About")} <bdi>{props.formatPrice(Math.round(monthly))}</bdi> {copy("شهرياً", "a month")}</p>}
-        </div>
-        <button type="button" className="fav" aria-label={copy("حفظ ", "Save ") + title} aria-pressed={saved} onClick={onSave}>
-          <Heart className="i" fill={saved ? "currentColor" : "none"} />
-        </button>
-      </div>
-    </div>
-  </article>;
-}
+import { BloomHome } from "./bloom-showroom-home";
+import { CONDITIONS, conditionName, matchesFilters, readFilters, sortedVehicles, VehicleCard, type Filters, type Localize, type Payment, type SiteHref } from "./bloom-showroom-inventory";
 
 export function BloomShowroomTheme(props: ThemeProps) {
   const copy: Localize = (ar, en) => props.isArabic ? ar : en;
@@ -194,65 +106,6 @@ export function BloomShowroomTheme(props: ThemeProps) {
     target="_blank" rel="noopener noreferrer">{copy("اسأل عبر واتساب", "Ask on WhatsApp")}</a>
     : contactEnabled ? <Link className="btn pri" href={href("/contact")}>{t.contactSales}</Link> : null;
 
-  function renderHome() {
-    const maximum = payment === "cash" ? MAX_CASH_BUDGET : MAX_MONTHLY_BUDGET;
-    const budget = effectiveFilters.budget > 0 ? Math.min(effectiveFilters.budget, maximum) : maximum;
-    return <main>
-      <section className={heroVehicle ? "hero" : "hero no-photo"}>
-        {heroVehicle && <div className="pic"><img src={heroVehicle.imageUrls[0]} alt={[heroVehicle.make, heroVehicle.model].join(" ")} fetchPriority="high" /></div>}
-        <div className="wrap"><h1>{profile.heroTitle && profile.heroTitle !== profile.dealershipName ? profile.heroTitle : copy("سيارتك القادمة، واضحة من أول نظرة", "Your next car, clear from the first look")}</h1>
-          <p>{profile.heroSubtitle && profile.heroSubtitle !== "Browse public inventory and contact the dealership directly."
-            ? profile.heroSubtitle : copy("تصفّح السيارات المتاحة واعرف تفاصيلها قبل زيارة المعرض.", "Explore available cars and see their details before you visit.")}</p></div>
-      </section>
-      <form className={"find wrap" + (publishedPrice ? financeEnabled ? "" : " cash-only" : " no-budget")} onSubmit={searchInventory}>
-        {conditionControls}
-        {publishedPrice && <>{financeEnabled && <div className="seg" role="group" aria-label={copy("طريقة الدفع", "Payment type")}>
-          <button type="button" aria-pressed={filters.payment === "cash"} onClick={() => changeFilters({ payment: "cash", budget: 0 })}>{copy("كاش", "Cash")}</button>
-          <button type="button" aria-pressed={filters.payment === "monthly"} onClick={() => changeFilters({ payment: "monthly", budget: 0 })}>{copy("شهرياً", "Monthly")}</button>
-        </div>}<label className="fld bud"><span>{copy("الميزانية", "Budget")} <bdi>{effectiveFilters.budget ? props.formatPrice(budget) : copy("أي ميزانية", "Any budget")}</bdi></span>
-          <input type="range" min={payment === "cash" ? 1000 : 50} max={maximum} step={payment === "cash" ? 500 : 10}
-            value={budget} onChange={event => changeFilters({ payment, budget: event.currentTarget.valueAsNumber === maximum ? 0 : event.currentTarget.valueAsNumber })} />
-        </label></>}
-        {makeField}
-        <label className="fld"><span>{copy("الوقود", "Fuel")}</span><select value={filters.fuel}
-          onChange={event => changeFilters({ fuel: event.currentTarget.value })}>
-          <option value="">{copy("كل الأنواع", "All types")}</option>
-          {fuelOptions.map(fuel => <option key={fuel} value={fuel}>{fuel}</option>)}
-        </select></label>
-        <button className="btn pri" id="go" type="submit"><Search className="i" />{copy("اعرض السيارات", "Show cars")} <bdi>({results.length})</bdi></button>
-      </form>
-      <div className="wrap quick chips">{[...fuelOptions.map(fuel => ({ fuel })), ...makeOptions.map(make => ({ make }))].map(option => {
-        const label = "fuel" in option ? option.fuel : option.make;
-        return <Link className="chip" key={label} href={href("/inventory", { ...readFilters(new URLSearchParams()), ...option })}>{label}</Link>;
-      })}</div>
-      <section className="sec wrap"><div className="hd"><h2>{copy("وصلت حديثاً", "Just arrived")}</h2><Link className="link" href={href("/inventory")}>{copy("كل السيارات", "All cars")}</Link></div>
-        {featured.length ? <div className="bento">{featured.map(card)}</div> : <p className="empty">{t.noVehicles}</p>}
-      </section>
-      {heroVehicle && <section className="clear"><figure><img src={heroVehicle.imageUrls[1] ?? heroVehicle.imageUrls[0]} alt="" loading="lazy" /></figure>
-        <div className="txt"><h2>{copy("بطاقة وضوح مع كل سيارة", "A clear card with every car")}</h2>
-          <p className="lead">{copy("راجع المعلومات المنشورة واتصل بالمعرض لتأكيد التفاصيل.", "Review the published information and contact the dealership to confirm the details.")}</p>
-          <dl>{[
-            [Battery, copy("صحة البطارية", "Battery health")],
-            [ClipboardCheck, copy("الفحص والأوراق", "Inspection and papers")],
-            [Plug, copy("منفذ الشحن", "Charging port")],
-            [ShieldCheck, copy("الكفالة", "Warranty")],
-          ].map(([Icon, label]) => { const InfoIcon = Icon as typeof Battery; return <div className="fact" key={String(label)}><dt><InfoIcon className="i" />{String(label)}</dt></div>; })}</dl>
-          <Link className="btn pri" href={href("/inventory/" + encodeURIComponent(heroVehicle.slug))}>{copy("شاهد مثالاً", "See an example")}</Link>
-        </div></section>}
-      <section className="sec wrap"><h2>{copy("كيف تشتري من المعرض", "How buying works")}</h2>
-        <ul className="steps">{[
-          [copy("اختر", "Choose"), copy("تصفّح السيارات وقارن تفاصيلها.", "Browse cars and compare their details.")],
-          [copy("عاين وجرّب", "See and drive"), copy("اسأل المعرض عن الفحص وتجربة القيادة.", "Ask the dealership about inspection and a test drive.")],
-          [copy("استلم", "Take it home"), copy("اتفق مع المعرض على الدفع والاستلام.", "Arrange payment and collection with the dealership.")],
-        ].map(([title, body]) => <li key={title}><h3>{title}</h3><p>{body}</p></li>)}</ul></section>
-      {(financeEnabled || tradeEnabled) && <section className="sec tint"><div className="wrap money">
-        {financeEnabled && <BloomFinance props={props} copy={copy} />}
-        {tradeEnabled && <div className="panel" id="trade"><h2>{copy("استبدل سيارتك", "Trade in your car")}</h2><BloomLeadForm props={props} copy={copy} type="trade_in" /></div>}
-      </div></section>}
-      {renderShowroom()}
-    </main>;
-  }
-
   function renderShowroom() {
     return <section className="sec wrap show" id="showroom"><div><h2>{copy("زورونا في المعرض", "Visit the showroom")}</h2>
       <address>{site.sections?.["dealership.address"] !== false && profile.address && <div><MapPin className="i" />{profile.address}</div>}
@@ -299,7 +152,7 @@ export function BloomShowroomTheme(props: ThemeProps) {
       <button type="button" className="icon" id="menuBtn" aria-controls="menu" aria-expanded={props.mobileNavOpen} aria-label={copy("القائمة", "Menu")}
         onClick={() => props.setMobileNavOpen(!props.mobileNavOpen)}><Menu className="i" /></button>
     </div><div id="menu" hidden={!props.mobileNavOpen} onClick={() => props.setMobileNavOpen(false)}>{nav}</div></header>
-    {home ? renderHome()
+    {home ? <BloomHome {...{ props, copy, payment, effectiveFilters, heroVehicle, publishedPrice, financeEnabled, searchInventory, conditionControls, filters, changeFilters, makeField, fuelOptions, results, makeOptions, href, featured, card, tradeEnabled, renderShowroom }} />
       : page === "inventory" ? detail ? <BloomDetail key={detail.id} props={props} copy={copy} vehicle={detail} contact={contact}
         listHref={href("/inventory", filters)} financeHref={href("/finance")} driveEnabled={driveEnabled}
         related={inventory.filter(vehicle => vehicle.id !== detail.id).slice(0, 3).map(card)} /> : renderList()

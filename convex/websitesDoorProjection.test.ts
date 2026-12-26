@@ -45,6 +45,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   if (ORIGINAL_SECRET === undefined) delete process.env.TURNSTILE_SECRET_KEY;
   else process.env.TURNSTILE_SECRET_KEY = ORIGINAL_SECRET;
   if (ORIGINAL_REGISTRAR_MODE === undefined) delete process.env.DOMAIN_REGISTRAR_MODE;
@@ -263,8 +264,33 @@ describe("three-field indexes: a row whose orgId disagrees with its settings lin
   });
 });
 
+test("Bloom is exclusive across selection, direct writes, previews, publishing and existing snapshots", async () => {
+  const cell = await owner();
+  const args = { orgId: cell.orgId };
+  const draft = { ...args, templateId: BLOOM_WEBSITE_TEMPLATE_ID };
+  for (const config of ["", "another-org", cell.orgId + ",another-org"]) {
+    vi.stubEnv("BLOOM_SHOWROOM_ORG_ID", config);
+    expect((await cell.as.query(api.websites.getStatus, args)).canUseBloom).toBe(false);
+    await expect(cell.as.mutation(api.websites.saveDraft, draft)).rejects.toThrow("Template unavailable");
+  }
+  vi.stubEnv("BLOOM_SHOWROOM_ORG_ID", cell.orgId);
+  expect((await cell.as.query(api.websites.getStatus, args)).canUseBloom).toBe(true);
+  await cell.as.mutation(api.websites.saveDraft, draft);
+  await cell.as.mutation(api.websites.publish, args);
+  expect((await submitLead(cell, { host: HOST })).leadId).toBeTruthy();
+  vi.stubEnv("BLOOM_SHOWROOM_ORG_ID", "");
+  await expect(submitLead(cell, { host: HOST })).rejects.toThrow("Website is not active");
+  await expect(cell.as.query(api.websites.preview, args)).rejects.toThrow("Template unavailable");
+  await expect(cell.as.mutation(api.websites.publish, args)).rejects.toThrow("Template unavailable");
+  expect(await cell.t.query(api.websites.resolveDomain, { host: HOST })).toBeNull();
+  await cell.as.mutation(api.websites.saveDraft, { ...args, templateId: "modern-showroom" });
+  await cell.as.mutation(api.websites.publish, args);
+  expect(await cell.t.query(api.websites.resolveDomain, { host: HOST })).toBeTruthy();
+});
+
 test("Bloom draft and published responses protect hidden prices and preserve explicit local condition", async () => {
   const cell = await owner();
+  vi.stubEnv("BLOOM_SHOWROOM_ORG_ID", cell.orgId);
   const vehicleId = await addVehicle(cell, "BLOOMNEW", { websiteCondition: "new" });
   const legacyId = await addVehicle(cell, "BLOOMLEGACY");
   const usedId = await addVehicle(cell, "BLOOMUSED", { websiteCondition: "used" });
@@ -297,6 +323,7 @@ test("Bloom draft and published responses protect hidden prices and preserve exp
 
 test("Bloom transforms only hidden website prices and leaves other templates' pricing response intact", async () => {
   const cell = await owner();
+  vi.stubEnv("BLOOM_SHOWROOM_ORG_ID", cell.orgId);
   const vehicleId = await addVehicle(cell, "BLOOMPRICE");
   for (const [templateId, showPrice, expectedPrice] of [
     [BLOOM_WEBSITE_TEMPLATE_ID, true, 7000],

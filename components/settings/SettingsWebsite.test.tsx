@@ -176,6 +176,16 @@ describe("a save holds only what the owner changed", () => {
     });
   });
 
+  test("Bloom Showroom appears only when the server grants this dealership access", () => {
+    open(LOOK);
+    const bloom = () => screen.queryByRole("option", { name: "Bloom Showroom" });
+    expect(bloom()).toBeNull();
+    push({ ...site, canUseBloom: true });
+    expect(bloom()?.getAttribute("value")).toBe("bloom-showroom");
+    push({ ...site, canUseBloom: false });
+    expect(bloom()).toBeNull();
+  });
+
   test("the finance company can be taken off, and one that is switched off cannot be chosen", async () => {
     server.rows[STATUS] = withSettings({ activeFinanceCompanyId: "c1" });
     open(LOOK);

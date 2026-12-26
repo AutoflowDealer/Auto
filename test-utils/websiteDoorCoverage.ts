@@ -98,6 +98,9 @@ cover(["purchaseDomain"], ["search.available"], proof(LEAD_STATE, "purchaseDomai
 cover(["purchaseDomain"], ["read websiteSettings:by_org[orgId]", "read websiteDomains:by_org_primary[isPrimary,orgId]"], EACH_DOOR("purchaseDomain"));
 
 // ─── saveDraft ───────────────────────────────────────────────────────────────
+const BLOOM_ACCESS = proof(PROJECTION, "Bloom is exclusive across selection, direct writes, previews, publishing and existing snapshots");
+cover(["saveDraft"], ["args.templateId"], BLOOM_ACCESS);
+cover(["getStatus", "saveDraft", "publish", "preview", "resolveDomain", "createPublicLead"], ["process.env.BLOOM_SHOWROOM_ORG_ID"], BLOOM_ACCESS);
 const DRAFT_REFUSALS = proof(TENANCY, "saveDraft | ${label} | refuses ${what} and writes nothing");
 cover(["saveDraft"], ["company"], proof(GUARDS, "saveDraft | company: a finance company id that no longer exists is refused and nothing is written"));
 cover(["saveDraft"], ["company.isActive"], proof(GUARDS, "saveDraft | company.isActive: an inactive finance company of this dealership is refused and nothing is written"));
