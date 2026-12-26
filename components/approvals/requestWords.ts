@@ -2,8 +2,11 @@ import { dayAndMonth, type Wording } from "@/components/dashboard/showroom/wordi
 import { interpolate } from "@/lib/i18n/interpolate";
 import { translateVehicleStatus } from "@/lib/i18n/statusLabels";
 import { formatMoneyDisplay } from "@/lib/moneyDisplay";
-import type { Read, Request } from "./approvalItems";
+import type { Decided, Kind, Read, Request } from "./approvalItems";
 import type { Rest } from "./useApprovalReads";
+
+/** A request that waits, or one from the history, which has an `outcome`. */
+export type Told = Request | Decided;
 
 /** How this dealership's requests are put into words. `ownCurrency` is missing until its settings are here. */
 export type Say = Wording & Readonly<{ currency: string; ownCurrency?: string; timeZone: string }>;
@@ -18,11 +21,14 @@ export const plain = ({ text, values }: Said): string =>
     Object.fromEntries(Object.entries(values).map(([name, value]) => [name, `\u2068${value}\u2069`])),
   );
 
-const money = ({ currency, locale }: Say, item: Request, amount: number) =>
+export const kindsNamed = ({ t, locale }: Say, kinds: readonly Kind[]): string =>
+  new Intl.ListFormat(locale, { type: "conjunction" }).format(kinds.map((kind) => t(`ApvKind_${kind}`)));
+
+const money = ({ currency, locale }: Say, item: Told, amount: number) =>
   formatMoneyDisplay(amount, item.currency ?? currency, locale);
 
 /** The names and figures a request's sentences may use. A missing figure is left out, never written as nothing. */
-function valuesOf(say: Say, item: Request): Record<string, string> {
+function valuesOf(say: Say, item: Told): Record<string, string> {
   const { t, locale, timeZone } = say;
   const car = item.vehicleLabel?.trim();
   const date = item.newDueDate ?? item.promisedDate;
@@ -39,7 +45,7 @@ function valuesOf(say: Say, item: Request): Record<string, string> {
 const COLLECTIONS = ["REFUND", "RESCHEDULE", "CANCEL_RECEIVABLE"];
 
 /** Which family of texts a request uses. */
-function familyOf({ kind, requestType }: Request): string {
+function familyOf({ kind, requestType }: Told): string {
   if (kind === "VEHICLE_EDIT") return requestType === "CREATE" ? "VEHICLE_CREATE" : "VEHICLE_UPDATE";
   if (kind === "COLLECTION") return `COLLECTION_${COLLECTIONS.includes(requestType ?? "") ? requestType : "OTHER"}`;
   return kind;
@@ -52,13 +58,19 @@ function saidWith(say: Say, name: string, values: Record<string, string>): Said 
   return { text: whole ? text : say.t(`${name}_BARE`), values };
 }
 
-function questionOf(say: Say, item: Request, values: Record<string, string>): Said {
-  if (item.kind === "PAYROLL")
-    return { text: say.t(item.requestType === "NEEDS_REAPPROVAL" ? "ApvAsk_PAYROLL_AGAIN" : "ApvAsk_PAYROLL"), values };
+/** What was asked. The questions that say a request waits have other words once it was answered. */
+export function questionOf(say: Say, item: Told): Said {
+  const values = valuesOf(say, item);
+  const past = "outcome" in item;
+  if (item.kind === "PAYROLL") {
+    const again = item.requestType === "NEEDS_REAPPROVAL" ? "ApvAsk_PAYROLL_AGAIN" : "ApvAsk_PAYROLL";
+    return { text: say.t(past ? "ApvPast_PAYROLL" : again), values };
+  }
+  if (item.kind === "MANUAL_JOURNAL" && past) return saidWith(say, "ApvPast_MANUAL_JOURNAL", values);
   if (item.kind !== "CASH_DRAWER") return saidWith(say, `ApvAsk_${familyOf(item)}`, values);
   const { difference } = item;
-  if (difference === undefined) return { text: say.t("ApvAsk_CASH_DRAWER"), values };
-  if (difference === 0) return { text: say.t("ApvAsk_CASH_DRAWER_EVEN"), values };
+  if (difference === undefined) return { text: say.t(past ? "ApvPast_CASH_DRAWER" : "ApvAsk_CASH_DRAWER"), values };
+  if (difference === 0) return { text: say.t(past ? "ApvPast_CASH_DRAWER_EVEN" : "ApvAsk_CASH_DRAWER_EVEN"), values };
   const amount = money(say, item, Math.abs(difference));
   return { text: say.t(difference < 0 ? "ApvAsk_CASH_DRAWER_SHORT" : "ApvAsk_CASH_DRAWER_OVER"), values: { ...values, amount } };
 }
@@ -116,7 +128,7 @@ export function wordsOf(say: Say, item: Request, rest?: Read<Rest>): RequestWord
   const yes = kind === "PROFIT" && item.amount === undefined ? "ApvYes_PROFIT_BARE" : `ApvYes_${family}`;
   return {
     kind: t(`ApvKind_${kind}`),
-    question: questionOf(say, item, values),
+    question: questionOf(say, item),
     ok: plain(saidWith(say, `ApvOk_${family}`, values)),
     refuse: t(deposit ? "ApvRefuse_DEPOSIT" : "ApvRefuse"),
     yesTitle: t(deposit || costs ? "ApvIfConfirm" : "ApvIfYes"),
@@ -128,7 +140,7 @@ export function wordsOf(say: Say, item: Request, rest?: Read<Rest>): RequestWord
 }
 
 /** The figures under a question: what the feed gave, then what the kind's own read adds. */
-export function factsOf(say: Say, item: Request, rest: Rest): Fact[] {
+export function factsOf(say: Say, item: Told, rest: Rest): Fact[] {
   const { t, locale, timeZone } = say;
   const { kind } = item;
   const facts: Fact[] = [];
@@ -152,7 +164,7 @@ export function factsOf(say: Say, item: Request, rest: Rest): Fact[] {
     // `changesOf` has these beside what they replace, once the whole request is here.
     if (!rest.edit) {
       sum("ApvBoxPrice", item.amount);
-      sum("ApvBoxCost", item.purchaseCost);
+      sum("outcome" in item ? "ApvPastBoxCost" : "ApvBoxCost", item.purchaseCost);
       sum("ApvBoxLowestProfit", item.minimumProfit);
       add("ApvField_notes", item.reason);
     }
@@ -185,7 +197,7 @@ const isBlank = (value: unknown) => value === undefined || value === null || val
  * What a car edit would change, against the car as it is saved now; for a car that is not there yet, its details.
  * The server already left out costs this person may not see.
  */
-export function changesOf(say: Say, { payload, vehicle }: NonNullable<Rest["edit"]>, item: Request): Fact[] {
+export function changesOf(say: Say, { payload, vehicle }: NonNullable<Rest["edit"]>, item: Told): Fact[] {
   const { t } = say;
   const before = (vehicle ?? {}) as Record<string, unknown>;
   const word = (field: string, value: unknown) => {
