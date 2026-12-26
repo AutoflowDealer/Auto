@@ -502,6 +502,22 @@ test("a search survives a list that failed and was asked for again", () => {
   expect(row("Young")).toBeNull();
 });
 
+test("the dashboard age link uses stock days and keeps unknown ages out of exact counts", () => {
+  params = new URLSearchParams("status=AVAILABLE&sort=oldest&minAge=39");
+  state.answers["vehicles:list"] = [car("Young", 75), car("Old", 38)];
+  state.answers["vehicleStock:rows"] = undefined;
+  const view = render(<VehiclesPage />);
+  expect(screen.getByText("Loading inventory...", { selector: "[role=status]" })).toBeTruthy();
+  expect(screen.queryByText(/^No car matches/)).toBeNull();
+  state.answers["vehicleStock:rows"] = rows([facts("Young", 3), facts("Old", 39)]);
+  view.rerender(<VehiclesPage />);
+  expect(row("Young")).toBeNull();
+  expect(row("Old")).toBeTruthy();
+  state.answers["vehicleStock:rows"] = rows([facts("Old", 39)], { notRead: ["Young"] });
+  view.rerender(<VehiclesPage />);
+  expect(screen.getByText("1 car so far")).toBeTruthy();
+});
+
 test("a link followed on the open page is obeyed, and one that asks for every car shows the sold ones too", () => {
   state.answers["vehicles:list"] = [car("Young", 10), car("Old", 70, { status: "RESERVED" }), car("Gone", 90, { status: "SOLD" })];
   state.answers["vehicleStock:counts"] = counts({ reserved: 1 });

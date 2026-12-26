@@ -12,20 +12,18 @@
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { vehicleCreatedAt } from "./aggregates";
+import { daysInStockReader } from "./vehicleStock";
 import { LEAD_STAGES } from "./constants";
 import { pendingDepositResolution } from "./domains/deal";
 import { toThousandths } from "./utils/dashboardExpenseSummary";
 import { financierDisplay } from "./utils/financierDisplay";
 import { ACTIVE_LEADS_CAP } from "./utils/leadStageHelpers";
-import { calendarDateInTimeZone, getOrgTimeZone, startOfCalendarDateInZone } from "./utils/orgBusinessDay";
+import { calendarDateInTimeZone, getOrgTimeZone, resolveOrgTimeZone, startOfCalendarDateInZone } from "./utils/orgBusinessDay";
 import { PERMISSIONS } from "./utils/permissions";
 import { createOrgUserReader, requireTenantAuth } from "./utils/tenancy";
 import { AGED_STOCK_DAYS } from "./utils/vehicleAgingRead";
 import { applicationReason, type DealReason } from "../lib/deals/applicationReason";
 import { daysSinceLeadActivity, isStaleLead } from "../lib/leads/staleLead";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const SOLD_CARS_PER_MONTH_CAP = 200;
 /**
@@ -358,22 +356,21 @@ export const agingStock = query({
       .take(AVAILABLE_VEHICLES_CAP + 1);
     const complete = read.length <= AVAILABLE_VEHICLES_CAP;
     const available = read.slice(0, AVAILABLE_VEHICLES_CAP).filter((vehicle) => !vehicle.isDeleted);
-    const now = Date.now();
-    // Same timestamp and floored days as the ageing histogram (utils/vehicleAgingRead.ts).
-    const listed = available
-      .map((vehicle) => ({
-        vehicle,
-        ageDays: Math.max(0, Math.floor((now - vehicleCreatedAt(vehicle)) / DAY_MS)),
-      }))
-      .filter(({ ageDays }) => ageDays + AGING_LOOKAHEAD_DAYS >= AGED_STOCK_DAYS)
-      .sort((a, b) => b.ageDays - a.ageDays);
-
-    // The schema requires a number, so "no asking price" is stored as zero or less.
-    const prices = listed.map(({ vehicle }) => vehicle.sellingPrice).filter((price) => price > 0);
     const settings = await ctx.db
       .query("orgSettings")
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
       .unique();
+    const stockOf = daysInStockReader(resolveOrgTimeZone(settings?.timezone));
+    const listed = available
+      .flatMap((vehicle) => {
+        const stock = stockOf(vehicle);
+        if (!stock || stock.days + AGING_LOOKAHEAD_DAYS < AGED_STOCK_DAYS) return [];
+        return [{ vehicle, ageDays: stock.days }];
+      })
+      .sort((a, b) => b.ageDays - a.ageDays);
+
+    // The schema requires a number, so "no asking price" is stored as zero or less.
+    const prices = listed.map(({ vehicle }) => vehicle.sellingPrice).filter((price) => price > 0);
 
     return {
       availableCount: available.length,

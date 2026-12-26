@@ -31,12 +31,12 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-async function setup() {
+async function setup(timezone?: string) {
   const t = convexTestWithComponents(schema, modules);
   const dealer = async (name: string) => {
     const ids = await t.run(async (ctx) => {
       const orgId = await ctx.db.insert("organizations", { name, createdAt: 0 });
-      await ctx.db.insert("orgSettings", { orgId, currency: "JOD", currencySymbol: "JD", enabledPaymentTypes: ["CASH"] });
+      await ctx.db.insert("orgSettings", { orgId, currency: "JOD", currencySymbol: "JD", enabledPaymentTypes: ["CASH"], timezone });
       const userId = await ctx.db.insert("users", { clerkId: `${name}_seller`, email: `${name}@example.test`, name: `${name} seller` });
       const sellerRoleId = await ctx.db.insert("roles", { orgId, name: "seller", permissions: [] });
       await ctx.db.insert("memberships", { orgId, userId, roleId: sellerRoleId });
@@ -401,6 +401,22 @@ describe("quietLeads", () => {
 
 describe("agingStock", () => {
   const aged = (days: number) => ({ createdAt: NOW - days * DAY });
+
+  test.each([["Asia/Amman", 12], ["UTC", 15]] as const)("uses arrival and dealership days in %s", async (zone, hours) => {
+    const { mine } = await setup(zone);
+    const sourced = { ...aged(75), sourceType: "SOURCED" as const };
+    await mine.vehicle({ ...sourced, arrivedAt: NOW - 3 * DAY });
+    // An arrival one millisecond before local midnight qualifies a day earlier.
+    const midnight = NOW - 39 * DAY + hours * HOUR;
+    await mine.vehicle({ ...sourced, arrivedAt: midnight });
+    const soon = await mine.vehicle({ ...sourced, arrivedAt: midnight - 1 });
+    const old = await mine.vehicle({ ...sourced, arrivedAt: NOW - 60 * DAY + HOUR });
+    const result = await mine.owner.query(api.dashboardShowroom.agingStock, { orgId: mine.orgId });
+    expect(result).toMatchObject({
+      availableCount: 4, agedCount: 1, pricedCount: 2, askingTotal: 20_000,
+      cars: [{ vehicleId: old, ageDays: 60 }, { vehicleId: soon, ageDays: 39 }],
+    });
+  });
 
   test("lists cars reaching 60 days within 21 and sums their asking prices exactly", async () => {
     const { mine, other } = await setup();

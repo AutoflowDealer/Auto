@@ -37,8 +37,8 @@ function isInStock(car: Doc<"vehicles">) {
   return !isOnOrder(car);
 }
 
-async function daysInStockReader(ctx: QueryCtx, orgId: Id<"organizations">) {
-  const timeZone = await getOrgTimeZone(ctx, orgId);
+/** The Cars page and the dashboard count local dates from arrival, or entry if arrival is unknown. */
+export function daysInStockReader(timeZone: string) {
   const dayOf = (at: number) => {
     const { year, month, day } = calendarDateInTimeZone(timeZone, at);
     return Date.UTC(year, month - 1, day) / DAY_MS;
@@ -206,7 +206,7 @@ export const rows = query({
   handler: async (ctx, args) => {
     const caller = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_VEHICLES]);
     if (args.vehicleIds.length > ROW_IDS_CAP) throw new ConvexError("Too many vehicles in one request.");
-    const stockOf = await daysInStockReader(ctx, args.orgId);
+    const stockOf = daysInStockReader(await getOrgTimeZone(ctx, args.orgId));
     const { found, notRead } = await readRowCars(ctx, args.orgId, [...new Set(args.vehicleIds)]);
     const pending = await pendingRequests(ctx, args.orgId);
     const waitingOn = waitingReader(ctx, args.orgId, caller);
@@ -261,7 +261,7 @@ export const counts = query({
   }),
   handler: async (ctx, args) => {
     const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_VEHICLES]);
-    const stockOf = await daysInStockReader(ctx, args.orgId);
+    const stockOf = daysInStockReader(await getOrgTimeZone(ctx, args.orgId));
     const stock = await readStock(ctx, args.orgId);
     const pending = await pendingRequests(ctx, args.orgId);
     const waiting = new Set([...pending.statuses, ...pending.edits].map((request) => request.vehicleId));
