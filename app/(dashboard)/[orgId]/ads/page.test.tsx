@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import { ar, en, MAIN, server } from "@/test-utils/adsSettingsPage";
@@ -66,9 +66,15 @@ test.each([["en", en], ["ar", ar]] as const)("expands a campaign inside the exis
   expect(disclosure.textContent).toContain(words.AdsTrackedLeads);
   expect(disclosure.textContent).toContain(words.AdsLeadTrackingPeriod);
   expect(disclosure.textContent).toContain("2026-12-20 – 2026-12-24");
-  expect(screen.getByRole("link", { name: words.AdsViewCampaignLeads }).getAttribute("href"))
+  expect(within(disclosure).getByRole("link", { name: words.AdsViewCampaignLeads }).getAttribute("href"))
     .toBe("/org-a/ads/campaigns/campaign-a/leads");
-  expect(screen.getByText("New Campaign").closest("summary")?.textContent).toContain(words.AdsLeadTrackingPending);
+  const pendingSummary = screen.getByText("New Campaign").closest("summary");
+  const pendingDisclosure = pendingSummary?.closest("details");
+  if (!pendingSummary || !pendingDisclosure) throw new Error("Expected a pending campaign disclosure.");
+  expect(pendingSummary.textContent).toContain(words.AdsLeadTrackingPending);
+  fireEvent.click(pendingSummary);
+  expect(within(pendingDisclosure).getByRole("link", { name: words.AdsViewCampaignLeads }).getAttribute("href"))
+    .toBe("/org-a/ads/campaigns/campaign-b/leads");
   expect(screen.queryByText(words.AdsSpendingPending)).toBeNull();
 });
 

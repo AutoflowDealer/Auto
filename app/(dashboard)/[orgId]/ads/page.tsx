@@ -179,7 +179,7 @@ function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
                           </>
                         )}
                       </dl>
-                      {connected && canReadLeads && attribution && (
+                      {connected && canReadLeads && (
                         <div className="pb-3 ps-6">
                           <Link href={`/${orgId}/ads/campaigns/${id}/leads`} className={outlineButton}>
                             {t("AdsViewCampaignLeads")}
