@@ -1,3 +1,6 @@
+import { campaignSignals, freshWindow, type Signal } from "./adSignals";
+import { adviceClock, visibleAdvice } from "./adviceState";
+import { signalEvidence } from "../schema/ads.schema";
 import { v } from "convex/values";
 import { internalAction, query, type QueryCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
@@ -146,7 +149,7 @@ async function accountSpend(ctx: QueryCtx, account: Doc<"metaAdAccounts">, conne
   const current = (fence: { generation: number; identityVersion: number; selectionVersion: number }) =>
     isCurrentSpendFence(connection, account, fence);
   const syncFailed = account.status !== "healthy" || connection.status !== "healthy" || Boolean(failure && current(failure));
-  const state = { accountId: account.metaAccountId, name: account.name, currency: account.currency, syncFailed };
+  const state = { accountId: account.metaAccountId, name: account.name, currency: account.currency, syncFailed, candidates: [] as Signal[] };
   if (!window || fetchedAt === undefined || window.currency !== account.currency || !current(window) || !(await hasReadHeadroom(ctx))) {
     return { ...state, report: null };
   }
@@ -168,7 +171,18 @@ async function accountSpend(ctx: QueryCtx, account: Doc<"metaAdAccounts">, conne
     });
   }
   campaigns.sort((a, b) => b.spendMinor - a.spendMinor);
-  return { ...state, report: { since: window.since, until: window.until, fetchedAt, totalMinor, campaigns } };
+  const candidates = !syncFailed && currentSnapshot(connection, account) && freshWindow(account, Date.now())
+    ? campaignSignals(campaigns, cohortSpend, window) : [];
+  return { ...state, candidates, report: { since: window.since, until: window.until, fetchedAt, totalMinor, campaigns } };
+}
+
+export async function accountReports(ctx: QueryCtx, connection: Doc<"metaAdConnections">) {
+  const accounts = (await orgAccounts(ctx, connection.orgId)).filter(account => account.reasonCode !== "deselected");
+  const budget = { remaining: 1800 };
+  // Sales and activity reads share one transaction's budget across accounts.
+  const reports = [];
+  for (const account of accounts) reports.push(await accountSpend(ctx, account, connection, budget));
+  return reports;
 }
 
 export const dashboardSpend = query({
@@ -178,6 +192,7 @@ export const dashboardSpend = query({
     name: v.string(),
     currency: v.string(),
     syncFailed: v.boolean(),
+    advice: v.union(v.null(), v.array(signalEvidence)),
     report: v.union(v.null(), v.object({
       since: v.string(),
       until: v.string(),
@@ -197,14 +212,11 @@ export const dashboardSpend = query({
       requireMetaAdsPilotOrg(orgId);
       const connection = await findConnection(ctx, orgId);
       if (!connection || connection.status === "disconnected") return [];
-      const accounts = (await orgAccounts(ctx, orgId)).filter((account) => account.reasonCode !== "deselected");
-      const budget = { remaining: 1800 };
-      // Sales and activity reads share one transaction's budget across accounts.
-      const reports = [];
-      for (const account of accounts) {
-        reports.push(await accountSpend(ctx, account, connection, budget));
-      }
-      return reports;
+      const clock = await adviceClock(ctx, connection);
+      const reports = await accountReports(ctx, connection);
+      return reports.map(({ candidates, ...report }) => ({
+        ...report, advice: clock ? visibleAdvice(connection, clock.day, candidates) : null,
+      }));
     } catch (error) {
       return rethrowFixed("Meta ads spend report failed", error);
     }

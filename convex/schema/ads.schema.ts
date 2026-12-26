@@ -96,6 +96,16 @@ export const adOwnershipFailureValidator = v.object({
   identityVersion: v.number(),
 });
 
+export const signalKind = v.union(
+  v.literal("qualifiedCost"), v.literal("qualification"), v.literal("expensive"), v.literal("efficient"),
+);
+export const signalCopy = v.object({ en: v.string(), ar: v.string() });
+export const signalEvidence = v.object({
+  campaignId: v.id("adCampaigns"), kind: signalKind,
+  value: v.number(), average: v.number(), count: v.number(), since: v.string(), until: v.string(),
+  copy: v.optional(signalCopy),
+});
+
 export const adsTables = {
   // S2: one row per org. `ciphertext`/`iv` are the AES-GCM sealed token (domain-separated key and
   // AAD, convex/ads/metaAdsCrypto.ts); no plaintext is ever stored. `generation` fences every async
@@ -103,6 +113,11 @@ export const adsTables = {
   metaAdConnections: defineTable({
     orgId: v.id("organizations"),
     generation: v.number(),
+    // One bounded daily snapshot, invalidated by a new connection or identity.
+    dailyAdvice: v.optional(v.object({
+      day: v.string(), generation: v.number(), identityVersion: v.number(), startedAt: v.number(),
+      items: v.array(signalEvidence), attempts: v.number(),
+    })),
     status: metaAdConnectionStatusValidator,
     reasonCode: v.optional(v.string()),
     ciphertext: v.optional(v.string()),
