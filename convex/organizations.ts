@@ -5,6 +5,7 @@ import { Id } from "./_generated/dataModel";
 import { requireTenantAuth, requireOwner, requireOrCreateAuthenticatedUser } from "./utils/tenancy";
 import { PERMISSIONS, DEFAULT_ROLE_TEMPLATES, SYSTEM_OWNER_ROLE_NAME, ACCOUNTANT_COMMISSIONS_MIGRATION } from "./utils/permissions";
 import { notifyManagers, getActorName } from "./utils/notifications";
+import { findActiveDeletionRequest, requireDisconnectedDomain } from "./utils/orgDeletionStatus";
 import { throwAppError, AppErrorCode } from "./utils/errors";
 import { ensureRegistryState } from "./utils/supplierRegistry";
 import {
@@ -12,20 +13,6 @@ import {
   SOCIAL_PLATFORMS,
 } from "./utils/materialization";
 
-const ACTIVE_DELETION_STATUSES = ["PENDING_REVIEW", "APPROVED", "RUNNING"] as const;
-
-async function findActiveDeletionRequest(ctx: MutationCtx, orgId: Id<"organizations">) {
-  for (const status of ACTIVE_DELETION_STATUSES) {
-    const request = await ctx.db
-      .query("organizationDeletionRequests")
-      .withIndex("by_org_status", (q) => q.eq("orgId", orgId).eq("status", status))
-      .first();
-    if (request) {
-      return request;
-    }
-  }
-  return null;
-}
 
 /** Internal lookup (no auth) for server-side flows like account-creation emails. */
 export const getInternal = internalQuery({
@@ -237,6 +224,7 @@ export const remove = mutation({
       throwAppError(AppErrorCode.ORG_NOT_FOUND, "Organization not found.");
     }
 
+    await requireDisconnectedDomain(ctx, args.orgId);
     const existingRequest = await findActiveDeletionRequest(ctx, args.orgId);
     if (existingRequest) {
       throwAppError(AppErrorCode.PENDING_REQUEST_EXISTS, "This organization already has an active deletion request.");

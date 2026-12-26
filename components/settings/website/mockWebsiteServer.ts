@@ -28,6 +28,11 @@ vi.mock("convex/react", async () => {
       return row;
     },
     useConvex: () => ({ watchQuery: (ref: never) => ({ localQueryResult: () => server.rows[getFunctionName(ref)] }) }),
+    useAction: (ref: never) => (args: Record<string, unknown>) => {
+      const name = getFunctionName(ref);
+      server.sent.push([name, args]);
+      return (server.answers[name] ?? (async () => null))();
+    },
     useMutation: (ref: never) => (args: Record<string, unknown>) => {
       const name = getFunctionName(ref);
       server.sent.push([name, args]);
