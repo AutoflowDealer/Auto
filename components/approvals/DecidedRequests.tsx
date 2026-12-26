@@ -1,5 +1,5 @@
 "use client";
-import { useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode, type RefCallback } from "react";
 import { ChevronDown } from "lucide-react";
 import { counted, dayAndMonth, weekday } from "@/components/dashboard/showroom/wording";
 import { ClosedRow } from "@/components/page-kit/ClosedRow";
@@ -95,11 +95,12 @@ function Entry({ page, item, pageKey }: Readonly<{ page: Page; item: Decided; pa
  * What a page lacks, and the way to ask it again. Both stay while the answer is on its way; the button then says so,
  * and does nothing more.
  */
-function Notice({ say, part, onRetry, onBlur }: Readonly<{
+function Notice({ say, part, onRetry, onBlur, triggerRef }: Readonly<{
   say: Say;
   part: HistoryPage;
   onRetry: (event: MouseEvent<HTMLButtonElement>, part: HistoryPage) => void;
   onBlur: (event: FocusEvent<HTMLButtonElement>) => void;
+  triggerRef: RefCallback<HTMLButtonElement>;
 }>) {
   const { lacks, asking } = part;
   if (lacks === "nothing") return null;
@@ -111,6 +112,7 @@ function Notice({ say, part, onRetry, onBlur }: Readonly<{
           {failed ? say.t("ApvPastFailed") : withValues(say.t("ApvPastUnread"), { kinds: kindsNamed(say, lacks) })}
         </p>
         <button
+          ref={triggerRef}
           type="button"
           aria-disabled={asking}
           onClick={asking ? undefined : (event) => onRetry(event, part)}
@@ -190,7 +192,14 @@ function History({ page, receipts }: Readonly<{ page: Page; receipts: Receipts }
   const { pages, end, loading, newer, older } = useDecidedPages(orgId);
   const [pressed, setPressed] = useState(false);
   const list = useRef<HTMLUListElement>(null);
-  const focusRequest = useRef<{ trigger: HTMLButtonElement; pageKey: string } | null>(null);
+  const focusRequest = useRef<{ trigger: HTMLButtonElement; pageKey: string; detaching?: boolean } | null>(null);
+  const trackTrigger = useCallback((node: HTMLButtonElement | null) => {
+    if (!node) return;
+    return () => {
+      const request = focusRequest.current;
+      if (request?.trigger === node) request.detaching = true;
+    };
+  }, []);
   useLayoutEffect(() => {
     const request = focusRequest.current;
     if (!request || request.trigger.isConnected) return;
@@ -204,7 +213,9 @@ function History({ page, receipts }: Readonly<{ page: Page; receipts: Receipts }
     focusRequest.current = pageKey !== undefined && document.activeElement === trigger ? { trigger, pageKey } : null;
   }
   function cancelFocusOnMove(event: FocusEvent<HTMLButtonElement>) {
-    if (event.relatedTarget && focusRequest.current?.trigger === event.currentTarget) focusRequest.current = null;
+    const request = focusRequest.current;
+    // Some browsers blur a focused button as React removes it. Only an earlier blur cancels the handoff.
+    if (request?.trigger === event.currentTarget && !request.detaching) focusRequest.current = null;
   }
   function retry(event: MouseEvent<HTMLButtonElement>, part: HistoryPage) {
     rememberFocus(event, part.key);
@@ -240,7 +251,7 @@ function History({ page, receipts }: Readonly<{ page: Page; receipts: Receipts }
       );
     }
     if (part.lacks !== "nothing") {
-      entries.push(<Notice key={part.key} say={say} part={part} onRetry={retry} onBlur={cancelFocusOnMove} />);
+      entries.push(<Notice key={part.key} say={say} part={part} onRetry={retry} onBlur={cancelFocusOnMove} triggerRef={trackTrigger} />);
     }
   }
   const showOlder = (event: MouseEvent<HTMLButtonElement>) => {
@@ -251,7 +262,7 @@ function History({ page, receipts }: Readonly<{ page: Page; receipts: Receipts }
     <>
       {yours.length > 0 && <Yours page={page} receipts={yours} />}
       <p role="status" className={newer ? "py-2 text-muted-foreground" : "sr-only"}>
-        {newer && t("ApvPastNewer")}
+        {newer && t("ApvPastUpdating")}
       </p>
       <ul ref={list} tabIndex={-1} aria-label={t("ApvPast")}>
         {entries}
@@ -263,6 +274,7 @@ function History({ page, receipts }: Readonly<{ page: Page; receipts: Receipts }
       {end === "more" && (
         // It stays where it is while an older page is on its way, so that focus is not lost.
         <button
+          ref={trackTrigger}
           type="button"
           aria-disabled={loading !== null}
           onClick={loading === null ? showOlder : undefined}

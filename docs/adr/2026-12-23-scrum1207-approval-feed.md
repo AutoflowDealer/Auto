@@ -152,7 +152,7 @@ leaves, and the older pages keep their cursor; they are asked once more, because
 place. What was on the screen stays until every page of the new list has
 answered (*a new answer takes nothing away*, `components/approvals/useDecidedPages.test.tsx`), and the new list reaches
 at least as far back (*new answers over %s reach as far back as before*). Until then a line above the list says that
-newer decisions are being loaded (*newer decisions are said to be on their way from their arrival until they are shown*).
+decisions are updating. A partial history cannot reliably distinguish a newly decided item from one recovered after a retry.
 Pages can overlap. A decision stands once, on the last page that starts after it and could be read, so the whole list is
 newest first even where a page does not know its end (*a gap that lacks a kind which the older page has*, *a page that
 does not know where it ends*). A page that cannot be read says so in its place and can be asked again (*a gap that

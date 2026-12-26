@@ -337,7 +337,7 @@ export const approvalMessages = defineBilingualMessages({
   ApvPastYours: ["You decided just now", "اللي قررته هلأ"],
   ApvPastYoursNote: ["Saved. The list below does not show it yet.", "انحفظ، بس لسا مش ظاهر بالقائمة اللي تحت."],
   ApvPastLoading: ["Loading the decisions…", "عم نجيب القرارات…"],
-  ApvPastNewer: ["Newer decisions are being loaded…", "عم نجيب قرارات أحدث…"],
+  ApvPastUpdating: ["Updating decisions…", "عم نحدّث القرارات…"],
   ApvPastFailed: ["These decisions could not be loaded.", "ما قدرنا نجيب هالقرارات."],
   ApvPastUnread: [
     "We could not read these here: {kinds}. Some decisions may be missing.",

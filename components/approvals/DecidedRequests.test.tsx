@@ -294,6 +294,15 @@ test("an older page gives no focus to a person who had none", async () => {
   expect(document.activeElement).toBe(document.body);
 });
 
+test("a pending older page leaves focus alone after its button is blurred", async () => {
+  const { button, answer } = await askOlder();
+  button.blur();
+  expect(document.activeElement).toBe(document.body);
+  answer(pastPage([SARA]));
+  expect(button.isConnected).toBe(false);
+  expect(document.activeElement).toBe(document.body);
+});
+
 test("focus stays in history if a refresh removes the pending older page", async () => {
   const { button } = await askOlder();
   push(DECIDED, byPage(pastPage([SPORTAGE])));
@@ -384,11 +393,11 @@ test("a day has one heading, and its answers stand newest first, when pages over
   expect(text()).toMatch(/Today.*Kia Sportage.*Sara.*Yesterday.*Omar/);
 });
 
-const NEWER: ["en" | "ar", string][] = [
-  ["en", "Newer decisions are being loaded…"],
-  ["ar", "عم نجيب قرارات أحدث…"],
+const UPDATING: ["en" | "ar", string][] = [
+  ["en", "Updating decisions…"],
+  ["ar", "عم نحدّث القرارات…"],
 ];
-test.each(NEWER)("newer decisions on their way are said above the list, in one lasting line: %s", async (locale, words) => {
+test.each(UPDATING)("a decision update is announced above the list in one lasting line: %s", async (locale, words) => {
   mock.locale = locale;
   await showPast(pastPage([SPORTAGE], { olderThan: TODAY }));
   const line = history().getAllByRole("status")[0];
