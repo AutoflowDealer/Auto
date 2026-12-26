@@ -6,13 +6,6 @@ export function manualContact(lead: Doc<"leads">) {
   return lead.adFollowUp?.customerId === lead.customerId ? lead.adFollowUp : undefined;
 }
 
-export function lastContactAt(lead: Doc<"leads">) {
-  const manual = manualContact(lead)?.contactedAt;
-  const dm = lead.lastDmContact?.customerId === lead.customerId ? lead.lastDmContact.at : undefined;
-  if (dm === undefined) return manual;
-  return manual === undefined ? dm : Math.max(manual, dm);
-}
-
 /** Same projection for the send transaction and legacy replies. A customer alone can't identify a lead. */
 export async function recordDmContact(ctx: MutationCtx, event: Doc<"instagramEvents"> | Doc<"facebookEvents">) {
   const { orgId, leadId, customerId, manualRepliedAt: at } = event;
@@ -43,7 +36,7 @@ export async function recordDmContact(ctx: MutationCtx, event: Doc<"instagramEve
 
 /** A confirmed conversation counts as work without rewriting the lead's edit history or stage. */
 export function leadWork(lead: Doc<"leads">) {
-  const contactedAt = lastContactAt(lead);
+  const contactedAt = manualContact(lead)?.contactedAt;
   const editedAt = lead.updatedAt ?? lead._creationTime;
   return {
     workedAt: contactedAt === undefined ? editedAt : Math.max(editedAt, contactedAt),
