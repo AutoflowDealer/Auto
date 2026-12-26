@@ -116,6 +116,21 @@ test("a Kinetic price ceiling only includes known prices, and hiding all prices 
   expect(filterKineticInventory([car, hidden], "", "Missing", 20000).results).toEqual([car, hidden]);
 });
 
+test.each(["ar", "en"])("the standard inventory sorts makes for %s and removes duplicates", language => {
+  fixture.slug = ["inventory"];
+  const makes = ["Toyota", "أودي", "Audi", "Toyota", "بي إم"];
+  fixture.response = {
+    settings: { templateId: "modern-showroom", defaultLanguage: language, supportedLanguages: [language] },
+    sections: {}, profile: { dealershipName: "Test", branches: [], phones: [] },
+    vehicles: makes.map((make, i) => ({ id: String(i), slug: String(i), make, model: "Test", year: 2025,
+      imageUrls: [], status: "AVAILABLE" })),
+    financeCompany: null, legal: {},
+  };
+  const page = new DOMParser().parseFromString(renderToStaticMarkup(createElement(DealerSitePage)), "text/html");
+  const choices = Array.from(page.querySelectorAll("option"), option => option.value).filter(Boolean);
+  expect(choices).toEqual(language === "ar" ? ["أودي", "بي إم", "Audi", "Toyota"] : ["Audi", "Toyota", "أودي", "بي إم"]);
+});
+
 const inventoryThemes = web.filter(({id}) => ![
   "modern-showroom", "classic-inventory", "premium-minimal", "prestige", "velocity", "avant", "bloom-showroom",
 ].includes(id));
@@ -136,10 +151,13 @@ test.each(inventoryThemes)("$id keeps availability localized and never advertise
     for (const path of ["inventory", "inventory/sold", "inventory/stock"]) {
       fixture.slug = path.split("/");
       const markup = renderToStaticMarkup(createElement(DealerSitePage));
-      const visible = markup.replaceAll(/<style[^>]*>[\s\S]*?<\/style>/g, "").replaceAll(/<[^>]*>/g, " ");
+      const page = new DOMParser().parseFromString(markup, "text/html");
+      for (const element of page.querySelectorAll("style, script")) element.remove();
+      const visible = page.body.textContent ?? "";
       expect(visible.match(/\b(?:SOLD|AVAILABLE)\b/), path).toBeNull();
       if (path === "inventory" && !id.startsWith("kinetic-")) {
-        const soldCard = markup.match(/<article\b[^>]*>[\s\S]*?<\/article>/g)?.find(entry => entry.includes("SoldModel"));
+        const soldCard = Array.from(page.querySelectorAll("article"))
+          .find(entry => entry.textContent?.includes("SoldModel"))?.outerHTML;
         expect(soldCard).toBeDefined();
         expect(soldCard).not.toContain("wf-card-solar-ribbon");
         expect(soldCard).not.toMatch(/متاح الآن|Available now|تمويل متاح|Finance available/i);
