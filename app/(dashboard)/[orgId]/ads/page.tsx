@@ -96,6 +96,16 @@ function AdsConnection({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   );
 }
 
+function Metric({ label, value, note }: Readonly<{ label: string; value: string | number; note?: string }>) {
+  return (
+    <div className="flex flex-wrap gap-x-2">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd><bdi>{value}</bdi></dd>
+      {note && <dd className="basis-full pb-2 text-xs text-muted-foreground">{note}</dd>}
+    </div>
+  );
+}
+
 function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
   orgId: Id<"organizations">;
   connected: boolean;
@@ -109,8 +119,13 @@ function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
 
   if (!connected && published.length === 0) return null;
 
+  const dash = t("AdsNoQualifiedLeadCost");
+  const percent = new Intl.NumberFormat(isRtl ? "ar" : "en-US", { style: "percent", maximumFractionDigits: 1 });
   const displayed = (minor: number, currency: string) =>
     formatInCurrency(isRtl ? "ar" : "en-US", currency, fromMinorUnits(minor, currency), supportedCurrencyScale(currency) ?? 2);
+
+  const cost = (minor: number | null | undefined, currency: string) =>
+    minor == null ? dash : displayed(minor, currency);
 
   return (
     <>
@@ -140,7 +155,7 @@ function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
             {accounts.length > 1 && <h3 className="break-words font-semibold"><bdi>{name}</bdi></h3>}
             {!report.campaigns?.length ? <p className="text-muted-foreground">{t("AdsCampaignsEmpty")}</p> : (
               <ul className="divide-y">
-                {report.campaigns.map(({ id, name, spendMinor, attribution }) => (
+                {report.campaigns.map(({ id, name, spendMinor, conversations, costPerConversationMinor, attribution }) => (
                   <li key={id} className="min-w-0">
                     <details className="group/campaign">
                       <summary className="block cursor-pointer list-none space-y-1 rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-(--show-accent-text) [&::-webkit-details-marker]:hidden">
@@ -152,11 +167,13 @@ function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
                           <bdi className="shrink-0">{displayed(spendMinor, currency)}</bdi>
                         </span>
                         <span className="flex flex-wrap gap-x-4 ps-6 text-sm text-muted-foreground">
+                          {conversations === 0 ? <span>{t("AdsNoConversations")}</span> : (
+                            <span>{t("AdsCostPerConversation")} <bdi>{cost(costPerConversationMinor, currency)}</bdi></span>
+                          )}
                           {attribution ? (
                             <>
                               <span>{t("AdsQualifiedLeads")} <bdi>{attribution.qualified}</bdi></span>
-                              <span>{t("AdsCostPerQualified")} <bdi>{attribution.costPerQualifiedMinor === null ?
-                                t("AdsNoQualifiedLeadCost") : displayed(attribution.costPerQualifiedMinor, currency)}</bdi></span>
+                              <span>{t("AdsCostPerQualified")} <bdi>{cost(attribution.costPerQualifiedMinor, currency)}</bdi></span>
                             </>
                           ) : t("AdsLeadTrackingPending")}
                         </span>
@@ -166,18 +183,14 @@ function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
                           <dt className="text-muted-foreground">{t("AdsSpendPeriod")}</dt>
                           <dd><bdi>{report.since} – {report.until}</bdi></dd>
                         </div>
-                        {attribution && (
-                          <>
-                            <div className="flex flex-wrap gap-x-2">
-                              <dt className="text-muted-foreground">{t("AdsTrackedLeads")}</dt>
-                              <dd><bdi>{attribution.leads}</bdi></dd>
-                            </div>
-                            <div className="flex flex-wrap gap-x-2">
-                              <dt className="text-muted-foreground">{t("AdsLeadTrackingPeriod")}</dt>
-                              <dd><bdi>{attribution.since} – {report.until}</bdi></dd>
-                            </div>
-                          </>
-                        )}
+                        <Metric label={t("AdsConversationStarts")} value={conversations ?? t("AdsMetricUnavailable")}
+                          note={conversations == null ? undefined : t("AdsConversationNote")} />
+                        {attribution && <Metric label={t("AdsLeadTrackingPeriod")} value={attribution.since + " – " + report.until} />}
+                        <Metric label={t("AdsTrackedLeads")} value={attribution?.leads ?? dash} />
+                        <Metric label={t("AdsQualificationRate")} value={attribution?.qualificationRate == null ?
+                          dash : percent.format(attribution.qualificationRate / 100)} />
+                        <Metric label={t("AdsLinkedSales")} value={attribution?.sales ?? (attribution ? t("AdsMetricUnavailable") : dash)} />
+                        <Metric label={t("AdsCostPerSale")} value={cost(attribution?.costPerSaleMinor, currency)} />
                       </dl>
                       {connected && canReadLeads && (
                         <div className="pb-3 ps-6">
