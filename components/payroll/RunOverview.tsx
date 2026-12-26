@@ -36,7 +36,19 @@ function featured(p: Payroll, runs: Run[]) {
 }
 const heroAction =
   "rounded-lg bg-teal-300 text-slate-950 font-semibold hover:bg-teal-200 focus-visible:ring-white";
-function Spotlight({ p, r }: { p: Payroll; r: Run }) {
+function Spotlight({ p, r: saved }: { p: Payroll; r: Run }) {
+  const items = useQuery(
+    api.payroll.listRunItems,
+    p.activeOrgId ? { orgId: p.activeOrgId, runId: saved._id } : "skip",
+  );
+  const projection = items?.[0];
+  const r = projection
+    ? {
+        ...saved,
+        totalNet: projection.reviewNet,
+        totalGross: projection.reviewGross,
+      }
+    : saved;
   const { t } = p,
     stage = r.status === "PAID" ? 2 : r.status === "APPROVED" ? 1 : 0;
   return (
@@ -54,20 +66,54 @@ function Spotlight({ p, r }: { p: Payroll; r: Run }) {
         <div>
           <p className="text-sm text-indigo-100">{t("PayNet")}</p>
           <p className="text-2xl font-bold tracking-tight sm:text-3xl lg:text-[2rem]">
-            <Money p={p} currency={r.currency} value={r.totalNet} />
+            <Money
+              p={p}
+              currency={r.currency}
+              value={projection ? r.totalNet : undefined}
+            />
           </p>
         </div>
         <div className="border-s border-white/25 ps-5">
           <p className="text-sm text-indigo-100">{t("PayGross")}</p>
           <p className="text-lg font-semibold">
-            <Money p={p} currency={r.currency} value={r.totalGross} />
+            <Money
+              p={p}
+              currency={r.currency}
+              value={projection ? r.totalGross : undefined}
+            />
           </p>
         </div>
       </div>
+      {!!items?.length && (
+        <ul
+          className="flex flex-wrap gap-3 border-y border-white/15 py-4 sm:gap-x-7"
+          aria-label={t("Payslips")}
+        >
+          {items.slice(0, 6).map((i) => (
+            <li key={i._id} className="flex min-w-0 items-center gap-2 text-sm">
+              <span
+                aria-hidden
+                className="grid size-9 shrink-0 place-items-center rounded-full bg-white/15 font-bold text-teal-100"
+              >
+                {i.userName?.slice(0, 1) || "—"}
+              </span>
+              <div className="min-w-0">
+                <p className="max-w-40 truncate text-indigo-100">
+                  {i.userName}
+                </p>
+                <strong>
+                  <Money p={p} currency={r.currency} value={i.net} />
+                </strong>
+              </div>
+            </li>
+          ))}
+          {items.length > 6 && (
+            <li className="self-center text-sm">+{items.length - 6}</li>
+          )}
+        </ul>
+      )}
       {r.status === "NEEDS_REAPPROVAL" ? (
-        <p className="text-sm text-amber-100">
-          {r.reapprovalReason || t("PayrollNeedsReapproval")}
-        </p>
+        <p className="text-sm text-amber-100">{t("PayrollNeedsReapproval")}</p>
       ) : (
         r.status !== "CANCELLED" && (
           <ol className="flex items-center text-xs font-medium sm:text-sm">
@@ -99,7 +145,7 @@ function Spotlight({ p, r }: { p: Payroll; r: Run }) {
                 >
                   {i <= stage && <Check size={12} strokeWidth={3} />}
                 </span>
-                {t("PayrollStatus_" + s)}
+                {t(["PayFirst", "PaySecond", "PayThird"][i])}
               </li>
             ))}
           </ol>
@@ -188,12 +234,14 @@ export function RunOverview({
   onHeld,
   onCreate,
   onTeam,
+  onIssue,
 }: {
   p: Payroll;
   onAdvances: () => void;
   onHeld: () => void;
   onCreate: () => void;
   onTeam: () => void;
+  onIssue: (id: string) => void;
 }) {
   const { t } = p,
     [filter, setFilter] = useState("");
@@ -254,7 +302,12 @@ export function RunOverview({
     <div className="space-y-4">
       <div className="grid gap-4 xl:grid-cols-[1.65fr_1fr]">
         {r ? (
-          <Spotlight p={p} r={r} />
+          <MoneySurfaceErrorBoundary
+            key={r._id}
+            fallback={<State text={t("PayError")} />}
+          >
+            <Spotlight p={p} r={r} />
+          </MoneySurfaceErrorBoundary>
         ) : (
           <OverviewPanel featured className="items-start justify-center">
             <CalendarDays className="text-teal-300" />
@@ -292,6 +345,12 @@ export function RunOverview({
           </ul>
         </OverviewPanel>
       </div>
+      <TeamList
+        p={p}
+        onTeam={onTeam}
+        onIssue={onIssue}
+        onAdvances={onAdvances}
+      />
       <OverviewPanel>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-lg font-semibold">{t("PayHistory")}</h2>
@@ -322,25 +381,43 @@ export function RunOverview({
         ) : (
           <Ledger
             title={t("PayHistory")}
-            columns={["Period", "Gross", "Net", "Status", "Actions"].map((key) => t(key))}
+            columns={["Period", "Gross", "Net", "Status", "Actions"].map(
+              (key) => t(key),
+            )}
           >
             {visible.map((row) => (
               <TableRow key={row._id}>
                 <TableCell className="font-medium">{period(p, row)}</TableCell>
                 <TableCell className="max-md:!text-start">
                   <MobileLabel text={t("Gross")} />
-                  <Money p={p} currency={row.currency} value={row.totalGross} />
+                  <Money
+                    p={p}
+                    currency={row.currency}
+                    value={
+                      row.status === "DRAFT" ||
+                      row.status === "NEEDS_REAPPROVAL"
+                        ? undefined
+                        : row.totalGross
+                    }
+                  />
                 </TableCell>
                 <TableCell className="font-semibold">
                   <MobileLabel text={t("Net")} />
-                  <Money p={p} currency={row.currency} value={row.totalNet} />
+                  {row.status === "DRAFT" ||
+                  row.status === "NEEDS_REAPPROVAL" ? (
+                    <span className="text-xs font-normal text-muted-foreground">
+                      {t("PayReviewNow")}
+                    </span>
+                  ) : (
+                    <Money p={p} currency={row.currency} value={row.totalNet} />
+                  )}
                 </TableCell>
                 <TableCell className="max-md:col-start-2 max-md:row-start-1">
                   <RunBadge status={row.status} />
                   {row.status === "NEEDS_REAPPROVAL" &&
                     row.reapprovalReason && (
                       <p className="ms-auto max-w-52 text-xs text-muted-foreground">
-                        {row.reapprovalReason}
+                        {t("PayrollNeedsReapproval")}
                       </p>
                     )}
                 </TableCell>
@@ -367,5 +444,97 @@ export function RunOverview({
         )}
       </OverviewPanel>
     </div>
+  );
+}
+
+function TeamList({
+  p,
+  onTeam,
+  onIssue,
+  onAdvances,
+}: {
+  p: Payroll;
+  onTeam: () => void;
+  onIssue: (id: string) => void;
+  onAdvances: () => void;
+}) {
+  const { t } = p;
+  if (!p.members?.length) return null;
+  return (
+    <OverviewPanel>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold">{t("PayTeamNow")}</h2>
+        <Button variant="ghost" onClick={onTeam}>
+          {t("MonthlySalaries")}
+          <ChevronRight className="rtl:rotate-180" />
+        </Button>
+      </div>
+      <ul className="divide-y">
+        {p.members.slice(0, 6).map((m) => {
+          const debts = p.advances?.filter(
+            (a) => a.userId === m.userId && a.status === "OUTSTANDING",
+          );
+          return (
+            <li
+              key={m.userId}
+              className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3 sm:grid-cols-[1.4fr_1fr_1fr_auto]"
+            >
+              <div className="flex min-w-0 items-center gap-3 font-medium">
+                <span
+                  aria-hidden
+                  className="grid size-10 shrink-0 place-items-center rounded-full bg-teal-500/10 font-semibold text-teal-800 dark:text-teal-200"
+                >
+                  {m.userName?.slice(0, 1)}
+                </span>
+                <bdi>{m.userName}</bdi>
+              </div>
+              <div className="text-sm">
+                <p className="text-xs text-muted-foreground">
+                  {t("MonthlySalary")}
+                </p>
+                {p.salaryByUser.has(m.userId) ? (
+                  <Money p={p} value={p.salaryByUser.get(m.userId)} />
+                ) : (
+                  t(p.compensation ? "PayMissing" : "Loading")
+                )}
+              </div>
+              {debts?.length ? (
+                <button
+                  type="button"
+                  className="justify-self-start text-start text-sm font-medium text-amber-800 hover:underline dark:text-amber-300"
+                  onClick={onAdvances}
+                >
+                  {t("PayBalance")} ·{" "}
+                  {debts.length === 1 ? (
+                    <Money
+                      p={p}
+                      value={debts[0].outstanding}
+                      currency={debts[0].currency}
+                    />
+                  ) : (
+                    debts.length + " " + t("PayAdvances")
+                  )}
+                </button>
+              ) : (
+                <span className="text-sm text-muted-foreground">
+                  {t(debts ? "PayNoBalance" : "Loading")}
+                </span>
+              )}
+              {p.canManage && (
+                <Button
+                  className="rounded-xl"
+                  variant="outline"
+                  size="sm"
+                  disabled={p.uncertainAdvance || p.submittingAdvance}
+                  onClick={() => onIssue(m.userId)}
+                >
+                  {t("RecordAdvance")}
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </OverviewPanel>
   );
 }

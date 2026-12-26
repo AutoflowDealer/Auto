@@ -1,5 +1,7 @@
 "use client";
 
+import { repaymentTime, todayText } from "./planDates";
+import type { FunctionReturnType } from "convex/server";
 import { useState } from "react";
 import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -83,7 +85,9 @@ export function usePayroll() {
   const [uncertainRecoveryBankNames, setUncertainRecoveryBankNames] = useState<
     Record<string, string>
   >({});
-  // Per-advance partial repayment amount (blank = recover the full balance).
+  const [advDate, setAdvDate] = useState(todayText);
+  const [advNote, setAdvNote] = useState("");
+  const [recoverDates, setRecoverDates] = useState<Record<string, string>>({});
   const [recoverAmounts, setRecoverAmounts] = useState<Record<string, string>>(
     {},
   );
@@ -94,12 +98,19 @@ export function usePayroll() {
     {},
   );
   const [payBankIds, setPayBankIds] = useState<Record<string, string>>({});
-  const [uncertainRun, setUncertainRun] = useState<string | null>(null);
-  const [uncertainRunBankName, setUncertainRunBankName] = useState<
-    string | null
-  >(null);
-  const [runYear, setRunYear] = useState(String(new Date().getFullYear()));
-  const [runMonth, setRunMonth] = useState(String(new Date().getMonth() + 1));
+  const [payment, setPayment] = useState<{
+    runId: Id<"payrollRuns">;
+    approvalRevision?: number;
+    method: PayrollMethod;
+    bankId: string;
+    bankName: string;
+    sending: boolean;
+  } | null>(null);
+  const uncertainRun = payment && !payment.sending ? payment.runId : null;
+  const [runYear, setRunYear] = useState(String(new Date().getUTCFullYear()));
+  const [runMonth, setRunMonth] = useState(
+    String(new Date().getUTCMonth() + 1),
+  );
   const [openRun, setOpenRun] = useState<Id<"payrollRuns"> | null>(null);
 
   const salaryByUser = new Map<Id<"users">, number>(
@@ -114,15 +125,21 @@ export function usePayroll() {
   // Clear a frozen payment only when the server reports a changed status.
   // Missing or loading rows are not evidence that the retry has resolved.
   const pending = uncertainRun && runs?.find((run) => run._id === uncertainRun);
-  if (pending && pending.status !== "APPROVED") {
-    setUncertainRun(null);
-    setUncertainRunBankName(null);
+  if (
+    pending &&
+    (pending.status !== "APPROVED" ||
+      pending.approvalRevision !== payment?.approvalRevision)
+  ) {
+    setPayment(null);
   }
 
   async function saveSalary(userId: string) {
     if (!activeOrgId) return;
-    const value = Number.parseFloat(salaryDrafts[userId]);
-    if (Number.isNaN(value) || value < 0) return;
+    const value = Number(salaryDrafts[userId]);
+    if (!salaryDrafts[userId]?.trim() || !Number.isFinite(value) || value < 0) {
+      toast.error(t("PayInvalidSalary"));
+      return;
+    }
     try {
       await setCompensation({
         orgId: activeOrgId,
@@ -137,7 +154,7 @@ export function usePayroll() {
       });
       return true;
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(getLocalizedErrorMessage(e, t));
     }
   }
 
@@ -151,8 +168,11 @@ export function usePayroll() {
       toast.error(t("DirectPaymentBankRequired"));
       return;
     }
-    const value = Number.parseFloat(advAmount);
-    if (Number.isNaN(value) || value <= 0) return;
+    const value = Number(advAmount);
+    if (!advDate || !Number.isFinite(value) || value <= 0) {
+      toast.error(t("PayChooseDay"));
+      return;
+    }
     // Issuing an advance disburses cash. SCRUM-57: the identity is held for
     // THIS intent across retries — a fresh key per attempt would have made a
     // lost response into a second disbursement, which the in-flight lock cannot
@@ -165,6 +185,8 @@ export function usePayroll() {
         orgId: activeOrgId,
         userId: advUser as Id<"users">,
         amount: value,
+        date: Date.parse(advDate),
+        note: advNote.trim() || undefined,
         method: advMethod,
         bankAccountId:
           advMethod === "CASH" ? undefined : (advBankId as Id<"bankAccounts">),
@@ -176,6 +198,8 @@ export function usePayroll() {
       toast.success(t("AdvanceRecorded"));
       setAdvUser("");
       setAdvAmount("");
+      setAdvDate(todayText());
+      setAdvNote("");
       setAdvBankId("");
       return true;
     } catch (e) {
@@ -199,18 +223,18 @@ export function usePayroll() {
   async function doRecover(advanceId: string) {
     if (!activeOrgId || recoveringIds.has(advanceId)) return;
     const raw = (recoverAmounts[advanceId] ?? "").trim();
-    // Blank = recover the full outstanding balance. A NON-blank entry must be a
-    // valid positive number — an invalid/zero/negative value is a mistake and
-    // must be rejected, NOT silently coerced into a full repayment.
-    let amount: number | undefined;
-    if (raw !== "") {
-      const parsed = Number.parseFloat(raw);
-      if (Number.isNaN(parsed) || parsed <= 0) {
-        toast.error(t("InvalidRepaymentAmount"));
-        return;
-      }
-      amount = parsed;
+    const source = advances?.find((a) => a._id === advanceId);
+    const amount = Number(raw);
+    if (!source || !raw || !Number.isFinite(amount) || amount <= 0) {
+      toast.error(t("InvalidRepaymentAmount"));
+      return;
     }
+    const when = recoverDates[advanceId] ?? todayText();
+    if (!when) {
+      toast.error(t("PayChooseDay"));
+      return;
+    }
+    setRecoverDates((d) => ({ ...d, [advanceId]: when }));
     const method = recoverMethods[advanceId] ?? "CASH";
     const bankId = recoverBankIds[advanceId] ?? "";
     if (
@@ -233,6 +257,7 @@ export function usePayroll() {
         advanceId: advanceId as Id<"employeeAdvances">,
         method,
         amount,
+        date: repaymentTime(when, source.date),
         bankAccountId: recoveryUsesBank(method)
           ? (bankId as Id<"bankAccounts">)
           : undefined,
@@ -250,6 +275,11 @@ export function usePayroll() {
         return next;
       });
       toast.success(t("AdvanceRecovered"));
+      setRecoverDates((d) => {
+        const next = { ...d };
+        delete next[advanceId];
+        return next;
+      });
       setRecoverAmounts((m) => {
         const n = { ...m };
         delete n[advanceId];
@@ -299,28 +329,47 @@ export function usePayroll() {
       toast.success(t(ok));
       return true;
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(getLocalizedErrorMessage(e, t));
     }
   }
 
-  async function payRunHandler(runId: Id<"payrollRuns">) {
-    if (!activeOrgId) return;
-    const method = payMethods[runId] ?? "BANK_TRANSFER";
-    const bankId = payBankIds[runId] ?? "";
+  async function payRunHandler(
+    runId: Id<"payrollRuns">,
+    approvalRevision?: number,
+  ) {
+    if (
+      !activeOrgId ||
+      payment?.sending ||
+      (payment &&
+        (payment.runId !== runId ||
+          payment.approvalRevision !== approvalRevision))
+    )
+      return;
+    const method = payment?.method ?? payMethods[runId] ?? "BANK_TRANSFER";
+    const bankId = payment?.bankId ?? payBankIds[runId] ?? "";
     if (method !== "CASH" && uncertainRun !== runId && !bankIsOffered(bankId)) {
       toast.error(t("DirectPaymentBankRequired"));
       return;
     }
+    const snapshot = payment ?? {
+      runId,
+      method,
+      approvalRevision,
+      bankId,
+      bankName:
+        payrollBanks?.banks.find((bank) => bank._id === bankId)?.name ?? bankId,
+    };
+    setPayment({ ...snapshot, sending: true });
     try {
       const res = await payRun({
         orgId: activeOrgId,
         runId,
+        approvalRevision,
         method,
         bankAccountId:
           method === "CASH" ? undefined : (bankId as Id<"bankAccounts">),
       });
-      setUncertainRun(null);
-      setUncertainRunBankName(null);
+      setPayment(null);
       // Payment recomputes from live state; if a payslip drifted from the
       // approved amount the run is sent back for re-approval instead of paying.
       if (res?.status === "NEEDS_REAPPROVAL") {
@@ -330,23 +379,14 @@ export function usePayroll() {
       }
     } catch (e) {
       if (isConvexError(e)) {
-        setUncertainRun(null);
-        setUncertainRunBankName(null);
+        setPayment(null);
       } else {
-        setUncertainRun(runId);
-        setUncertainRunBankName(
-          payrollBanks?.banks.find((bank) => bank._id === bankId)?.name ??
-            bankId,
-        );
+        setPayment({ ...snapshot, sending: false });
       }
       toast.error(getLocalizedErrorMessage(e, t));
     }
   }
 
-  const runItems = useQuery(
-    api.payroll.listRunItems,
-    activeOrgId && openRun ? { orgId: activeOrgId, runId: openRun } : "skip",
-  );
   return {
     activeOrgId,
     t,
@@ -361,11 +401,16 @@ export function usePayroll() {
     runs,
     payrollBanks,
     bankIsOffered,
-    runItems,
     salaryDrafts,
     setSalaryDrafts,
     salaryByUser,
     saveSalary,
+    advDate,
+    setAdvDate,
+    advNote,
+    setAdvNote,
+    recoverDates,
+    setRecoverDates,
     advUser,
     setAdvUser,
     advAmount,
@@ -393,7 +438,8 @@ export function usePayroll() {
     payBankIds,
     setPayBankIds,
     uncertainRun,
-    uncertainRunBankName,
+    payment,
+    uncertainRunBankName: payment?.bankName ?? null,
     runYear,
     setRunYear,
     runMonth,
@@ -411,9 +457,14 @@ export function usePayroll() {
           }),
         "PayrollRunCreated",
       ),
-    approve: (runId: Id<"payrollRuns">) =>
+    approve: (runId: Id<"payrollRuns">, reviewed: string[]) =>
       doAction(
-        () => approveRun({ orgId: activeOrgId!, runId }),
+        () =>
+          approveRun({
+            orgId: activeOrgId!,
+            runId,
+            reviewed,
+          }),
         "PayrollRunApproved",
       ),
     cancel: (runId: Id<"payrollRuns">) =>
@@ -423,6 +474,8 @@ export function usePayroll() {
       ),
   };
 }
-export type Payroll = ReturnType<typeof usePayroll>;
+export type Payroll = ReturnType<typeof usePayroll> & {
+  runItems?: FunctionReturnType<typeof api.payroll.listRunItems>;
+};
 export type Run = NonNullable<Payroll["runs"]>[number];
 export type Advance = NonNullable<Payroll["advances"]>[number];

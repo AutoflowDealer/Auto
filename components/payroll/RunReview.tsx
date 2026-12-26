@@ -1,3 +1,6 @@
+import { useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { dayLabel, todayText, dayText } from "./planDates";
 import { useState } from "react";
 import { ChevronDown, ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -74,14 +77,15 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
   const p = { ...payroll, code: r.currency ?? payroll.code };
   const { t } = p,
     id = r._id;
-  const method = p.payMethods[id] ?? "BANK_TRANSFER",
+  const frozen = p.payment?.runId === id ? p.payment : null;
+  const method = frozen?.method ?? p.payMethods[id] ?? "BANK_TRANSFER",
     retry = p.uncertainRun === id;
   const payment: Payment = {
     p,
     id: "payroll-paying-bank-" + id,
     method,
-    bankId: p.payBankIds[id] ?? "",
-    locked: p.uncertainRun !== null,
+    bankId: frozen?.bankId ?? p.payBankIds[id] ?? "",
+    locked: !!p.payment,
     retry,
     frozen: retry ? p.uncertainRunBankName : null,
     showBank: method !== "CASH",
@@ -102,7 +106,12 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
         p.payrollBanks?.banks.find((bank) => bank._id === payment.bankId)
           ?.name);
   const people = p.runItems && (
-    <span>{t("PayPeople").replace("{count}", String(p.runItems.length))}</span>
+    <span>
+      {t(p.runItems.length === 1 ? "PayPerson" : "PayPeople").replace(
+        "{count}",
+        String(p.runItems.length),
+      )}
+    </span>
   );
   const approve = t(r.status === "DRAFT" ? "PayApproveRun" : "Reapprove");
   const summary = (
@@ -149,13 +158,37 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
                 )}
               </>
             }
-            onConfirm={() => p.approve(id)}
+            key={JSON.stringify(p.runItems?.map((i) => i.reviewKey))}
+            disabled={
+              !p.runItems?.length ||
+              p.runItems.some(
+                (i) => i.reviewBlocked || i.runId !== id || !i.reviewKey,
+              )
+            }
+            onConfirm={() =>
+              p.approve(
+                id,
+                (p.runItems ?? []).map((i) => i.reviewKey),
+              )
+            }
           >
             <p>
               {t(r.status === "DRAFT" ? "PayApproveEffect" : "PayAgainEffect")}
             </p>
             {summary}
             {people}
+            <ul className="divide-y">
+              {p.runItems?.map((i) => (
+                <li key={i._id} className="space-y-1 py-2">
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <strong>{i.userName}</strong>
+                    <Money p={p} value={i.net} currency={i.currency} />
+                  </div>
+                  {i.inactive && <span>{t("PayInactive")}</span>}
+                  <DeductionLines p={p} item={i} />
+                </li>
+              ))}
+            </ul>
             <p>
               {t("PayGross")} · <Money p={p} value={r.totalGross} />
             </p>
@@ -197,12 +230,13 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
               </>
             }
             disabled={
-              (p.uncertainRun !== null && !retry) ||
+              (!!p.payment && !retry) ||
               !validSource ||
-              !p.runItems ||
+              !p.runItems?.length ||
+              p.runItems.some((i) => i.runId !== id) ||
               !Number.isFinite(r.totalNet)
             }
-            onConfirm={() => p.payRunHandler(id)}
+            onConfirm={() => p.payRunHandler(id, r.approvalRevision)}
           >
             {summary}
             {people}
@@ -229,12 +263,62 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
     </div>
   );
 }
-export function RunReview({ p }: { p: Payroll }) {
+function DeductionLines({
+  p,
+  item,
+}: {
+  p: Payroll;
+  item: NonNullable<Payroll["runItems"]>[number];
+}) {
+  return (
+    <>
+      {item.deductions?.map((row) => {
+        const source = p.advances?.find((a) => a._id === row.advanceId);
+        return (
+          <div
+            className="mt-1 grid gap-0.5 whitespace-normal text-xs font-normal text-muted-foreground"
+            key={row.advanceId}
+          >
+            {source && (
+              <span>
+                {p.t("PayForAdvance")} · {dayLabel(source.date, p.locale)} ·{" "}
+                {source._id.slice(-6)}
+              </span>
+            )}
+            <span>
+              {p.t("PayScheduledDay")} · {dayLabel(row.date, p.locale)} ·{" "}
+              <Money
+                p={p}
+                value={row.amount}
+                currency={item.currency}
+                deduction
+              />
+            </span>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+export function RunReview({
+  p: payroll,
+  onPlans,
+}: {
+  p: Payroll;
+  onPlans: () => void;
+}) {
+  const runItems = useQuery(
+    api.payroll.listRunItems,
+    payroll.activeOrgId && payroll.openRun
+      ? { orgId: payroll.activeOrgId, runId: payroll.openRun }
+      : "skip",
+  );
+  const p = { ...payroll, runItems };
   const [expanded, setExpanded] = useState(false);
   const { t } = p,
-    r = p.runs?.find((run) => run._id === p.openRun),
+    saved = p.runs?.find((run) => run._id === p.openRun),
     close = () => p.setOpenRun(null);
-  if (!r)
+  if (!saved)
     return (
       <Modal
         close={close}
@@ -244,10 +328,25 @@ export function RunReview({ p }: { p: Payroll }) {
         <Button onClick={close}>{t("Close")}</Button>
       </Modal>
     );
+  const preview = p.runItems?.[0];
+  const r =
+    preview && preview.runId === saved._id
+      ? {
+          ...saved,
+          totalNet: preview.reviewNet,
+          totalGross: preview.reviewGross,
+        }
+      : saved;
   const paymentReview = r.status === "APPROVED";
+  const early =
+    paymentReview &&
+    p.runItems?.some((i) =>
+      i.deductions?.some((row) => dayText(row.date) > todayText()),
+    );
+  const blocked = p.runItems?.some((i) => i.reviewBlocked);
   const hint =
     r.status === "NEEDS_REAPPROVAL"
-      ? r.reapprovalReason || t("PayrollNeedsReapproval")
+      ? t("PayrollNeedsReapproval")
       : t(
           !p.canManage
             ? "Payslips"
@@ -305,6 +404,22 @@ export function RunReview({ p }: { p: Payroll }) {
           </h3>
           {!!p.runItems?.length && <PayslipButton p={p} run={r} />}
         </div>
+        {r.status !== "PAID" && r.status !== "CANCELLED" && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/60 p-3 text-sm">
+            <p
+              className={
+                early || blocked
+                  ? "font-medium text-amber-800 dark:text-amber-300"
+                  : ""
+              }
+            >
+              {t(early ? "PayEarly" : blocked ? "PayBlocked" : "PayMonthSkip")}
+            </p>
+            <Button variant="outline" size="sm" onClick={onPlans}>
+              {t("PayAdvances")}
+            </Button>
+          </div>
+        )}
         {!p.runItems?.length ? (
           <State text={t(p.runItems ? "PayNoItems" : "Loading")} />
         ) : (
@@ -399,6 +514,7 @@ export function RunReview({ p }: { p: Payroll }) {
                       value={item.advanceDeduction}
                       deduction
                     />
+                    <DeductionLines p={p} item={item} />
                   </TableCell>
                   <TableCell className="font-bold">
                     <MobileLabel text={t("Net")} />
@@ -435,7 +551,7 @@ export function RunReview({ p }: { p: Payroll }) {
             </Button>
           )}
       </div>
-      <Actions key={r.status} p={p} r={r} />
+      <Actions key={r.status + "-" + String(r.approvalRevision)} p={p} r={r} />
     </Modal>
   );
 }

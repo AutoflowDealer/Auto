@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { OverviewPanel } from "@/components/ui/OverviewPanel";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { TableRow, TableCell } from "@/components/ui/table";
-import { AdvanceStatusCell } from "./AdvanceStatusCell";
+import { todayText, dayLabel, dayText } from "./planDates";
 import {
   Confirm,
   Modal,
@@ -13,7 +13,6 @@ import {
   PaymentFields,
   PaymentSummary,
   Ledger,
-  MobileLabel,
   State,
   type Payment,
 } from "./PayrollUI";
@@ -43,7 +42,9 @@ export function IssueAdvance({ p, close }: { p: Payroll; close: () => void }) {
     <Modal
       title={t("RecordAdvance")}
       description={t("PayAdvanceHint")}
-      close={close}
+      close={() => {
+        if (!p.submittingAdvance) close();
+      }}
     >
       <div className="space-y-1 text-sm font-medium">
         <p>{t("TeamMember")}</p>
@@ -96,6 +97,28 @@ export function IssueAdvance({ p, close }: { p: Payroll; close: () => void }) {
           onChange={(e) => p.setAdvAmount(e.target.value)}
         />
       </label>
+      <label className="grid gap-1 text-sm font-medium">
+        {t("PayIssueDay")}
+        <span className="block text-xs font-normal text-muted-foreground">
+          {t("PayAllDates")}
+        </span>
+        <Input
+          type="date"
+          max={todayText()}
+          required
+          disabled={payment.locked}
+          value={p.advDate}
+          onChange={(e) => p.setAdvDate(e.target.value)}
+        />
+      </label>
+      <label className="grid gap-1 text-sm font-medium">
+        {t("PayNote")}
+        <Input
+          disabled={payment.locked}
+          value={p.advNote}
+          onChange={(e) => p.setAdvNote(e.target.value)}
+        />
+      </label>
       <PaymentFields {...payment} />
       <div className="space-y-1 text-sm text-slate-600 dark:text-slate-300">
         {p.advMethod === "CASH" && (
@@ -105,12 +128,19 @@ export function IssueAdvance({ p, close }: { p: Payroll; close: () => void }) {
       </div>
       <Confirm
         action={t("RecordAdvance")}
-        disabled={p.submittingAdvance}
+        disabled={
+          p.submittingAdvance ||
+          !p.advUser ||
+          !p.advDate ||
+          p.advDate > todayText() ||
+          !(Number(p.advAmount) > 0)
+        }
         onConfirm={async () => {
           if (await p.submitAdvance()) close();
         }}
       >
         <p>{t("PayDisburse")}</p>
+        <p>{dayLabel(Date.parse(p.advDate), p.locale)}</p>
         <strong className="block">
           {p.members?.find((m) => m.userId === p.advUser)?.userName ??
             t("SelectTeamMember")}
@@ -122,7 +152,7 @@ export function IssueAdvance({ p, close }: { p: Payroll; close: () => void }) {
   );
 }
 
-function Repayment({
+export function Repayment({
   p,
   a,
   close,
@@ -135,7 +165,10 @@ function Repayment({
     id = a._id,
     method = p.recoverMethods[id] ?? "CASH",
     retry = p.uncertainRecoveries.has(id),
-    raw = p.recoverAmounts[id] ?? "";
+    raw = p.recoverAmounts[id] ?? "",
+    day = p.recoverDates[id] ?? todayText();
+  const otherCurrency =
+    a.currency !== p.code && recoveryUsesBank(method) && !retry;
   const payment: Payment = {
     p,
     id: "recovery-bank-" + id,
@@ -143,7 +176,7 @@ function Repayment({
     retry,
     locked: retry || p.recoveringIds.has(id),
     bankId: p.recoverBankIds[id] ?? "",
-    showBank: recoveryUsesBank(method),
+    showBank: recoveryUsesBank(method) && !otherCurrency,
     frozen: retry ? p.uncertainRecoveryBankNames[id] : null,
     chooseMethod: (v) => {
       p.setRecoverMethods((m) => ({ ...m, [id]: v }));
@@ -152,7 +185,13 @@ function Repayment({
     chooseBank: (v) => p.setRecoverBankIds((m) => ({ ...m, [id]: v })),
   };
   return (
-    <Modal title={t("PayRecover")} description={a.userName} close={close}>
+    <Modal
+      title={t("PayRecover")}
+      description={a.userName}
+      close={() => {
+        if (!p.recoveringIds.has(id)) close();
+      }}
+    >
       <p className="flex flex-wrap justify-between rounded-xl bg-muted p-3 text-sm">
         {t("Outstanding")}
         <strong>
@@ -161,13 +200,13 @@ function Repayment({
       </p>
       <label className="space-y-1 text-sm font-medium">
         <span>
-          {t("PayRepayment")} · {moneyDisplayLabel(p.code, p.locale)}
+          {t("PayRepayment")} · {moneyDisplayLabel(a.currency, p.locale)}
         </span>
         <Input
           type="number"
           min="0"
-          step="0.01"
-          placeholder={t("FullAmount")}
+          step="any"
+          required
           value={raw}
           disabled={payment.locked}
           onChange={(e) =>
@@ -178,90 +217,55 @@ function Repayment({
           {t("PartialRepaymentHint")}
         </span>
       </label>
+      <Button
+        variant="outline"
+        disabled={payment.locked || !!a.installments?.length}
+        onClick={() =>
+          p.setRecoverAmounts((m) => ({ ...m, [id]: String(a.outstanding) }))
+        }
+      >
+        {t("PayFullDirect")}
+      </Button>
+      <label className="grid gap-1 text-sm font-medium">
+        {t("PayActualDay")}
+        <span className="block text-xs font-normal text-muted-foreground">
+          {t("PayAllDates")}
+        </span>
+        <Input
+          type="date"
+          min={dayText(a.date)}
+          max={todayText()}
+          value={day}
+          disabled={payment.locked}
+          onChange={(e) =>
+            p.setRecoverDates((d) => ({ ...d, [id]: e.target.value }))
+          }
+        />
+      </label>
       <PaymentFields {...payment} />
+      {otherCurrency && <p role="alert">{t("PayOtherCurrency")}</p>}
       <Confirm
         action={t("MarkRecovered")}
-        disabled={p.recoveringIds.has(id)}
+        disabled={
+          otherCurrency ||
+          p.recoveringIds.has(id) ||
+          !(Number(raw) > 0) ||
+          !day ||
+          day < dayText(a.date) ||
+          day > todayText()
+        }
         onConfirm={async () => {
           if (await p.doRecover(id)) close();
         }}
       >
         <strong>{a.userName}</strong>
         <p>
-          {raw.trim() ? (
-            <Money p={p} value={raw} currency={a.currency} />
-          ) : (
-            <>
-              {t("PayFull")} ·{" "}
-              <Money p={p} currency={a.currency} value={a.outstanding} />
-            </>
-          )}
+          <Money p={p} value={raw} currency={a.currency} /> ·{" "}
+          {dayLabel(Date.parse(day), p.locale)}
         </p>
         <PaymentSummary {...payment} />
       </Confirm>
     </Modal>
-  );
-}
-
-export function Advances({ p }: { p: Payroll }) {
-  const { t } = p,
-    [id, setId] = useState("");
-  const selected = p.advances?.find(
-    (a) => a._id === id && a.status === "OUTSTANDING",
-  );
-  return (
-    <OverviewPanel>
-      <h2 className="mb-4 text-lg font-semibold">{t("SalaryAdvances")}</h2>
-      {!p.advances?.length ? (
-        <State text={t(p.advances ? "NoAdvances" : "Loading")} />
-      ) : (
-        <Ledger
-          title={t("SalaryAdvances")}
-          columns={[
-            "TeamMember",
-            "PayAmount",
-            "Outstanding",
-            "Status",
-            ...(p.canManage ? ["Actions"] : []),
-          ].map((key) => t(key))}
-        >
-          {p.advances.map((a) => (
-            <TableRow key={a._id}>
-              <TableCell className="font-medium">{a.userName}</TableCell>
-              <TableCell className="max-md:!text-start">
-                <MobileLabel text={t("PayAmount")} />
-                <Money p={p} currency={a.currency} value={a.amount} />
-              </TableCell>
-              <TableCell className="font-semibold">
-                <MobileLabel text={t("Outstanding")} />
-                <Money p={p} currency={a.currency} value={a.outstanding} />
-              </TableCell>
-              <AdvanceStatusCell advance={a} />
-              {p.canManage && (
-                <TableCell className="max-md:col-span-2">
-                  {a.status === "OUTSTANDING" && (
-                    <Button
-                      variant="outline"
-                      onClick={() => setId(a._id)}
-                      className="rounded-lg max-md:w-full"
-                    >
-                      {t(
-                        p.uncertainRecoveries.has(a._id)
-                          ? "PayRetry"
-                          : "PayRecover",
-                      )}
-                    </Button>
-                  )}
-                </TableCell>
-              )}
-            </TableRow>
-          ))}
-        </Ledger>
-      )}
-      {p.canManage && selected && (
-        <Repayment p={p} a={selected} close={() => setId("")} />
-      )}
-    </OverviewPanel>
   );
 }
 
@@ -331,8 +335,16 @@ export function Salaries({ p }: { p: Payroll }) {
                           }))
                         }
                       />
+                      {Number(p.salaryDrafts[m.userId]) < 0 && (
+                        <p className="text-destructive" role="alert">
+                          {t("PayInvalidSalary")}
+                        </p>
+                      )}
                       <Button
-                        disabled={p.salaryDrafts[m.userId] == null}
+                        disabled={
+                          !p.salaryDrafts[m.userId]?.trim() ||
+                          Number(p.salaryDrafts[m.userId]) < 0
+                        }
                         onClick={async () => {
                           if (await p.saveSalary(m.userId)) setEditing("");
                         }}

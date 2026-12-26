@@ -15,10 +15,11 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HeldCommissionsSection } from "@/components/payroll/HeldCommissionsPanel";
 import { usePayroll } from "@/components/payroll/usePayroll";
-import { payrollPrimary } from "@/components/payroll/PayrollUI";
+import { Modal, payrollPrimary } from "@/components/payroll/PayrollUI";
 import { RunOverview } from "@/components/payroll/RunOverview";
 import { RunReview, CreateRun } from "@/components/payroll/RunReview";
-import { Salaries, Advances, IssueAdvance } from "@/components/payroll/Team";
+import { Advances } from "@/components/payroll/Advances";
+import { Salaries, IssueAdvance } from "@/components/payroll/Team";
 
 export default function PayrollPage() {
   const { t } = useLanguage(),
@@ -58,8 +59,8 @@ function PayrollContent() {
   const today = new Date();
   const currentOpen = p.runs?.some(
     (run) =>
-      run.periodMonth === today.getMonth() + 1 &&
-      run.periodYear === today.getFullYear() &&
+      run.periodMonth === today.getUTCMonth() + 1 &&
+      run.periodYear === today.getUTCFullYear() &&
       run.status !== "CANCELLED" &&
       run.status !== "PAID",
   );
@@ -73,9 +74,12 @@ function PayrollContent() {
   return (
     <div className="mx-auto max-w-[1400px] space-y-4 pb-6 text-slate-950 [overflow-wrap:anywhere] dark:text-slate-50">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold tracking-tight rtl:tracking-normal">
-          {t("Payroll")}
-        </h1>
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight rtl:tracking-normal">
+            {t("Payroll")}
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">{t("PayGuide")}</p>
+        </div>
         {canManage && (
           <div className="flex flex-wrap gap-2 max-sm:[&_button]:px-2.5 max-sm:[&_button]:text-xs">
             <Button
@@ -148,6 +152,10 @@ function PayrollContent() {
             onAdvances={() => setTab("PayAdvances")}
             onHeld={() => setTab("PayHeld")}
             onTeam={() => setTab("PayTeam")}
+            onIssue={(id) => {
+              if (!p.uncertainAdvance && !p.submittingAdvance) p.setAdvUser(id);
+              setModal("advance");
+            }}
           />
         </TabsContent>
         <TabsContent value="PayAdvances">
@@ -165,7 +173,21 @@ function PayrollContent() {
           )}
         </TabsContent>
       </Tabs>
-      {p.openRun && <RunReview p={p} />}
+      {p.openRun && (
+        <MoneySurfaceErrorBoundary key={p.openRun} fallback={
+          <Modal title={t("PayDetail")} description={t("PayError")} close={() => p.setOpenRun(null)}>
+            <Button onClick={() => p.setOpenRun(null)}>{t("Close")}</Button>
+          </Modal>
+        }>
+        <RunReview
+          p={p}
+          onPlans={() => {
+            p.setOpenRun(null);
+            setTab("PayAdvances");
+          }}
+        />
+        </MoneySurfaceErrorBoundary>
+      )}
       {canManage && modal === "advance" && <IssueAdvance p={p} close={close} />}
       {canManage && modal === "create" && (
         <CreateRun currentOpen={currentOpen} p={p} close={close} />
