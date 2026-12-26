@@ -122,6 +122,8 @@ const vehicleLotMessages = defineBilingualMessages({
   LotStatusFilter: ["Status", "الحالة"],
   LotUnsold: ["Not sold", "اللي ما انباعت"],
   LotEveryStatus: ["Every car, sold too", "كل السيارات، حتى اللي انباعت"],
+  LotStockAgeFilter: ["Days in stock", "مدة وجود السيارة بالمعرض"],
+  LotStockAtLeast: ["In stock for {days} days or more", "بالمعرض من {days} يوم أو أكثر"],
   LotAgeFilter: ["How long since it was added", "من متى انضافت"],
   LotAnyAge: ["Any time", "أي وقت"],
   LotAge_30: ["Added 30 days ago or less", "انضافت من 30 يوم أو أقل"],

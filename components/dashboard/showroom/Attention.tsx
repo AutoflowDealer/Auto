@@ -12,8 +12,6 @@ import type { AgingStockData, Delivery, PaymentsData, Payout, QuietLeadsData, Re
 import { carName, counted, dayAndMonth, type Wording } from "./wording";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** The age the backend's `agedCount` uses (convex/dashboardShowroom.ts). */
-const AGED_DAYS = 60;
 /** Deals whose price is read; the rest become a number. */
 const PRICED_DEALS = 3;
 /** One small picture stands for one real thing. Past these counts a bar shows the share instead. */
@@ -189,24 +187,22 @@ function DeliveryRow({ deals, handedOver, partial, orgId, timeZone, canDeliver, 
 }
 
 /** When the listed cars reach the mark, or how old the oldest is once they all have. */
-function agingWhen(data: AgingStockData, now: number, timeZone: string, wording: Wording): string {
+function agingWhen(data: AgingStockData, wording: Wording): string | null {
   const { t, locale } = wording;
-  const ages = data.cars.map((car) => car.ageDays);
-  const upcoming = ages.filter((age) => age < AGED_DAYS);
-  if (upcoming.length === 0)
-    return interpolate(t("ShowOldestAge"), { days: counted(wording, "ShowDays", Math.max(...ages)) });
-  // Ages are whole elapsed days, so by this date every listed car has reached the mark.
-  const date = dayAndMonth(locale, now + (AGED_DAYS - Math.min(...upcoming)) * DAY_MS, timeZone);
+  if (data.agedCount === data.cars.length) {
+    const oldest = Math.max(...data.cars.map((car) => car.ageDays));
+    return interpolate(t("ShowOldestAge"), { days: counted(wording, "ShowDays", oldest) });
+  }
+  if (data.thresholdDateUtc == null) return null;
+  const date = dayAndMonth(locale, data.thresholdDateUtc, "UTC");
   return data.agedCount > 0
     ? counted(wording, "ShowSomePassed", data.agedCount, { date })
     : interpolate(t("ShowByDate"), { date });
 }
 
-function AgingRow({ data, orgId, now, timeZone, formatMoney, wording }: {
+function AgingRow({ data, orgId, formatMoney, wording }: {
   data: AgingStockData;
   orgId: string;
-  now: number;
-  timeZone: string;
   formatMoney: (amount: number, currency: string) => string;
   wording: Wording;
 }) {
@@ -223,7 +219,7 @@ function AgingRow({ data, orgId, now, timeZone, formatMoney, wording }: {
           <Facts
             wording={wording}
             facts={[
-              agingWhen(data, now, timeZone, wording),
+              agingWhen(data, wording),
               askingTotal !== null && interpolate(t("ShowAsking"), { amount: formatMoney(askingTotal, data.currency) }),
               pricedCount < count && counted(wording, "ShowUnpriced", count - pricedCount),
             ]}
