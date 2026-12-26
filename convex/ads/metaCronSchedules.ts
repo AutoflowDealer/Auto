@@ -15,5 +15,7 @@ export function registerMetaReplyRetries(crons: CronRegistry) {
 
 export function registerMetaAdsJobs(crons: CronRegistry) {
   crons.cron("meta-ads", "30 3 * * *", internal.ads.metaHealth.checkAll, {});
+  // UTC trigger. The per-dealer claim enforces 08:00 local and catches up after a missed sync.
+  crons.cron("ads-daily-advice", "0 * * * *", internal.ads.dailyAdvice.schedule, {});
   crons.interval("meta-ads-spend", { hours: 6 }, internal.ads.metaSpend.syncAll, {});
 }

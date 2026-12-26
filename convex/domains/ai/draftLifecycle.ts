@@ -19,8 +19,8 @@
  * - No code path sends a draft. A staff member edits and sends every reply.
  * - One provider call per pending row; a late job of a replaced or expired row
  *   calls nothing and writes nothing.
- * - A STORED key is opened in five places, each through `openSealedKey` (the single function
- *   that decrypts one): `runDraftJob` and `testProviderConnection` (both in this file),
+ * - A STORED key is opened in the following places, each through `openSealedKey`:
+ *   `runDraftJob`, `testProviderConnection` and `writeDailyAdvice` (this file),
  *   `runExpenseProposalJob` (`expenseProposalJob.ts`), `readCustomerMessage`
  *   (`leadAgent/shadowJob.ts`) and `identify` (`vehicleAssist.ts`). Each hands the opened key to the adapter for
  *   its one provider call and nowhere else. Sealing a newly typed key happens in `keyStore.ts`, where
@@ -55,7 +55,7 @@
  */
 import { getValidatedEnv } from "../../utils/env";
 import { sinkEgress } from "../../utils/egressSink";
-import { testAnthropicConnection } from "./anthropicAdapter";
+import { testAnthropicConnection, writeAdExplanations } from "./anthropicAdapter";
 import type { DraftJob } from "./draftJob";
 import { generateDraftOutcome } from "./draftRun";
 import type { StoredDraftOutcome } from "./draftValidators";
@@ -158,4 +158,13 @@ export async function testProviderConnection(args: {
     return { ok: false, code: "ENCRYPTION_NOT_CONFIGURED" };
   }
   return await testAnthropicConnection({ apiKey });
+}
+
+/** Only anonymized comparisons and the approved bilingual vocabulary enter the writer. */
+export async function writeDailyAdvice(
+  sealed: SealedProviderKey, system: string, user: string, schema: Record<string, unknown>,
+) {
+  if (sinkEgress("ai", "ads.dailyAdvice.generate")) return { ok: false } as const;
+  const apiKey = await openSealedKey(sealed, getValidatedEnv().AI_KEY_ENCRYPTION_KEY);
+  return await writeAdExplanations({ apiKey, system, user }, schema);
 }
