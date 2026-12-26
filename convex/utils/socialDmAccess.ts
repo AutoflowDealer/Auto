@@ -1,8 +1,88 @@
+import { getDocumentSize, v, type Infer } from "convex/values";
+import { internal } from "../_generated/api";
+import { metaAdId } from "./metaText";
+import { hasReadHeadroom } from "./transactionReadHeadroom";
+import { recordDmContact } from "./leadActivity";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { PERMISSIONS } from "./permissions";
 import { requirePlanFeature } from "./subscriptionFeatures";
-import { requireTenantAuth } from "./tenancy";
+import { requireOwnedRow, requireTenantAuth } from "./tenancy";
+
+const dmTarget = v.object({
+  orgId: v.id("organizations"),
+  customerId: v.id("customers"),
+  leadId: v.optional(v.id("leads")),
+});
+
+/** Keep the existing routing choice. Freeze what the referral or sole open lead proved at receipt. */
+export async function socialLeadAtIntake(ctx: MutationCtx, orgId: Id<"organizations">, customerId: Id<"customers">, referral?: string) {
+  // Pilot membership governs storage. A real referral still rules out an unrelated lead.
+  const adId = metaAdId(referral);
+  const leads = ctx.db.query("leads")
+    .withIndex("by_org_customer", q => q.eq("orgId", orgId).eq("customerId", customerId));
+  let leadId: Id<"leads"> | undefined;
+  for await (const lead of leads) {
+    if (lead.isDeleted || lead.stage === "WON" || lead.stage === "LOST") continue;
+    if (!leadId) {
+      leadId = lead._id;
+      if (adId && lead.adAttribution?.adId !== adId) return { leadId, certain: false };
+    } else if (!adId || lead.adAttribution?.adId === adId) {
+      return { leadId, certain: false };
+    }
+  }
+  // No open lead means this message creates the lead and supplies its first touch.
+  return { leadId, certain: true };
+}
+
+export const manualReplyFields = {
+  manualReplyText: v.string(),
+  manualRepliedByUserId: v.id("users"),
+  dmTarget: v.optional(dmTarget),
+  aiDraftId: v.optional(v.id("aiDrafts")),
+};
+
+/** Use the event selected before the provider call. A newer message or a moved link cannot take credit. */
+export async function saveDeliveredReply(
+  ctx: MutationCtx,
+  table: "facebookEvents" | "instagramEvents",
+  eventId: Id<"facebookEvents"> | Id<"instagramEvents">,
+  args: { manualReplyText: string; manualRepliedByUserId: Id<"users">; dmTarget?: Infer<typeof dmTarget> },
+  linked: Id<"aiDrafts"> | null,
+) {
+  const { dmTarget: target, manualReplyText, manualRepliedByUserId } = args;
+  const stamp = { manualReplyText, manualRepliedByUserId, manualReplyAiDraftId: linked ?? undefined, manualRepliedAt: Date.now() };
+  if (!target) {
+    await ctx.db.patch(eventId, stamp);
+    return;
+  }
+  const event = await requireOwnedRow(ctx, target.orgId, table, eventId);
+  const checked = { ...stamp, dmContactChecked: true };
+  // A patch removes a draft link when its value is undefined. Size the stored document.
+  const { manualReplyAiDraftId: _prior, ...stored } = event;
+  const { manualReplyAiDraftId, ...fields } = checked;
+  const projected = { ...stored, ...fields, ...(manualReplyAiDraftId ? { manualReplyAiDraftId } : {}) };
+  if (getDocumentSize(projected) > 1024 * 1024) {
+    // Never lose a receipt to the new marker. The operator can see and resolve the unchecked row.
+    console.error("DM contact marker at document limit", eventId);
+    await ctx.db.patch(eventId, { ...stamp, dmContactChecked: undefined });
+    return;
+  }
+  await ctx.db.patch(eventId, checked);
+  if (target.leadId && event.customerId === target.customerId && event.leadId === target.leadId) {
+    const remaining = await ctx.meta.getTransactionMetrics();
+    // The receipt may have rebuilt a long conversation. Leave capacity for the lead,
+    // customer and aggregate writes, or schedule only the bookkeeping, never the send.
+    if (!(await hasReadHeadroom(ctx)) || remaining.bytesRead.remaining < 6 * 1024 * 1024 ||
+        remaining.bytesWritten.remaining < 2 * 1024 * 1024 || remaining.documentsWritten.remaining < 32) {
+      await ctx.scheduler.runAfter(0, internal.leadReplies.finishDmContact, {
+        eventId, leadId: target.leadId, customerId: target.customerId, at: stamp.manualRepliedAt,
+      });
+      return;
+    }
+    await recordDmContact(ctx, { ...event, ...stamp });
+  }
+}
 
 interface DmAccessArgs {
   orgId: Id<"organizations">;
