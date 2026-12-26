@@ -263,6 +263,11 @@
   "reason": "platform support staffing"
  },
  {
+  "door": "ads/campaignLeadReads.recordFollowUp",
+  "class": "NON_FINANCIAL",
+  "reason": "Records the human contact or unanswered attempt outcome on an owned lead and appends its audit entry."
+ },
+ {
   "door": "ads/metaOwnershipCheck.confirmIdentity",
   "class": "NON_FINANCIAL",
   "reason": "owner confirms the dealership's Page and Instagram ids for ads; writes only the connection row and an audit row"

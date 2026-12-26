@@ -2,8 +2,8 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import { query, type QueryCtx } from "../_generated/server";
 import { mutation } from "../functions";
-import { readOpenLeads } from "../leadReplies";
 import { recordLeadActivity } from "../utils/leadActivity";
+import { readOpenLeads } from "../utils/leadStageHelpers";
 import { PERMISSIONS } from "../utils/permissions";
 import { requireOwnedRow, requireTenantAuth } from "../utils/tenancy";
 import { hasReadHeadroom, readBoundedStream } from "../utils/transactionReadHeadroom";
@@ -20,6 +20,8 @@ const MAX_CONTACT_EVENTS = 20;
 const MAX_CAMPAIGN_PAGE_SIZE = 50;
 const outcome = v.union(v.literal("no_answer"), v.literal("contacted"));
 const unavailable = "Ad lead details are unavailable.";
+const leadSummary = { leadId: v.id("leads"), name: v.union(v.string(), v.null()) };
+const pageFields = { page: v.number(), lastPage: v.number() };
 
 function currentSnapshot(connection: Doc<"metaAdConnections"> | null, account: Doc<"metaAdAccounts">) {
   const window = account.spendWindow;
@@ -55,6 +57,10 @@ function manualContact(lead: Doc<"leads">) {
 
 export const listCampaignLeads = query({
   args: { orgId: v.id("organizations"), campaignId: v.id("adCampaigns"), page: v.number() },
+  returns: v.union(v.null(), v.object({
+    ...pageFields, name: v.string(), since: v.string(), until: v.string(), count: v.number(),
+    leads: v.array(v.object(leadSummary)),
+  })),
   handler: async (ctx, { orgId, campaignId, page }) => {
     try {
       await requireTenantAuth(ctx, orgId, leadAccess);
@@ -123,6 +129,11 @@ async function confirmedSocialContact(ctx: QueryCtx, lead: Doc<"leads">): Promis
 
 export const followUpQueue = query({
   args: { orgId: v.id("organizations"), page: v.number() },
+  returns: v.union(v.null(), v.object({
+    ...pageFields, complete: v.boolean(), waiting: v.array(v.object({
+      ...leadSummary, waitingSince: v.number(), attemptedAt: v.union(v.number(), v.null()),
+    })),
+  })),
   handler: async (ctx, { orgId, page }) => {
     try {
       await requireTenantAuth(ctx, orgId, leadAccess);
@@ -159,6 +170,7 @@ export const followUpQueue = query({
 
 export const recordFollowUp = mutation({
   args: { orgId: v.id("organizations"), leadId: v.id("leads"), outcome },
+  returns: v.null(),
   handler: async (ctx, args) => {
     try {
       const { user } = await requireTenantAuth(ctx, args.orgId, [...leadAccess, PERMISSIONS.EDIT_LEADS]);
