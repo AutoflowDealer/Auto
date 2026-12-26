@@ -467,6 +467,14 @@ test("getStatus verifies the published snapshot, domain, tenant and effective po
   await blocked();
   await cell.t.run(ctx => ctx.db.patch(snapshotId, { websiteSettingsId: settingsId, domain: "missing.example" }));
   await blocked();
+  await cell.t.run(ctx => ctx.db.patch(snapshotId, { domain: undefined }));
+  await blocked();
+  for (const domain of ["", "  "]) {
+    await cell.t.run(ctx => ctx.db.patch(snapshotId, { domain }));
+    await cell.t.run(ctx => ctx.db.patch(domainId, { domain }));
+    await blocked();
+  }
+  await cell.t.run(ctx => ctx.db.patch(domainId, { domain: HOST }));
   await cell.t.run(ctx => ctx.db.patch(snapshotId, { domain: HOST }));
   await cell.t.run(ctx => ctx.db.patch(settingsId, { enabled: false }));
   expect((await status()).publishedAddress).toBeNull();

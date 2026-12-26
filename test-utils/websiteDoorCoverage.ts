@@ -101,7 +101,7 @@ cover(["purchaseDomain"], ["read websiteSettings:by_org[orgId]", "read websiteDo
 const PUBLICATION = proof(PROJECTION, "getStatus verifies the published snapshot, domain, tenant and effective pointer");
 cover(["getStatus"], [
   "settings.publishedSnapshotId", "settings.status", "settings.enabled", "snapshot", "snapshot.orgId", "settings.orgId",
-  "snapshot.websiteSettingsId", "settings._id", "domain", "domain.orgId", "domain.websiteSettingsId", "domain.status",
+  "snapshot.websiteSettingsId", "snapshot.domain", "settings._id", "domain", "domain.orgId", "domain.websiteSettingsId", "domain.status",
   "domain.publishedSnapshotId", "read websiteDomains:by_domain[domain]",
 ], PUBLICATION);
 cover(["getStatus"], ["read websiteDomains:by_domain[domain]"],
