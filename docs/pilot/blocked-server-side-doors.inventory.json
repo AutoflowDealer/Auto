@@ -263,6 +263,11 @@
   "reason": "platform support staffing"
  },
  {
+  "door": "ads/metaOwnershipCheck.confirmIdentity",
+  "class": "NON_FINANCIAL",
+  "reason": "owner confirms the dealership's Page and Instagram ids for ads; writes only the connection row and an audit row"
+ },
+ {
   "door": "ads/metaConnection.disconnect",
   "class": "NON_FINANCIAL",
   "reason": "owner removes the org's stored Meta ads token; writes only the connection row and an audit row"

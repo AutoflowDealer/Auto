@@ -1,6 +1,6 @@
 /** Reviewed audit scope shared by the original screen hunter and the role matrix. */
 export const SCREEN_AUDIT_ROUTES = [
-  "dashboard", "accounting", "applications", "approvals", "commissions", "customers", "deals", "expenses",
+  "dashboard", "accounting", "ads", "applications", "approvals", "commissions", "customers", "deals", "expenses",
   "leads", "marketplace/requests", "messages", "notifications", "payroll", "reports", "sales", "sales/sales", "settings",
   "settings/billing", "settings/branches", "settings/commission", "settings/custom-fields", "settings/feedback",
   "settings/finance", "settings/general", "settings/integrations", "settings/lead-sources", "settings/marketplace",
@@ -35,7 +35,7 @@ export function isOwnerOnlyAuditRoute(route: string): boolean {
  * to Deals. Approvals requires either queue authority, then gates each queue.
  */
 export const ROLE_ROUTE_GUARDS: Partial<Record<ScreenAuditRoute, readonly string[]>> = {
-  accounting: ["view:finance"], applications: ["view:sales"], commissions: ["view:commissions"],
+  accounting: ["view:finance"], ads: ["view:ads_performance"], applications: ["view:sales"], commissions: ["view:commissions"],
   customers: ["view:customers"], deals: ["view:sales"], expenses: ["view:expenses"],
   leads: ["view:leads"], payroll: ["view:payroll"], reports: ["view:reports"],
   sales: ["view:sales"], "sales/sales": ["view:sales"], "social-inbox": ["view:leads"],

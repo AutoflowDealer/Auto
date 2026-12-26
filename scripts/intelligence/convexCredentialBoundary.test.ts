@@ -399,8 +399,8 @@ describe("Convex credential boundary across every workflow (SCRUM-350)", () => {
 
   it("SCRUM-892: trusted main E2E reads no Convex cloud key, names the local admin key only after its own start, and always() stops the backend", () => {
     const entry = workflows.find(({ name }) => name === "trusted-main-e2e.yml");
-    const job = entry?.workflow.jobs?.playwright;
-    expect(job, "the playwright job").toBeDefined();
+    const job = entry?.workflow.jobs?.["full-suite"];
+    expect(job, "the full-suite job").toBeDefined();
     const source = readFileSync(path.join(workflowsDir, "trusted-main-e2e.yml"), "utf8");
     // The preview deploy key and the repository deploy key are not read, by any spelling.
     expect(source).not.toMatch(/CONVEX_PREVIEW_DEPLOY_KEY|CONVEX_DEPLOY_KEY/);

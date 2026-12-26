@@ -12,9 +12,11 @@ import { requireOwner, requireTenantAuth } from "../utils/tenancy";
 import { PERMISSIONS, isSystemOwnerRole } from "../utils/permissions";
 import { checkReadOnlyPermissions, enumerateAdAccounts } from "./metaGraph";
 import { isMetaAdsEncryptionConfigured, sealMetaAdsToken } from "./metaAdsCrypto";
-import { META_ADS_MESSAGES, logMetaAdsFailure, throwBadSelection } from "./metaConnectionErrors";
+import { META_ADS_MESSAGES, rethrowFixed, throwBadSelection } from "./metaConnectionErrors";
+import { ownershipStatus, ownershipStatusFields, accountOwnership, accountOwnershipFields } from "./metaOwnershipStatus";
 import { MAX_ACCOUNT_ROWS, auditConnection, findConnection, orgAccounts, toPendingAccounts } from "./metaConnectionInternal";
 import { requireMetaAdsPilotOrg } from "./metaPilot";
+import { isCurrentSpendFence } from "./metaSpendData";
 
 /**
  * SCRUM-1171 S2: the owner-facing surface of the Meta ads connection (docs/adr/2026-12-21-scrum1171-s2-*).
@@ -48,12 +50,6 @@ export function parseConnectRequest(request: unknown): { orgId: string; token: s
   const { orgId, token } = request as { orgId?: unknown; token?: unknown };
   if (typeof orgId !== "string" || typeof token !== "string") return refuse();
   return { orgId, token };
-}
-
-function rethrowFixed(label: string, error: unknown): never {
-  if (error instanceof ConvexError) throw error;
-  logMetaAdsFailure(label, error);
-  throw new ConvexError(META_ADS_MESSAGES.unexpected);
 }
 
 /**
@@ -142,7 +138,10 @@ export const selectAccounts = mutation({
       }
       for (const have of existing) {
         if (!wanted.includes(have.metaAccountId)) {
-          await ctx.db.patch(have._id, { status: "lost", reasonCode: "deselected", updatedAt: now });
+          await ctx.db.patch(have._id, {
+            status: "lost", reasonCode: "deselected", updatedAt: now,
+            selectionVersion: (have.selectionVersion ?? 0) + (have.reasonCode === "deselected" ? 0 : 1),
+          });
         }
       }
       await auditConnection(ctx, user, "select_accounts", row._id, args.orgId, {
@@ -175,6 +174,8 @@ export const disconnect = mutation({
         generation: (row?.generation ?? 0) + 1,
         status: "disconnected" as const,
         pendingAccounts: [],
+        // The confirmed ids are released; the version is kept so it never goes back.
+        identityVersion: row?.identityVersion,
         updatedAt: Date.now(),
       };
       let connectionId = row?._id;
@@ -217,8 +218,10 @@ export const getConnectionStatus = query({
         metaAccountStatus: v.union(v.number(), v.null()),
         lastSpendSyncAt: v.union(v.number(), v.null()),
         lastLeadsSyncAt: v.union(v.number(), v.null()),
+        ...accountOwnershipFields,
       })
     ),
+    ...ownershipStatusFields,
   }),
   handler: async (ctx, args) => {
     try {
@@ -241,9 +244,13 @@ export const getConnectionStatus = query({
           status: a.status,
           reasonCode: a.reasonCode ?? null,
           metaAccountStatus: a.metaAccountStatus ?? null,
-          lastSpendSyncAt: a.lastSpendSyncAt ?? null,
+          lastSpendSyncAt: a.spendWindow &&
+            (!isCurrentSpendFence(row, a, a.spendWindow) || a.currency !== a.spendWindow.currency)
+            ? null : a.lastSpendSyncAt ?? null,
           lastLeadsSyncAt: a.lastLeadsSyncAt ?? null,
+          ...accountOwnership(row, a, isOwner),
         })),
+        ...(await ownershipStatus(ctx, args.orgId, row, isOwner)),
       };
     } catch (error) {
       return rethrowFixed("Meta ads status read failed", error);

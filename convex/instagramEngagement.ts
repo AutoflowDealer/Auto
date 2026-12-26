@@ -1,3 +1,4 @@
+import { firstMetaTouch } from "./ads/metaLeadAttribution";
 import { v, ConvexError } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
 import { internalQuery, internalAction, query, action } from "./_generated/server";
@@ -92,16 +93,7 @@ export const getSettingsByInstagramAccountId = internalQuery({
   },
 });
 
-/**
- * Finds or creates a customer for an inbound comment/DM, opens a lead if
- * none is open, logs the dedup/audit event, notifies managers, and — if
- * eligible — picks the next round-robin auto-reply message. Mirrors
- * `whatsapp.handleIncomingMessage`'s find-or-create shape.
- *
- * Returns null if this externalId was already processed (Meta retries
- * webhook deliveries), otherwise returns what the caller (the HTTP action)
- * needs to actually send the auto-reply, since mutations can't fetch().
- */
+/** Deduplicate inbound events, reuse an open lead, and return any eligible auto-reply for the webhook. */
 export const handleIncomingInstagramEvent = internalMutation({
   args: {
     orgId: v.id("organizations"),
@@ -114,6 +106,7 @@ export const handleIncomingInstagramEvent = internalMutation({
     senderUsername: v.optional(v.string()),
     text: v.optional(v.string()),
     senderText: v.optional(v.string()),
+    adId: v.optional(v.string()),
     // Comment media ID; absent on plain-text DMs. Links to the vehicle via
     // socialPosts.externalPostId.
     mediaId: v.optional(v.string()),
@@ -213,6 +206,7 @@ export const handleIncomingInstagramEvent = internalMutation({
           assignedUserId,
           vehicleId,
           source: label,
+          adAttribution: kind === "dm" ? firstMetaTouch(orgId, args.adId, "instagram") : undefined,
           stage: "NEW",
           notes: text ? `First ${label}: "${text.slice(0, 200)}"` : `Lead created from ${label}`,
         });

@@ -67,8 +67,8 @@ export async function findConnection(ctx: QueryCtx, orgId: Doc<"organizations">[
   return await ctx.db.query("metaAdConnections").withIndex("by_org", (q) => q.eq("orgId", orgId)).unique();
 }
 
-/** A health check may run, and write, only for a pilot org that exists and is not suspended. */
-async function isCheckableOrg(ctx: QueryCtx, orgId: Doc<"organizations">["_id"]): Promise<boolean> {
+/** A background read of Meta may run, and write, only for a pilot org that exists and is not suspended. */
+export async function isCheckableOrg(ctx: QueryCtx, orgId: Doc<"organizations">["_id"]): Promise<boolean> {
   if (!isMetaAdsPilotOrg(orgId)) return false;
   const org = await ctx.db.get(orgId);
   return org !== null && !org.suspended;
@@ -137,6 +137,10 @@ export const saveConnection = internalMutation({
       pendingAccounts: toPendingAccounts(args.accounts),
       connectedAt: now,
       lastCheckedAt: now,
+      // The dealership's identity is not the token's: a reconnect keeps it.
+      identityPageId: row?.identityPageId,
+      identityInstagramId: row?.identityInstagramId,
+      identityVersion: row?.identityVersion,
       updatedAt: now,
     };
     let connectionId = row?._id;
@@ -152,15 +156,21 @@ export const saveConnection = internalMutation({
   },
 });
 
+/** The sealed token a background read may use: stored complete, on a connection that is healthy or failed. */
+export function sealedTokenOf(row: Doc<"metaAdConnections"> | null) {
+  if (!row?.ciphertext || !row.iv || row.keyVersion === undefined) return null;
+  if (row.status !== "healthy" && row.status !== "failed") return null;
+  return { ciphertext: row.ciphertext, iv: row.iv, keyVersion: row.keyVersion };
+}
+
 /** The sealed token for a health check, or null when there is nothing to check. */
 export const readSealedForHealth = internalQuery({
   args: { orgId: v.id("organizations") },
   handler: async (ctx, args) => {
     if (!(await isCheckableOrg(ctx, args.orgId))) return null;
     const row = await findConnection(ctx, args.orgId);
-    if (!row || !row.ciphertext || !row.iv || row.keyVersion === undefined) return null;
-    if (row.status === "disconnected" || row.status === "lost") return null;
-    return { generation: row.generation, ciphertext: row.ciphertext, iv: row.iv, keyVersion: row.keyVersion };
+    const sealed = sealedTokenOf(row);
+    return row && sealed ? { generation: row.generation, ...sealed } : null;
   },
 });
 
@@ -195,7 +205,7 @@ export const recordHealth = internalMutation({
   args: { orgId: v.id("organizations"), generation: v.number(), outcome: healthOutcomeValidator },
   handler: async (ctx, args): Promise<{ applied: boolean }> => {
     const row = await findConnection(ctx, args.orgId);
-    if (!row || row.generation !== args.generation || row.status === "disconnected") return { applied: false };
+    if (!row || row.generation !== args.generation || !sealedTokenOf(row)) return { applied: false };
     if (!(await isCheckableOrg(ctx, args.orgId))) return { applied: false };
     const now = Date.now();
     const outcome = args.outcome;
