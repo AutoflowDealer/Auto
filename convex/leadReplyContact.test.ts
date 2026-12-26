@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { adsModules } from "../test-utils/metaAdsFixtures";
 import { connectedAdsOrg } from "../test-utils/metaOwnershipFixtures";
 import { readSocialConversationSyncCount, resetSocialConversationSyncCount } from "./aggregates";
-import { saveDeliveredReply } from "./utils/socialDmAccess";
+import { saveDeliveredReply, socialLeadAtIntake } from "./utils/socialDmAccess";
 import { internal } from "./_generated/api";
 
 const modules = adsModules(import.meta.glob("./**/*.*s"));
@@ -186,6 +186,45 @@ test("a near-limit send commits its receipt and finishes lead credit without ano
   expect(usage).toEqual({ at, projected: false });
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   expect((await t.run(ctx => ctx.db.get(leadId)))?.lastDmContact).toEqual({ customerId, at });
+});
+
+test("a later referral cannot prove which of two historical leads for the same ad got the reply", async () => {
+  const { t, orgId, customerId, leadId } = await historySetup();
+  const actor = await t.run(async ctx => (await ctx.db.query("users").take(5)).find(user => user.clerkId === "ads_owner"));
+  if (!actor) throw new Error("Missing actor");
+  vi.setSystemTime(Date.now() + 1000);
+  await t.run(ctx => ctx.db.insert("leads", { orgId, customerId, stage: "NEW", source: "Messenger",
+    adAttribution: { source: "messenger", adId: "9001", capturedAt: Date.now() } }));
+  vi.setSystemTime(Date.now() + 1000);
+  await t.run(ctx => ctx.db.insert("facebookEvents", { orgId, customerId, leadId, senderFacebookId: "later",
+    externalId: "later", kind: "dm", adReferral: { adId: "9001", at: Date.now() },
+    manualRepliedAt: Date.now(), manualRepliedByUserId: actor._id }));
+  expect(await repair(t, "facebook")).toBe(0);
+});
+
+test("intake walks a long customer history only once", async () => {
+  const { t, orgId } = await setup();
+  const customerId = await t.run(ctx => ctx.db.insert("customers", { orgId, firstName: "One", lastName: "Buyer" }));
+  const notes = "x".repeat(850_000);
+  for (let n = 0; n < 10; n++) {
+    await t.runUnwrapped(ctx => ctx.db.insert("leads", { orgId, customerId, stage: "LOST", source: "old", notes }));
+  }
+  const first = await t.runUnwrapped(async ctx => {
+    const leadId = await ctx.db.insert("leads", { orgId, customerId, stage: "NEW", source: "Messenger",
+      adAttribution: { adId: "9001", capturedAt: Date.now(), source: "messenger" } });
+    await ctx.db.insert("leads", { orgId, customerId, stage: "NEW", source: "other" });
+    return leadId;
+  });
+  const result = await t.run(async ctx => {
+    const before = await ctx.meta.getTransactionMetrics();
+    const routing = await socialLeadAtIntake(ctx, orgId, customerId, "9001");
+    const after = await ctx.meta.getTransactionMetrics();
+    return { routing, queries: after.databaseQueries.used - before.databaseQueries.used,
+      reads: after.documentsRead.used - before.documentsRead.used };
+  });
+  expect(result.routing).toEqual({ leadId: first, certain: true });
+  expect(result.queries).toBe(1);
+  expect(result.reads).toBeLessThanOrEqual(12);
 });
 
 test("history repair stops before large linked rows exhaust the transaction and resumes without losing rows", async () => {

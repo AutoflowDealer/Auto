@@ -17,9 +17,10 @@ export async function recordDmContact(ctx: MutationCtx, event: Doc<"instagramEve
       at < Math.floor(lead._creationTime) || at < (lead.adAttribution?.capturedAt ?? 0)) return false;
   if (lead.lastDmContact?.customerId === customerId && lead.lastDmContact.at >= at) return false;
   // Intake used to choose the first open lead even when several existed. A current
-  // customer lookup cannot prove past membership. Legacy defaults need a matching referral.
+  // customer lookup cannot prove past membership. Only the original first-touch referral proves a legacy link.
   if (event.dmContactLeadId === undefined) {
-    if (!event.adReferral || event.adReferral.adId !== lead.adAttribution?.adId) return false;
+    if (!event.adReferral || event.adReferral.adId !== lead.adAttribution?.adId ||
+        event.adReferral.at !== lead.adAttribution.capturedAt) return false;
   } else if (event.dmContactLeadId !== leadId) return false;
   const customer = await ctx.db.get(customerId);
   if (customer?.orgId !== orgId || customer.isDeleted) return false;

@@ -15,17 +15,20 @@ const dmTarget = v.object({
 
 /** Keep the existing routing choice. Freeze what the referral or sole open lead proved at receipt. */
 export async function socialLeadAtIntake(ctx: MutationCtx, orgId: Id<"organizations">, customerId: Id<"customers">, adId?: string) {
-  const active = () => ctx.db.query("leads")
-    .withIndex("by_org_customer", q => q.eq("orgId", orgId).eq("customerId", customerId))
-    .filter(q => q.and(q.neq(q.field("isDeleted"), true), q.neq(q.field("stage"), "WON"), q.neq(q.field("stage"), "LOST")));
-  const [first, second] = await active().take(2);
-  if (!first) return { leadId: undefined, certain: true };
-  if (!adId) return { leadId: first._id, certain: !second };
-  if (first.adAttribution?.adId !== adId) return { leadId: first._id, certain: false };
-  const sibling = second && await active().filter(q => q.and(
-    q.neq(q.field("_id"), first._id), q.eq(q.field("adAttribution.adId"), adId)
-  )).first();
-  return { leadId: first._id, certain: !sibling };
+  const leads = ctx.db.query("leads")
+    .withIndex("by_org_customer", q => q.eq("orgId", orgId).eq("customerId", customerId));
+  let leadId: Id<"leads"> | undefined;
+  for await (const lead of leads) {
+    if (lead.isDeleted || lead.stage === "WON" || lead.stage === "LOST") continue;
+    if (!leadId) {
+      leadId = lead._id;
+      if (adId && lead.adAttribution?.adId !== adId) return { leadId, certain: false };
+    } else if (!adId || lead.adAttribution?.adId === adId) {
+      return { leadId, certain: false };
+    }
+  }
+  // No open lead means this message creates the lead and supplies its first touch.
+  return { leadId, certain: true };
 }
 
 export const manualReplyFields = {
