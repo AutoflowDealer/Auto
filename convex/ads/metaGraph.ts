@@ -310,7 +310,7 @@ export async function readVerifiedAdSpend(
   if (!/^\d+$/.test(accountId) || adIds.length === 0 || adIds.length > 20 ||
       !adIds.every((id) => /^\d+$/.test(id))) return { kind: "failed", reasonCode: "malformed" };
   const url = graphUrl(`/act_${accountId}/insights`, {
-    fields: "account_id,account_currency,ad_id,campaign_id,campaign_name,date_start,date_stop,spend",
+    fields: "account_id,account_currency,ad_id,campaign_id,campaign_name,date_start,date_stop,spend,actions",
     level: "ad",
     time_range: JSON.stringify(window),
     time_increment: "1",
