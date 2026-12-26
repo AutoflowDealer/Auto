@@ -83,7 +83,7 @@ async function paint(browser: Parameters<typeof newContainedContext>[0], info: T
             await expect(page.getByRole("combobox", { name: COPY[state][locale] }).locator("option")).toHaveCount(0);
           }
           if (state === "quote-status-loading") {
-            await expect(page.getByText(locale === "en" ? "No customer statuses configured yet — set them up in Finance Settings." : "لم يتم تكوين حالات العميل بعد — قم بإعدادها في إعدادات التمويل.", { exact: true })).toHaveCount(0);
+            await expect(page.getByText(locale === "en" ? "No customer statuses configured yet — set them up in Settings, under Lead sources." : "لم يتم تكوين حالات العميل بعد — قم بإعدادها في الإعدادات، في صفحة «من وين بيجوا المهتمين».", { exact: true })).toHaveCount(0);
           }
           if (state === "marketplace-default") {
             await expect(page.getByRole("combobox").first()).toHaveText(COPY[state][locale]);

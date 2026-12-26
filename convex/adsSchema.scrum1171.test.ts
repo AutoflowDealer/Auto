@@ -118,14 +118,18 @@ describe("ads schema (SCRUM-1171 S1)", () => {
     });
   });
 
-  test("an attribution source outside leadgen, messenger and instagram is refused, and the USD rate is a string", async () => {
+  test("WhatsApp attribution is accepted, organic attribution is refused, and the USD rate is a string", async () => {
     const { t, orgId } = await seed();
     await t.run(async (ctx) => {
       const customerId = await ctx.db.insert("customers", { orgId, firstName: "A", lastName: "B" } as never);
+      await expect(ctx.db.insert("leads", {
+        orgId, customerId, source: "WhatsApp", stage: "NEW",
+        adAttribution: { adId: "1234", source: "whatsapp", capturedAt: 1 },
+      })).resolves.toBeDefined();
       await expect(
         ctx.db.insert("leads", {
           orgId, customerId, source: "facebook", stage: "NEW",
-          adAttribution: { adId: "ad_1", source: "whatsapp" as never, capturedAt: 1 },
+          adAttribution: { adId: "ad_1", source: "organic" as never, capturedAt: 1 },
         }),
       ).rejects.toThrow();
       await expect(

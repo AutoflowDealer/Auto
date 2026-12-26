@@ -3,21 +3,39 @@
 import { useMutation, useQuery } from "convex/react";
 import { leadSource } from "@/components/leads/leadDisplay";
 import { PersonShape } from "@/components/page-kit/CarShape";
+import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
+import { PageHead } from "@/components/page-kit/PageFrame";
 import { panel } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
+import { KindsOfWork } from "@/components/settings/finance/KindsOfWork";
 import { NamesPage, type NameRow } from "@/components/settings/NamesPage";
 import { SettingsFrame } from "@/components/settings/SettingsFrame";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
 
+const SOURCES_ID = "lead-sources";
+
+/** Where customers came from, and what work they do: the two lists the team picks from. */
 export default function LeadSourcesPage() {
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
   return (
-    <SettingsFrame title={t("SetSourcesTitle")} failed={t("SetSourcesFailed")}>
-      {activeOrgId && <Sources orgId={activeOrgId} />}
+    <SettingsFrame title={t("KindPageTitle")} failed={t("SetSourcesFailed")}>
+      <PageHead title={t("KindPageTitle")} />
+      {activeOrgId && (
+        <>
+          <LoadBoundary failed={t("SetSourcesFailed")}>
+            <section aria-labelledby={SOURCES_ID} className="space-y-4">
+              <Sources orgId={activeOrgId} />
+            </section>
+          </LoadBoundary>
+          <LoadBoundary failed={t("KindFailed")}>
+            <KindsOfWork orgId={activeOrgId} />
+          </LoadBoundary>
+        </>
+      )}
     </SettingsFrame>
   );
 }
@@ -40,6 +58,7 @@ function Sources({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
 
   return (
     <NamesPage
+      sectionId={SOURCES_ID}
       rows={rows}
       words={{
         title: t("SetSourcesTitle"),

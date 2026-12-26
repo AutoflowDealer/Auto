@@ -560,9 +560,11 @@
       "sources": [
         "app/(dashboard)/[orgId]/settings/finance/**",
         "app/(dashboard)/[orgId]/settings/layout.tsx",
+        "components/settings/finance/**",
         "convex/documents.ts",
         "convex/finance.ts",
         "convex/orgCustomerStatuses.ts",
+        "convex/orgSettings.ts",
         "convex/organizations.ts"
       ],
       "entryPoints": [
@@ -1534,6 +1536,107 @@
           "covers": "interaction",
           "testName": null,
           "gap": "no browser interaction scenario tests this screen"
+        }
+      ]
+    },
+    {
+      "id": "ads-performance",
+      "route": "/[orgId]/ads",
+      "pageFile": "app/(dashboard)/[orgId]/ads/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/ads/page.tsx",
+        "components/settings/ads/**",
+        "convex/ads/metaConnection.ts",
+        "convex/ads/metaSpend.ts",
+        "convex/memberships.ts",
+        "convex/organizations.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "nav",
+          "from": "lib/navigation.ts",
+          "note": "Ads"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:ads_performance"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER"
+        ],
+        "denied": [
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ]
+      },
+      "primaryTask": "See which Meta ad accounts are connected and whether spending is available",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": false,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "app/(dashboard)/[orgId]/ads/page.test.tsx",
+          "testName": "shows the connected account and pending spending in %s"
+        }
+      ]
+    },
+    {
+      "id": "settings-ads",
+      "route": "/[orgId]/settings/ads",
+      "pageFile": "app/(dashboard)/[orgId]/settings/ads/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/settings/ads/page.tsx",
+        "app/(dashboard)/[orgId]/settings/layout.tsx",
+        "components/settings/ads/**",
+        "convex/ads/metaConnection.ts",
+        "convex/ads/metaConnectionErrors.ts",
+        "convex/memberships.ts",
+        "convex/organizations.ts"
+      ],
+      "entryPoints": [],
+      "access": {
+        "ownerOnly": true,
+        "allowed": [
+          "OWNER"
+        ],
+        "denied": [
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ]
+      },
+      "primaryTask": "Connect the dealership's Meta ads with a read-only token and pick its ad accounts",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": false,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "components/settings/ads/AdsSettings.test.tsx",
+          "testName": "connected: each account with its currency, and no figure or time before its spending was read"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/settings/ads/AdsToken.test.tsx",
+          "testName": "the token goes to the server alone, with exactly the two keys, and is cleared on success"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser test opens this screen: it has no door in Settings yet"
         }
       ]
     },

@@ -680,17 +680,17 @@ describe("CI must be green at the exact commit, and waivers expire", () => {
       expect(waived).not.toContain("sonarqubecloud/SonarCloud Code Analysis");
     });
 
-    test("REGRESSION: a FAILED playwright is a refusal, never a waived result", async () => {
+    test.each(["failure", "cancelled", "skipped"])("REGRESSION: a %s playwright is a refusal", async (conclusion) => {
       const policy = await loadPolicy();
       const verdict = evaluateRequiredChecks({
         required: policy.required,
-        results: observeAll(policy.required, { playwright: "failure" }),
+        results: observeAll(policy.required, { playwright: conclusion }),
         waivers: policy.waivers,
         now: NOW,
       });
 
       expect(verdict.ok).toBe(false);
-      expect(verdict.failures.join("\n")).toMatch(/github-actions\/playwright: "failure"/);
+      expect(verdict.failures.join("\n")).toContain(`github-actions/playwright: "${conclusion}"`);
       expect(verdict.waived.map((w) => w.name)).not.toContain("playwright");
       expect(verdict.passed).not.toContain("github-actions/playwright");
     });

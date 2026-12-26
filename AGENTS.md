@@ -173,7 +173,7 @@ more than one result shares the same producer and name. So, in this order:
    the required `playwright` check. **Never dispatch `playwright.yml` by hand**:
    its second result at the same SHA makes the guard refuse that commit for good.
    Likewise never dispatch `trusted-main-e2e.yml` by hand at the same SHA: on
-   `main` its job is also `github-actions/playwright`, so a hand dispatch makes a
+   `main` its `playwright` job reports `github-actions/playwright` too, so a hand dispatch makes a
    duplicate result. To retry a failed run, use Re-run on the push run.
 2. Wait for `Trusted Main E2E` to be green at the exact tip.
 3. Dispatch the `autoflow-release-accounting-rehearsal` repository event once,
