@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { runLeadReplyBackfill } from "./leadReplyRollout";
+import { runLeadReplyBackfill } from "./releaseLeadReplies";
 
 const limits = {
   now: () => 0, startedAt: 0, timeoutMs: 1000,

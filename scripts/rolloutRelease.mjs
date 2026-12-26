@@ -18,7 +18,7 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { runLeadReplyBackfill } from "./leadReplyRollout.ts";
+import { runLeadReplyBackfill } from "./releaseLeadReplies.ts";
 import { runReceiptEvidenceBackfill } from "./receiptEvidenceRollout.ts";
 import {
   assertDeploymentIdentity,
