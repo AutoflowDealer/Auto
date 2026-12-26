@@ -197,15 +197,16 @@ export function BloomDetail({ props, copy, vehicle, contact, listHref, financeHr
       </ul></section>}
     </div>
     <aside className="buy"><p className={vehicle.status === "SOLD" ? "state sold" : "state on"}>
-      {vehicle.status === "SOLD" ? copy("مباعة", "Sold") : copy("متوفرة", "Available")}</p>
+      {vehicle.status === "SOLD" ? copy("مباعة", "Sold")
+        : vehicle.status === "AVAILABLE" ? copy("متوفرة", "Available") : copy("تواصل لمعرفة التوفر", "Confirm availability")}</p>
       <h1><bdi>{title}</bdi></h1>
       {vehicle.websiteCondition && <p className="meta">{vehicle.websiteCondition === "new" ? copy("جديدة", "New") : copy("مستعملة", "Used")}</p>}
       <p className="price"><bdi>{props.formatPrice(vehicle.price)}</bdi></p>
       {contact}
       {driveEnabled && vehicle.status === "AVAILABLE" && <button className="btn pri full" type="button" aria-expanded={booking} onClick={() => setBooking(!booking)}>
         {copy("احجز تجربة قيادة", "Book a test drive")}</button>}
-      {vehicle.price != null && props.site.sections?.["finance.calculator"] !== false && <Link className="btn out full" href={financeHref}>{copy("احسب التمويل", "Work out finance")}</Link>}
-      {booking && <BloomLeadForm props={props} copy={copy} vehicle={vehicle} type="test_drive" />}
+      {vehicle.price != null && props.site.sections?.["finance.calculator"] === true && <Link className="btn out full" href={financeHref}>{copy("احسب التمويل", "Work out finance")}</Link>}
+      {booking && driveEnabled && vehicle.status === "AVAILABLE" && <BloomLeadForm props={props} copy={copy} vehicle={vehicle} type="test_drive" />}
     </aside></div>
     {related.length > 0 && <section className="sec tint"><div className="wrap"><h2>{copy("سيارات مشابهة", "Similar cars")}</h2><div className="cars">{related}</div></div></section>}
   </main>;

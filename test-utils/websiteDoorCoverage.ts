@@ -131,6 +131,12 @@ cover(["unpublish"], ["read websiteSettings:by_org[orgId]"], EACH_DOOR("unpublis
 cover(["preview"], ["read websiteSettings:by_org[orgId]"], proof(READS, "preview | settings read: previews this dealership's website, not the rival's"));
 
 // publish and preview run the public projection (convex/websiteProjection.ts), which the census follows (ADR 2026-12-09 b).
+const BLOOM_PROJECTION = proof(PROJECTION, "Bloom draft and published responses protect hidden prices and preserve explicit local condition", "projectionOf(");
+const BLOOM_PUBLIC_PRICE = proof(PROJECTION, "Bloom transforms only hidden website prices and leaves other templates' pricing response intact");
+cover([...PROJECTION_DOORS], ["vehicleRow.websiteCondition"], BLOOM_PROJECTION);
+cover(["preview"], ["site.settings.templateId", "site.vehicles", "vehicle.price"], BLOOM_PROJECTION);
+cover(["preview"], ["site.settings.templateId", "site.vehicles", "vehicle.price"], { ...BLOOM_PUBLIC_PRICE, marker: "projectionOf(" });
+cover(["resolveDomain"], ["site.settings.templateId", "site.vehicles", "vehicle.price"], { ...BLOOM_PROJECTION, marker: "api.websites.resolveDomain" }, BLOOM_PUBLIC_PRICE);
 const PROJECTED = (suffix: string) => proof(PROJECTION, `\${door} | projection ${suffix}`, "projectionOf(");
 cover([...PROJECTION_DOORS], ["read websiteDomains:by_org_primary[isPrimary,orgId]", "primaryDomain.domain", "websiteSettings.defaultSubdomain"], PROJECTED("primary domain read: the address served is this dealership's, never the rival's primary domain"));
 cover([...PROJECTION_DOORS], ["read websitePublishedSections:by_settings[websiteSettingsId]"], PROJECTED("sections read: a rival's later switch for a section never changes what this dealership publishes"));

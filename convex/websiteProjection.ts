@@ -1,4 +1,3 @@
-import { BLOOM_WEBSITE_TEMPLATE_ID } from "../lib/website/websiteTemplates";
 import { Doc, Id } from "./_generated/dataModel";
 import { MutationCtx, QueryCtx } from "./_generated/server";
 
@@ -204,7 +203,7 @@ export function publicDealerWebsiteResponse<T extends {
   settings?: { templateId?: string };
   vehicles?: Array<{ price?: number | null; financePrice?: number | null }>;
 }>(site: T): T {
-  if (site.settings?.templateId !== BLOOM_WEBSITE_TEMPLATE_ID || !site.vehicles) return site;
+  if (site.settings?.templateId !== "bloom-showroom" || !site.vehicles) return site;
   return {
     ...site,
     vehicles: site.vehicles.map(vehicle => vehicle.price == null ? { ...vehicle, financePrice: null } : vehicle),

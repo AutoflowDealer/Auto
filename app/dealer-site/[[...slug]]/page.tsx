@@ -296,7 +296,7 @@ function DealerBrowserChrome({
 export default function DealerSitePage() {
   const params = useParams<{ slug?: string[] }>();
   const searchParams = useSearchParams();
-  const [form, setForm] = useState({ firstName: "", lastName: "", email: "", phone: "", whatsapp: "", message: "" });
+  const [leadForm, setForm] = useState({ firstName: "", lastName: "", email: "", phone: "", whatsapp: "", message: "" });
   const [selectedVehicleId, setSelectedVehicleId] = useState<Id<"vehicles"> | undefined>();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
@@ -358,6 +358,7 @@ export default function DealerSitePage() {
   const templateId = site?.settings?.templateId ?? DEFAULT_WEBSITE_TEMPLATE_ID;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>, formType: string, options: SubmitLeadOptions = {}) {
+    const form = options.message === undefined ? leadForm : { ...leadForm, message: options.message };
     event.preventDefault();
     if (isPreviewMode) { toast.error(t.previewNoSubmit); return; }
     if (![form.email, form.phone, form.whatsapp].some((value) => value.trim())) {
@@ -392,7 +393,7 @@ export default function DealerSitePage() {
         email: form.email || undefined,
         phone: form.phone || undefined,
         whatsapp: form.whatsapp || undefined,
-        message: options.message ?? (form.message || undefined),
+        message: form.message || undefined,
         turnstileToken,
         clientFingerprint: publicLeadFingerprint(),
       });
@@ -440,7 +441,7 @@ export default function DealerSitePage() {
     dir,
     showLangToggle,
     isPreviewMode,
-    form,
+    form: leadForm,
     setForm,
     setSelectedVehicleId,
     isSubmitting,
@@ -677,7 +678,7 @@ export default function DealerSitePage() {
                   }}
                 >
                   <h2 className="font-bold">{t.askAbout}</h2>
-                  <LeadFields form={form} setForm={setForm} t={t} />
+                  <LeadFields form={leadForm} setForm={setForm} t={t} />
                   <TurnstileWidget siteKey={turnstileSiteKey} />
                   <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto" style={{ backgroundColor: primary }}>
                     <Send className="h-4 w-4" />
@@ -704,7 +705,7 @@ export default function DealerSitePage() {
               className="mt-8 space-y-3 rounded-md border p-4"
               onSubmit={(event) => void handleSubmit(event, "financing")}
             >
-              <LeadFields form={form} setForm={setForm} t={t} />
+              <LeadFields form={leadForm} setForm={setForm} t={t} />
               <TurnstileWidget siteKey={turnstileSiteKey} />
               <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto" style={{ backgroundColor: primary }}>
                 {t.requestFinancing}
@@ -782,7 +783,7 @@ export default function DealerSitePage() {
                 className="space-y-3 rounded-md border p-4"
                 onSubmit={(event) => void handleSubmit(event, "contact")}
               >
-                <LeadFields form={form} setForm={setForm} t={t} />
+                <LeadFields form={leadForm} setForm={setForm} t={t} />
                 <TurnstileWidget siteKey={turnstileSiteKey} />
                 <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto" style={{ backgroundColor: primary }}>
                   {t.sendMessage}

@@ -77,7 +77,7 @@ function VehicleCard({ vehicle, copy, href, props, saved, onSave }: {
 }) {
   const title = [vehicle.make, vehicle.model, vehicle.year].join(" ");
   const image = vehicle.imageUrls?.[0];
-  const monthly = props.site.sections?.["finance.calculator"] === false ? null : bloomMonthlyPrice(vehicle, props.site.financeCompany);
+  const monthly = props.site.sections?.["finance.calculator"] === true ? bloomMonthlyPrice(vehicle, props.site.financeCompany) : null;
   return <article className="card">
     <div className="ph">{image ? <img src={image} alt={title} loading="lazy" /> : <Car aria-hidden="true" />}</div>
     <div className="in">
@@ -104,7 +104,9 @@ export function BloomShowroomTheme(props: ThemeProps) {
   const copy: Localize = (ar, en) => props.isArabic ? ar : en;
   const search = useSearchParams();
   const router = useRouter();
-  const [filters, setFilters] = useState(() => readFilters(new URLSearchParams(search.toString())));
+  const filterKey = search.toString();
+  const [draft, setDraft] = useState<{ key: string; values: Filters }>();
+  const filters = draft?.key === filterKey ? draft.values : readFilters(new URLSearchParams(filterKey));
   const [saved, setSaved] = useState<string[]>([]);
   const { site, page, t } = props;
   const inventory = props.vehicles ?? [];
@@ -117,7 +119,7 @@ export function BloomShowroomTheme(props: ThemeProps) {
   const international = dealerNumber?.trim().startsWith("+") && /^[1-9]\d{7,14}$/.test(digits) ? digits : jordanMobile;
   const whatsapp = site.sections?.["dealership.whatsapp"] !== false ? international : "";
   const publishedPrice = site.sections?.["vehicle.price"] === true;
-  const financeEnabled = site.sections?.["finance.calculator"] !== false;
+  const financeEnabled = site.sections?.["finance.calculator"] === true;
   const payment: Payment = financeEnabled ? filters.payment : "cash";
   const home = page === "home";
   const makeOptions = [...new Set(inventory.map(vehicle => vehicle.make).filter(Boolean))];
@@ -154,7 +156,7 @@ export function BloomShowroomTheme(props: ThemeProps) {
     return prefix + pathname + (query ? "?" + query : "") + (hash ? "#" + hash : "");
   };
 
-  const changeFilters = (next: Partial<Filters>) => setFilters(current => ({ ...current, ...next }));
+  const changeFilters = (next: Partial<Filters>) => setDraft({ key: filterKey, values: { ...filters, ...next } });
   const searchInventory = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     router.push(href("/inventory", effectiveFilters));
@@ -257,7 +259,7 @@ export function BloomShowroomTheme(props: ThemeProps) {
         {phoneList.map(number => <div key={number}><Phone className="i" /><a href={telLink(number)}><bdi>{number}</bdi></a></div>)}
       </address>{contact}
       </div><div>{profile.branches?.map(branch => <details key={branch.id}><summary>{branch.name}</summary>
-        {branch.address && <p>{branch.address}</p>}{branch.phone && <a href={telLink(branch.phone)}><bdi>{branch.phone}</bdi></a>}
+        {site.sections?.["dealership.address"] !== false && branch.address && <p>{branch.address}</p>}{site.sections?.["dealership.phone"] !== false && branch.phone && <a href={telLink(branch.phone)}><bdi>{branch.phone}</bdi></a>}
       </details>)}</div></section>;
   }
 
@@ -281,7 +283,7 @@ export function BloomShowroomTheme(props: ThemeProps) {
       </div></div>
       <p className="meta bloom-results" role="status">{results.length > 0 ? <><bdi>{results.length}</bdi> {copy("نتيجة", results.length === 1 ? "result" : "results")}</> : t.noVehicles}</p>
       {results.length > 0 ? <div className="cars">{results.map(card)}</div> : <div className="empty">
-        <button className="btn pri" type="button" onClick={() => setFilters(readFilters(new URLSearchParams()))}>{copy("امسح التصفية", "Clear filters")}</button>{contact}
+        <button className="btn pri" type="button" onClick={() => setDraft({ key: filterKey, values: readFilters(new URLSearchParams()) })}>{copy("امسح التصفية", "Clear filters")}</button>{contact}
       </div>}
     </main>;
   }
