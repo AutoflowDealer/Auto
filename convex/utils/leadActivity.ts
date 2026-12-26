@@ -7,6 +7,19 @@ export function manualContact(lead: Doc<"leads">) {
   return lead.adFollowUp?.customerId === lead.customerId ? lead.adFollowUp : undefined;
 }
 
+async function removedAtDelivery(ctx: MutationCtx, lead: Doc<"leads">, at: number): Promise<boolean> {
+  if (lead.isDeleted && (lead.deletedAt === undefined || at >= lead.deletedAt)) return true;
+  // Restoring clears deletedAt. A delayed reply must use the removal window at delivery.
+  if (lead.updatedAt === undefined || lead.updatedAt < at) return false;
+  const latest = (action: "DELETED" | "RESTORED") => ctx.db.query("leadActivities")
+    .withIndex("by_org_lead_action_time", q => q.eq("orgId", lead.orgId).eq("leadId", lead._id)
+      .eq("action", action).lte("createdAt", at)).order("desc").first();
+  const removal = await latest("DELETED");
+  if (!removal) return false;
+  const restored = await latest("RESTORED");
+  return !restored || restored.createdAt <= removal.createdAt;
+}
+
 /** Same projection for the send transaction and legacy replies. A customer alone can't identify a lead. */
 export async function recordDmContact(ctx: MutationCtx, event: Doc<"instagramEvents"> | Doc<"facebookEvents">) {
   const { orgId, leadId, customerId, manualRepliedAt: at } = event;
@@ -16,18 +29,7 @@ export async function recordDmContact(ctx: MutationCtx, event: Doc<"instagramEve
   const lead = await ctx.db.get(leadId);
   if (lead?.orgId !== orgId || lead.customerId !== customerId ||
       at < Math.floor(lead._creationTime) || at < (lead.adAttribution?.capturedAt ?? 0)) return false;
-  if (lead.isDeleted && (lead.deletedAt === undefined || at >= lead.deletedAt)) return false;
-  // Restoring clears deletedAt. A delayed reply must use the removal window at delivery.
-  if (lead.updatedAt !== undefined && lead.updatedAt >= at) {
-    const latest = (action: "DELETED" | "RESTORED") => ctx.db.query("leadActivities")
-      .withIndex("by_org_lead_action_time", q => q.eq("orgId", orgId).eq("leadId", leadId)
-        .eq("action", action).lte("createdAt", at)).order("desc").first();
-    const removal = await latest("DELETED");
-    if (removal) {
-      const restored = await latest("RESTORED");
-      if (!restored || restored.createdAt <= removal.createdAt) return false;
-    }
-  }
+  if (await removedAtDelivery(ctx, lead, at)) return false;
   if (lead.lastDmContact?.customerId === customerId && lead.lastDmContact.at >= at) return false;
   // Intake used to choose the first open lead even when several existed. A current
   // customer lookup cannot prove past membership. Only the original first-touch referral proves a legacy link.
