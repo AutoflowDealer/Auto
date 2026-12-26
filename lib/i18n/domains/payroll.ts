@@ -45,6 +45,7 @@ export const payrollEn = {
   PaySkip: "Remove installment",
   PayClear: "Clear schedule",
   PaySave: "Save schedule",
+  PayExactAmount: "Enter an installment using the currency’s allowed decimal places.",
   PayDuplicate: "Choose a different payroll month for each installment.",
   PayPlanHelp:
     "Each installment applies to that month’s payroll on or after its date. Change a date to defer, or remove a row to skip that month.",
@@ -260,6 +261,7 @@ export const payrollAr = {
   PaySkip: "حذف القسط",
   PayClear: "مسح الجدول",
   PaySave: "حفظ الجدول",
+  PayExactAmount: "أدخل مبلغ القسط بعدد المنازل العشرية المسموح به لهذه العملة.",
   PayDuplicate: "اختر شهرًا مختلفًا لكل قسط.",
   PayPlanHelp:
     "يُخصم القسط عند دفع راتب شهره في التاريخ المحدد أو بعده. غيّر التاريخ للتأجيل أو احذف السطر لتخطي الشهر.",

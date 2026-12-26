@@ -5,6 +5,7 @@ import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/sonner";
+import { parseTypedMajorAmount } from "@/lib/moneyDisplay";
 import { isConvexError } from "@/lib/errors";
 import { Confirm, Modal, Money } from "./PayrollUI";
 import { dayLabel, dayText, repeatDates, todayText } from "./planDates";
@@ -44,6 +45,9 @@ export function AdvanceSchedule({ p, advance, close }: Props) {
   const min = dayText(original.date);
   const conflict =
     new Set(rows.map((r) => r.day.slice(0, 7))).size !== rows.length;
+  const invalidAmount = rows.find(
+    (r) => r.amount && parseTypedMajorAmount(r.amount, original.currency) === null,
+  );
   const invalid = rows.some(
     (r) =>
       !r.day ||
@@ -59,6 +63,7 @@ export function AdvanceSchedule({ p, advance, close }: Props) {
     busy ||
     stale ||
     conflict ||
+    !!invalidAmount ||
     invalid ||
     !changed ||
     (!editable && rows.length > 0);
@@ -108,7 +113,9 @@ export function AdvanceSchedule({ p, advance, close }: Props) {
     ? t("PayChanged")
     : conflict
       ? t("PayDuplicate")
-      : error;
+      : invalidAmount
+        ? t("PayExactAmount")
+        : error;
   return (
     <Modal
       title={t("PayPlan")}
@@ -227,6 +234,7 @@ export function AdvanceSchedule({ p, advance, close }: Props) {
                 dir="ltr"
                 min="0"
                 step="any"
+                aria-invalid={row === invalidAmount}
                 value={row.amount}
                 disabled={busy || stale || !editable}
                 onChange={(e) => update(index, { amount: e.target.value })}

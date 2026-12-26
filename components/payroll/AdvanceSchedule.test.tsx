@@ -95,3 +95,30 @@ test("a live edit blocks confirmation of an old schedule", () => {
   expect(screen.queryByText(dictionaries.en.PayCheck)).toBeNull();
   expect(state.save).not.toHaveBeenCalled();
 });
+
+test.each(["en", "ar"] as const)(
+  "won't round the dealer's installment at confirmation (%s)",
+  async (locale) => {
+    state.locale = locale;
+    render(editor());
+    generate();
+    const d = dictionaries[locale];
+    const input = screen.getByLabelText(d.PayDueLabel + " 1");
+    const save = () => screen.getByRole("button", { name: d.PaySave });
+    fireEvent.change(input, { target: { value: "25.1234" } });
+    fireEvent.click(save());
+    expect(screen.queryByText(d.PayCheck)).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe(d.PayExactAmount);
+    expect(state.save).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "25.123" } });
+    fireEvent.click(save());
+    expect(screen.getByText(/25\.123/)).toBeTruthy();
+    fireEvent.click(save());
+    await waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(state.save.mock.calls[0][0].installments[0]).toEqual({
+      date: Date.UTC(2027, 0, 31),
+      amount: 25.123,
+    });
+  },
+);
