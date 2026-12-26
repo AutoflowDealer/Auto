@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { daysSinceLeadActivity, isStaleLead } from "../../lib/leads/staleLead";
+import { quietLeads } from "../dashboardShowroom";
+import { ACTIVE_LEADS_CAP } from "../utils/leadStageHelpers";
 import { api, internal } from "../_generated/api";
 import { PERMISSIONS } from "../utils/permissions";
 import { addMember, adsModules } from "../../test-utils/metaAdsFixtures";
@@ -57,6 +59,141 @@ async function setup() {
   if (!campaignId) throw new Error("Missing fixture campaign");
   return { ...s, orgId, leadId, customerId, eventId, campaignId, accountId: account._id };
 }
+
+test.each(["facebook", "instagram"] as const)(
+  "SCRUM-1289 a successful linked %s DM counts for one lead",
+  async (platform) => {
+    const { t, owner, orgId, customerId, leadId } = await setup();
+    const other = await t.run(async (ctx) => {
+      const sibling = (await ctx.db.query("leads").take(3)).find(
+        (l) => l._id !== leadId && l.customerId === customerId,
+      );
+      if (!sibling?.adAttribution) throw new Error("Missing sibling");
+      await ctx.db.patch(sibling._id, { adAttribution: { ...sibling.adAttribution, adId: "9002" } });
+      await ctx.db.insert("orgSettings", {
+        currency: "USD",
+        currencySymbol: "$",
+        enabledPaymentTypes: [],
+        orgId,
+        facebookPageId: OUR_PAGE,
+        instagramBusinessAccountId: "222",
+        facebookPageAccessToken: "fixture",
+        instagramAccessToken: "fixture",
+      });
+      return sibling._id;
+    });
+    const add = async (link: "bound" | "ambiguous" | "unbound") => {
+      const fields = {
+        orgId,
+        customerId,
+        ...(link === "bound" && { leadId, dmContactLeadId: leadId, adReferral: { adId: "9001", at: time } }),
+        ...(link === "ambiguous" && { leadId, dmContactLeadId: null }),
+        externalId: link,
+        kind: "dm" as const,
+        text: "Available?",
+      };
+      return await t.run(async (ctx) =>
+        platform === "instagram"
+          ? await ctx.db.insert("instagramEvents", { ...fields, senderInstagramId: "buyer" })
+          : await ctx.db.insert("facebookEvents", { ...fields, senderFacebookId: "buyer" }),
+      );
+    };
+    const action =
+      platform === "instagram"
+        ? api.instagramEngagement.sendInstagramDirectMessage
+        : api.facebookEngagement.sendFacebookDirectMessage;
+    const send = () => owner.action(action, { orgId, customerId, message: "Available" });
+    const time = Date.now() + 8 * 86_400_000;
+    vi.setSystemTime(time);
+    const snapshot = async () => {
+      const ads = await owner.query(adsLeadApi.followUpQueue, { orgId, page: 0 });
+      const quiet = await owner.query(api.dashboardShowroom.quietLeads, { orgId });
+      const list = await owner.query(api.leads.list, { orgId, paginationOpts: { numItems: 10, cursor: null } });
+      const waits = await owner.query(api.leadReplies.waiting, { orgId });
+      const detail = await owner.query(api.leads.get, { orgId, leadId });
+      const sibling = await owner.query(api.leads.get, { orgId, leadId: other });
+      expect([ads?.complete, quiet.complete, waits.complete]).toEqual([true, true, true]);
+      expect(list.page.find((l) => l._id === leadId)?.workedAt).toBe(detail.workedAt);
+      expect(list.page.find((l) => l._id === other)?.workedAt).toBe(sibling.workedAt);
+      return {
+        waiting: ads?.waiting.map((row) => row.leadId),
+        quiet: quiet.quietCount,
+        contacted: detail.workedAt >= time,
+        otherContacted: sibling.workedAt >= time,
+        needsFirstCall: detail.needsFirstCall,
+        unanswered: waits.leads.map((row) => row.unansweredCount),
+      };
+    };
+    let accepted = false;
+    const post = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(new URL(url).hostname).toBe("graph." + platform + ".com");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body)).recipient.id).toBe("buyer");
+      return Response.json(accepted ? { message_id: "sent-" + Date.now() } : { error: { message: "test refusal" } }, {
+        status: accepted ? 200 : 400,
+      });
+    });
+    vi.stubGlobal("fetch", post);
+    const original = await t.run((ctx) => ctx.db.get(leadId));
+    vi.setSystemTime(time - 1000);
+    const ambiguous = await add("ambiguous");
+    accepted = true;
+    await send();
+    const delivered = await t.run(ctx => ctx.db.get(ambiguous));
+    expect(delivered).toMatchObject({ leadId, dmContactLeadId: null, manualRepliedAt: time - 1000 });
+    expect(await snapshot()).toMatchObject({
+      waiting: [leadId, other], quiet: 2, needsFirstCall: true, unanswered: [1, 1],
+    });
+    accepted = false;
+    vi.setSystemTime(time);
+    const event = await add("bound");
+    const before = await snapshot();
+    await expect(send()).rejects.toThrow(/test refusal/);
+    expect(await snapshot()).toEqual(before);
+    accepted = true;
+    await send();
+    const linked = await snapshot();
+    const sent = await t.run((ctx) => ctx.db.get(event));
+    expect(sent?.manualRepliedAt).toBe(time);
+    expect(sent?.manualRepliedByUserId).toBeTruthy();
+    vi.setSystemTime(time + 1000);
+    await add("unbound");
+    const incoming = await snapshot();
+    await send();
+    const unlinked = await snapshot();
+    expect(post).toHaveBeenCalledTimes(4);
+    expect(before).toEqual({
+      waiting: [leadId, other],
+      quiet: 2,
+      contacted: false,
+      otherContacted: false,
+      needsFirstCall: true,
+      unanswered: [2, 2],
+    });
+    expect(linked).toEqual({
+      waiting: [other],
+      quiet: 1,
+      contacted: true,
+      otherContacted: false,
+      needsFirstCall: false,
+      unanswered: [1, 1],
+    });
+    expect(incoming).toEqual({ ...linked, unanswered: [2, 2] });
+    expect(unlinked).toEqual(linked);
+    const result = await owner.query(api.leads.get, { orgId, leadId });
+    expect(result.workedAt).toBe(time);
+    expect(result.updatedAt).toBe(original?.updatedAt);
+    expect(result.adAttribution).toEqual(original?.adAttribution);
+    expect(result.adFollowUp).toBeUndefined();
+    expect(result.stage).toBe("NEW");
+    expect(await repair(t, platform)).toBe(0);
+    const newCustomer = await t.run((ctx) =>
+      ctx.db.insert("customers", { orgId, firstName: "New", lastName: "Customer" }),
+    );
+    await t.run((ctx) => ctx.db.patch(leadId, { customerId: newCustomer }));
+    expect(await snapshot()).toEqual({ ...before, unanswered: [1] });
+  },
+);
 
 test.each(["failure", "zero owned"] as const)("campaign access is fenced to the current ownership check including %s", async (refresh) => {
   const s = await setup();
@@ -117,9 +254,15 @@ test("follow-up requires human contact and records a failed attempt without clea
   const actor = await s.t.run(async (ctx) => (await ctx.db.query("users").collect()).find((user) => user.clerkId === "ads_owner"));
   if (!actor) throw new Error("Missing fixture actor");
   await s.t.run((ctx) => ctx.db.patch(eventId, { manualRepliedAt: Date.now(), manualRepliedByUserId: actor._id }));
+  // A customer-only reply cannot identify the lead even if one ad is verified.
+  await expect(queue()).resolves.toMatchObject({ waiting: [{ leadId: s.leadId }], complete: true });
+  await s.t.run((ctx) => ctx.db.patch(eventId, { leadId: s.leadId, dmContactLeadId: s.leadId, adReferral: { adId: "9001", at: Date.now() } }));
+  await s.t.mutation(internal.instagramEngagement.saveManualReply, {
+    dmTarget: { orgId: s.orgId, customerId: s.customerId, leadId: s.leadId },
+    instagramEventId: eventId, manualRepliedByUserId: actor._id, manualReplyText: "Interested?",
+  });
   await expect(queue()).resolves.toMatchObject({ waiting: [], complete: true });
   await s.owner.mutation(adsLeadApi.recordFollowUp, { ...args, outcome: "contacted" });
-  await s.t.run((ctx) => ctx.db.patch(eventId, { manualRepliedAt: undefined, manualRepliedByUserId: undefined }));
   await expect(queue()).resolves.toMatchObject({ waiting: [], complete: true });
 
   await s.t.run(async (ctx) => {
@@ -155,8 +298,11 @@ test("SCRUM-1276: only confirmed Ads contact restarts the quiet week on the same
     expect(isStaleLead(lead, Date.now())).toBe(true);
   }
 
+  const queue = () => s.owner.query(adsLeadApi.followUpQueue, { orgId, page: 0 });
+  await expect(queue()).resolves.toMatchObject({ complete: true, waiting: [{ leadId }] });
   vi.setSystemTime(contact);
   await record("contacted");
+  await expect(queue()).resolves.toMatchObject({ complete: true, waiting: [] });
   // The other lead is for the very same customer and must remain quiet.
   await expect(quiet()).resolves.toMatchObject({ quietCount: 1, unassignedQuietCount: 1, longestQuietDays: 9 });
   for (const lead of await views()) {
@@ -201,6 +347,107 @@ test("SCRUM-1276: only confirmed Ads contact restarts the quiet week on the same
   }
 });
 
+test("the latest verified contact wins and an older retry cannot move its seven-day boundary", async () => {
+  const { t, owner, orgId, leadId, customerId, eventId } = await setup();
+  const actor = await t.run(async ctx => (await ctx.db.query("users").collect()).find(u => u.clerkId === "ads_owner"));
+  if (!actor) throw new Error("Missing actor");
+  const start = Date.now();
+  await t.run(ctx => ctx.db.patch(eventId, { leadId, dmContactLeadId: leadId }));
+  const deliver = () => t.mutation(internal.instagramEngagement.saveManualReply, {
+    instagramEventId: eventId, dmTarget: { orgId, customerId, leadId },
+    manualRepliedByUserId: actor._id, manualReplyText: "Yes",
+  });
+  const manual = () => owner.mutation(adsLeadApi.recordFollowUp, { orgId, leadId, outcome: "contacted" });
+  const detail = () => owner.query(api.leads.get, { orgId, leadId });
+  await deliver();
+  vi.setSystemTime(start + 1000);
+  await manual();
+  expect((await detail()).workedAt).toBe(start + 1000);
+  const second = start + 2000;
+  vi.setSystemTime(second);
+  await deliver();
+  vi.setSystemTime(second + 1000);
+  await manual();
+  expect(await detail()).toMatchObject({ workedAt: second, adFollowUp: { contactedAt: start + 1000 } });
+  const boundary = second + 7 * 86_400_000;
+  vi.setSystemTime(boundary - 1);
+  await expect(owner.query(api.dashboardShowroom.quietLeads, { orgId })).resolves.toMatchObject({
+    quietCount: 1, nextQuietAt: boundary,
+  });
+  vi.setSystemTime(boundary);
+  await expect(owner.query(api.dashboardShowroom.quietLeads, { orgId })).resolves.toMatchObject({ quietCount: 2 });
+  expect((await detail()).needsFirstCall).toBe(false);
+});
+
+test("one linked DM changes only one of 2,000 leads without a per-lead history read", async () => {
+  const DAY = 86_400_000;
+  const NOW = Date.now() + 9 * DAY + 3_600_000;
+  const { t, owner, orgId } = await connectedAdsOrg(modules);
+  await t.runUnwrapped(async ctx => {
+    for (let index = 0; index < ACTIVE_LEADS_CAP; index++) {
+      const customerId = await ctx.db.insert("customers", { orgId, firstName: "Buyer", lastName: String(index) });
+      await ctx.db.insert("leads", { orgId, customerId, source: "Messenger", stage: "NEW",
+        ...(index === 0 ? { lastDmContact: { customerId, at: NOW } } : {}) });
+    }
+  });
+  vi.setSystemTime(NOW);
+  if (!("_handler" in quietLeads) || typeof quietLeads._handler !== "function") throw new Error("Missing handler");
+  const read = quietLeads._handler;
+  const baseline = await owner.query(api.dashboardShowroom.quietLeads, { orgId });
+  expect(baseline).toMatchObject({ activeCount: ACTIVE_LEADS_CAP, quietCount: ACTIVE_LEADS_CAP - 1,
+    longestQuietDays: 9, nextQuietAt: NOW + 7 * DAY, complete: true });
+  const usage = await owner.query(async ctx => {
+    const before = await ctx.meta.getTransactionMetrics();
+    using queries = vi.spyOn(ctx.db, "query");
+    using gets = vi.spyOn(ctx.db, "get");
+    const result: unknown = await read(ctx, { orgId });
+    const after = await ctx.meta.getTransactionMetrics();
+    expect(queries.mock.calls.some(([table]) => table === "leads")).toBe(true);
+    for (const table of ["facebookEvents", "instagramEvents"] as const) {
+      expect(queries.mock.calls.some(([name]) => name === table)).toBe(false);
+      expect(gets.mock.calls.some(args => ctx.db.normalizeId(table, String(args.at(-1))) !== null)).toBe(false);
+    }
+    return { result, reads: after.documentsRead.used - before.documentsRead.used,
+      queries: after.databaseQueries.used - before.databaseQueries.used,
+      bytes: after.bytesRead.used - before.bytesRead.used };
+  });
+  expect(usage.result).toEqual(baseline);
+  expect(usage.reads).toBeGreaterThanOrEqual(ACTIVE_LEADS_CAP);
+  expect(usage.reads).toBeLessThanOrEqual(ACTIVE_LEADS_CAP + 10);
+  expect(usage.queries).toBeGreaterThan(0);
+  expect(usage.queries).toBeLessThanOrEqual(16);
+  expect(usage.bytes).toBeGreaterThan(0);
+  expect(usage.bytes).toBeLessThan(512 * 1024);
+});
+
+test("the quiet count is explicitly partial before large notes exhaust the read budget", async () => {
+  const { t, owner, orgId } = await connectedAdsOrg(modules);
+  const customerId = await t.run(ctx => ctx.db.insert("customers", { orgId, firstName: "One", lastName: "Buyer" }));
+  const notes = "x".repeat(850_000);
+  for (let n = 0; n < 20; n++) {
+    await t.runUnwrapped(ctx => ctx.db.insert("leads", { orgId, customerId, stage: "NEW", source: "Messenger", notes }));
+  }
+  vi.setSystemTime(Date.now() + 9 * 86_400_000);
+  const summary = await owner.query(api.dashboardShowroom.quietLeads, { orgId });
+  expect(summary.complete).toBe(false);
+  expect(summary.activeCount).toBeGreaterThan(0);
+  expect(summary.activeCount).toBeLessThan(20);
+  expect(summary.quietCount).toBe(summary.activeCount);
+}, 60_000);
+
+async function repair(t: Awaited<ReturnType<typeof setup>>["t"], platform: "instagram" | "facebook") {
+  let cursor: string | null = null;
+  let changed = 0;
+  for (let n = 0; n < 10; n++) {
+    const result: { changed: number; continueCursor: string | null; isDone: boolean } =
+      await t.mutation(internal.leadReplies.backfillContactPage, { platform, cursor });
+    changed += result.changed;
+    if (result.isDone) return changed;
+    cursor = result.continueCursor;
+  }
+  throw new Error("Backfill did not finish");
+}
+
 test("the next follow-up page reaches a verified waiting lead even without an Insights row for its campaign", async () => {
   const s = await setup();
   const leadId = await s.t.run(async (ctx) => {
@@ -210,9 +457,10 @@ test("the next follow-up page reaches a verified waiting lead even without an In
       const customerId = index === 0 ? s.customerId : await ctx.db.insert("customers", {
         orgId: s.orgId, firstName: `Fixture ${index}`, lastName: "Customer",
       });
-      if (index > 0) await ctx.db.insert("leads", { orgId: s.orgId, customerId, source: "Messenger", stage: "NEW",
+      const linkedId = index === 0 ? s.leadId : await ctx.db.insert("leads", { orgId: s.orgId, customerId, source: "Messenger", stage: "NEW",
         adAttribution: { adId: "9001", source: "messenger", capturedAt: Date.now() } });
-      await ctx.db.insert("facebookEvents", { orgId: s.orgId, customerId, kind: "dm",
+      await ctx.db.insert("facebookEvents", { orgId: s.orgId, customerId, leadId: linkedId, dmContactLeadId: linkedId, kind: "dm",
+        adReferral: { adId: "9001", at: Date.now() },
         externalId: `event-${index}`, senderFacebookId: `sender-${index}`, manualRepliedAt: Date.now(),
         manualRepliedByUserId: actor._id });
     }
@@ -220,6 +468,8 @@ test("the next follow-up page reaches a verified waiting lead even without an In
     return await ctx.db.insert("leads", { orgId: s.orgId, customerId, source: "WhatsApp", stage: "NEW",
       adAttribution: { adId: "9002", source: "whatsapp", capturedAt: Date.now() } });
   });
+  expect(await repair(s.t, "facebook")).toBe(40);
+  expect(await repair(s.t, "facebook")).toBe(0);
   const queue = (page: number) => s.owner.query(adsLeadApi.followUpQueue, { orgId: s.orgId, page });
   await expect(queue(0)).resolves.toMatchObject({ waiting: [], complete: true, lastPage: 1 });
   await expect(queue(1)).resolves.toMatchObject({ waiting: [{ leadId, name: "Still Waiting" }], complete: true, page: 1 });
