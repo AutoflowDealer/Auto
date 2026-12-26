@@ -2,20 +2,6 @@
 // docs/dealer_network_marketplace_master_plan.md (Phase 56).
 export const marketplaceEn = {
   MarketplaceSettingsTitle: "Dealer Network Marketplace",
-  MarketplaceSettingsDesc: "Appear in the AutoFlow buyer marketplace and receive car requests from buyers looking for vehicles like yours.",
-  MarketplaceOptIn: "List my dealership on the marketplace",
-  MarketplaceOptInDescription: "Buyers will see your dealership in the public directory, using your existing published inventory.",
-  MarketplaceAreasLabel: "Areas you serve",
-  MarketplaceAreasPlaceholder: "e.g. Amman, Zarqa",
-  MarketplaceAreasHint: "Comma-separated cities. Buyer requests are matched against these.",
-  MarketplaceBrandsLabel: "Brands you carry",
-  MarketplaceBrandsPlaceholder: "e.g. Toyota, Hyundai, Kia",
-  MarketplaceBrandsHint: "Comma-separated. Leave empty to be matched against any brand.",
-  MarketplaceWhatsAppLabel: "WhatsApp number for buyer requests",
-  MarketplaceWhatsAppPlaceholder: "+962 7X XXX XXXX",
-  MarketplaceSave: "Save marketplace settings",
-  MarketplaceSaved: "Marketplace settings saved.",
-  MarketplaceNotOptedInHint: "You're not listed on the marketplace yet — turn this on to start receiving buyer requests.",
 
   // Phase 58 — dealer requests inbox.
   MarketplaceRequests: "Marketplace Requests",
@@ -48,36 +34,10 @@ export const marketplaceEn = {
   MarketplaceTradeInMakeOffer: "Make offer",
   MarketplaceTradeInOfferAmountLabel: "Offer amount (JOD)",
   MarketplaceTradeInOfferSaved: "Offer sent to the buyer.",
-
-  // Phase 63 — monetization: tier status + upgrade prompts.
-  MarketplaceTierLabel: "Marketplace tier",
-  MarketplaceTierFounding: "Founding Dealer — free",
-  MarketplaceTierLeadPackage: "Lead Package",
-  MarketplaceTierFeatured: "Featured placement",
-  MarketplaceFoundingDaysLeft: "day(s) left in your free window",
-  MarketplaceFoundingExpired: "Your free Founding Dealer window has ended — you won't receive new marketplace leads until you upgrade.",
-  MarketplaceLeadQuotaUsed: "leads used this period",
-  MarketplaceLeadQuotaExhausted: "You've used all your leads for this period — upgrade for more.",
-  MarketplaceFeaturedActive: "Your dealership gets priority placement across the marketplace directory and buyer requests.",
-  MarketplaceUpgradeCta: "View upgrade options",
 } as const;
 
 export const marketplaceAr = {
   MarketplaceSettingsTitle: "شبكة معارض أوتوفلو",
-  MarketplaceSettingsDesc: "اظهر في منصة أوتوفلو للمشترين واستقبل طلبات سيارات من زبائن يبحثون عن سيارات مثل سياراتك.",
-  MarketplaceOptIn: "أضف معرضي إلى المنصة",
-  MarketplaceOptInDescription: "سيرى المشترون معرضك في الدليل العام، باستخدام سياراتك المنشورة حالياً.",
-  MarketplaceAreasLabel: "المناطق التي تخدمها",
-  MarketplaceAreasPlaceholder: "مثال: عمّان، الزرقاء",
-  MarketplaceAreasHint: "افصل المدن بفاصلة. تُستخدم لمطابقة طلبات المشترين.",
-  MarketplaceBrandsLabel: "الماركات التي تتعامل بها",
-  MarketplaceBrandsPlaceholder: "مثال: تويوتا، هيونداي، كيا",
-  MarketplaceBrandsHint: "افصل بفاصلة. اتركه فارغاً ليتم مطابقتك مع أي ماركة.",
-  MarketplaceWhatsAppLabel: "رقم الواتساب لاستقبال طلبات المشترين",
-  MarketplaceWhatsAppPlaceholder: "+962 7X XXX XXXX",
-  MarketplaceSave: "حفظ إعدادات المنصة",
-  MarketplaceSaved: "تم حفظ إعدادات المنصة.",
-  MarketplaceNotOptedInHint: "معرضك غير مُدرج في المنصة بعد — فعّل هذا الخيار لتبدأ باستقبال طلبات المشترين.",
 
   // Phase 58 — dealer requests inbox.
   MarketplaceRequests: "طلبات السوق",
@@ -110,16 +70,4 @@ export const marketplaceAr = {
   MarketplaceTradeInMakeOffer: "تقديم عرض",
   MarketplaceTradeInOfferAmountLabel: "قيمة العرض (دينار)",
   MarketplaceTradeInOfferSaved: "تم إرسال العرض إلى الزبون.",
-
-  // Phase 63 — monetization: tier status + upgrade prompts.
-  MarketplaceTierLabel: "باقة المنصة",
-  MarketplaceTierFounding: "معرض مؤسس — مجاني",
-  MarketplaceTierLeadPackage: "باقة عملاء محتملين",
-  MarketplaceTierFeatured: "ظهور مميز",
-  MarketplaceFoundingDaysLeft: "يوم/أيام متبقية من فترتك المجانية",
-  MarketplaceFoundingExpired: "انتهت فترتك المجانية كمعرض مؤسس — لن تستقبل عملاء محتملين جدد حتى تقوم بالترقية.",
-  MarketplaceLeadQuotaUsed: "عميل محتمل مستخدم هذه الفترة",
-  MarketplaceLeadQuotaExhausted: "لقد استخدمت جميع العملاء المحتملين لهذه الفترة — قم بالترقية للمزيد.",
-  MarketplaceFeaturedActive: "يحصل معرضك على أولوية الظهور في دليل المنصة وطلبات المشترين.",
-  MarketplaceUpgradeCta: "عرض خيارات الترقية",
 } as const;
