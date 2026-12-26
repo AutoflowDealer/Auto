@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useQuery } from "convex/react";
+import { ChevronDown } from "lucide-react";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { DashboardPanel } from "@/components/dashboard/showroom/ReadFailure";
 import { lowerGrid } from "@/components/dashboard/showroom/Frame";
@@ -127,21 +128,46 @@ function AdsFigures({ orgId, connected }: Readonly<{ orgId: Id<"organizations">;
             {accounts.length > 1 && <h3 className="break-words font-semibold"><bdi>{name}</bdi></h3>}
             {!report.campaigns?.length ? <p className="text-muted-foreground">{t("AdsCampaignsEmpty")}</p> : (
               <ul className="divide-y">
-                {report.campaigns.map((campaign) => (
-                  <li key={campaign.id} className="min-w-0 space-y-1 py-2">
-                    <div className="flex min-w-0 flex-wrap justify-between gap-2">
-                      <bdi className="min-w-0 break-words">{campaign.name}</bdi>
-                      <bdi className="shrink-0">{displayed(campaign.spendMinor, currency)}</bdi>
-                    </div>
-                    {campaign.attribution ? (
-                      <p className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">
-                        <span>{t("AdsTrackedLeads")} <bdi>{campaign.attribution.leads}</bdi></span>
-                        <span>{t("AdsQualifiedLeads")} <bdi>{campaign.attribution.qualified}</bdi></span>
-                        <span>{t("AdsCostPerQualified")} <bdi>{campaign.attribution.costPerQualifiedMinor === null ?
-                          t("AdsNoQualifiedLeadCost") : displayed(campaign.attribution.costPerQualifiedMinor, currency)}</bdi></span>
-                        <bdi>{campaign.attribution.since} – {report.until}</bdi>
-                      </p>
-                    ) : <p className="text-sm text-muted-foreground">{t("AdsLeadTrackingPending")}</p>}
+                {report.campaigns.map(({ id, name, spendMinor, attribution }) => (
+                  <li key={id} className="min-w-0">
+                    <details className="group/campaign">
+                      <summary className="block cursor-pointer list-none space-y-1 rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-(--show-accent-text) [&::-webkit-details-marker]:hidden">
+                        <span className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-1">
+                          <span className="flex min-w-0 items-start gap-2">
+                            <ChevronDown aria-hidden className="mt-1 size-4 shrink-0 text-muted-foreground group-open/campaign:rotate-180" />
+                            <bdi className="min-w-0 [overflow-wrap:anywhere]">{name}</bdi>
+                          </span>
+                          <bdi className="shrink-0">{displayed(spendMinor, currency)}</bdi>
+                        </span>
+                        <span className="flex flex-wrap gap-x-4 ps-6 text-sm text-muted-foreground">
+                          {attribution ? (
+                            <>
+                              <span>{t("AdsQualifiedLeads")} <bdi>{attribution.qualified}</bdi></span>
+                              <span>{t("AdsCostPerQualified")} <bdi>{attribution.costPerQualifiedMinor === null ?
+                                t("AdsNoQualifiedLeadCost") : displayed(attribution.costPerQualifiedMinor, currency)}</bdi></span>
+                            </>
+                          ) : t("AdsLeadTrackingPending")}
+                        </span>
+                      </summary>
+                      <dl className="space-y-1 pb-3 ps-6 text-sm">
+                        <div className="flex flex-wrap gap-x-2">
+                          <dt className="text-muted-foreground">{t("AdsSpendPeriod")}</dt>
+                          <dd><bdi>{report.since} – {report.until}</bdi></dd>
+                        </div>
+                        {attribution && (
+                          <>
+                            <div className="flex flex-wrap gap-x-2">
+                              <dt className="text-muted-foreground">{t("AdsTrackedLeads")}</dt>
+                              <dd><bdi>{attribution.leads}</bdi></dd>
+                            </div>
+                            <div className="flex flex-wrap gap-x-2">
+                              <dt className="text-muted-foreground">{t("AdsLeadTrackingPeriod")}</dt>
+                              <dd><bdi>{attribution.since} – {report.until}</bdi></dd>
+                            </div>
+                          </>
+                        )}
+                      </dl>
+                    </details>
                   </li>
                 ))}
               </ul>
