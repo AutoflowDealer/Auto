@@ -39,7 +39,9 @@ async function qualified(ctx: QueryCtx, lead: Doc<"leads">, budget: LeadReadBudg
 export async function readTrackedCampaignLeads(ctx: QueryCtx, account: Doc<"metaAdAccounts">, budget: LeadReadBudget) {
   const { spendWindow: window, spendAttribution: attribution } = account;
   if (!window || !attribution?.mappingComplete) return null;
-  const since = window.since > attribution.trackingSince ? window.since : attribution.trackingSince;
+  // Both bounds are ISO calendar strings in the account's reporting zone.
+  let since = window.since;
+  if (attribution.trackingSince > since) since = attribution.trackingSince;
   if (since > window.until) return null;
   const from = dateStart(since, attribution.timeZone);
   const to = dateStart(window.until, attribution.timeZone, 1);

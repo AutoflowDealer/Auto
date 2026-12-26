@@ -120,6 +120,25 @@ function campaignAttribution(cohort: Cohort, id: Id<"adCampaigns">, trackedSpend
   };
 }
 
+function campaignTotals(daily: readonly Doc<"adInsightsDaily">[], fetchedAt: number, currency: string, cohort: Cohort) {
+  const byCampaign = new Map<Id<"adCampaigns">, { spendMinor: number; conversations?: number }>();
+  const cohortSpend = new Map<Id<"adCampaigns">, number>();
+  let totalMinor = 0;
+  for (const row of daily) {
+    if (row.fetchedAt !== fetchedAt || row.currency !== currency) continue;
+    totalMinor += row.spendMinor;
+    const prior = byCampaign.get(row.campaignId);
+    byCampaign.set(row.campaignId, {
+      spendMinor: (prior?.spendMinor ?? 0) + row.spendMinor,
+      conversations: prior ? sumConversations(prior.conversations, row.conversations) : row.conversations,
+    });
+    if (cohort && row.date >= cohort.since) {
+      cohortSpend.set(row.campaignId, (cohortSpend.get(row.campaignId) ?? 0) + row.spendMinor);
+    }
+  }
+  return { totalMinor, byCampaign, cohortSpend };
+}
+
 async function accountSpend(ctx: QueryCtx, account: Doc<"metaAdAccounts">, connection: Doc<"metaAdConnections">, budget: LeadReadBudget) {
   const window = account.spendWindow;
   const fetchedAt = account.lastSpendSyncAt;
@@ -133,22 +152,8 @@ async function accountSpend(ctx: QueryCtx, account: Doc<"metaAdAccounts">, conne
   }
   const daily = await windowRows(ctx, account.orgId, account._id, window);
   if (daily.length > MAX_SPEND_ROWS) return { ...state, report: null };
-  const byCampaign = new Map<Id<"adCampaigns">, { spendMinor: number; conversations?: number }>();
   const cohort = currentSnapshot(connection, account) ? await readCampaignLeadCohort(ctx, account, budget) : null;
-  const cohortSpend = new Map<Id<"adCampaigns">, number>();
-  let totalMinor = 0;
-  for (const row of daily) {
-    if (row.fetchedAt !== fetchedAt || row.currency !== account.currency) continue;
-    totalMinor += row.spendMinor;
-    const prior = byCampaign.get(row.campaignId);
-    byCampaign.set(row.campaignId, {
-      spendMinor: (prior?.spendMinor ?? 0) + row.spendMinor,
-      conversations: prior ? sumConversations(prior.conversations, row.conversations) : row.conversations,
-    });
-    if (cohort && row.date >= cohort.since) {
-      cohortSpend.set(row.campaignId, (cohortSpend.get(row.campaignId) ?? 0) + row.spendMinor);
-    }
-  }
+  const { totalMinor, byCampaign, cohortSpend } = campaignTotals(daily, fetchedAt, account.currency, cohort);
   if (!Number.isSafeInteger(totalMinor)) return { ...state, report: null };
   const campaigns = [];
   for (const [id, totals] of byCampaign) {
@@ -162,8 +167,8 @@ async function accountSpend(ctx: QueryCtx, account: Doc<"metaAdAccounts">, conne
       attribution: campaignAttribution(cohort, id, cohortSpend.get(id) ?? 0),
     });
   }
-  return { ...state, report: { since: window.since, until: window.until, fetchedAt, totalMinor,
-    campaigns: campaigns.sort((a, b) => b.spendMinor - a.spendMinor) } };
+  campaigns.sort((a, b) => b.spendMinor - a.spendMinor);
+  return { ...state, report: { since: window.since, until: window.until, fetchedAt, totalMinor, campaigns } };
 }
 
 export const dashboardSpend = query({
