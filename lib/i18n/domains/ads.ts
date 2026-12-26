@@ -30,6 +30,7 @@ const messages = defineBilingualMessages({
   AdsLeadListUnavailable: ["Ad lead details are unavailable.", "تفاصيل عملاء الإعلانات مش متاحة حاليًا."],
   AdsCampaignLeadsEmpty: ["No tracked leads in this period.", "ما في عملاء متتبّعين بهالفترة."],
   AdsUnnamedLead: ["Lead without a name", "عميل بدون اسم"],
+  AdsRecentConversations: ["Recent verified ad conversations", "أحدث المحادثات من إعلانات موثّقة"],
   AdsFollowUp: ["Ad leads awaiting contact", "عملاء الإعلانات بانتظار التواصل"],
   AdsFollowUpEmpty: ["No verified ad leads are awaiting contact.", "ما في عملاء من الإعلانات المتحقّق منها بانتظار التواصل."],
   AdsFollowUpPageEmpty: ["No leads awaiting contact on this page.", "ما في عملاء بانتظار التواصل بهالصفحة."],
