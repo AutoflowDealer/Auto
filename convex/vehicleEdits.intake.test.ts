@@ -105,7 +105,7 @@ describe("Vehicle equipment approval", () => {
         requestId,
         status: "APPROVED",
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow("The requester is no longer a member");
     expect((await t.run((ctx) => ctx.db.get(requestId)))?.status).toBe(
       "PENDING",
     );
@@ -114,6 +114,7 @@ describe("Vehicle equipment approval", () => {
       requestId,
       status: "REJECTED",
     });
+    expect((await t.run((ctx) => ctx.db.get(requestId)))?.status).toBe("REJECTED");
   });
   it("redacts foreign names in vehicle history", async () => {
     const { t, orgId, asManager, vehicleId } = await setup();

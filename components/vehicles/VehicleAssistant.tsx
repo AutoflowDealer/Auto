@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { useConvex, useQuery } from "convex/react";
 import Image from "next/image";
 import type { UseFormReturn } from "react-hook-form";
@@ -26,7 +26,7 @@ type Props = {
   form: UseFormReturn<VehicleFormValues>;
   orgId: Id<"organizations">;
   selected: Selection[];
-  change: (items: Selection[]) => void;
+  change: Dispatch<SetStateAction<Selection[]>>;
 };
 const labels = {
   make: ["Make", "الشركة"],
@@ -137,7 +137,7 @@ function AssistantControls({ form, orgId, selected, change }: Props) {
           return;
         setTargets(list ?? []);
         setVariant("");
-        change(selected.filter((s) => !s.fromCatalog));
+        change((previous) => previous.filter((s) => !s.fromCatalog));
         setLookupId(identity);
         setCars(matches);
         if (!matches?.length)
@@ -410,7 +410,7 @@ function AssistantControls({ form, orgId, selected, change }: Props) {
               value={car ? variant : ""}
               onChange={(e) => {
                 const i = e.target.value;
-                change(selected.filter((s) => !s.fromCatalog));
+                change((previous) => previous.filter((s) => !s.fromCatalog));
                 setVariant(i);
                 if (i && cars[Number(i)])
                   form.setValue("trim", cars[Number(i)].trim, {

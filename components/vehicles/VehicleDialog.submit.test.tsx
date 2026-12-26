@@ -4,15 +4,20 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { toast } from "@/components/ui/sonner";
 
+const catalogDelay = vi.hoisted(() => vi.fn<() => Promise<void>>());
 const mutations = vi.hoisted(() => new Map<string, ReturnType<typeof vi.fn>>());
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
     useQuery: () => ({ locked: false }),
     useConvex: () => ({
-      query: async (ref: Parameters<typeof getFunctionName>[0]) => getFunctionName(ref)==="vehicleAssist:catalog"
-        ? [{market:"CN",trim:"Test",standard:[12],optional:[],facts:[],listed:[]}]
-        : [{code:12,name:"Sunroof",existing:false,blocked:false},{code:47,name:"Plate number",existing:false,blocked:false}],
+      query: async (ref: Parameters<typeof getFunctionName>[0]) => {
+        if (getFunctionName(ref) === "vehicleAssist:catalog") {
+          await catalogDelay();
+          return [{market:"CN",trim:"Test",standard:[12],optional:[],facts:[],listed:[]}];
+        }
+        return [{code:12,name:"Sunroof",existing:false,blocked:false},{code:47,name:"Plate number",existing:false,blocked:false}];
+      },
     }),
     useMutation: (reference: Parameters<typeof getFunctionName>[0]) => {
       const name = getFunctionName(reference);
@@ -102,6 +107,27 @@ describe("SCRUM-939 vehicle wizard confirmation", () => {
     } else {
       expect(toast.success).toHaveBeenLastCalledWith("CreationRequestSubmitted");
     }
+  });
+
+  test("a late catalog response cannot restore a removed plate in the submitted request", async () => {
+    const delayed = Promise.withResolvers<void>();
+    catalogDelay.mockReturnValueOnce(delayed.promise);
+    render(<VehicleDialog open onOpenChange={() => undefined} canCreate={false} />);
+    fillCreate();
+    fireEvent.click(screen.getByRole("button", { name: /Read a licence/ }));
+    fireEvent.change(screen.getByLabelText("Read e-licence locally"), {
+      target: { files: [new File(["fixture"], "vehicle.png", {type:"image/png"})] },
+    });
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Plate number/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Confirm and search/ }));
+    expect(catalogDelay).toHaveBeenCalled();
+    for (const step of ["VehicleWizardDetails","VehicleWizardAcquisitionCost","Photos","VehicleWizardAvailability"]) await continueTo(step);
+    fireEvent.click(screen.getByRole("button", { name:"Remove suggested fields" }));
+    await act(async () => { delayed.resolve(); await delayed.promise; });
+    fireEvent.click(screen.getByRole("button", { name:"SubmitForApproval" }));
+    const send = mutations.get("vehicleEdits:requestCreate");
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send?.mock.calls[0][0].intake).toBeUndefined();
   });
 
   test("keeps a corrected plate through identity acceptance and a failed replacement",async()=>{
