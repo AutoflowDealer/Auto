@@ -50,11 +50,14 @@ export type ShowroomAccess = Readonly<{ sales: boolean; leads: boolean; vehicles
 export function useShowroomReads(
   orgId: Id<"organizations">,
   access: ShowroomAccess,
-  { refreshKey, paymentsKey }: Readonly<{ refreshKey: number; paymentsKey: number }>,
+  { refreshKey, paymentsKey, now }: Readonly<{ refreshKey: number; paymentsKey: number; now: number }>,
 ) {
   const { sales, leads, vehicles, finance } = access;
   const allowed = { sold: sales, waiting: sales, leads, stock: vehicles, payments: finance };
-  const [settledKey, setSettledKey] = useState(refreshKey);
+  // A lead can turn quiet between hourly refreshes. Only renew its subscription.
+  const [transition, setTransition] = useState<{ hour: number; minute: number }>();
+  const quietKey = transition?.hour === refreshKey ? transition.minute : refreshKey;
+  const [{ settledKey, settledQuietKey }, setSettled] = useState({ settledKey: refreshKey, settledQuietKey: quietKey });
   /** The key payments were last asked for under. */
   const [askedKey, setAskedKey] = useState(paymentsKey);
   /** The payments answer from before the last refresh. `failed` once a read has failed since. */
@@ -103,10 +106,10 @@ export function useShowroomReads(
     const waiting = askable(sales, "waiting", refreshKey);
     const payments = askable(finance, "payments", askedKey);
     const settledSold = askable(sales, "sold", settledKey);
-    const settledLeads = askable(leads, "leads", settledKey);
+    const settledLeads = askable(leads, "leads", settledQuietKey);
     const settledStock = askable(vehicles, "stock", settledKey);
     const sold = askable(sales, "sold", refreshKey);
-    const quiet = askable(leads, "leads", refreshKey);
+    const quiet = askable(leads, "leads", quietKey);
     const stock = askable(vehicles, "stock", refreshKey);
     const settledArgs = { orgId, refreshKey: settledKey };
     const args = { orgId, refreshKey };
@@ -114,20 +117,24 @@ export function useShowroomReads(
       ...(waiting ? { [waiting]: { query: api.dashboardShowroom.waitingDeals, args: { orgId } } } : {}),
       ...(payments ? { [payments]: { query: api.dashboard.todayForRole, args: { orgId } } } : {}),
       ...(settledSold ? { [settledSold]: { query: api.dashboardShowroom.soldCars, args: settledArgs } } : {}),
-      ...(settledLeads ? { [settledLeads]: { query: api.dashboardShowroom.quietLeads, args: settledArgs } } : {}),
+      ...(settledLeads ? { [settledLeads]: { query: api.dashboardShowroom.quietLeads, args: { orgId, refreshKey: settledQuietKey } } } : {}),
       ...(settledStock ? { [settledStock]: { query: api.dashboardShowroom.agingStock, args: settledArgs } } : {}),
       ...(sold ? { [sold]: { query: api.dashboardShowroom.soldCars, args } } : {}),
-      ...(quiet ? { [quiet]: { query: api.dashboardShowroom.quietLeads, args } } : {}),
+      ...(quiet ? { [quiet]: { query: api.dashboardShowroom.quietLeads, args: { orgId, refreshKey: quietKey } } } : {}),
       ...(stock ? { [stock]: { query: api.dashboardShowroom.agingStock, args } } : {}),
     };
-  }, [orgId, sales, leads, vehicles, finance, attempts, settledKey, refreshKey, askedKey]);
+  }, [orgId, sales, leads, vehicles, finance, attempts, settledKey, settledQuietKey, refreshKey, quietKey, askedKey]);
   const results = useQueries(queries);
 
-  const currentId = (name: ReadName) => requestId(orgId, name, name === "payments" ? askedKey : refreshKey);
+  const currentId = (name: ReadName) => {
+    if (name === "leads") return requestId(orgId, name, quietKey);
+    return requestId(orgId, name, name === "payments" ? askedKey : refreshKey);
+  };
+  const settledId = (name: ReadName) => requestId(orgId, name, name === "leads" ? settledQuietKey : settledKey);
   // An attempt lives as long as its request: one let go and asked for again later starts afresh.
   const live = new Set([
     ...READ_NAMES.filter((name) => allowed[name]).map(currentId),
-    ...DATED.filter((name) => allowed[name]).map((name) => requestId(orgId, name, settledKey)),
+    ...DATED.filter((name) => allowed[name]).map(settledId),
   ]);
   if (Object.keys(attempts).some((id) => !live.has(id)))
     setAttempts((all) => Object.fromEntries(Object.entries(all).filter(([id]) => live.has(id))));
@@ -152,7 +159,13 @@ export function useShowroomReads(
   }
 
   const arrived = DATED.every((name) => !allowed[name] || current(name) !== undefined);
-  if (settledKey !== refreshKey && arrived) setSettledKey(refreshKey);
+  if ((settledKey !== refreshKey || settledQuietKey !== quietKey) && arrived) {
+    setSettled({ settledKey: refreshKey, settledQuietKey: quietKey });
+  }
+  const count = read<QuietLeadsData>("leads", current("leads"));
+  const next = count.state === "ready" ? count.data.nextQuietAt : undefined;
+  const minute = Math.floor(now / 60_000);
+  if (next !== undefined && next <= now && quietKey !== minute) setTransition({ hour: refreshKey, minute });
 
   const paymentsFailed = results[currentId("payments")] instanceof Error;
   if (paymentsFailed && heldPayments && !heldPayments.failed) setHeldPayments({ ...heldPayments, failed: true });
@@ -180,7 +193,7 @@ export function useShowroomReads(
 
   /** Until the new key's result is here, the answer for the last one stands in; a failure of it does not. */
   function readDated<T>(name: (typeof DATED)[number]): Read<T> {
-    const settled = results[requestId(orgId, name, settledKey)];
+    const settled = results[settledId(name)];
     return read<T>(name, current(name) ?? (settled instanceof Error ? undefined : settled));
   }
 

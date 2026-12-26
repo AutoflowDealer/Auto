@@ -48,7 +48,7 @@ function open(name: Name, access: Partial<typeof nothing>) {
   const seen: string[] = [];
   const view = renderHook(
     ({ org, key }) => {
-      const read = useShowroomReads(org as Id<"organizations">, { ...nothing, ...access }, { refreshKey: key, paymentsKey: key })[name];
+      const read = useShowroomReads(org as Id<"organizations">, { ...nothing, ...access }, { refreshKey: key, paymentsKey: key, now: 0 })[name];
       if (seen.at(-1) !== read.state) seen.push(read.state);
       return read;
     },
