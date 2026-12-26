@@ -1,9 +1,53 @@
+import { getDocumentSize } from "convex/values";
 import { MutationCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
 
 /** An Ads outcome belongs to the customer who was on this lead when it was recorded. */
 export function manualContact(lead: Doc<"leads">) {
   return lead.adFollowUp?.customerId === lead.customerId ? lead.adFollowUp : undefined;
+}
+
+async function removedAtDelivery(ctx: MutationCtx, lead: Doc<"leads">, at: number): Promise<boolean> {
+  if (lead.isDeleted && (lead.deletedAt === undefined || at >= lead.deletedAt)) return true;
+  // Restoring clears deletedAt. A delayed reply must use the removal window at delivery.
+  if (lead.updatedAt === undefined || lead.updatedAt < at) return false;
+  const latest = (action: "DELETED" | "RESTORED") => ctx.db.query("leadActivities")
+    .withIndex("by_org_lead_action_time", q => q.eq("orgId", lead.orgId).eq("leadId", lead._id)
+      .eq("action", action).lte("createdAt", at)).order("desc").first();
+  const removal = await latest("DELETED");
+  if (!removal) return false;
+  const restored = await latest("RESTORED");
+  return !restored || restored.createdAt <= removal.createdAt;
+}
+
+/** Same projection for the send transaction and legacy replies. A customer alone can't identify a lead. */
+export async function recordDmContact(ctx: MutationCtx, event: Doc<"instagramEvents"> | Doc<"facebookEvents">) {
+  const { orgId, leadId, customerId, manualRepliedAt: at } = event;
+  if (event.kind !== "dm" || !leadId || !customerId || !event.manualRepliedByUserId ||
+      at === undefined || !Number.isSafeInteger(at) || at <= 0 || at > Date.now()) return false;
+
+  const lead = await ctx.db.get(leadId);
+  if (lead?.orgId !== orgId || lead.customerId !== customerId ||
+      at < Math.floor(lead._creationTime) || at < (lead.adAttribution?.capturedAt ?? 0)) return false;
+  if (await removedAtDelivery(ctx, lead, at)) return false;
+  if (lead.lastDmContact?.customerId === customerId && lead.lastDmContact.at >= at) return false;
+  // Intake used to choose the first open lead even when several existed. A current
+  // customer lookup cannot prove past membership. Only the original first-touch referral proves a legacy link.
+  if (event.dmContactLeadId === undefined) {
+    if (!event.adReferral || event.adReferral.adId !== lead.adAttribution?.adId ||
+        event.adReferral.at !== lead.adAttribution.capturedAt) return false;
+  } else if (event.dmContactLeadId !== leadId) return false;
+  const customer = await ctx.db.get(customerId);
+  if (customer?.orgId !== orgId || customer.isDeleted) return false;
+
+  const lastDmContact = { customerId, at };
+  if (getDocumentSize({ ...lead, lastDmContact }) > 1024 * 1024) {
+    // A delivered reply must retain its receipt. Leave the lead actionable for manual follow-up.
+    console.error("DM contact not projected: lead at document limit", leadId, event._id);
+    return "full" as const;
+  }
+  await ctx.db.patch(leadId, { lastDmContact });
+  return true;
 }
 
 /** A confirmed conversation counts as work without rewriting the lead's edit history or stage. */

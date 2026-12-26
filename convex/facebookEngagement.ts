@@ -25,6 +25,7 @@ import { buildSmartReplyText } from "./utils/smartReplyBuilder";
 import { matchVehicleFromText, suggestVehiclesFromText } from "./utils/vehicleTextMatch";
 import { attachSharedMobileNumberToCustomer, readSettingsAndSharedMobile, applyResolvedDisplayName, splitDisplayName } from "./utils/socialMobile";
 import { nextGeneratedLeadAssignee } from "./utils/leadAssignment";
+import { manualReplyFields, saveDeliveredReply, socialLeadAtIntake } from "./utils/socialDmAccess";
 import { recordLeadCreated, recordLeadActivity, describeLeadFieldValue } from "./utils/leadActivity";
 import { mobileReceivedAutoReplyText } from "./utils/socialMobileReply";
 
@@ -216,13 +217,9 @@ export const handleIncomingFacebookEvent = internalMutation({
     const label = kind === "dm" ? `Facebook${surfaceLabel} DM` : `Facebook${surfaceLabel} Comment`;
     const touch = kind === "dm" ? firstMetaTouch(orgId, args.adId, "messenger") : undefined;
     let leadId: Id<"leads"> | undefined;
+    let certain = false;
     if (leadCreationEnabled) {
-      const existingLeads = await ctx.db
-        .query("leads")
-        .withIndex("by_org_customer", (q) => q.eq("orgId", orgId).eq("customerId", customer!._id))
-        .collect();
-      const openLead = existingLeads.find((l) => !l.isDeleted && l.stage !== "WON" && l.stage !== "LOST");
-      leadId = openLead?._id;
+      ({ leadId, certain } = await socialLeadAtIntake(ctx, orgId, customer._id, args.adId));
 
       if (!leadId) {
         const assignedUserId = await nextGeneratedLeadAssignee(ctx, orgId);
@@ -369,6 +366,7 @@ export const handleIncomingFacebookEvent = internalMutation({
       orgId,
       externalId,
       adReferral: touch && { adId: touch.adId, at: touch.capturedAt },
+      dmContactLeadId: kind === "dm" && certain ? leadId : null,
       kind,
       senderFacebookId,
       senderName,
@@ -625,9 +623,7 @@ export const requireReplyAccessForEvent = internalQuery({
 export const saveManualReply = internalMutation({
   args: {
     facebookEventId: v.id("facebookEvents"),
-    manualReplyText: v.string(),
-    manualRepliedByUserId: v.id("users"),
-    aiDraftId: v.optional(v.id("aiDrafts")),
+    ...manualReplyFields,
   },
   handler: async (ctx, args) => {
     const linked = await linkReplyDraft(ctx, {
@@ -637,12 +633,7 @@ export const saveManualReply = internalMutation({
       sentBy: args.manualRepliedByUserId,
       sentText: args.manualReplyText,
     });
-    await ctx.db.patch(args.facebookEventId, {
-      manualReplyText: args.manualReplyText,
-      manualRepliedAt: Date.now(),
-      manualRepliedByUserId: args.manualRepliedByUserId,
-      manualReplyAiDraftId: linked ?? undefined,
-    });
+    await saveDeliveredReply(ctx, "facebookEvents", args.facebookEventId, args, linked);
   },
 });
 
@@ -677,14 +668,7 @@ export const replyToFacebookComment = action({
   },
 });
 
-/**
- * Auth gate + data load for a manual DM send. Resolves the most recent
- * inbound DM event for the customer (Messenger DMs aren't threaded
- * per-message like comments, so this is how the UI knows the customer's
- * senderFacebookId in the first place) and the org's Facebook credentials.
- * Keyed by customerId rather than leadId since lead creation is optional —
- * a conversation can exist with no lead at all.
- */
+/** The newest customer DM supplies the recipient. A conversation may have no lead. */
 export const requireSendDmAccess = internalQuery({
   args: dmSendArgs,
   handler: async (ctx, args) => await requireSendAccess(ctx, { ...args, platform: "facebook" }),
@@ -720,6 +704,7 @@ export const sendFacebookDirectMessage = action({
 
     await ctx.runMutation(internal.facebookEngagement.saveManualReply, {
       facebookEventId: dmEvent._id,
+      dmTarget: { orgId: args.orgId, customerId: args.customerId, leadId: dmEvent.leadId },
       manualReplyText: args.message,
       manualRepliedByUserId: userId,
       aiDraftId: linkedDraftId ?? undefined,
