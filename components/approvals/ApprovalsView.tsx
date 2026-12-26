@@ -6,7 +6,7 @@ import { ClosedRow, ClosedRows } from "@/components/page-kit/ClosedRow";
 import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
 import { CalmLine, StatusPanel } from "@/components/page-kit/StatusPanel";
 import { outlineButton, panel, skeletonBar } from "@/components/page-kit/styles";
-import { useNow, When } from "@/components/page-kit/When";
+import { useNow } from "@/components/page-kit/When";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { useCurrency } from "@/hooks/useCurrency";
@@ -27,10 +27,11 @@ import {
   type Request,
   type Waiting,
 } from "./approvalItems";
+import { DecidedRequests } from "./DecidedRequests";
 import { DecisionDialog, type Live } from "./DecisionDialog";
 import { MoreRequests } from "./MoreRequests";
-import { AskedBy, RequestBody, RequestRow, SaidText, type Page } from "./RequestParts";
-import { wordsOf, type Say } from "./requestWords";
+import { AskedBy, RequestBody, RequestRow, type Page } from "./RequestParts";
+import { kindsNamed, wordsOf, type Say } from "./requestWords";
 import { useWaiting } from "./useApprovalReads";
 import { useDecisions, type Decisions } from "./useDecisions";
 
@@ -44,9 +45,6 @@ function Loading({ label }: { label: string }) {
     </div>
   );
 }
-
-const kindsNamed = ({ t, locale }: Say, kinds: readonly Kind[]) =>
-  new Intl.ListFormat(locale, { type: "conjunction" }).format(kinds.map((kind) => t(`ApvKind_${kind}`)));
 
 /** What could not be read, and what the server cut. While either is there, no count here is final. */
 function Missing({ say, unread, capped }: { say: Say; unread: readonly Kind[]; capped: readonly Kind[] }) {
@@ -65,12 +63,11 @@ function Requests({ page, waiting, decisions, onRows }: Readonly<{
   decisions: Decisions;
   onRows: ComponentProps<typeof MoreRequests>["onRows"];
 }>) {
-  const { say, now } = page;
+  const { say } = page;
   const { t } = say;
   const { cappedKinds, unreadKinds } = waiting;
   const known = new Set([...waiting.items.map(keyOf), ...decisions.hidden]);
-  const { mine, others } = sortRequests(waiting.items, decisions.hidden);
-  const { receipts } = decisions;
+  const { mine } = sortRequests(waiting.items, decisions.hidden);
   const whole = cappedKinds.length + unreadKinds.length === 0;
   const [first, ...next] = mine;
   const turn = !whole ? "ApvTurnAtLeast" : mine.length === 1 ? "ApvTurnOne" : "ApvTurn";
@@ -112,45 +109,23 @@ function Requests({ page, waiting, decisions, onRows }: Readonly<{
       {cappedKinds.filter(isListed).map((kind) => (
         <MoreRequests key={kind} kind={kind} page={page} known={known} onRows={onRows} />
       ))}
-      {others.length + receipts.length > 0 && (
-        <ClosedRows>
-          {others.length > 0 && (
-            <ClosedRow title={t("ApvOthers")} summary={counted(say, "ApvOthersCount", others.length)}>
-              <p className="text-muted-foreground">{t("ApvOthersNote")}</p>
-              <ul className="border-t">
-                {others.map((item) => (
-                  <RequestRow key={keyOf(item)} page={page} item={item} />
-                ))}
-              </ul>
-            </ClosedRow>
-          )}
-          {receipts.length > 0 && (
-            <ClosedRow title={t("ApvDecided")} summary={counted(say, "ApvDecidedCount", receipts.length)}>
-              <p className="text-muted-foreground">{t("ApvDecidedNote")}</p>
-              <ul data-testid="approvals-decided" className="divide-y">
-                {receipts.map(({ item, status, at, note }) => (
-                  <li key={keyOf(item)} className="py-3">
-                    <p className="font-bold">
-                      <SaidText said={wordsOf(say, item).question} />
-                    </p>
-                    <p className="text-muted-foreground">
-                      {t(status === "APPROVED" ? "ApvWasApproved" : "ApvWasRefused")}
-                      {" · "}
-                      <When at={at} now={now} />
-                    </p>
-                    {note && (
-                      <p>
-                        <bdi>{note}</bdi>
-                      </p>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </ClosedRow>
-          )}
-        </ClosedRows>
-      )}
     </>
+  );
+}
+
+/** The requests that wait for another person. */
+function Others({ page, items }: Readonly<{ page: Page; items: readonly Request[] }>) {
+  const { say } = page;
+  if (items.length === 0) return null;
+  return (
+    <ClosedRow title={say.t("ApvOthers")} summary={counted(say, "ApvOthersCount", items.length)}>
+      <p className="text-muted-foreground">{say.t("ApvOthersNote")}</p>
+      <ul className="border-t">
+        {items.map((item) => (
+          <RequestRow key={keyOf(item)} page={page} item={item} />
+        ))}
+      </ul>
+    </ClosedRow>
   );
 }
 
@@ -217,6 +192,10 @@ export function ApprovalsView({ orgId, can, moneyOnly }: Readonly<{
           </div>
         )}
         {waiting.state === "ready" && <Requests page={page} waiting={waiting.data} decisions={decisions} onRows={onRows} />}
+        <ClosedRows>
+          {waiting.state === "ready" && <Others page={page} items={sortRequests(waiting.data.items, decisions.hidden).others} />}
+          <DecidedRequests page={page} receipts={decisions.receipts} />
+        </ClosedRows>
       </div>
       {deciding && (
         <MoneySurfaceErrorBoundary
