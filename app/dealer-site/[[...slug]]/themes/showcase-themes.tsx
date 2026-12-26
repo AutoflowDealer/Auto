@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import type { CSSProperties, FormEvent, ReactNode } from "react";
-import Link from "next/link";
+import { RequestAlternative } from "./request-alternative";
+import Link, { DealerAnchor } from "../dealer-link";
 import {
   ArrowRight,
   Car,
@@ -24,7 +25,10 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import type { FormState, PublicVehicle, SiteStrings, ThemeProps } from "./theme-props";
+import { availability } from "./availability";
+import { accentColors } from "./showcase-colors";
+import { LeadFields } from "./showcase-lead-fields";
+import type { PublicVehicle, SiteStrings, ThemeProps } from "./theme-props";
 import { TurnstileWidget } from "../turnstile-widget";
 
 type ShowcaseDesignId =
@@ -128,6 +132,7 @@ type ShowcaseCopy = {
   filters: string;
   allMakes: string;
   allStatuses: string;
+  statusLabel: (value: string) => string;
   sortBy: string;
   sortNewest: string;
   sortPriceLow: string;
@@ -183,6 +188,7 @@ const SHOWCASE_COPY: Record<"en" | "ar", ShowcaseCopy> = {
     filters: "Filters",
     allMakes: "All makes",
     allStatuses: "All statuses",
+    statusLabel: value => availability(value, false),
     sortBy: "Sort by",
     sortNewest: "Newest year",
     sortPriceLow: "Price: low to high",
@@ -234,6 +240,7 @@ const SHOWCASE_COPY: Record<"en" | "ar", ShowcaseCopy> = {
     filters: "الفلاتر",
     allMakes: "كل الشركات",
     allStatuses: "كل الحالات",
+    statusLabel: value => availability(value, true),
     sortBy: "ترتيب حسب",
     sortNewest: "الأحدث سنة",
     sortPriceLow: "السعر: من الأقل",
@@ -500,13 +507,10 @@ const DESIGNS: Record<ShowcaseDesignId, ShowcaseDesign> = {
   },
 };
 
-function safeColor(value: string | undefined, fallback: string) {
-  const text = value?.trim();
-  if (!text) return fallback;
-  return /^#[0-9a-fA-F]{3,8}$/.test(text) ? text : fallback;
-}
-
 function cssVars(design: ShowcaseDesign, primary: string, secondary: string) {
+  const surfaces = [design.bg, design.panel, design.panelStrong];
+  const main = accentColors(primary, design.primaryFallback, surfaces);
+  const accent = accentColors(secondary, design.secondaryFallback, surfaces);
   return {
     "--wf-bg": design.bg,
     "--wf-text": design.text,
@@ -514,8 +518,12 @@ function cssVars(design: ShowcaseDesign, primary: string, secondary: string) {
     "--wf-panel": design.panel,
     "--wf-panel-strong": design.panelStrong,
     "--wf-line": design.line,
-    "--wf-primary": safeColor(primary, design.primaryFallback),
-    "--wf-secondary": safeColor(secondary, design.secondaryFallback),
+    "--wf-primary": main.fill,
+    "--wf-primary-text": main.text,
+    "--wf-on-primary": main.onFill,
+    "--wf-secondary": accent.fill,
+    "--wf-secondary-text": accent.text,
+    "--wf-on-secondary": accent.onFill,
   } as CSSProperties & Record<`--${string}`, string>;
 }
 
@@ -526,7 +534,7 @@ function vehicleName(vehicle: PublicVehicle) {
 function vehicleSpecs(vehicle: PublicVehicle, copy: ShowcaseCopy) {
   return [
     vehicle.trim,
-    vehicle.mileage ? `${vehicle.mileage.toLocaleString()} ${copy.mileageShort}` : null,
+    vehicle.mileage != null ? `${vehicle.mileage.toLocaleString()} ${copy.mileageShort}` : null,
     vehicle.transmission,
     vehicle.fuelType,
   ].filter((value): value is string => Boolean(value));
@@ -552,7 +560,8 @@ function searchableVehicleText(vehicle: PublicVehicle) {
     vehicle.model,
     vehicle.year,
     vehicle.trim,
-    vehicle.status,
+    availability(vehicle.status, true),
+    availability(vehicle.status, false),
     vehicle.fuelType,
     vehicle.transmission,
     vehicle.exteriorColor,
@@ -762,7 +771,7 @@ function ShowcaseRoot({ props, design }: { props: ThemeProps; design: ShowcaseDe
   const rootStyle = cssVars(design, props.primary, props.secondary);
 
   return (
-    <main dir={props.dir} className={rootClass} style={rootStyle}>
+    <main dir={props.dir} lang={props.lang} className={rootClass} style={rootStyle}>
       <ShowcaseStyles />
       {props.isPreviewMode && <div className="wf-preview">{props.t.previewBanner}</div>}
       <ShowcaseHeader props={props} design={design} navLinks={navLinks} copy={copy} />
@@ -816,15 +825,15 @@ function ShowcaseHeader({
 
         <nav className="wf-desktop-nav">
           {navLinks.map(([label, href]) => (
-            <a key={href} href={href} className="wf-nav-link">
+            <DealerAnchor key={href} href={href} className="wf-nav-link">
               {label}
-            </a>
+            </DealerAnchor>
           ))}
         </nav>
 
         <div className="wf-actions">
           {props.showLangToggle && (
-            <button type="button" className="wf-language" onClick={props.onToggleLang}>
+            <button type="button" aria-label={props.lang === "en" ? "العربية" : "English"} lang={props.lang === "en" ? "ar" : "en"} className="wf-language" onClick={props.onToggleLang}>
               <Globe2 size={15} />
               <span>{props.lang === "en" ? "العربية" : "English"}</span>
             </button>
@@ -845,14 +854,14 @@ function ShowcaseHeader({
       {props.mobileNavOpen && (
         <div className="wf-mobile-nav">
           {navLinks.map(([label, href]) => (
-            <a
+            <DealerAnchor
               key={href}
               href={href}
               className="wf-mobile-link"
               onClick={() => props.setMobileNavOpen(false)}
             >
               {label}
-            </a>
+            </DealerAnchor>
           ))}
         </div>
       )}
@@ -870,7 +879,12 @@ function ShowcaseHome({
   copy: ShowcaseCopy;
 }) {
   const HomeComponent = design.homeComponent;
-  return <HomeComponent props={props} copy={copy} />;
+  const vehicles = props.vehicles.filter(vehicle => vehicle.status === "AVAILABLE");
+  const featuredVehicles = props.featuredVehicles.filter(vehicle => vehicle.status === "AVAILABLE");
+  const homeCopy = vehicles.length ? copy : {
+    ...copy, availableNow: copy.showroom, readyToday: copy.showroom, deliveryReady: copy.contactDealer,
+  };
+  return <HomeComponent props={{ ...props, vehicles, featuredVehicles }} copy={homeCopy} />;
 }
 
 function ObsidianHome({ props, copy }: { props: ThemeProps; copy: ShowcaseCopy }) {
@@ -1560,7 +1574,7 @@ function EditorialInventoryIssue({ props, copy }: { props: ThemeProps; copy: Sho
               <span>0{index + 1}</span>
               <strong>{vehicleName(vehicle)}</strong>
               <em>{props.formatPrice(vehicle.price)}</em>
-              <i>{vehicle.status}</i>
+              <i>{copy.statusLabel(vehicle.status)}</i>
             </Link>
           ))}
         </div>
@@ -1601,11 +1615,13 @@ function ShowcaseInventory({
 }) {
   const variant = design.vehicleVariant;
   const [query, setQuery] = useState("");
-  const [make, setMake] = useState("all");
-  const [status, setStatus] = useState("all");
+  const [selectedMake, setMake] = useState("all");
+  const [selectedStatus, setStatus] = useState("all");
   const [sort, setSort] = useState<InventorySort>("newest");
   const makeOptions = useMemo(() => uniqueVehicleValues(props.vehicles, (vehicle) => vehicle.make), [props.vehicles]);
   const statusOptions = useMemo(() => uniqueVehicleValues(props.vehicles, (vehicle) => vehicle.status), [props.vehicles]);
+  const make = makeOptions.includes(selectedMake) ? selectedMake : "all";
+  const status = statusOptions.includes(selectedStatus) ? selectedStatus : "all";
   const filteredVehicles = useMemo(
     () => filterAndSortVehicles({ vehicles: props.vehicles, query, make, status, sort }),
     [make, props.vehicles, query, sort, status],
@@ -1637,11 +1653,13 @@ function ShowcaseInventory({
     <section className={`wf-page wf-shell wf-inventory-page wf-inventory-page--${variant}`}>
       <div className="wf-inventory-masthead">
         <div className="wf-page-heading">
-          <p className="wf-section-kicker">{copy.availableNow}</p>
+          <p className="wf-section-kicker">{copy.showroom}</p>
           <h1>{props.t.inventoryTitle}</h1>
           <p>{props.t.inventorySub}</p>
         </div>
-        <InventoryPersonaPanel props={props} copy={copy} variant={variant} />
+          {filteredVehicles.some(vehicle => vehicle.status === "AVAILABLE") && (
+            <InventoryPersonaPanel props={props} copy={copy} variant={variant} />
+          )}
       </div>
       <div className="wf-inventory-layout">
         <aside className="wf-inventory-side">
@@ -1758,6 +1776,7 @@ function InventoryControls({
           value={filters.status}
           allLabel={copy.allStatuses}
           options={filters.statusOptions}
+          label={copy.statusLabel}
           onChange={actions.setStatus}
         />
         <select
@@ -1787,18 +1806,20 @@ function InventorySelect({
   value,
   allLabel,
   options,
+  label,
   onChange,
 }: {
   value: string;
   allLabel: string;
   options: string[];
+  label?: (value: string) => string;
   onChange: (value: string) => void;
 }) {
   return (
     <select value={value} onChange={(event) => onChange(event.target.value)} aria-label={allLabel}>
       <option value="all">{allLabel}</option>
       {options.map((option) => (
-        <option key={option} value={option}>{option}</option>
+        <option key={option} value={option}>{label?.(option) ?? option}</option>
       ))}
     </select>
   );
@@ -1850,22 +1871,27 @@ function VehicleCard({
   variant: VehicleCardVariant;
 }) {
   const specs = vehicleSpecs(vehicle, copy).slice(0, 3);
+  const showFinance = vehicle.status === "AVAILABLE" && (vehicle.price ?? 0) > 0 && props.site.sections?.["forms.financing"] !== false;
+  const eyebrow = variant === "editorial" ? copy.editorsPick : copy.availableNow;
   return (
     <article
       className={`wf-vehicle-card wf-vehicle-card--${variant} ${index === 0 ? "wf-vehicle-card--lead" : ""}`}
       style={{ "--wf-card-index": index } as CSSProperties}
     >
       <VehicleCardDecoration variant={variant} index={index} />
+      {variant === "solar" && vehicle.websiteCondition === "new" && vehicle.status === "AVAILABLE" && (
+        <span className="wf-card-solar-ribbon">{props.lang === "ar" ? "جديدة" : "New"}</span>
+      )}
       <VehicleCardMedia vehicle={vehicle} copy={copy} />
       <div className="wf-vehicle-body">
-        <p className="wf-vehicle-eyebrow">{variant === "editorial" ? copy.editorsPick : copy.availableNow}</p>
+        <p className="wf-vehicle-eyebrow">{vehicle.status === "AVAILABLE" ? eyebrow : copy.details}</p>
         <h3>{vehicleName(vehicle)}</h3>
         <div className="wf-specs">
           {specs.map((spec) => <span key={spec}>{spec}</span>)}
         </div>
         <div className="wf-card-footer">
           <strong dir="ltr">{props.formatPrice(vehicle.price)}</strong>
-          <span>{copy.financeBadge}</span>
+          {showFinance && <span>{copy.financeBadge}</span>}
         </div>
         <VehicleCardActions vehicle={vehicle} props={props} copy={copy} />
       </div>
@@ -1906,7 +1932,6 @@ function VehicleCardDecoration({
       {variant === "pearl" && <span className="wf-card-pearl-line" aria-hidden="true" />}
       {variant === "prism" && <span className="wf-card-prism-tag" aria-hidden="true">0{index + 1}</span>}
       {variant === "track" && <span className="wf-card-track-lane" aria-hidden="true" />}
-      {variant === "solar" && <span className="wf-card-solar-ribbon" aria-hidden="true">NEW</span>}
       {variant === "pixel" && <span className="wf-card-pixel-cursor" aria-hidden="true" />}
     </>
   );
@@ -1917,7 +1942,7 @@ function VehicleCardMedia({ vehicle, copy }: { vehicle: PublicVehicle; copy: Sho
     <Link href={`/inventory/${vehicle.slug}`} className="wf-vehicle-media-link" aria-label={`${copy.viewDetails}: ${vehicleName(vehicle)}`}>
       <div className="wf-vehicle-media">
         <VehicleImage vehicle={vehicle} copy={copy} />
-        <span className="wf-status">{vehicle.status}</span>
+        <span className="wf-status">{copy.statusLabel(vehicle.status)}</span>
       </div>
     </Link>
   );
@@ -1980,7 +2005,7 @@ function ShowcaseVehicleDetail({
   const variant = design.vehicleVariant;
   const specs = [
     [props.t.trim, vehicle.trim],
-    [props.t.mileage, vehicle.mileage ? `${vehicle.mileage.toLocaleString()} ${copy.mileageShort}` : null],
+    [props.t.mileage, vehicle.mileage != null ? `${vehicle.mileage.toLocaleString()} ${copy.mileageShort}` : null],
     [props.t.transmission, vehicle.transmission],
     [props.t.fuelType, vehicle.fuelType],
     [props.t.color, vehicle.exteriorColor],
@@ -1994,7 +2019,7 @@ function ShowcaseVehicleDetail({
         </div>
         <div className="wf-detail-info">
           <p className="wf-section-kicker">{design.title}</p>
-          <span className="wf-status wf-status--static">{vehicle.status}</span>
+          <span className="wf-status wf-status--static">{copy.statusLabel(vehicle.status)}</span>
           <h1>{vehicleName(vehicle)}</h1>
           {vehicle.trim && <p className="wf-detail-trim">{vehicle.trim}</p>}
           <strong className="wf-detail-price" dir="ltr">{props.formatPrice(vehicle.price)}</strong>
@@ -2027,8 +2052,11 @@ function VehicleDetailLeadPanel({
   copy: ShowcaseCopy;
   vehicle: PublicVehicle;
 }) {
+  if (props.site.sections?.["forms.vehicleInquiry"] === false) {
+    return <RequestAlternative t={props.t} id="vehicle-lead-form" />;
+  }
   if (props.formSuccess === "vehicle_inquiry") {
-    return <SuccessPanel t={props.t} onReset={() => props.setFormSuccess(null)} />;
+    return <div id="vehicle-lead-form"><SuccessPanel t={props.t} onReset={() => props.setFormSuccess(null)} /></div>;
   }
 
   return (
@@ -2217,7 +2245,7 @@ function MobileVehicleActions({
         </a>
       )}
       <a href="#vehicle-lead-form" className="wf-mobile-sticky-primary">
-        {props.t.sendInquiry}
+        {props.site.sections?.["forms.vehicleInquiry"] === false ? props.t.contactSales : props.t.sendInquiry}
       </a>
     </div>
   );
@@ -2239,7 +2267,9 @@ function ShowcaseFinance({
         <h1>{props.t.financeTitle}</h1>
         <p>{props.site.legal.financingDisclaimer}</p>
       </div>
-      {props.formSuccess === "financing" ? (
+      {props.site.sections?.["forms.financing"] === false ? (
+        <RequestAlternative t={props.t} />
+      ) : props.formSuccess === "financing" ? (
         <SuccessPanel t={props.t} onReset={() => props.setFormSuccess(null)} />
       ) : (
         <LeadPanel
@@ -2349,7 +2379,9 @@ function ShowcaseContact({
           {props.t.contactDisclaimer}
         </p>
       </div>
-      {props.formSuccess === "contact" ? (
+      {props.site.sections?.["forms.contact"] === false ? (
+        <RequestAlternative t={props.t} contact />
+      ) : props.formSuccess === "contact" ? (
         <SuccessPanel t={props.t} onReset={() => props.setFormSuccess(null)} />
       ) : (
         <LeadPanel
@@ -2415,68 +2447,6 @@ function LeadPanel({
   );
 }
 
-function LeadFields({
-  form,
-  setForm,
-  t,
-}: {
-  form: FormState;
-  setForm: (form: FormState) => void;
-  t: SiteStrings;
-}) {
-  return (
-    <div className="wf-fields">
-      <div className="wf-field-row wf-field-row--two">
-        <input
-          required
-          dir="auto"
-          value={form.firstName}
-          onChange={(event) => setForm({ ...form, firstName: event.target.value })}
-          placeholder={t.placeholderFirstName}
-        />
-        <input
-          dir="auto"
-          value={form.lastName}
-          onChange={(event) => setForm({ ...form, lastName: event.target.value })}
-          placeholder={t.placeholderLastName}
-        />
-      </div>
-      <div className="wf-field-row wf-field-row--three">
-        <input
-          type="email"
-          dir="auto"
-          value={form.email}
-          onChange={(event) => setForm({ ...form, email: event.target.value })}
-          placeholder={t.placeholderEmail}
-        />
-        <input
-          dir="auto"
-          value={form.phone}
-          onChange={(event) => setForm({ ...form, phone: event.target.value })}
-          placeholder={t.placeholderPhone}
-        />
-        <input
-          dir="auto"
-          value={form.whatsapp}
-          onChange={(event) => setForm({ ...form, whatsapp: event.target.value })}
-          placeholder={t.placeholderWhatsApp}
-        />
-      </div>
-      <textarea
-        dir="auto"
-        value={form.message}
-        onChange={(event) => setForm({ ...form, message: event.target.value })}
-        placeholder={t.placeholderMessage}
-        rows={4}
-      />
-      <p className="wf-form-hint">
-        <Mail size={13} />
-        {t.contactMethodHint}
-      </p>
-    </div>
-  );
-}
-
 function SuccessPanel({ t, onReset }: { t: SiteStrings; onReset: () => void }) {
   return (
     <div className="wf-success">
@@ -2514,7 +2484,7 @@ function ShowcaseFooter({
         </div>
         <nav>
           {navLinks.map(([label, href]) => (
-            <a key={href} href={href}>{label}</a>
+            <DealerAnchor key={href} href={href}>{label}</DealerAnchor>
           ))}
         </nav>
         <div className="wf-footer-legal">
@@ -2573,7 +2543,7 @@ function ShowcaseStyles() {
         overflow-x: hidden;
       }
       .wf * { box-sizing: border-box; }
-      .wf a { color: inherit; text-decoration: none; }
+      .wf :where(a) { color: inherit; text-decoration: none; }
       .wf button, .wf input, .wf textarea, .wf select { font: inherit; }
       .wf-shell { width: min(1280px, calc(100% - 48px)); margin: 0 auto; }
       @keyframes wf-rise {
@@ -2670,7 +2640,7 @@ function ShowcaseStyles() {
         width: 40px;
         height: 40px;
         border-radius: 8px;
-        color: white;
+        color: var(--wf-on-primary);
         background: var(--wf-primary);
       }
       .wf-brand-name { font-size: 16px; font-weight: 850; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
@@ -2727,7 +2697,7 @@ function ShowcaseStyles() {
         border-radius: 8px;
         padding: 0 16px;
         background: var(--wf-primary);
-        color: white;
+        color: var(--wf-on-primary);
         font-weight: 850;
         font-size: 13px;
       }
@@ -2752,7 +2722,7 @@ function ShowcaseStyles() {
         display: inline-flex;
         align-items: center;
         gap: 8px;
-        color: var(--wf-primary);
+        color: var(--wf-primary-text);
         font-size: 13px;
         font-weight: 900;
         letter-spacing: 0;
@@ -2774,7 +2744,7 @@ function ShowcaseStyles() {
       }
       .wf-button:hover { transform: translateY(-2px); }
       .wf-button:disabled { opacity: .55; cursor: not-allowed; transform: none; }
-      .wf-button--primary { background: var(--wf-primary); color: white; border-color: var(--wf-primary); }
+      .wf-button--primary { background: var(--wf-primary); color: var(--wf-on-primary); border-color: var(--wf-primary); }
       .wf-button--ghost { background: color-mix(in srgb, var(--wf-panel) 80%, transparent); color: var(--wf-text); }
       .wf-arrow { transition: transform .2s ease; }
       .wf[dir="rtl"] .wf-arrow { transform: rotate(180deg); }
@@ -2847,7 +2817,7 @@ function ShowcaseStyles() {
         text-transform: uppercase;
       }
       .wf-live-rail strong { color: var(--wf-text); text-transform: none; }
-      .wf-live-rail em { color: var(--wf-primary); font-style: normal; }
+      .wf-live-rail em { color: var(--wf-primary-text); font-style: normal; }
       .wf-desert-grid, .wf-command-grid, .wf-lucent-grid, .wf-editorial-grid {
         min-height: 650px;
         display: grid;
@@ -2871,7 +2841,7 @@ function ShowcaseStyles() {
         font-size: 12px;
         font-weight: 850;
       }
-      .wf-route-stats strong { color: var(--wf-primary); font-size: 24px; }
+      .wf-route-stats strong { color: var(--wf-primary-text); font-size: 24px; }
       .wf-desert-stage, .wf-command-visual, .wf-lucent-stage, .wf-editorial-cover {
         position: relative;
         min-height: 470px;
@@ -2965,7 +2935,7 @@ function ShowcaseStyles() {
         padding: 14px;
         background: var(--wf-panel);
       }
-      .wf-metric svg { color: var(--wf-primary); }
+      .wf-metric svg { color: var(--wf-primary-text); }
       .wf-metric span { display: block; margin-top: 12px; color: var(--wf-muted); font-size: 12px; }
       .wf-metric strong { display: block; margin-top: 4px; font-size: 16px; }
       .wf-command-visual { border: 8px solid var(--wf-panel-strong); box-shadow: 0 30px 90px rgba(15,23,42,.22); }
@@ -3032,7 +3002,7 @@ function ShowcaseStyles() {
         font-weight: 850;
       }
       .wf-studio-stack strong { display: block; margin: 8px 0; font-size: 22px; }
-      .wf-studio-card a { display: inline-flex; margin-top: 8px; color: var(--wf-primary); font-weight: 900; }
+      .wf-studio-card a { display: inline-flex; margin-top: 8px; color: var(--wf-primary-text); font-weight: 900; }
       .wf-hero--concierge { border-bottom: 1px solid var(--wf-line); }
       .wf-editorial-grid { grid-template-columns: minmax(0, .86fr) minmax(380px, 1.14fr); }
       .wf-editorial-story { border-block: 1px solid var(--wf-line); padding: 48px 0; }
@@ -3049,7 +3019,7 @@ function ShowcaseStyles() {
         align-items: center;
         border-bottom: 1px solid var(--wf-line);
         padding-bottom: 10px;
-        color: var(--wf-primary);
+        color: var(--wf-primary-text);
         font-family: Georgia, "Times New Roman", "Noto Naskh Arabic", serif;
         font-weight: 900;
       }
@@ -3097,7 +3067,7 @@ function ShowcaseStyles() {
         font-size: 12px;
         font-weight: 850;
       }
-      .wf-atelier-ledger-stats strong { color: var(--wf-primary); }
+      .wf-atelier-ledger-stats strong { color: var(--wf-primary-text); }
       .wf-atelier-showroom-track {
         display: grid;
         grid-template-columns: repeat(4, minmax(210px, 1fr));
@@ -3144,7 +3114,7 @@ function ShowcaseStyles() {
         height: 62px;
         border-radius: 8px;
         background: var(--wf-primary);
-        color: white;
+        color: var(--wf-on-primary);
         font-weight: 950;
       }
       .wf-command-board {
@@ -3188,7 +3158,7 @@ function ShowcaseStyles() {
         font-size: 12px;
         font-weight: 900;
       }
-      .wf-command-board-bar a { color: var(--wf-secondary); }
+      .wf-command-board-bar a { color: var(--wf-secondary-text); }
       .wf-studio-lookbook { background: #fbfcfc; }
       .wf-studio-lookbook-grid {
         display: grid;
@@ -3256,13 +3226,13 @@ function ShowcaseStyles() {
         border-bottom: 1px solid var(--wf-line);
       }
       .wf-editorial-row span {
-        color: var(--wf-primary);
+        color: var(--wf-primary-text);
         font-family: Georgia, "Times New Roman", "Noto Naskh Arabic", serif;
         font-size: 30px;
         font-weight: 900;
       }
       .wf-editorial-row strong { font-size: 20px; font-family: Georgia, "Times New Roman", "Noto Naskh Arabic", serif; }
-      .wf-editorial-row em { color: var(--wf-primary); font-style: normal; font-weight: 900; }
+      .wf-editorial-row em { color: var(--wf-primary-text); font-style: normal; font-weight: 900; }
       .wf-editorial-row i {
         border: 1px solid var(--wf-line);
         border-radius: 8px;
@@ -3448,7 +3418,7 @@ function ShowcaseStyles() {
       }
       .wf-neon-readout em, .wf-atlas-ticket em {
         display: block;
-        color: var(--wf-primary);
+        color: var(--wf-primary-text);
         font-style: normal;
         font-weight: 900;
         margin-top: 6px;
@@ -3547,7 +3517,7 @@ function ShowcaseStyles() {
         position: absolute;
         inset-inline: 20px;
         bottom: 20px;
-        color: var(--wf-primary);
+        color: var(--wf-primary-text);
         font-size: 72px;
         line-height: 1;
       }
@@ -3579,7 +3549,7 @@ function ShowcaseStyles() {
         box-shadow: 0 26px 84px rgba(14,116,144,.16);
       }
       .wf-glass-floating { inset-inline-end: 18px; bottom: 18px; }
-      .wf-glass-floating a { display: inline-flex; margin-top: 8px; color: var(--wf-primary); font-weight: 900; }
+      .wf-glass-floating a { display: inline-flex; margin-top: 8px; color: var(--wf-primary-text); font-weight: 900; }
       .wf-lab-specsheet {
         position: relative;
         overflow: hidden;
@@ -3592,7 +3562,7 @@ function ShowcaseStyles() {
         font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
       }
       .wf-lab-specsheet span, .wf-lab-specsheet em { display: block; color: #a7b0a9; font-style: normal; font-size: 12px; font-weight: 900; }
-      .wf-lab-specsheet strong { display: block; margin-top: 18px; color: var(--wf-secondary); font-size: 84px; line-height: 1; }
+      .wf-lab-specsheet strong { display: block; margin-top: 18px; color: var(--wf-secondary-text); font-size: 84px; line-height: 1; }
       .wf-lab-specsheet i {
         position: absolute;
         inset-inline: 24px;
@@ -3647,7 +3617,7 @@ function ShowcaseStyles() {
         inset: 0;
       }
       .wf-prism-tile span { display: block; color: var(--wf-muted); font-size: 12px; font-weight: 900; }
-      .wf-prism-tile strong { display: block; margin-top: 12px; color: var(--wf-primary); font-size: 34px; line-height: 1.05; }
+      .wf-prism-tile strong { display: block; margin-top: 12px; color: var(--wf-primary-text); font-size: 34px; line-height: 1.05; }
       .wf-prism-tile--accent {
         display: grid;
         place-items: center;
@@ -3666,7 +3636,7 @@ function ShowcaseStyles() {
         font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
       }
       .wf-carbon-timer span { color: var(--wf-muted); font-size: 12px; font-weight: 900; }
-      .wf-carbon-timer strong { color: var(--wf-primary); font-size: 38px; line-height: 1; }
+      .wf-carbon-timer strong { color: var(--wf-primary-text); font-size: 38px; line-height: 1; }
       .wf-carbon-image {
         min-height: 540px;
         border-color: rgba(239,68,68,.34);
@@ -3684,7 +3654,7 @@ function ShowcaseStyles() {
         background: linear-gradient(180deg, var(--wf-panel-strong), var(--wf-panel));
         padding: 22px;
       }
-      .wf-solaris-banner strong { color: var(--wf-primary); font-size: 28px; }
+      .wf-solaris-banner strong { color: var(--wf-primary-text); font-size: 28px; }
       .wf-solaris-image {
         min-height: 510px;
         border-block-start: 8px solid var(--wf-secondary);
@@ -3693,7 +3663,7 @@ function ShowcaseStyles() {
       .wf-solaris-price {
         inset-inline-end: 18px;
         bottom: 18px;
-        color: var(--wf-primary);
+        color: var(--wf-primary-text);
         font-size: 22px;
         font-weight: 950;
       }
@@ -3707,7 +3677,7 @@ function ShowcaseStyles() {
         box-shadow: inset 0 0 0 1px rgba(255,255,255,.04);
       }
       .wf-pixel-terminal span, .wf-pixel-terminal em { display: block; color: #a7b1c2; font-style: normal; font-size: 12px; font-weight: 900; }
-      .wf-pixel-terminal strong { display: block; color: var(--wf-primary); font-size: 82px; line-height: 1; margin: 18px 0 8px; }
+      .wf-pixel-terminal strong { display: block; color: var(--wf-primary-text); font-size: 82px; line-height: 1; margin: 18px 0 8px; }
       .wf-pixel-preview {
         min-height: 500px;
         border-color: rgba(56,189,248,.32);
@@ -3829,7 +3799,7 @@ function ShowcaseStyles() {
         top: 14px;
         border-radius: 8px;
         background: var(--wf-primary);
-        color: white;
+        color: var(--wf-on-primary);
         padding: 6px 9px;
         font-size: 11px;
         font-weight: 950;
@@ -3850,7 +3820,7 @@ function ShowcaseStyles() {
         width: 3px;
         background: repeating-linear-gradient(180deg, var(--wf-primary) 0 14px, transparent 14px 26px);
       }
-      .wf-card-solar-ribbon { background: var(--wf-secondary); color: #18211c; }
+      .wf-card-solar-ribbon { background: var(--wf-secondary); color: var(--wf-on-secondary); }
       .wf-card-pixel-cursor {
         position: absolute;
         z-index: 4;
@@ -3989,7 +3959,7 @@ function ShowcaseStyles() {
         letter-spacing: 0;
       }
       .wf-section-heading p, .wf-page-heading p { color: var(--wf-muted); margin: 8px 0 0; line-height: 1.7; }
-      .wf-inline-link { display: inline-flex; align-items: center; gap: 8px; color: var(--wf-primary); font-weight: 900; white-space: nowrap; }
+      .wf-inline-link { display: inline-flex; align-items: center; gap: 8px; color: var(--wf-primary-text); font-weight: 900; white-space: nowrap; }
       .wf-vehicle-grid { display: grid; gap: 18px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
       .wf-vehicle-grid--route { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
       .wf-vehicle-grid--command { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -4101,7 +4071,7 @@ function ShowcaseStyles() {
         top: 14px;
         border-radius: 8px;
         background: white;
-        color: var(--wf-primary);
+        color: var(--wf-primary-text);
         padding: 6px 9px;
         font-family: Georgia, "Times New Roman", "Noto Naskh Arabic", serif;
         font-size: 12px;
@@ -4116,14 +4086,14 @@ function ShowcaseStyles() {
         min-height: 26px;
         border-radius: 8px;
         background: var(--wf-primary);
-        color: white;
+        color: var(--wf-on-primary);
         padding: 0 10px;
         font-size: 11px;
         font-weight: 900;
       }
       .wf-status--static { position: static; margin-bottom: 18px; }
       .wf-vehicle-body { padding: 18px; min-width: 0; }
-      .wf-vehicle-eyebrow { margin: 0 0 8px; color: var(--wf-primary); font-size: 12px; font-weight: 900; }
+      .wf-vehicle-eyebrow { margin: 0 0 8px; color: var(--wf-primary-text); font-size: 12px; font-weight: 900; }
       .wf-vehicle-body h3 { margin: 0; font-size: 19px; line-height: 1.25; letter-spacing: 0; }
       .wf-specs { display: flex; flex-wrap: wrap; gap: 7px; margin: 14px 0; }
       .wf-specs span {
@@ -4135,7 +4105,7 @@ function ShowcaseStyles() {
         font-weight: 750;
       }
       .wf-card-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-      .wf-card-footer strong { color: var(--wf-primary); font-size: 18px; }
+      .wf-card-footer strong { color: var(--wf-primary-text); font-size: 18px; }
       .wf-card-footer span {
         display: inline-flex;
         align-items: center;
@@ -4178,7 +4148,7 @@ function ShowcaseStyles() {
       .wf-card-action--primary {
         background: var(--wf-primary);
         border-color: var(--wf-primary);
-        color: white;
+        color: var(--wf-on-primary);
       }
       .wf-page { padding-block: 72px 92px; }
       .wf-page-heading { max-width: 760px; margin-bottom: 34px; }
@@ -4260,7 +4230,7 @@ function ShowcaseStyles() {
         background: transparent;
         font-family: Georgia, "Times New Roman", "Noto Naskh Arabic", serif;
       }
-      .wf-inventory-persona--editorial span { color: var(--wf-primary); font-size: 32px; }
+      .wf-inventory-persona--editorial span { color: var(--wf-primary-text); font-size: 32px; }
       .wf-inventory-persona--neon, .wf-inventory-persona--poster, .wf-inventory-persona--atlas,
       .wf-inventory-persona--glass, .wf-inventory-persona--lab, .wf-inventory-persona--pearl,
       .wf-inventory-persona--prism, .wf-inventory-persona--track, .wf-inventory-persona--solar,
@@ -4381,6 +4351,9 @@ function ShowcaseStyles() {
         grid-template-columns: minmax(260px, .24fr) minmax(0, 1fr);
       }
       .wf-inventory-page--atlas .wf-inventory-layout,
+      .wf-inventory-page--glass .wf-inventory-layout,
+      .wf-inventory-page--prism .wf-inventory-layout,
+      .wf-inventory-page--solar .wf-inventory-layout,
       .wf-inventory-page--lab .wf-inventory-layout {
         grid-template-columns: 1fr;
       }
@@ -4500,7 +4473,7 @@ function ShowcaseStyles() {
         box-shadow: 0 0 0 3px color-mix(in srgb, var(--wf-primary) 18%, transparent);
       }
       .wf-filter-reset {
-        color: var(--wf-primary);
+        color: var(--wf-primary-text);
         font-weight: 900;
         cursor: pointer;
         white-space: nowrap;
@@ -4659,7 +4632,7 @@ function ShowcaseStyles() {
       }
       .wf-detail-info h1 { margin: 0; font-size: 44px; line-height: 1.08; letter-spacing: 0; }
       .wf-detail-trim { color: var(--wf-muted); font-size: 18px; margin: 10px 0 0; }
-      .wf-detail-price { display: block; color: var(--wf-primary); font-size: 32px; margin: 22px 0; }
+      .wf-detail-price { display: block; color: var(--wf-primary-text); font-size: 32px; margin: 22px 0; }
       .wf-detail-specs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 26px; }
       .wf-detail-specs div {
         border: 1px solid var(--wf-line);
@@ -4685,7 +4658,7 @@ function ShowcaseStyles() {
         align-items: center;
         gap: 8px;
         margin: 0 0 9px;
-        color: var(--wf-primary);
+        color: var(--wf-primary-text);
         font-size: 12px;
         font-weight: 900;
       }
@@ -4722,7 +4695,7 @@ function ShowcaseStyles() {
       .wf-detail-action--primary {
         background: var(--wf-primary);
         border-color: var(--wf-primary);
-        color: white;
+        color: var(--wf-on-primary);
       }
       .wf-trust-list {
         display: grid;
@@ -4739,7 +4712,7 @@ function ShowcaseStyles() {
         font-size: 12px;
         line-height: 1.55;
       }
-      .wf-trust-list svg { color: var(--wf-primary); flex: none; margin-top: 2px; }
+      .wf-trust-list svg { color: var(--wf-primary-text); flex: none; margin-top: 2px; }
       .wf-similar-section {
         border-top: 1px solid var(--wf-line);
         background: color-mix(in srgb, var(--wf-panel) 58%, var(--wf-bg));
@@ -4759,7 +4732,7 @@ function ShowcaseStyles() {
         padding: 14px;
         background: var(--wf-panel);
       }
-      .wf-contact-list svg, .wf-branch-card svg { color: var(--wf-primary); flex: none; }
+      .wf-contact-list svg, .wf-branch-card svg { color: var(--wf-primary-text); flex: none; }
       .wf-disclaimer { display: flex; align-items: flex-start; gap: 8px; color: var(--wf-muted); line-height: 1.7; }
       .wf-lead-panel, .wf-success {
         border: 1px solid var(--wf-line);
@@ -4786,7 +4759,7 @@ function ShowcaseStyles() {
       .wf-form-hint { display: flex; align-items: center; gap: 8px; color: var(--wf-muted); font-size: 12px; margin: 0; }
       .wf-submit { width: 100%; margin-top: 14px; }
       .wf-success { text-align: center; }
-      .wf-success svg { color: var(--wf-primary); margin-bottom: 12px; }
+      .wf-success svg { color: var(--wf-primary-text); margin-bottom: 12px; }
       .wf-success p { color: var(--wf-muted); line-height: 1.7; margin-bottom: 24px; }
       .wf-branch-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
       .wf-branch-card {
@@ -4839,7 +4812,7 @@ function ShowcaseStyles() {
       .wf-mobile-sticky-actions .wf-mobile-sticky-primary {
         background: var(--wf-primary);
         border-color: var(--wf-primary);
-        color: white;
+        color: var(--wf-on-primary);
       }
       .wf-mobile-sticky-actions--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .wf-footer { border-top: 1px solid var(--wf-line); padding: 44px 0; background: color-mix(in srgb, var(--wf-bg) 94%, var(--wf-panel)); }
@@ -4850,7 +4823,7 @@ function ShowcaseStyles() {
       .wf-footer-legal { justify-content: flex-end; }
       .wf--obsidian .wf-vehicle-card { background: #10120f; }
       .wf--obsidian .wf-nav, .wf--obsidian .wf-footer { background: rgba(8,9,8,.88); }
-      .wf--desert .wf-button--primary, .wf--desert .wf-primary-action { color: white; }
+
       .wf--lucent .wf-vehicle-card, .wf--lucent .wf-lead-panel { box-shadow: 0 18px 60px rgba(8,145,178,.08); }
       .wf--concierge .wf-hero-title { font-family: Georgia, "Times New Roman", "Noto Naskh Arabic", serif; font-weight: 850; }
       .wf--concierge .wf-vehicle-card--editorial .wf-vehicle-body { border-block-start: 4px solid var(--wf-primary); }

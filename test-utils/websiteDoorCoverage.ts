@@ -152,7 +152,7 @@ const PUBLIC_SWITCHES = [
 cover(["preview"], PUBLIC_SWITCHES, { ...BLOOM_VISIBILITY, marker: "projectionOf(" });
 cover(["resolveDomain"], PUBLIC_SWITCHES, BLOOM_VISIBILITY);
 const BLOOM_PROJECTION = proof(PROJECTION, "Bloom draft and published responses protect hidden prices and preserve explicit local condition", "projectionOf(");
-const BLOOM_PUBLIC_PRICE = proof(PROJECTION, "Bloom transforms only hidden website prices and leaves other templates' pricing response intact");
+const BLOOM_PUBLIC_PRICE = proof(PROJECTION, "Dealer sites redact hidden finance prices on preview and publish, preserving internal snapshots");
 cover([...PROJECTION_DOORS], ["vehicleRow.websiteCondition"], BLOOM_PROJECTION);
 cover(["preview"], ["site.settings.templateId", "site.vehicles", "vehicle.price"], BLOOM_PROJECTION);
 cover(["preview"], ["site.settings.templateId", "site.vehicles", "vehicle.price"], { ...BLOOM_PUBLIC_PRICE, marker: "projectionOf(" });
