@@ -4,43 +4,10 @@
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { server } from "./website/mockWebsiteServer";
 import WebsitePage from "@/app/(dashboard)/[orgId]/settings/website/page";
 import { PLANS } from "@/convex/utils/subscriptionFeatures";
 import { dictionaries } from "@/lib/i18n/dictionaries";
-
-const server = vi.hoisted(() => ({
-  rows: {} as Record<string, unknown>,
-  sent: [] as [string, Record<string, unknown>][],
-  answers: {} as Record<string, () => Promise<unknown>>,
-  version: 0,
-  listeners: new Set<() => void>(),
-}));
-
-vi.mock("convex/react", async () => {
-  const { getFunctionName } = await import("convex/server");
-  const { useSyncExternalStore } = await import("react");
-  const subscribe = (listener: () => void) => {
-    server.listeners.add(listener);
-    return () => server.listeners.delete(listener);
-  };
-  return {
-    useQuery: (ref: never, args: unknown) => {
-      useSyncExternalStore(subscribe, () => server.version);
-      return args === "skip" ? undefined : server.rows[getFunctionName(ref)];
-    },
-    useConvex: () => ({ watchQuery: (ref: never) => ({ localQueryResult: () => server.rows[getFunctionName(ref)] }) }),
-    useMutation: (ref: never) => (args: Record<string, unknown>) => {
-      const name = getFunctionName(ref);
-      server.sent.push([name, args]);
-      return (server.answers[name] ?? (async () => null))();
-    },
-  };
-});
-vi.mock("next/navigation", () => ({ usePathname: () => "/org-a/settings/website" }));
-vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org-a" }) }));
-vi.mock("@/components/providers/LanguageProvider", () => ({
-  useLanguage: () => ({ locale: "en", isRtl: false, t: (key: string) => (dictionaries.en as Record<string, string>)[key] ?? key }),
-}));
 
 const STATUS = "websites:getStatus";
 const SAVE = "websites:saveDraft";
@@ -79,6 +46,7 @@ function heldSave() {
 
 beforeEach(() => {
   server.sent = [];
+  server.read = [];
   server.answers = {};
   server.rows = {
     [STATUS]: site,
@@ -250,5 +218,38 @@ describe("a new address is written only over the one the dialog named", () => {
     await act(async () => press("Change the address", dialog()));
     expect.soft(server.sent).toEqual([]);
     expect.soft(screen.queryByRole("alert")?.textContent).toBe("It was not saved. Try again.");
+  });
+});
+
+describe("design access changes during an edit", () => {
+  test("if Bloom access ends mid-edit, the dealer can choose another design without sending the unavailable one", async () => {
+    server.rows[STATUS] = { ...site, canUseBloom: true };
+    render(<WebsitePage />);
+    press(LOOK);
+    const design = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Design" });
+    fireEvent.change(design(), { target: { value: "bloom-showroom" } });
+    push({ ...site, canUseBloom: false });
+    expect(design().value).toBe("");
+    press("Save and continue");
+    expect((await screen.findByRole("alert")).textContent).toContain("Choose another design");
+    expect(server.sent).toHaveLength(0);
+    const other = "prestige";
+    fireEvent.change(design(), { target: { value: other } });
+    press("Save and continue");
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    expect(given(server.sent[0][1])).toEqual({ orgId: "org-a", templateId: other });
+  });
+
+  test("a design withdrawn while editing stops publishing before any write", async () => {
+    server.rows[STATUS] = { ...site, canUseBloom: true };
+    render(<WebsitePage />);
+    press(LOOK);
+    fireEvent.change(screen.getByRole("combobox", { name: "Design" }), { target: { value: "bloom-showroom" } });
+    press("Back to the overview");
+    push({ ...site, canUseBloom: false });
+    press("Publish again");
+    press("Publish it", dialog());
+    expect((await dialog().findByRole("alert")).textContent).toContain("Choose another design");
+    expect(server.sent).toEqual([]);
   });
 });

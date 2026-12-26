@@ -1,32 +1,36 @@
 export const DEFAULT_WEBSITE_TEMPLATE_ID = "modern-showroom";
 export const BLOOM_WEBSITE_TEMPLATE_ID = "bloom-showroom";
 
+const standardForms = ["contact", "vehicle_inquiry", "financing"] as const;
+const kineticForms = ["contact", "financing"] as const;
+const bloomForms = ["contact", "test_drive", "trade_in"] as const;
+
 export const WEBSITE_TEMPLATE_OPTIONS = [
-  { id: DEFAULT_WEBSITE_TEMPLATE_ID, tier: "standard" },
-  { id: "classic-inventory", tier: "standard" },
-  { id: "premium-minimal", tier: "standard" },
-  { id: "prestige", tier: "signature" },
-  { id: "velocity", tier: "signature" },
-  { id: "avant", tier: "signature" },
-  { id: "obsidian-atelier", tier: "signature" },
-  { id: "desert-grand-tourer", tier: "signature" },
-  { id: "velocity-command", tier: "signature" },
-  { id: "lucent-studio", tier: "signature" },
-  { id: "concierge-editorial", tier: "signature" },
-  { id: "neon-grid", tier: "signature" },
-  { id: "cinema-noir", tier: "signature" },
-  { id: "atlas-rally", tier: "signature" },
-  { id: "glass-horizon", tier: "signature" },
-  { id: "torque-lab", tier: "signature" },
-  { id: "pearl-majlis", tier: "signature" },
-  { id: "prism-motion", tier: "signature" },
-  { id: "carbon-track", tier: "signature" },
-  { id: "solaris-bay", tier: "signature" },
-  { id: "pixel-showroom", tier: "signature" },
-  { id: "kinetic-luxury", tier: "signature" },
-  { id: "kinetic-ev", tier: "signature" },
-  { id: "kinetic-sales", tier: "signature" },
-  { id: BLOOM_WEBSITE_TEMPLATE_ID, tier: "signature" },
+  { id: DEFAULT_WEBSITE_TEMPLATE_ID, tier: "standard", forms: standardForms },
+  { id: "classic-inventory", tier: "standard", forms: standardForms },
+  { id: "premium-minimal", tier: "standard", forms: standardForms },
+  { id: "prestige", tier: "signature", forms: standardForms },
+  { id: "velocity", tier: "signature", forms: standardForms },
+  { id: "avant", tier: "signature", forms: standardForms },
+  { id: "obsidian-atelier", tier: "signature", forms: standardForms },
+  { id: "desert-grand-tourer", tier: "signature", forms: standardForms },
+  { id: "velocity-command", tier: "signature", forms: standardForms },
+  { id: "lucent-studio", tier: "signature", forms: standardForms },
+  { id: "concierge-editorial", tier: "signature", forms: standardForms },
+  { id: "neon-grid", tier: "signature", forms: standardForms },
+  { id: "cinema-noir", tier: "signature", forms: standardForms },
+  { id: "atlas-rally", tier: "signature", forms: standardForms },
+  { id: "glass-horizon", tier: "signature", forms: standardForms },
+  { id: "torque-lab", tier: "signature", forms: standardForms },
+  { id: "pearl-majlis", tier: "signature", forms: standardForms },
+  { id: "prism-motion", tier: "signature", forms: standardForms },
+  { id: "carbon-track", tier: "signature", forms: standardForms },
+  { id: "solaris-bay", tier: "signature", forms: standardForms },
+  { id: "pixel-showroom", tier: "signature", forms: standardForms },
+  { id: "kinetic-luxury", tier: "signature", forms: kineticForms },
+  { id: "kinetic-ev", tier: "signature", forms: kineticForms },
+  { id: "kinetic-sales", tier: "signature", forms: kineticForms },
+  { id: BLOOM_WEBSITE_TEMPLATE_ID, tier: "signature", forms: bloomForms },
 ] as const;
 
 export type WebsiteTemplateId = (typeof WEBSITE_TEMPLATE_OPTIONS)[number]["id"];

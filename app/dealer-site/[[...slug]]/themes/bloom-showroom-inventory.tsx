@@ -11,8 +11,18 @@ export type SiteHref = (path: string, filters?: Filters) => string;
 
 export const CONDITIONS = ["", "new", "used"] as const;
 const FINANCE_DOWN_PAYMENT = 0.2;
-export const MAX_CASH_BUDGET = 400_000;
-export const MAX_MONTHLY_BUDGET = 5_000;
+export const HOME_BUDGET = {
+  cash: { min: 1000, max: 400_000, step: 500 },
+  monthly: { min: 50, max: 5_000, step: 10 },
+} as const;
+
+export function homeSearchFilters(filters: Filters): Filters {
+  const { min, max, step } = HOME_BUDGET[filters.payment];
+  const snapped = min + Math.round((Math.max(min, filters.budget) - min) / step) * step;
+  // The top position means any budget. Only the inventory screen has a text search.
+  const budget = filters.budget && snapped < max ? snapped : 0;
+  return { ...filters, budget, query: "" };
+}
 
 export function conditionName(value: Condition, copy: Localize) {
   if (value === "new") return copy("جديدة", "New");
