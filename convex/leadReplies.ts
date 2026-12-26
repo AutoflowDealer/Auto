@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { getDocumentSize, v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Id } from "./_generated/dataModel";
 import { internalMutation } from "./functions";
@@ -6,7 +6,7 @@ import { leadWork, recordDmContact } from "./utils/leadActivity";
 import { readOpenLeads } from "./utils/leadStageHelpers";
 import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
-import { inTurn, readBoundedStream } from "./utils/transactionReadHeadroom";
+import { hasReadHeadroom, inTurn, readBoundedStream } from "./utils/transactionReadHeadroom";
 import { unansweredMessages } from "../lib/leads/waitingForReply";
 
 // Together at most 8,400 messages. Their size is bounded separately, by the transaction's remaining headroom.
@@ -155,10 +155,17 @@ export const backfillContactPage = internalMutation({
     let changed = 0;
     for (; checked < 20; checked++) {
       const metrics = await ctx.meta.getTransactionMetrics();
-      if (metrics.bytesRead.remaining < 10 * 1024 * 1024 || metrics.bytesWritten.remaining < 3 * 1024 * 1024) break;
+      if (!(await hasReadHeadroom(ctx)) || metrics.bytesRead.remaining < 10 * 1024 * 1024 ||
+          metrics.bytesWritten.remaining < 3 * 1024 * 1024 || metrics.documentsWritten.remaining < 64) break;
       const event = await pending();
       if (!event) return { checked, changed, isDone: true, continueCursor: null };
-      if (await recordDmContact(ctx, event)) changed++;
+      if (getDocumentSize({ ...event, dmContactChecked: true }) > 1024 * 1024) {
+        console.error("DM history stopped: event at document limit", event._id);
+        throw new Error("History repair reached the event document limit.");
+      }
+      const result = await recordDmContact(ctx, event);
+      if (result === "full") throw new Error("History repair reached the lead document limit.");
+      if (result) changed++;
       // A future customer change cannot turn rejection into contact.
       await ctx.db.patch(event._id, { dmContactChecked: true });
     }

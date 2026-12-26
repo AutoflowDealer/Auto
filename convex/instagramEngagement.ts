@@ -194,7 +194,7 @@ export const handleIncomingInstagramEvent = internalMutation({
     let leadId: Id<"leads"> | undefined;
     let certain = false;
     if (leadCreationEnabled) {
-      ({ leadId, certain } = await socialLeadAtIntake(ctx, orgId, customer._id, touch?.adId));
+      ({ leadId, certain } = await socialLeadAtIntake(ctx, orgId, customer._id, args.adId));
 
       if (!leadId) {
         const assignedUserId = await nextGeneratedLeadAssignee(ctx, orgId);

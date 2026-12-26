@@ -1,3 +1,4 @@
+import { getDocumentSize } from "convex/values";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { adsModules } from "../test-utils/metaAdsFixtures";
 import { connectedAdsOrg } from "../test-utils/metaOwnershipFixtures";
@@ -18,14 +19,14 @@ afterEach(() => {
 });
 
 async function setup() {
-  const { t, orgId } = await connectedAdsOrg(modules);
+  const { t, orgId, otherOrgId } = await connectedAdsOrg(modules);
   const actor = await t.run(async ctx => (await ctx.db.query("users").take(5)).find(user => user.clerkId === "ads_owner"));
   if (!actor) throw new Error("Missing actor");
-  return { t, orgId, actor: actor._id };
+  return { t, orgId, otherOrgId, actor: actor._id };
 }
 
 async function historySetup() {
-  const { t, orgId, otherOrgId } = await connectedAdsOrg(modules);
+  const { t, orgId, otherOrgId, actor } = await setup();
   const ids = await t.run(async ctx => {
     const customerId = await ctx.db.insert("customers", { orgId, firstName: "Buyer", lastName: "Test" });
     const leadId = await ctx.db.insert("leads", { orgId, customerId, stage: "NEW", source: "Messenger",
@@ -34,7 +35,7 @@ async function historySetup() {
       senderInstagramId: "buyer", externalId: "existing" });
     return { orgId, otherOrgId, customerId, leadId, eventId };
   });
-  return { ...ids, t };
+  return { ...ids, t, actor };
 }
 
 async function repair(t: Awaited<ReturnType<typeof setup>>["t"], platform: "instagram" | "facebook") {
@@ -51,12 +52,10 @@ async function repair(t: Awaited<ReturnType<typeof setup>>["t"], platform: "inst
 }
 
 test("SCRUM-1289 a moved DM stays uncredited on replay, without rebuilding the thread for a marker alone", async () => {
-  const { t, orgId, customerId, leadId, eventId } = await historySetup();
-  const actor = await t.run(async ctx => (await ctx.db.query("users").take(5)).find(user => user.clerkId === "ads_owner"));
-  if (!actor) throw new Error("Missing actor");
+  const { t, orgId, customerId, leadId, eventId, actor } = await historySetup();
   const customer = await t.run(async ctx => {
     const id = await ctx.db.insert("customers", { orgId, firstName: "Different", lastName: "Customer" });
-    await ctx.db.patch(eventId, { customerId: id, leadId, manualRepliedByUserId: actor._id, manualRepliedAt: Date.now() });
+    await ctx.db.patch(eventId, { customerId: id, leadId, manualRepliedByUserId: actor, manualRepliedAt: Date.now() });
     return id;
   });
   resetSocialConversationSyncCount();
@@ -71,7 +70,7 @@ test("SCRUM-1289 a moved DM stays uncredited on replay, without rebuilding the t
   });
   resetSocialConversationSyncCount();
   await t.mutation(internal.instagramEngagement.saveManualReply, {
-    instagramEventId: eventId, manualRepliedByUserId: actor._id, manualReplyText: "Yes",
+    instagramEventId: eventId, manualRepliedByUserId: actor, manualReplyText: "Yes",
     dmTarget: { orgId, customerId, leadId },
   });
   expect(readSocialConversationSyncCount()).toBe(1);
@@ -79,13 +78,12 @@ test("SCRUM-1289 a moved DM stays uncredited on replay, without rebuilding the t
 });
 
 test("SCRUM-1289 history requires matching evidence and never shortens a newer contact", async () => {
-  const { t, orgId, otherOrgId, customerId, leadId } = await historySetup();
+  const { t, orgId, otherOrgId, customerId, leadId, actor } = await historySetup();
   const lead = await t.run(ctx => ctx.db.get(leadId));
-  const actor = await t.run(async ctx => (await ctx.db.query("users").take(5)).find(user => user.clerkId === "ads_owner"));
-  if (!lead?.adAttribution || !actor) throw new Error("Missing fixture");
+  if (!lead?.adAttribution) throw new Error("Missing fixture");
   const at = Date.now();
   const base = { orgId, leadId, customerId, adReferral: { adId: "9001", at }, senderInstagramId: "buyer", kind: "dm" as const,
-    manualRepliedAt: at, manualRepliedByUserId: actor._id };
+    manualRepliedAt: at, manualRepliedByUserId: actor };
   await t.run(async ctx => {
     const other = await ctx.db.insert("customers", { orgId, firstName: "Other", lastName: "Customer" });
     const cases = [
@@ -103,7 +101,7 @@ test("SCRUM-1289 history requires matching evidence and never shortens a newer c
   await t.run(async ctx => {
     await ctx.db.insert("instagramEvents", { ...base, externalId: "valid" });
     await ctx.db.insert("facebookEvents", { orgId, leadId, customerId, externalId: "older",
-      senderFacebookId: "buyer", kind: "dm", manualRepliedAt: at - 1, manualRepliedByUserId: actor._id });
+      senderFacebookId: "buyer", kind: "dm", manualRepliedAt: at - 1, manualRepliedByUserId: actor });
   });
   expect(await repair(t, "instagram")).toBe(1);
   expect(await repair(t, "facebook")).toBe(0);
@@ -166,20 +164,19 @@ test("a new sole lead qualifies, a historical default without evidence stays ope
   expect((await t.run(ctx => ctx.db.get(leadId)))?.lastDmContact).toEqual({ customerId, at: Date.now() });
 });
 
-test("a near-limit send commits its receipt and finishes lead credit without another provider call", async () => {
+test.each(["bytesRead", "documentsRead", "databaseQueries"] as const)(
+  "a send near the %s limit commits its receipt and finishes lead credit without another send", async limit => {
   vi.useFakeTimers();
-  const { t, orgId, customerId, leadId, eventId } = await historySetup();
-  const actor = await t.run(async ctx => (await ctx.db.query("users").take(5)).find(user => user.clerkId === "ads_owner"));
-  if (!actor) throw new Error("Missing actor");
+  const { t, orgId, customerId, leadId, eventId, actor } = await historySetup();
   await t.run(ctx => ctx.db.patch(eventId, { leadId, dmContactLeadId: leadId }));
   const at = Date.now();
   const usage = await t.run(async ctx => {
     const metrics = await ctx.meta.getTransactionMetrics();
     const nearLimit = { ...ctx, meta: { ...ctx.meta, getTransactionMetrics: async () => ({
-      ...metrics, bytesRead: { used: 15_000_000, remaining: 1_000_000 },
+      ...metrics, [limit]: { used: metrics[limit].remaining - 1, remaining: 1 },
     }) } };
     await saveDeliveredReply(nearLimit, "instagramEvents", eventId, {
-      manualReplyText: "Yes", manualRepliedByUserId: actor._id, dmTarget: { orgId, customerId, leadId },
+      manualReplyText: "Yes", manualRepliedByUserId: actor, dmTarget: { orgId, customerId, leadId },
     }, null);
     return { at: (await ctx.db.get(eventId))?.manualRepliedAt, projected: !!(await ctx.db.get(leadId))?.lastDmContact };
   });
@@ -188,17 +185,77 @@ test("a near-limit send commits its receipt and finishes lead credit without ano
   expect((await t.run(ctx => ctx.db.get(leadId)))?.lastDmContact).toEqual({ customerId, at });
 });
 
-test("a later referral cannot prove which of two historical leads for the same ad got the reply", async () => {
+test.each(["facebook", "instagram"] as const)("%s referral after pilot removal cannot credit another ad", async platform => {
   const { t, orgId, customerId, leadId } = await historySetup();
-  const actor = await t.run(async ctx => (await ctx.db.query("users").take(5)).find(user => user.clerkId === "ads_owner"));
-  if (!actor) throw new Error("Missing actor");
+  await t.run(ctx => ctx.db.patch(customerId, { facebookUserId: "return", instagramUserId: "return" }));
+  vi.stubEnv("META_ADS_PILOT_ORG_IDS", "");
+  const message = { orgId, externalId: "outside", kind: "dm" as const, adId: "9002" };
+  const intake = platform === "facebook"
+    ? await t.mutation(internal.facebookEngagement.handleIncomingFacebookEvent, { ...message, senderFacebookId: "return" })
+    : await t.mutation(internal.instagramEngagement.handleIncomingInstagramEvent, { ...message, senderInstagramId: "return" });
+  if (!intake) throw new Error("Missing DM");
+  const event = await t.run(ctx => ctx.db.get(intake.eventId));
+  expect(event?.leadId).toBe(leadId);
+  expect(event?.adReferral).toBeUndefined();
+  expect(event?.dmContactLeadId).toBeNull();
+});
+
+test.each(["deleted", "full"] as const)("a %s lead keeps a DM receipt without gaining contact credit", async reason => {
+  const { t, orgId, customerId, leadId, eventId, actor } = await historySetup();
+  await t.runUnwrapped(async ctx => {
+    const lead = await ctx.db.get(leadId);
+    if (!lead) throw new Error("Missing lead");
+    const length = 1024 * 1024 - getDocumentSize({ ...lead, notes: "" }) - 2;
+    await ctx.db.patch(leadId, reason === "full" ? { notes: "x".repeat(length) } : { isDeleted: true, deletedAt: Date.now() });
+    await ctx.db.patch(eventId, { leadId, dmContactLeadId: leadId });
+  });
+  await t.mutation(internal.instagramEngagement.saveManualReply, {
+    instagramEventId: eventId, manualRepliedByUserId: actor, manualReplyText: "Thanks",
+    dmTarget: { orgId, customerId, leadId },
+  });
+  expect((await t.run(ctx => ctx.db.get(eventId)))?.manualRepliedAt).toBe(Date.now());
+  expect((await t.run(ctx => ctx.db.get(leadId)))?.lastDmContact).toBeUndefined();
+});
+
+test("a receipt that fits without a marker stays recorded for operator review", async () => {
+  const { t, eventId, orgId, leadId, customerId, actor } = await historySetup();
+  const reply = { manualRepliedAt: Date.now(), manualReplyText: "OK", manualRepliedByUserId: actor };
+  await t.runUnwrapped(async ctx => {
+    const event = await ctx.db.get(eventId);
+    if (!event) throw new Error("Missing event");
+    const length = 1024 * 1024 - getDocumentSize({ ...event, ...reply, leadId, text: "" }) - 2;
+    await ctx.db.patch(eventId, { leadId, text: "x".repeat(length) });
+  });
+  await t.mutation(internal.instagramEngagement.saveManualReply, {
+    instagramEventId: eventId, manualRepliedByUserId: actor, manualReplyText: "OK", dmTarget: { orgId, customerId, leadId },
+  });
+  const event = await t.run(ctx => ctx.db.get(eventId));
+  expect(event?.manualRepliedAt).toBe(reply.manualRepliedAt);
+  expect(event?.dmContactChecked).toBeUndefined();
+});
+
+test("the repair refuses a page when its marker would exceed the document limit", async () => {
+  const { t, eventId } = await historySetup();
+  await t.runUnwrapped(async ctx => {
+    const event = await ctx.db.get(eventId);
+    if (!event) throw new Error("Missing event");
+    const manualRepliedAt = Date.now();
+    const length = 1024 * 1024 - getDocumentSize({ ...event, manualRepliedAt, text: "" }) - 2;
+    await ctx.db.patch(eventId, { manualRepliedAt, text: "x".repeat(length) });
+  });
+  await expect(repair(t, "instagram")).rejects.toThrow(/document limit/);
+  expect((await t.run(ctx => ctx.db.get(eventId)))?.dmContactChecked).toBeUndefined();
+});
+
+test("a later referral cannot prove which of two historical leads for the same ad got the reply", async () => {
+  const { t, orgId, customerId, leadId, actor } = await historySetup();
   vi.setSystemTime(Date.now() + 1000);
   await t.run(ctx => ctx.db.insert("leads", { orgId, customerId, stage: "NEW", source: "Messenger",
     adAttribution: { source: "messenger", adId: "9001", capturedAt: Date.now() } }));
   vi.setSystemTime(Date.now() + 1000);
   await t.run(ctx => ctx.db.insert("facebookEvents", { orgId, customerId, leadId, senderFacebookId: "later",
     externalId: "later", kind: "dm", adReferral: { adId: "9001", at: Date.now() },
-    manualRepliedAt: Date.now(), manualRepliedByUserId: actor._id }));
+    manualRepliedAt: Date.now(), manualRepliedByUserId: actor }));
   expect(await repair(t, "facebook")).toBe(0);
 });
 

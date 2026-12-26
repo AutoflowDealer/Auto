@@ -1,3 +1,4 @@
+import { getDocumentSize } from "convex/values";
 import { MutationCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
 
@@ -15,6 +16,7 @@ export async function recordDmContact(ctx: MutationCtx, event: Doc<"instagramEve
   const lead = await ctx.db.get(leadId);
   if (lead?.orgId !== orgId || lead.customerId !== customerId ||
       at < Math.floor(lead._creationTime) || at < (lead.adAttribution?.capturedAt ?? 0)) return false;
+  if (lead.isDeleted && (lead.deletedAt === undefined || at >= lead.deletedAt)) return false;
   if (lead.lastDmContact?.customerId === customerId && lead.lastDmContact.at >= at) return false;
   // Intake used to choose the first open lead even when several existed. A current
   // customer lookup cannot prove past membership. Only the original first-touch referral proves a legacy link.
@@ -25,7 +27,13 @@ export async function recordDmContact(ctx: MutationCtx, event: Doc<"instagramEve
   const customer = await ctx.db.get(customerId);
   if (customer?.orgId !== orgId || customer.isDeleted) return false;
 
-  await ctx.db.patch(leadId, { lastDmContact: { customerId, at } });
+  const lastDmContact = { customerId, at };
+  if (getDocumentSize({ ...lead, lastDmContact }) > 1024 * 1024) {
+    // A delivered reply must retain its receipt. Leave the lead actionable for manual follow-up.
+    console.error("DM contact not projected: lead at document limit", leadId, event._id);
+    return "full" as const;
+  }
+  await ctx.db.patch(leadId, { lastDmContact });
   return true;
 }
 

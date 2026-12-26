@@ -1,5 +1,7 @@
-import { v, type Infer } from "convex/values";
+import { getDocumentSize, v, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
+import { metaAdId } from "./metaText";
+import { hasReadHeadroom } from "./transactionReadHeadroom";
 import { recordDmContact } from "./leadActivity";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
@@ -14,7 +16,9 @@ const dmTarget = v.object({
 });
 
 /** Keep the existing routing choice. Freeze what the referral or sole open lead proved at receipt. */
-export async function socialLeadAtIntake(ctx: MutationCtx, orgId: Id<"organizations">, customerId: Id<"customers">, adId?: string) {
+export async function socialLeadAtIntake(ctx: MutationCtx, orgId: Id<"organizations">, customerId: Id<"customers">, referral?: string) {
+  // Pilot membership governs storage. A real referral still rules out an unrelated lead.
+  const adId = metaAdId(referral);
   const leads = ctx.db.query("leads")
     .withIndex("by_org_customer", q => q.eq("orgId", orgId).eq("customerId", customerId));
   let leadId: Id<"leads"> | undefined;
@@ -53,12 +57,20 @@ export async function saveDeliveredReply(
     return;
   }
   const event = await requireOwnedRow(ctx, target.orgId, table, eventId);
-  await ctx.db.patch(eventId, { ...stamp, dmContactChecked: true });
+  const checked = { ...stamp, dmContactChecked: true };
+  if (getDocumentSize({ ...event, ...checked }) > 1024 * 1024) {
+    // Never lose a receipt to the new marker. The operator can see and resolve the unchecked row.
+    console.error("DM contact marker at document limit", eventId);
+    await ctx.db.patch(eventId, stamp);
+    return;
+  }
+  await ctx.db.patch(eventId, checked);
   if (target.leadId && event.customerId === target.customerId && event.leadId === target.leadId) {
     const remaining = await ctx.meta.getTransactionMetrics();
     // The receipt may have rebuilt a long conversation. Leave capacity for the lead,
     // customer and aggregate writes, or schedule only the bookkeeping, never the send.
-    if (remaining.bytesRead.remaining < 6 * 1024 * 1024 || remaining.bytesWritten.remaining < 2 * 1024 * 1024) {
+    if (!(await hasReadHeadroom(ctx)) || remaining.bytesRead.remaining < 6 * 1024 * 1024 ||
+        remaining.bytesWritten.remaining < 2 * 1024 * 1024 || remaining.documentsWritten.remaining < 32) {
       await ctx.scheduler.runAfter(0, internal.leadReplies.finishDmContact, {
         eventId, leadId: target.leadId, customerId: target.customerId, at: stamp.manualRepliedAt,
       });
