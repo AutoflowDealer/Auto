@@ -6,9 +6,9 @@ import {
   Car, CheckCircle2, Globe2, Mail, MapPin, Menu, Phone, Send, ShieldCheck, X,
 } from "lucide-react";
 import { RequestAlternative } from "./themes/request-alternative";
-import Link, { DealerAnchor } from "./dealer-link";
+import Link, { DealerAnchor, DealerRoute, useDealerAddress } from "./dealer-link";
 import Script from "next/script";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams } from "next/navigation";
 import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -299,8 +299,12 @@ function DealerBrowserChrome({
 }
 
 export default function DealerSitePage() {
+  return <DealerRoute><DealerContent /></DealerRoute>;
+}
+
+function DealerContent() {
   const params = useParams<{ slug?: string[] }>();
-  const searchParams = useSearchParams();
+  const { browserHost, fallbackHost, org } = useDealerAddress();
   const [leadForm, setForm] = useState({ firstName: "", lastName: "", email: "", phone: "", whatsapp: "", message: "" });
   const [selectedVehicleId, setSelectedVehicleId] = useState<Id<"vehicles"> | undefined>();
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -308,22 +312,11 @@ export default function DealerSitePage() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const submitLead = useAction(api.websites.submitPublicLead);
 
-  // Host detection
-  const hostParam = searchParams.get("host");
-  const [browserHost, setBrowserHost] = useState("");
-  useEffect(() => {
-    if (!hostParam) {
-      const h = window.location.hostname;
-      if (h && !h.includes("localhost") && !h.includes("vercel.app") && h !== "autoflowdealer.com" && !h.startsWith("www.")) {
-        setBrowserHost(h);
-      }
-    }
-  }, [hostParam]);
-  const liveHost = hostParam ?? browserHost;
-  const previewOrgId = searchParams.get("previewOrgId") as Id<"organizations"> | null;
+  const liveHost = browserHost || fallbackHost;
+  const previewOrgId = org as Id<"organizations"> | null;
   const liveSite = useQuery(api.websites.resolveDomain, !previewOrgId && liveHost ? { host: liveHost } : "skip");
-  const previewSite = useQuery(api.websites.preview, previewOrgId ? { orgId: previewOrgId } : "skip");
-  const site = previewOrgId ? previewSite : liveSite;
+  const previewSite = useQuery(api.websites.preview, browserHost !== null && previewOrgId ? { orgId: previewOrgId } : "skip");
+  const site = previewOrgId ? previewSite : browserHost === "" && !fallbackHost ? null : liveSite;
   const host = liveHost || site?.settings.domain || "";
   const isPreviewMode = Boolean(previewOrgId);
   const slug = params?.slug ?? [];
@@ -394,6 +387,7 @@ export default function DealerSitePage() {
         turnstileToken,
         clientFingerprint: publicLeadFingerprint(),
       });
+      if (!formElement.isConnected) return;
       if (result?.duplicate) {
         toast.error(isArabic
           ? "سبق استلام طلب مشابه. لم تُرسل التفاصيل الجديدة. تواصل مع المعرض لتعديل طلبك."
@@ -405,9 +399,9 @@ export default function DealerSitePage() {
       setSelectedVehicleId(undefined);
       setFormSuccess(formType);
     } catch (error) {
-      toast.error(publicSubmissionErrorMessage(error, lang));
+      if (formElement.isConnected) toast.error(publicSubmissionErrorMessage(error, lang));
     } finally {
-      resetTurnstile(formElement);
+      if (formElement.isConnected) resetTurnstile(formElement);
       setIsSubmitting(false);
     }
   }
