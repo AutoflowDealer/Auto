@@ -220,3 +220,36 @@ describe("a new address is written only over the one the dialog named", () => {
     expect.soft(screen.queryByRole("alert")?.textContent).toBe("It was not saved. Try again.");
   });
 });
+
+describe("design access changes during an edit", () => {
+  test("if Bloom access ends mid-edit, the dealer can choose another design without sending the unavailable one", async () => {
+    server.rows[STATUS] = { ...site, canUseBloom: true };
+    render(<WebsitePage />);
+    press(LOOK);
+    const design = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Design" });
+    fireEvent.change(design(), { target: { value: "bloom-showroom" } });
+    push({ ...site, canUseBloom: false });
+    expect(design().value).toBe("");
+    press("Save and continue");
+    expect((await screen.findByRole("alert")).textContent).toContain("Choose another design");
+    expect(server.sent).toHaveLength(0);
+    const other = "prestige";
+    fireEvent.change(design(), { target: { value: other } });
+    press("Save and continue");
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    expect(given(server.sent[0][1])).toEqual({ orgId: "org-a", templateId: other });
+  });
+
+  test("a design withdrawn while editing stops publishing before any write", async () => {
+    server.rows[STATUS] = { ...site, canUseBloom: true };
+    render(<WebsitePage />);
+    press(LOOK);
+    fireEvent.change(screen.getByRole("combobox", { name: "Design" }), { target: { value: "bloom-showroom" } });
+    press("Back to the overview");
+    push({ ...site, canUseBloom: false });
+    press("Publish again");
+    press("Publish it", dialog());
+    expect((await dialog().findByRole("alert")).textContent).toContain("Choose another design");
+    expect(server.sent).toEqual([]);
+  });
+});
