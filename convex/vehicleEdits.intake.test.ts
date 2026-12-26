@@ -106,6 +106,7 @@ describe("Vehicle equipment approval", () => {
         orgId,
         requestId,
         status: "APPROVED",
+        reviewedIntake: true,
       }),
     ).rejects.toThrow("The requester is no longer a member");
     expect((await t.run((ctx) => ctx.db.get(requestId)))?.status).toBe(
@@ -169,6 +170,7 @@ describe("Vehicle equipment approval", () => {
         orgId,
         requestId,
         status: "APPROVED",
+        reviewedIntake: true,
       }),
     ).rejects.toThrow();
     await expect(
@@ -268,6 +270,7 @@ describe("Vehicle equipment approval", () => {
           orgId,
           requestId,
           status: "APPROVED",
+          reviewedIntake: true,
         });
       await expect(resolve()).rejects.toThrow("Manager approval is required.");
       expect(
@@ -286,6 +289,12 @@ describe("Vehicle equipment approval", () => {
           ],
         }),
       );
+      await expect(asManager.mutation(api.vehicleEdits.resolve, {
+        orgId, requestId, status: "APPROVED",
+      })).rejects.toThrow("Review the proposed vehicle fields");
+      expect((await t.run(ctx => ctx.db.get(requestId)))?.status).toBe("PENDING");
+      expect(await t.run(ctx => ctx.db.query("vehicles").collect())).toHaveLength(1);
+      expect(await t.run(ctx => ctx.db.query("orgCustomFieldValues").collect())).toHaveLength(0);
       await resolve();
       const values = await t.run((ctx) =>
         ctx.db.query("orgCustomFieldValues").collect(),
@@ -341,6 +350,7 @@ describe("Vehicle equipment approval", () => {
         orgId,
         requestId,
         status: "APPROVED",
+        reviewedIntake: true,
       }),
     ).rejects.toThrow("review the vehicle fields");
     await asManager.mutation(api.vehicleEdits.resolve, {
