@@ -1,6 +1,21 @@
 import { MutationCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
 
+/** An Ads outcome belongs to the customer who was on this lead when it was recorded. */
+export function manualContact(lead: Doc<"leads">) {
+  return lead.adFollowUp?.customerId === lead.customerId ? lead.adFollowUp : undefined;
+}
+
+/** A confirmed conversation counts as work without rewriting the lead's edit history or stage. */
+export function leadWork(lead: Doc<"leads">) {
+  const contactedAt = manualContact(lead)?.contactedAt;
+  const editedAt = lead.updatedAt ?? lead._creationTime;
+  return {
+    workedAt: contactedAt === undefined ? editedAt : Math.max(editedAt, contactedAt),
+    needsFirstCall: lead.stage === "NEW" && contactedAt === undefined,
+  };
+}
+
 /**
  * Append-only audit trail for leads (schema: `leadActivities`).
  *

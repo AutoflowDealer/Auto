@@ -11,6 +11,7 @@ import { checkTenantWriteLimit } from "./rateLimit";
 import { stageChangePatch } from "./utils/leadStageHelpers";
 import { unansweredMessages } from "../lib/leads/waitingForReply";
 import {
+  leadWork,
   MAX_NOTE_LENGTH,
   recordLeadActivity,
   recordLeadCreated,
@@ -50,14 +51,8 @@ export const list = query({
 
     let pageResult;
 
-    // Newest first, on every branch. A Convex query with no explicit order
-    // scans the index ascending, so this paginated list handed back the
-    // *oldest* leads on page one and buried a lead created a minute ago at the
-    // very end — the opposite of what a leads list is for. It is not something
-    // the client could correct either: the table's sort only reorders the rows
-    // already loaded, so a newly arrived lead stayed invisible until every
-    // older page had been fetched. Same reason the dashboard's "recent leads"
-    // strip was showing the oldest ones.
+    // Order every index newest first. The client can sort only loaded pages,
+    // so an ascending scan would hide a new lead until the last page.
     if (args.stage) {
       pageResult = await ctx.db
         .query("leads")
@@ -98,6 +93,7 @@ export const list = query({
 
         return {
           ...lead,
+          ...leadWork(lead),
           customerName: customer
             ? `${customer.firstName} ${customer.lastName}`
             : "Unknown",
@@ -144,6 +140,7 @@ export const get = query({
 
     return {
       ...lead,
+      ...leadWork(lead),
       customer,
       vehicle: projectOptionalVehicleForRole(vehicle, role),
       assignedUser: assignedUser

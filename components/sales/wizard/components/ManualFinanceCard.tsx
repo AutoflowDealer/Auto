@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { Check, PenLine } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { calculateUnifiedMurabaha, isRequestedFinancingTermValid } from "@/lib/financing";
@@ -42,6 +43,7 @@ export function ManualFinanceCard({
   onSelect,
 }: ManualFinanceCardProps) {
   const { t, locale } = useLanguage();
+  const id = useId();
   const money = useMoneyDisplay();
 
   const feesConfigured = executionFees !== undefined;
@@ -69,10 +71,10 @@ export function ManualFinanceCard({
   return (
     <div
       className={cn(
-        "text-start rounded-xl border transition-all duration-200 overflow-hidden",
+        "mt-4 min-w-0 rounded-[18px] border text-start [overflow-wrap:anywhere]",
         selected
-          ? "border-indigo-500 ring-2 ring-indigo-500/30 shadow-lg shadow-indigo-500/10"
-          : "border-border hover:border-indigo-500/50 hover:shadow-md"
+          ? "border-(--show-accent-text) bg-(--show-panel)"
+          : "border-border"
       )}
     >
       {/* Header */}
@@ -81,22 +83,22 @@ export function ManualFinanceCard({
         onClick={selectIfValid}
         aria-pressed={selected}
         className={cn(
-          "w-full px-4 py-3 border-b flex items-center justify-between text-start",
+          "w-full min-h-11 rounded-t-[18px] px-4 py-3 border-b flex items-center justify-between text-start",
           selected
-            ? "bg-indigo-500/10 border-indigo-500/30"
-            : "bg-muted/30 border-border"
+            ? "text-(--show-accent-text)"
+            : "border-border"
         )}
       >
         <div className="flex items-center gap-2">
           <PenLine className="w-3.5 h-3.5 text-muted-foreground" />
           <div>
-            <p className="font-semibold text-sm">{t("OtherFinanceOption" as any)}</p>
-            <p className="text-xs text-muted-foreground">{t("OtherFinanceDesc" as any)}</p>
+            <p className="font-extrabold text-lg">{t("OtherFinanceOption")}</p>
+            <p className="text-xs text-muted-foreground">{t("OtherFinanceDesc")}</p>
           </div>
         </div>
 
         {selected && (
-          <div className="w-5 h-5 rounded-full bg-indigo-500 flex items-center justify-center shrink-0">
+          <div className="w-5 h-5 rounded-full bg-(--show-button) flex items-center justify-center shrink-0">
             <Check className="w-3 h-3 text-white" />
           </div>
         )}
@@ -104,13 +106,14 @@ export function ManualFinanceCard({
 
       {/* Rate inputs */}
       <div
-        className="px-4 pt-3 grid grid-cols-2 items-end gap-2"
+        className="px-4 pt-3 grid grid-cols-1 @min-[380px]:grid-cols-2 items-end gap-3"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
       >
         <div className="grid gap-1">
-          <label className="text-[11px] text-muted-foreground">{t("Profit Rate" as any)}</label>
+          <label htmlFor={id + "ProfitRate"} className="text-sm text-muted-foreground">{t("Profit Rate")}</label>
           <input
+            id={id + "ProfitRate"}
             type="number"
             step="0.01"
             value={profitRate || ""}
@@ -118,13 +121,14 @@ export function ManualFinanceCard({
               onChangeProfitRate(parseFloat(e.target.value) || 0);
               selectIfValid();
             }}
-            className="flex h-11 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="flex h-11 w-full min-w-0 rounded-xl border border-input bg-(--show-page) px-3 text-base tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           />
         </div>
 
         <div className="grid gap-1">
-          <label className="text-[11px] text-muted-foreground">{t("Insurance Rate" as any)}</label>
+          <label htmlFor={id + "InsuranceRate"} className="text-sm text-muted-foreground">{t("Insurance Rate")}</label>
           <input
+            id={id + "InsuranceRate"}
             type="number"
             step="0.01"
             value={insuranceRate || ""}
@@ -132,13 +136,14 @@ export function ManualFinanceCard({
               onChangeInsuranceRate(parseFloat(e.target.value) || 0);
               selectIfValid();
             }}
-            className="flex h-11 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="flex h-11 w-full min-w-0 rounded-xl border border-input bg-(--show-page) px-3 text-base tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           />
         </div>
 
         <div className="grid gap-1">
-          <label className="text-[11px] text-muted-foreground">{t("ExecutionCommission" as any)}</label>
+          <label htmlFor={id + "ExecutionCommission"} className="text-sm text-muted-foreground">{t("ExecutionCommission")}</label>
           <input
+            id={id + "ExecutionCommission"}
             type="number"
             step="0.001"
             value={executionCommission || ""}
@@ -146,13 +151,14 @@ export function ManualFinanceCard({
               onChangeExecutionCommission(parseFloat(e.target.value) || 0);
               selectIfValid();
             }}
-            className="flex h-11 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="flex h-11 w-full min-w-0 rounded-xl border border-input bg-(--show-page) px-3 text-base tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           />
         </div>
 
         <div className="grid gap-1">
-          <label className="text-[11px] text-muted-foreground">{t("ExecutionFees" as any)}</label>
+          <label htmlFor={id + "ExecutionFees"} className="text-sm text-muted-foreground">{t("ExecutionFees")}</label>
           <input
+            id={id + "ExecutionFees"}
             type="number"
             step="0.001"
             value={executionFees !== undefined ? executionFees : ""}
@@ -166,7 +172,7 @@ export function ManualFinanceCard({
               }
               selectIfValid();
             }}
-            className="flex h-11 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="flex h-11 w-full min-w-0 rounded-xl border border-input bg-(--show-page) px-3 text-base tabular-nums focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
           />
         </div>
       </div>
@@ -180,7 +186,7 @@ export function ManualFinanceCard({
         <div className="flex items-center gap-2">
           <input
             type="checkbox"
-            id="manualIncludesCommissionInDebt"
+            id={id + "IncludeCommission"}
             className="w-4 h-4"
             checked={includesCommissionInDebt}
             onChange={(e) => {
@@ -189,14 +195,14 @@ export function ManualFinanceCard({
             }}
           />
           <label
-            htmlFor="manualIncludesCommissionInDebt"
-            className="text-[11px] text-muted-foreground"
+            htmlFor={id + "IncludeCommission"}
+            className="text-sm text-muted-foreground"
           >
-            {t("CapitalizesCommissionIntoDebt" as any)}
+            {t("CapitalizesCommissionIntoDebt")}
           </label>
         </div>
-        <p className="text-[10px] text-muted-foreground/70 mt-1 ms-6">
-          {t("CapitalizesCommissionIntoDebtHint" as any)}
+        <p className="text-sm text-muted-foreground mt-1 ms-6">
+          {t("CapitalizesCommissionIntoDebtHint")}
         </p>
       </div>
 
@@ -204,12 +210,12 @@ export function ManualFinanceCard({
       <button
         type="button"
         onClick={selectIfValid}
-        className="w-full px-4 pt-3 pb-2 text-center bg-gradient-to-b from-background to-muted/10"
+        className="mt-3 min-h-11 w-full border-t px-4 py-3 text-start"
       >
-        <p className="text-xs text-muted-foreground mb-0.5">{t("MonthlyInstallment" as any)}</p>
-        <p className={cn("text-2xl font-bold", selected ? "text-indigo-400" : "text-foreground")}>
+        <p className="text-xs text-muted-foreground mb-0.5">{t("MonthlyInstallment")}</p>
+        <p className={cn("text-2xl font-bold", selected ? "text-(--show-accent-text)" : "text-foreground")}>
           {!termValid ? (
-            <span className="text-base font-medium text-amber-500">
+            <span className="text-base font-medium text-(--show-amber-text)">
               {locale === "ar" ? "مدة التمويل غير صالحة" : "Invalid financing term"}
             </span>
           ) : result ? (
@@ -218,8 +224,8 @@ export function ManualFinanceCard({
               <span className="text-sm font-normal text-muted-foreground ms-1">{money.label}</span>
             </>
           ) : (
-            <span className="text-base font-medium text-amber-500">
-              {t("EnterExecutionFees" as any) || "Enter Execution Fees"}
+            <span className="text-base font-medium text-(--show-amber-text)">
+              {t("EnterExecutionFees") || "Enter Execution Fees"}
             </span>
           )}
         </p>
@@ -228,20 +234,20 @@ export function ManualFinanceCard({
       {/* Details */}
       <button type="button" onClick={selectIfValid} className="min-h-11 w-full px-4 pb-3 space-y-1.5 text-xs text-start">
         {!termValid ? (
-          <div className="text-center text-amber-500 py-1">
+          <div className="text-center text-(--show-amber-text) py-1">
             {locale === "ar" ? "مدة التمويل غير صالحة" : "Invalid financing term"}
           </div>
         ) : result ? (
           <>
             <div className="flex justify-between text-muted-foreground">
-              <span>{t("FinancedAmount" as any)}</span>
+              <span>{t("FinancedAmount")}</span>
               <span className="font-medium text-foreground">
                 {money.format(result.financedAmount)}
               </span>
             </div>
 
             <div className="flex justify-between text-muted-foreground">
-              <span>{t("TotalProfit" as any) || "Total Profit"}</span>
+              <span>{t("TotalProfit") || "Total Profit"}</span>
               <span className="font-medium text-foreground">
                 {money.format(result.totalProfit)}
               </span>
@@ -249,7 +255,7 @@ export function ManualFinanceCard({
 
             {result.takafulAmount > 0 && (
               <div className="flex justify-between text-muted-foreground">
-                <span>{t("Takaful" as any)}</span>
+                <span>{t("Takaful")}</span>
                 <span className="font-medium text-foreground">
                   {money.format(result.takafulAmount)}
                 </span>
@@ -258,7 +264,7 @@ export function ManualFinanceCard({
           </>
         ) : (
           <div className="text-center text-muted-foreground/80 py-1">
-            {t("ExecutionFeesRequired" as any) || "Execution fees must be configured (enter 0 if none)"}
+            {t("ExecutionFeesRequired") || "Execution fees must be configured (enter 0 if none)"}
           </div>
         )}
       </button>

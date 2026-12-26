@@ -4,7 +4,7 @@ import { query, type QueryCtx } from "../_generated/server";
 import { internalMutation, mutation } from "../functions";
 import { hasPlanFeature } from "../utils/subscriptionFeatures";
 import { conversationFields, leadConversation, platform, recentThreads, restoreDelivery } from "./adConversations";
-import { recordLeadActivity } from "../utils/leadActivity";
+import { manualContact, recordLeadActivity } from "../utils/leadActivity";
 import { readOpenLeads } from "../utils/leadStageHelpers";
 import { PERMISSIONS } from "../utils/permissions";
 import { requireOwnedRow, requireTenantAuth } from "../utils/tenancy";
@@ -53,10 +53,6 @@ async function describeLead(ctx: QueryCtx, lead: Doc<"leads">, inbox: boolean) {
 
 function pageNumber(page: number, lastPage: number) {
   return Number.isSafeInteger(page) ? Math.min(lastPage, Math.max(0, page)) : 0;
-}
-
-function manualContact(lead: Doc<"leads">) {
-  return lead.adFollowUp?.customerId === lead.customerId ? lead.adFollowUp : undefined;
 }
 
 export const listCampaignLeads = query({

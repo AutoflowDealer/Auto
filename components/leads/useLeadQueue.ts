@@ -34,7 +34,7 @@ export function useLeadQueue(page: LeadPage) {
   const linkedLead = params.get("highlightId") as Id<"leads"> | null;
   const [scope] = useState(() => params.get("scope"));
 
-  const reads = useListReads(orgId);
+  const reads = useListReads(orgId, now);
   const { results, status, loadMore } = usePaginatedQuery(api.leads.list, { orgId }, { initialNumItems: PAGE_SIZE });
   const loaded = useMemo(() => results.map(leadFromRow), [results]);
   const open = loaded.filter((lead) => !isClosed(lead));

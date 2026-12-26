@@ -22,12 +22,12 @@ const MANAGERS: Audience = { kind: "managers", excludeActor: false };
 export const ACTION_EXPECTATIONS: ActionExpectation[] = [
   {
     action: "lead.create",
-    source: "convex/leads.ts:379",
+    source: "convex/leads.ts:376",
     effects: [{ type: "lead.created", audience: MANAGERS }],
   },
   {
     action: "lead.create+assign",
-    source: "convex/leads.ts:379,388",
+    source: "convex/leads.ts:376,385",
     effects: [
       { type: "lead.created", audience: MANAGERS },
       { type: "lead.assigned", audience: { kind: "assignee" } },
@@ -35,12 +35,12 @@ export const ACTION_EXPECTATIONS: ActionExpectation[] = [
   },
   {
     action: "lead.update",
-    source: "convex/leads.ts:481",
+    source: "convex/leads.ts:478",
     effects: [{ type: "lead.updated", audience: MANAGERS }],
   },
   {
     action: "lead.reassign",
-    source: "convex/leads.ts:481,491",
+    source: "convex/leads.ts:478,488",
     effects: [
       { type: "lead.updated", audience: MANAGERS },
       { type: "lead.assigned", audience: { kind: "assignee" } },
@@ -48,7 +48,7 @@ export const ACTION_EXPECTATIONS: ActionExpectation[] = [
   },
   {
     action: "lead.delete",
-    source: "convex/leads.ts:593",
+    source: "convex/leads.ts:590",
     effects: [{ type: "lead.deleted", audience: MANAGERS }],
   },
 ];

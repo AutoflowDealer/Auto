@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
+import { leadWork } from "./utils/leadActivity";
 import { readOpenLeads } from "./utils/leadStageHelpers";
 import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
@@ -44,8 +45,6 @@ async function customerChats(ctx: QueryCtx, orgId: Id<"organizations">, customer
   };
 }
 
-const lastWorked =(lead: Doc<"leads">) => lead.updatedAt ?? lead._creationTime;
-
 /**
  * For each open lead whose customer wrote on social media: when they last wrote
  * and what still waits for an answer. Times and counts only, never the text.
@@ -74,7 +73,10 @@ export const waiting = query({
 
     const open = await readOpenLeads(ctx, args.orgId);
     const customerIds = [
-      ...new Set([...open.rows].sort((a, b) => lastWorked(b) - lastWorked(a)).map((lead) => lead.customerId)),
+      ...new Set(open.rows
+        .map((lead) => ({ customerId: lead.customerId, workedAt: leadWork(lead).workedAt }))
+        .sort((a, b) => b.workedAt - a.workedAt)
+        .map((lead) => lead.customerId)),
     ];
     let complete = open.complete && customerIds.length <= MAX_CUSTOMERS;
     const chats = new Map<Id<"customers">, NonNullable<Awaited<ReturnType<typeof customerChats>>>>();
