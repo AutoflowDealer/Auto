@@ -52,6 +52,8 @@ export type SwitchName = keyof typeof SWITCHES;
 export const FORMS = ["contact", "vehicle_inquiry", "financing", "test_drive", "trade_in"] as const satisfies readonly SwitchName[];
 export type FormName = (typeof FORMS)[number];
 export const isBloom = (templateId: string) => templateId === BLOOM_WEBSITE_TEMPLATE_ID;
+export const availableDesigns = (site: Site) =>
+  WEBSITE_TEMPLATE_OPTIONS.filter(({ id }) => !isBloom(id) || site.canUseBloom === true);
 export const websiteFormsFor = (templateId: string): readonly FormName[] =>
   WEBSITE_TEMPLATE_OPTIONS.find(({ id }) => id === templateId)?.forms ?? WEBSITE_TEMPLATE_OPTIONS[0].forms;
 const isForm = (name: SwitchName): name is FormName => FORMS.some((form) => form === name);
