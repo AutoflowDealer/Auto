@@ -155,6 +155,40 @@ test("an idle tab refreshes the cached headline when a confirmed contact turns s
   }
 });
 
+test("a delayed quiet refresh and retry keep an open draft mounted", () => {
+  vi.useFakeTimers();
+  try {
+    const boundary = Date.UTC(2027, 0, 12, 9);
+    vi.setSystemTime(boundary - 60_000);
+    state.leads = [lead("Dana", { workedAt: boundary - 7 * DAY })];
+    state.waiting = { complete: true, leads: [] };
+    state.cachedQuiet = new Map();
+    const view = render(page());
+    press("Add a lead");
+    const note = () => dialog().getByRole("textbox", { name: /Note/ });
+    fireEvent.change(note(), { target: { value: "Wants a red one" } });
+    const key = JSON.stringify({ orgId: "org1", refreshKey: boundary / 60_000 });
+    state.cachedQuiet.set(key, undefined);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(note()).toHaveProperty("value", "Wants a red one");
+    expect(document.body.textContent).not.toContain("Nothing is needed now");
+
+    state.cachedQuiet.set(key, new Error("Delayed quiet count"));
+    view.rerender(page());
+    expect(note()).toHaveProperty("value", "Wants a red one");
+    const retry = top().querySelector("button");
+    if (!retry) throw new Error("Missing retry button");
+    fireEvent.click(retry);
+    expect(note()).toHaveProperty("value", "Wants a red one");
+    state.cachedQuiet.delete(key);
+    act(() => vi.advanceTimersByTime(50));
+    expect(top().textContent).toContain("1 lead has had no update for a week");
+    expect(note()).toHaveProperty("value", "Wants a red one");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("the page starts with whose turn it is, who has waited longest, and one way to answer them", () => {
   render(page());
   expect(plain(top().textContent)).toContain("Your turn: Omar has waited 3 days");

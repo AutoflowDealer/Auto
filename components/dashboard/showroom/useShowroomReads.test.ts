@@ -181,12 +181,12 @@ test("payments that failed twice stay unverified through Try again and the next 
 
 const SOLD = "dashboardShowroom:soldCars org";
 const yesterday = { day: 22 }, today = { day: 23 };
-test("only the lead count refreshes at the next quiet boundary and stays visible until the answer arrives", () => {
+test("only the lead count refreshes at the next quiet boundary and an expired zero cannot claim all clear", () => {
   const minute = 9 * 60 + 2;
   const nextQuietAt = minute * 60_000;
   const query = "dashboardShowroom:quietLeads org";
   const stock = "dashboardShowroom:agingStock org";
-  const before = { quietCount: 0, nextQuietAt };
+  const before = { quietCount: 0, nextQuietAt, complete: true };
   const after = { quietCount: 1 };
   server.answers[`${query} ${NINE}`] = [before];
   server.answers[`${SOLD} ${NINE}`] = [today];
@@ -199,11 +199,11 @@ test("only the lead count refreshes at the next quiet boundary and stays visible
   vi.setSystemTime(nextQuietAt);
   page.rerender({ org: "org", key: NINE });
   expect(asks(`${query} ${minute}`)).toBe(1);
-  expect(page.data()).toBe(before);
+  expect(page.state()).toBe("loading");
   page.answer(`${query} ${minute}`, after);
   expect(page.data()).toBe(after);
   expect(server.open.has(`${query} ${NINE}`)).toBe(false);
-  expect(page.seen).toEqual(["ready"]);
+  expect(page.seen).toEqual(["ready", "loading", "ready"]);
   for (const name of [stock, SOLD]) {
     expect(server.asked.filter((request) => request.startsWith(name))).toEqual([`${name} ${NINE}`]);
   }

@@ -162,10 +162,6 @@ export function useShowroomReads(
   if ((settledKey !== refreshKey || settledQuietKey !== quietKey) && arrived) {
     setSettled({ settledKey: refreshKey, settledQuietKey: quietKey });
   }
-  const count = read<QuietLeadsData>("leads", current("leads"));
-  const next = count.state === "ready" ? count.data.nextQuietAt : undefined;
-  const minute = Math.floor(now / 60_000);
-  if (next !== undefined && next <= now && quietKey !== minute) setTransition({ hour: refreshKey, minute });
 
   const paymentsFailed = results[currentId("payments")] instanceof Error;
   if (paymentsFailed && heldPayments && !heldPayments.failed) setHeldPayments({ ...heldPayments, failed: true });
@@ -207,10 +203,17 @@ export function useShowroomReads(
     return fresh.state === "loading" && held ? { state: "ready", data: heldPayments.data } : fresh;
   }
 
+  // An expired count cannot establish that nobody needs a follow-up while its replacement loads.
+  const leadCount = readDated<QuietLeadsData>("leads");
+  const next = leadCount.state === "ready" ? leadCount.data?.nextQuietAt : undefined;
+  const expired = next !== undefined && next <= now;
+  const minute = Math.floor(now / 60_000);
+  if (expired && current("leads") !== undefined && quietKey !== minute) setTransition({ hour: refreshKey, minute });
+
   return {
     sold: readDated<SoldCarsData>("sold"),
     waiting: read<WaitingDealsData>("waiting", current("waiting")),
-    leads: readDated<QuietLeadsData>("leads"),
+    leads: expired ? { state: "loading" as const } : leadCount,
     stock: readDated<AgingStockData>("stock"),
     payments: readPayments(),
   };
