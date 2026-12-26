@@ -1,3 +1,4 @@
+import { proposal } from "../carIntake/proposals";
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
 import { acquisitionPaymentMethodValidator } from "../utils/paymentMethods";
@@ -245,6 +246,7 @@ export const inventoryTables = {
     .index("by_org_resolvedAt", ["orgId", "resolvedAt"]),
 
   vehicleEdits: defineTable({
+    intake: v.optional(v.array(proposal)),
     orgId: v.id("organizations"),
     vehicleId: v.optional(v.id("vehicles")), // Null means it's a creation request
     requestedBy: v.id("users"),

@@ -4,11 +4,21 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { toast } from "@/components/ui/sonner";
 
+const catalogDelay = vi.hoisted(() => vi.fn<() => Promise<void>>());
 const mutations = vi.hoisted(() => new Map<string, ReturnType<typeof vi.fn>>());
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
     useQuery: () => ({ locked: false }),
+    useConvex: () => ({
+      query: async (ref: Parameters<typeof getFunctionName>[0]) => {
+        if (getFunctionName(ref) === "vehicleAssist:catalog") {
+          await catalogDelay();
+          return [{market:"CN",trim:"Test",standard:[12],optional:[],facts:[],listed:[]}];
+        }
+        return [{code:12,name:"Sunroof",existing:false,blocked:false},{code:47,name:"Plate number",existing:false,blocked:false}];
+      },
+    }),
     useMutation: (reference: Parameters<typeof getFunctionName>[0]) => {
       const name = getFunctionName(reference);
       if (!mutations.has(name)) mutations.set(name, vi.fn(async () => undefined));
@@ -26,6 +36,12 @@ vi.mock("@/components/custom-fields/CustomFieldsSection", () => ({
   useSaveCustomFieldValues: () => async () => undefined,
 }));
 
+vi.mock("@/lib/carIntake/localReader", () => ({
+  readLicense: async (file:File) => {
+    if (file.name==="unreadable.png") throw new Error("Unreadable");
+    return {make:"Changan",model:"E-star",year:2022,fields:[{code:47,value:"00-10000"}]};
+  }
+}));
 import { VehicleDialog } from "./VehicleDialog";
 
 vi.stubGlobal("ResizeObserver", class {
@@ -91,6 +107,73 @@ describe("SCRUM-939 vehicle wizard confirmation", () => {
     } else {
       expect(toast.success).toHaveBeenLastCalledWith("CreationRequestSubmitted");
     }
+  });
+
+  test("a late catalog response cannot restore a removed plate in the submitted request", async () => {
+    const delayed = Promise.withResolvers<void>();
+    catalogDelay.mockReturnValueOnce(delayed.promise);
+    render(<VehicleDialog open onOpenChange={() => undefined} canCreate={false} />);
+    fillCreate();
+    fireEvent.click(screen.getByRole("button", { name: /Read a licence/ }));
+    fireEvent.change(screen.getByLabelText("Read e-licence locally"), {
+      target: { files: [new File(["fixture"], "vehicle.png", {type:"image/png"})] },
+    });
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Plate number/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Confirm and search/ }));
+    expect(catalogDelay).toHaveBeenCalled();
+    for (const step of ["VehicleWizardDetails","VehicleWizardAcquisitionCost","Photos","VehicleWizardAvailability"]) await continueTo(step);
+    fireEvent.click(screen.getByRole("button", { name:"Remove suggested fields" }));
+    await act(async () => { delayed.resolve(); await delayed.promise; });
+    fireEvent.click(screen.getByRole("button", { name:"SubmitForApproval" }));
+    const send = mutations.get("vehicleEdits:requestCreate");
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send?.mock.calls[0][0].intake).toBeUndefined();
+  });
+
+  test("keeps a corrected plate through identity acceptance and a failed replacement",async()=>{
+    render(<VehicleDialog open onOpenChange={() => undefined} canCreate />);
+    fillCreate();
+    fireEvent.click(screen.getByRole("button",{name:/Read a licence/}));
+    const read=(name:string)=>fireEvent.change(screen.getByLabelText("Read e-licence locally"),{
+      target:{files:[new File(["fixture"], name,{type:"image/png"})]},
+    });
+    read("vehicle.png");
+    fireEvent.click(await screen.findByRole("checkbox",{name:/Plate number/}));
+    fireEvent.change(screen.getByRole("textbox",{name:"Plate number"}),{target:{value:"00-12345"}});
+    fireEvent.click(screen.getByRole("button",{name:/Changan/}));
+    expect(screen.getByDisplayValue("00-12345")).toBeDefined();
+    read("unreadable.png");
+    await screen.findByText(/Could not read this/);
+    for(const step of ["VehicleWizardDetails","VehicleWizardAcquisitionCost","Photos","VehicleWizardAvailability"]) await continueTo(step);
+    fireEvent.click(screen.getByRole("button",{name:"SubmitForApproval"}));
+    await waitFor(()=>expect(mutations.get("vehicleEdits:requestCreate")).toHaveBeenCalledTimes(1));
+    expect(mutations.get("vehicleEdits:requestCreate")?.mock.calls[0][0].intake).toMatchObject([{code:47,value:"00-12345"}]);
+  });
+
+  test("VIN corrections keep selected equipment on the approval path",async()=>{
+    render(<VehicleDialog open onOpenChange={() => undefined} canCreate />);
+    fillCreate();
+    fireEvent.click(screen.getByRole("button",{name:/Read a licence/}));
+    fireEvent.click(screen.getByRole("button",{name:/Confirm and search/}));
+    const selector=await screen.findByLabelText(/Choose the matching market/);
+    fireEvent.change(selector,{target:{value:"0"}});
+    fireEvent.click(screen.getByRole("checkbox",{name:/Sunroof/}));
+    fireEvent.change(screen.getByPlaceholderText("17-character VIN"),{target:{value:"VALAD123"}});
+    await continueTo("VehicleWizardDetails");
+    await continueTo("VehicleWizardAcquisitionCost");
+    await continueTo("Photos");
+    await continueTo("VehicleWizardAvailability");
+    const submit = screen.getByRole("button",{name:"SubmitForApproval"});
+    const send = mutations.get("vehicleEdits:requestCreate")!;
+    send.mockRejectedValueOnce(new Error("Response lost"));
+    await act(async () => { fireEvent.click(submit); });
+    await waitFor(()=>expect(send).toHaveBeenCalledTimes(1));
+    fireEvent.click(submit);
+    await waitFor(()=>expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[0][0].idempotencyKey).toEqual(expect.any(String));
+    expect(send.mock.calls[1][0].idempotencyKey).toBe(send.mock.calls[0][0].idempotencyKey);
+    expect(mutations.get("vehicleEdits:requestCreate")?.mock.calls[0][0].intake).toMatchObject([{code:12,value:"Yes"}]);
+    expect(mutations.get("vehicles:create")).not.toHaveBeenCalled();
   });
 
   test("edit mode still saves through its submit button", async () => {

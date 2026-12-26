@@ -1,3 +1,4 @@
+import { VehicleIntakeReview } from "@/components/vehicles/VehicleIntakeReview";
 import { useState } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -186,6 +187,7 @@ export function DecisionDialog({ page, opened, live, status, decisions, onClose 
             {tried && !held && !bankKnown && <FieldError>{t("ApvBankNeeded")}</FieldError>}
           </div>
         )}
+        {edit?.intake?.length ? <VehicleIntakeReview items={edit.intake} /> : null}
         {asksOwner && (
           <div className="sm:col-span-full">
             <ApprovalOwnershipChooser

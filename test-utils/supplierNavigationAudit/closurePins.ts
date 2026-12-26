@@ -729,13 +729,13 @@ export const EXECUTABLE_CLOSURE: readonly ClosurePin[] = [
       "48414a1715ae075b8ade7f5772c5deb5f61fa3964f2d65dfe2853d309385456f",
       "dab3e670696998ecf241925fa88588a3ec3b66a660cd613821141569fb1b61fe",
       "6cf29d52b93b0411ac4318772f86ab050197185c955019a12ad4b1025f153857",
-      "ea595004fc59d32ad0a0bae6a39450678c0f8222eaa2ce2a967b20fe0b934d73",
+      "625c3d9dd3eb3456c27ee949e3038d23a4e547829ea8dfe713bc0bba8d23d9d3",
       "28c446469aabcc2e5d4803c3d3c6758906907488adb9bca5ef84b8d282e2fe66",
       "eab02b6deaa83a81cc9a8974a93a05535b74830b9201dfcf4bd2f871ae404d57",
       "35d2a852b0af7cb5be93cd7542a48b33715373567e09324caf16b86da888036c",
       "da996a10bbf80f407ee953be27f66d239144be4b1b2cfe2f524448ce0d4bf97f"
     ],
-    "textHash": "7eb65caf0e0e5864b1b5475e4b20312390decd6f74e2af62a5000abc750b15e7"
+    "textHash": "829f2ec2d12c5f781724481c6a419dd5894c7ae31beea35a5a45e446ae4dadc5"
   },
   {
     "file": "test-utils/supplierNavigationAudit/subscriptionPairs.ts",

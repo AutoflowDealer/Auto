@@ -1,4 +1,7 @@
 "use client";
+import { VehicleIntakeReview } from "@/components/vehicles/VehicleIntakeReview";
+import { VehicleIdentityFields } from "./VehicleIdentityFields";
+import { VehicleAssistant, type Selection } from "./VehicleAssistant";
 import { isRt11DoorDisabled } from "@/convex/utils/rt11DoorContainment";
 
 import { useState, useEffect, useRef } from "react";
@@ -107,13 +110,14 @@ function parseSupplierId(raw: string | undefined, selectedId: Id<"suppliers"> | 
 
 export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, canEdit = false, canViewCost = true }: VehicleDialogProps) {
   const { activeOrgId } = useOrg();
-  const { t } = useLanguage();
+  const { t, isRtl } = useLanguage();
   const createVehicle = useMutation(api.vehicles.create);
   // Minted at the user-intent boundary and held across attempts. Creating a
   // vehicle posts its acquisition to the GL keyed on the freshly minted vehicle
   // id, so a per-attempt key would let a lost response capitalize the same car
   // twice. VIN cannot stand in for this — it is optional.
   const createVehicleKeyRef = useRef<string | null>(null);
+  const reviewKeyRef = useRef<string | null>(null);
   const updateVehicle = useMutation(api.vehicles.update);
   const requestCreate = useMutation(api.vehicleEdits.requestCreate);
   const requestUpdate = useMutation(api.vehicleEdits.requestUpdate);
@@ -137,6 +141,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
   const [imageIds, setImageIds] = useState<string[]>([]);
   const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [wizardStep, setWizardStep] = useState(0);
+  const [intake, setIntake] = useState<Selection[]>([]);
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
   const [supplierIds, setSupplierIds] = useState<{
     sourcedSupplierId?: Id<"suppliers">;
@@ -180,6 +185,9 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
 
   useEffect(() => {
     if (open) setWizardStep(0);
+    reviewKeyRef.current = null;
+    setCustomFieldValues({});
+    setIntake([]);
     if (vehicle && open) {
       setSupplierIds({ sourcedSupplierId: vehicle.sourcedSupplierId });
       form.reset({
@@ -252,6 +260,17 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
   // Soft, non-blocking ISO 3779 check-digit warning — many non-North-American
   // VINs legitimately fail this, so it must never block submission.
   const watchedVin = form.watch("vin");
+  const [currentMake, currentModel, currentYear, currentTrim] = form.watch(["make", "model", "year", "trim"]);
+  useEffect(() => {
+    setIntake([]);
+  }, [activeOrgId]);
+  useEffect(() => {
+    setIntake(previous => previous.filter(item => !item.fromCatalog));
+  }, [currentMake, currentModel, currentYear, currentTrim]);
+  const reviewed = intake.map(item => {
+    const typed = item.fieldId && customFieldValues?.[item.fieldId]?.trim();
+    return typed ? { ...item, code: -1, value: typed } : item;
+  });
   const watchedSourceType = form.watch("sourceType");
   const isSourced = watchedSourceType === "SOURCED";
   const isOwned = watchedSourceType === "STOCK";
@@ -497,7 +516,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
           toast.success(t("UpdateRequestSubmitted" as any));
         }
       } else {
-        if (canCreate) {
+        if (canCreate && !intake.length) {
           createVehicleKeyRef.current ??= `vehicle-create:${crypto.randomUUID()}`;
           const newId = await createVehicle({
             idempotencyKey: createVehicleKeyRef.current,
@@ -512,8 +531,17 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
           const passiveConfirmation = { pointerEvents: "none" } as const;
           toast.success(t("VehicleAdded"), { style: passiveConfirmation });
         } else {
+          const fields = [
+            ...reviewed.map(({ code, value, fieldId }) => ({ code, value, fieldId })),
+            ...Object.entries(customFieldValues ?? {}).flatMap(([id, value]) =>
+              value.trim() && !intake.some(item => item.fieldId === id)
+                ? [{ code: -1, value, fieldId: id as Id<"orgCustomFields"> }] : []),
+          ];
+          reviewKeyRef.current ??= `vehicle-review:${crypto.randomUUID()}`;
           await requestCreate({
             orgId: activeOrgId,
+            idempotencyKey: reviewKeyRef.current,
+            ...(fields.length ? { intake: fields } : {}),
             payload: {
               ...restValues,
               ...settlement,
@@ -521,6 +549,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
               imageIds: imageIds as Id<"_storage">[],
             },
           });
+          reviewKeyRef.current = null;
           toast.success(t("CreationRequestSubmitted" as any));
         }
       }
@@ -548,7 +577,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
     setWizardStep((currentStep) => Math.min(currentStep + 1, VEHICLE_WIZARD_STEPS.length - 1));
   };
 
-  let submitLabel = canCreate ? t("AddVehicle") : t("SubmitForApproval") || "Submit for Approval";
+  let submitLabel = canCreate && !intake.length ? t("AddVehicle") : t("SubmitForApproval") || "Submit for Approval";
   if (isSubmitting) {
     submitLabel = t("Saving") || "Saving...";
   } else if (vehicle) {
@@ -717,6 +746,11 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {!vehicle && open && activeOrgId && (
+                <div className={wizardStep <= 1 ? "contents" : "hidden"}>
+                  <VehicleAssistant key={activeOrgId} form={form} orgId={activeOrgId} selected={intake} change={setIntake} />
+                </div>
+              )}
               <div className={vehicle || wizardStep === 0 ? "contents" : "hidden"}>
               <FormField
                 control={form.control}
@@ -780,128 +814,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
               />
               </div>
               <div className={vehicle || wizardStep === 1 ? "contents" : "hidden"}>
-              <FormField
-                control={form.control}
-                name="make"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("Make" as any) || "Make"}</FormLabel>
-                    <FormControl>
-                      <Input placeholder="Toyota" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="model"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("Model" as any) || "Model"}</FormLabel>
-                    <FormControl>
-                      <Input placeholder="Camry" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="year"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("Year" as any)}</FormLabel>
-                    <FormControl>
-                      <Input type="number" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="trim"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("Trim" as any) || "Trim"}</FormLabel>
-                    <FormControl>
-                      <Input placeholder="SE" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="color"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("Color" as any) || "Color"}</FormLabel>
-                    <FormControl>
-                      <Input placeholder="Silver" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="mileage"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("Mileage" as any) || "Mileage"}</FormLabel>
-                    <FormControl>
-                      <Input type="number" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="fuelType"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("FuelType" as any) || "Fuel Type"}</FormLabel>
-                    <Select onValueChange={field.onChange} defaultValue={field.value}>
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select fuel type" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="Gasoline">Gasoline</SelectItem>
-                        <SelectItem value="Diesel">Diesel</SelectItem>
-                        <SelectItem value="Hybrid">Hybrid</SelectItem>
-                        <SelectItem value="Electric">Electric</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="transmission"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("Transmission" as any) || "Transmission"}</FormLabel>
-                    <Select onValueChange={field.onChange} defaultValue={field.value}>
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select transmission" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="Automatic">Automatic</SelectItem>
-                        <SelectItem value="Manual">Manual</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+                <VehicleIdentityFields form={form} />
               </div>
               <div className={vehicle || wizardStep === 2 ? "contents" : "hidden"}>
               {/* For owned vehicles, show purchasePrice directly; for sourced, sourceCost is used (shown in the sourcing section above). */}
@@ -1144,13 +1057,23 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
               </div>
             </div>
 
-            {activeOrgId && (vehicle || wizardStep === 4) && (
+            {!vehicle && wizardStep === 4 && reviewed.length > 0 && (
+              <div className="space-y-2">
+                <VehicleIntakeReview items={reviewed} />
+                <Button type="button" variant="outline" size="sm" onClick={() => setIntake([])}>
+                  {isRtl ? "إزالة اقتراحات الحقول" : "Remove suggested fields"}
+                </Button>
+              </div>
+            )}
+            {activeOrgId && (
+              <div className={vehicle || wizardStep === 4 ? "contents" : "hidden"}>
               <CustomFieldsSection
                 orgId={activeOrgId}
                 entityType="vehicle"
                 entityId={vehicle?._id}
                 onChange={setCustomFieldValues}
               />
+              </div>
             )}
 
             <div className={vehicle || wizardStep === 3 ? "space-y-4" : "hidden"}>
