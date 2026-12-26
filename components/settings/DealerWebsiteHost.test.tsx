@@ -5,6 +5,10 @@ import { cleanup, render } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
 import DealerSitePage from "@/app/dealer-site/[[...slug]]/page";
 
+// This suite exercises host selection during SSR and hydration, independent of theme styles.
+vi.mock("@/app/dealer-site/[[...slug]]/themes/standard-catalog.css", () => ({}));
+vi.mock("@/app/dealer-site/[[...slug]]/themes/bloom-showroom.css", () => ({}));
+
 const requests = vi.hoisted(() => vi.fn());
 vi.mock("convex/react", () => ({
   useAction: () => vi.fn(),
