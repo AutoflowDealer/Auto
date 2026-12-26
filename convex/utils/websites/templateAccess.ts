@@ -53,6 +53,24 @@ export function snapshotSectionMap(snapshotJson: unknown): Record<string, boolea
   return result;
 }
 
+function templateAvailable(snapshot: Doc<"websitePublishSnapshots">) {
+  const template = optionalRecord(optionalRecord(snapshot.snapshotJson)?.settings)?.templateId;
+  return template !== "bloom-showroom" || canUseBloom(snapshot.orgId);
+}
+
+/** A new draft can change the primary address. Follow the actual publication, even beyond the domain list. */
+export async function publishedWebsiteAddress(ctx: QueryCtx, settings: Doc<"websiteSettings">) {
+  const snapshotId = settings.publishedSnapshotId;
+  if (!snapshotId || settings.status !== "active" || !settings.enabled) return null;
+  const snapshot = await ctx.db.get(snapshotId);
+  if (!snapshot || snapshot.orgId !== settings.orgId || snapshot.websiteSettingsId !== settings._id) return null;
+  if (!templateAvailable(snapshot)) return null;
+  const domain = await ctx.db.query("websiteDomains").withIndex("by_domain", q => q.eq("domain", snapshot.domain)).unique();
+  if (!domain || domain.orgId !== settings.orgId || domain.websiteSettingsId !== settings._id || domain.status !== "active") return null;
+  if ((domain.publishedSnapshotId ?? settings.publishedSnapshotId) !== snapshotId) return null;
+  return domain.domain;
+}
+
 export async function activePublishedSnapshot(
   ctx: QueryCtx | MutationCtx,
   domain: Doc<"websiteDomains">,
@@ -66,7 +84,5 @@ export async function activePublishedSnapshot(
   if (snapshot.orgId !== domain.orgId) return null;
   if (snapshot.websiteSettingsId !== settings._id) return null;
   if (snapshot.domain !== domain.domain) return null;
-  const template = optionalRecord(optionalRecord(snapshot.snapshotJson)?.settings)?.templateId;
-  if (template === "bloom-showroom" && !canUseBloom(domain.orgId)) return null;
-  return snapshot;
+  return templateAvailable(snapshot) ? snapshot : null;
 }

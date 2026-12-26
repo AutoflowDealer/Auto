@@ -16,7 +16,7 @@ import {
   validateSubdomainSlug,
 } from "./websiteConfig";
 import { publicDealerWebsiteResponse, websitePublicProjection } from "./websiteProjection";
-import { activePublishedSnapshot, optionalRecord, snapshotSectionMap, canUseBloom, requireTemplateAccess, sectionDefaults, routingInputValidator, sectionInputValidator } from "./utils/websites/templateAccess";
+import { activePublishedSnapshot, publishedWebsiteAddress, optionalRecord, snapshotSectionMap, canUseBloom, requireTemplateAccess, sectionDefaults, routingInputValidator, sectionInputValidator } from "./utils/websites/templateAccess";
 import { PERMISSIONS } from "./utils/permissions";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { writeAuditLog } from "./utils/auditLog";
@@ -514,7 +514,7 @@ export const getStatus = query({
     const settings = await getSettingsByOrg(ctx, args.orgId);
     if (!settings) {
       return {
-        canUseBloom: canUseBloom(args.orgId), publicationUnavailable: false,
+        canUseBloom: canUseBloom(args.orgId), publicationUnavailable: false, publishedAddress: null,
         settings: null,
         primaryDomain: null,
         domains: [],
@@ -535,10 +535,9 @@ export const getStatus = query({
       activePrimaryDomain(ctx, args.orgId),
     ]);
 
-    const published = domains.find(domain => domain.publishedSnapshotId === settings.publishedSnapshotId);
-    const publicationUnavailable = settings.status === "active" && settings.enabled && Boolean(settings.publishedSnapshotId)
-      && (!published || published.status !== "active" || !(await activePublishedSnapshot(ctx, published, settings)));
-    return { canUseBloom: canUseBloom(args.orgId), publicationUnavailable, settings, primaryDomain, domains, sections, routing };
+    const publishedAddress = await publishedWebsiteAddress(ctx, settings);
+    const publicationUnavailable = settings.status === "active" && settings.enabled && Boolean(settings.publishedSnapshotId) && !publishedAddress;
+    return { canUseBloom: canUseBloom(args.orgId), publicationUnavailable, publishedAddress, settings, primaryDomain, domains, sections, routing };
   },
 });
 

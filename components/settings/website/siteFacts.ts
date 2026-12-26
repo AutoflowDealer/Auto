@@ -120,10 +120,11 @@ export const hidesEveryCar = (shown: Switches) => ({
   photos: shown.noPhotos.enabled && !shown.photos.enabled,
 });
 
-export function whereItStands({ settings, primaryDomain, domains, publicationUnavailable }: Site) {
+export function whereItStands({ settings, primaryDomain, domains, publicationUnavailable, publishedAddress }: Site) {
   const live = !publicationUnavailable && settings.status === "active" && settings.enabled && settings.publishedSnapshotId !== undefined;
   const isServed = (domain: { publishedSnapshotId?: unknown }) => live && domain.publishedSnapshotId === settings.publishedSnapshotId;
-  const served = primaryDomain && isServed(primaryDomain) ? primaryDomain : domains.find(isServed);
+  const legacy = primaryDomain && isServed(primaryDomain) ? primaryDomain : domains.find(isServed);
+  const openAt = live ? (publishedAddress ?? legacy?.domain ?? null) : null;
   const address = primaryDomain?.domain ?? null;
   return {
     live,
@@ -133,9 +134,9 @@ export function whereItStands({ settings, primaryDomain, domains, publicationUna
     /** The main address, where it is published or will be. */
     address,
     /** Where visitors see the newest published copy. */
-    openAt: served?.domain ?? null,
+    openAt,
     /** Chosen, and not published yet: it does not open. */
-    waiting: live && served !== undefined && address !== null && served.domain !== address,
+    waiting: openAt !== null && address !== null && openAt !== address,
     /** Not one of AutoFlow's own free addresses. */
     ownAddress: primaryDomain !== null && primaryDomain.type !== "platform_subdomain",
     savedSince: live && settings.publishedAt !== undefined && settings.updatedAt > settings.publishedAt,
