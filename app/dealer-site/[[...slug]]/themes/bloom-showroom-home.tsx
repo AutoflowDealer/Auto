@@ -3,10 +3,10 @@ import Link from "next/link";
 import { Battery, ClipboardCheck, Plug, Search, ShieldCheck } from "lucide-react";
 import type { PublicVehicle, ThemeProps } from "./theme-props";
 import { BloomFinance, BloomLeadForm } from "./bloom-showroom-details";
-import { MAX_CASH_BUDGET, MAX_MONTHLY_BUDGET, readFilters, type Filters, type Localize, type Payment, type SiteHref } from "./bloom-showroom-inventory";
+import { MAX_CASH_BUDGET, MAX_MONTHLY_BUDGET, readFilters, type Filters, type Localize, type SiteHref } from "./bloom-showroom-inventory";
 
-export function BloomHome({ props, copy, payment, effectiveFilters, heroVehicle, publishedPrice, financeEnabled, searchInventory, conditionControls, filters, changeFilters, makeField, fuelOptions, results, makeOptions, href, featured, card, tradeEnabled, renderShowroom }: {
-  props: ThemeProps; copy: Localize; payment: Payment; effectiveFilters: Filters;
+export function BloomHome({ props, copy, heroVehicle, publishedPrice, financeEnabled, searchInventory, conditionControls, filters, changeFilters, makeField, fuelOptions, results, makeOptions, href, featured, card, tradeEnabled, renderShowroom }: {
+  props: ThemeProps; copy: Localize;
   heroVehicle?: PublicVehicle; publishedPrice: boolean; financeEnabled: boolean;
   searchInventory: (event: FormEvent<HTMLFormElement>) => void;
   conditionControls: ReactNode; filters: Filters; changeFilters: (values: Partial<Filters>) => void;
@@ -15,8 +15,9 @@ export function BloomHome({ props, copy, payment, effectiveFilters, heroVehicle,
   tradeEnabled: boolean; renderShowroom: () => ReactNode;
 }) {
   const { site: { profile }, t } = props;
+  const { payment } = filters;
   const maximum = payment === "cash" ? MAX_CASH_BUDGET : MAX_MONTHLY_BUDGET;
-  const budget = effectiveFilters.budget > 0 ? Math.min(effectiveFilters.budget, maximum) : maximum;
+  const budget = filters.budget > 0 ? Math.min(filters.budget, maximum) : maximum;
   return <main>
     <section className={heroVehicle ? "hero" : "hero no-photo"}>
       {heroVehicle && <div className="pic"><img src={heroVehicle.imageUrls[0]} alt={[heroVehicle.make, heroVehicle.model].join(" ")} fetchPriority="high" /></div>}
@@ -29,7 +30,7 @@ export function BloomHome({ props, copy, payment, effectiveFilters, heroVehicle,
       {publishedPrice && <>{financeEnabled && <div className="seg" role="group" aria-label={copy("طريقة الدفع", "Payment type")}>
         <button type="button" aria-pressed={filters.payment === "cash"} onClick={() => changeFilters({ payment: "cash", budget: 0 })}>{copy("كاش", "Cash")}</button>
         <button type="button" aria-pressed={filters.payment === "monthly"} onClick={() => changeFilters({ payment: "monthly", budget: 0 })}>{copy("شهرياً", "Monthly")}</button>
-      </div>}<label className="fld bud"><span>{copy("الميزانية", "Budget")} <bdi>{effectiveFilters.budget ? props.formatPrice(budget) : copy("أي ميزانية", "Any budget")}</bdi></span>
+      </div>}<label className="fld bud"><span>{copy("الميزانية", "Budget")} <bdi>{filters.budget ? props.formatPrice(budget) : copy("أي ميزانية", "Any budget")}</bdi></span>
         <input type="range" min={payment === "cash" ? 1000 : 50} max={maximum} step={payment === "cash" ? 500 : 10}
           value={budget} onChange={event => changeFilters({ payment, budget: event.currentTarget.valueAsNumber === maximum ? 0 : event.currentTarget.valueAsNumber })} />
       </label></>}

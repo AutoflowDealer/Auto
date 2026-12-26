@@ -34,6 +34,25 @@ export function readFilters(params: URLSearchParams): Filters {
   };
 }
 
+export function availableFilters(
+  requested: Filters,
+  makes: readonly string[],
+  fuels: readonly string[],
+  publishedPrice: boolean,
+  financeEnabled: boolean,
+): Filters {
+  const payment = publishedPrice && financeEnabled ? requested.payment : "cash";
+  const sortAllowed = requested.sort === "mileage" || (publishedPrice && requested.sort === "price");
+  return {
+    ...requested,
+    make: makes.includes(requested.make) ? requested.make : "",
+    fuel: fuels.includes(requested.fuel) ? requested.fuel : "",
+    sort: sortAllowed ? requested.sort : "",
+    payment,
+    budget: publishedPrice && payment === requested.payment ? requested.budget : 0,
+  };
+}
+
 function normalize(value: string) {
   return value.toLowerCase().replace(/[\u064B-\u0652\u0640]/g, "")
     .replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/[\s-]+/g, "");

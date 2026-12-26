@@ -23,7 +23,7 @@ export async function assertRegisteredOpeningProof(
     const roots = files.map(file => path.resolve(file));
     for (const required of ["components/accounting/setup/OpeningBalanceCard.tsx",
       "components/sales/wizard/hooks/useFinanceComparison.ts",
-      "components/sales/wizard/steps/Step1QuoteSetup.tsx"]) {
+      "components/sales/wizard/steps/CarStep.tsx"]) {
       expect(roots).toContain(path.resolve(required));
     }
     expect(files.length).toBeGreaterThan(1);

@@ -20,9 +20,7 @@ export function CustomerStatusChecklist({
 
   return (
     <div className="space-y-3">
-      <label className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
-        {t("CustomerStatusReqs")}
-      </label>
+      <p className="font-bold">{t("CustomerStatusReqs")}</p>
       {options === undefined ? (
         <p className="text-sm text-muted-foreground" aria-busy="true">
           {t("CustomerStatusesLoading" as any)}
@@ -32,21 +30,20 @@ export function CustomerStatusChecklist({
           {t("NoCustomerStatusesConfigured" as any) ?? "No customer statuses configured yet — set them up in Finance Settings."}
         </p>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-4">
+        <div className="grid grid-cols-1 gap-3 @min-[480px]:grid-cols-2 @min-[640px]:grid-cols-3">
           {options.map((option) => (
-            <div key={option._id} className="flex items-center gap-2 rounded-md border p-4">
+            <label
+              key={option._id}
+              htmlFor={`status-${option._id}`}
+              className="flex min-h-11 cursor-pointer select-none items-center gap-3 rounded-[12px] border px-4 py-3"
+            >
               <Checkbox
                 id={`status-${option._id}`}
                 checked={selected.includes(option._id)}
                 onCheckedChange={() => onToggle(option._id)}
               />
-              <label
-                htmlFor={`status-${option._id}`}
-                className="font-normal text-sm cursor-pointer select-none leading-none"
-              >
-                {translateCustomerStatusLabel(option.label, locale)}
-              </label>
-            </div>
+              {translateCustomerStatusLabel(option.label, locale)}
+            </label>
           ))}
         </div>
       )}

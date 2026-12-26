@@ -9,7 +9,7 @@ import type { Wording } from "@/components/dashboard/showroom/wording";
 import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
 import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
 import { StatusPanel } from "@/components/page-kit/StatusPanel";
-import { outlineButton, panel } from "@/components/page-kit/styles";
+import { mainButton, outlineButton, panel } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { LastSales } from "@/components/quotes/LastSales";
@@ -110,7 +110,7 @@ function SalesPage({ orgId, access }: { orgId: Id<"organizations">; access: Quot
     printing: paper.printing,
   };
   const priceIn = (currency: string) => (amount: number) => money.format(amount, currency);
-  const launch = <LaunchButtons types={sale.types} blocked={sale.blocked} onStart={sale.start} t={t} />;
+  const launch = <LaunchButton types={sale.types} blocked={sale.blocked} onStart={sale.start} t={t} />;
   const switcher = access.customers && (
     <div role="group" aria-label={t("QuoWhose")} className="flex flex-wrap gap-2">
       {(["mine", "team"] as const).map((one) => (
@@ -153,7 +153,14 @@ function SalesPage({ orgId, access }: { orgId: Id<"organizations">; access: Quot
               </PrefillPanel>
             )}
             {sale.draft && (
-              <UnfinishedSale draft={sale.draft} wording={wording} now={now} onResume={sale.resume} onAsk={setQuestion} />
+              <UnfinishedSale
+                draft={sale.draft}
+                wording={wording}
+                price={(amount) => money.format(amount)}
+                now={now}
+                onResume={sale.resume}
+                onAsk={setQuestion}
+              />
             )}
             {access.vehicles && (
               <LoadBoundary failed={t("QuoAskedFailed")}>
@@ -205,33 +212,24 @@ function SalesPage({ orgId, access }: { orgId: Id<"organizations">; access: Quot
   );
 }
 
-const LAUNCH = [
-  { type: "CASH", id: "btn-new-cash-sale", label: "QuoNewCash" },
-  { type: "INSTALLMENT", id: "btn-new-installment-sale", label: "QuoNewFinanced" },
-] as const;
-
-/** Both ways to sell, one press each: neither is the usual one. */
-function LaunchButtons({ types, blocked, onStart, t }: Readonly<{
+/** How they pay is asked inside the sale. A dealership with no way to pay starts none. */
+function LaunchButton({ types, blocked, onStart, t }: Readonly<{
   types: readonly string[];
   blocked: boolean;
-  onStart: (type: (typeof LAUNCH)[number]["type"]) => void;
+  onStart: () => void;
   t: Wording["t"];
 }>) {
+  if (types.length === 0) return null;
   return (
-    <div className="flex flex-wrap gap-2.5 max-sm:w-full">
-      {LAUNCH.filter(({ type }) => types.includes(type)).map(({ type, id, label }) => (
-        <button
-          key={id}
-          id={id}
-          type="button"
-          disabled={blocked}
-          onClick={() => onStart(type)}
-          className={cn(outlineButton, "disabled:opacity-60 max-sm:flex-1")}
-        >
-          {t(label)}
-        </button>
-      ))}
-    </div>
+    <button
+      id="btn-new-sale"
+      type="button"
+      disabled={blocked}
+      onClick={onStart}
+      className={cn(mainButton, "disabled:opacity-60 max-sm:w-full")}
+    >
+      {t("ShowNewSale")}
+    </button>
   );
 }
 
