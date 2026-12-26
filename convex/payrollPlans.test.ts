@@ -277,6 +277,23 @@ describe("Dealer-directed payroll repayments (SCRUM-1207)", () => {
     expect((await list())[0].outstanding).toBe(300);
   });
 
+  test("an oversized history never authorizes a deduction from partial evidence", async () => {
+    const {t, orgId, userId, advanceId, plan} = await setup("chart");
+    await t.run(async ctx => {
+      await ctx.db.patch(advanceId, { recoveredMinor: 501 });
+      for (let index = 0; index < 501; index++) {
+        await ctx.db.insert("employeeAdvanceRecoveries", {
+          orgId, advanceId, userId, currency: "JOD", source: "DIRECT",
+          recoveredAt: Date.now(), recoveredBy: userId, amountMinor: 1,
+        });
+      }
+    });
+    await expect(plan([row(2, 20)], 0, advanceId, 501)).rejects.toThrow(/extended repayment history/);
+    const saved = await t.run(ctx => ctx.db.get(advanceId));
+    expect(saved?.repaymentPlan).toBeUndefined();
+    expect(saved?.recoveredMinor).toBe(501);
+  });
+
   test("a prior direct reversal cannot fund a planned payoff", async () => {
     const {t, asAdmin, orgId, advanceId, plan} = await setup("chart");
     const id = await asAdmin.mutation(api.payroll.recoverAdvance,{

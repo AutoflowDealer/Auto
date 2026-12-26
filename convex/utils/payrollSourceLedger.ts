@@ -227,6 +227,10 @@ export async function payrollPostingBlockedReason(
   return payrollPaidBlockedReason(ctx, entry.orgId, payload);
 }
 
+// Each receipt may also need its own journal or outbox lookup. Probe one
+// extra indexed row so a partial history can never authorize a write.
+const MAX_SOURCE_RECEIPTS = 500;
+
 /** A journal reversal cannot restore the consumed plan or reopen a paid run. */
 export async function assertNoPlannedAdvanceReversal(ctx: MutationCtx, event: Pick<Doc<"accountingEvents">, "orgId" | "sourceType" | "sourceId"> & {eventType?:string}) {
   const refuse = () => { throw new ConvexError("This entry belongs to an advance plan. A journal reversal cannot undo the repayment."); };
@@ -238,7 +242,8 @@ export async function assertNoPlannedAdvanceReversal(ctx: MutationCtx, event: Pi
     if (item.advanceAllocations?.length) refuse();
     if (item.advanceDeductionMinor > 0) {
       const history = await ctx.db.query("employeeAdvanceRecoveries")
-        .withIndex("by_payroll_item",q=>q.eq("payrollItemId",item._id)).collect();
+        .withIndex("by_payroll_item",q=>q.eq("payrollItemId",item._id)).take(MAX_SOURCE_RECEIPTS + 1);
+      if (history.length > MAX_SOURCE_RECEIPTS) refuse();
       for (const row of history) {
         const source = await ctx.db.get(row.advanceId);
         if (!source || row.orgId !== event.orgId || source.orgId !== event.orgId || source.planRevision) refuse();
@@ -282,7 +287,10 @@ export async function requireAdvanceSource(
 export async function requireRepaymentSources(ctx: MutationCtx, advance: Doc<"employeeAdvances">) {
   if (advance.recoveredMinor === 0) return;
   const rows = await ctx.db.query("employeeAdvanceRecoveries")
-    .withIndex("by_advance", q => q.eq("advanceId",advance._id)).collect();
+    .withIndex("by_advance", q => q.eq("advanceId",advance._id)).take(MAX_SOURCE_RECEIPTS + 1);
+  if (rows.length > MAX_SOURCE_RECEIPTS) {
+    throw new ConvexError("Ask finance to review the extended repayment history before scheduling this advance.");
+  }
   let recovered = 0;
   for (const row of rows) {
     const payroll = row.source === "PAYROLL";
