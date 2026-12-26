@@ -173,6 +173,8 @@ test("a delayed quiet refresh and retry keep an open draft mounted", () => {
     expect(note()).toHaveProperty("value", "Wants a red one");
     expect(document.body.textContent).not.toContain("Nothing is needed now");
 
+    expect(screen.getByText("Loading the leads", { selector: "output" })).toBeTruthy();
+
     // A server clock slightly behind this tab can still answer with the expired count.
     state.cachedQuiet.set(key, { activeCount: 1, quietCount: 0, nextQuietAt: boundary, complete: true });
     view.rerender(page());

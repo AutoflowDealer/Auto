@@ -145,7 +145,7 @@ function Inbox({ page }: Readonly<{ page: LeadPage }>) {
         }
       />
       {q.loading ? (
-        <p role="status" className={cn(panel, "px-[18px] py-4")}>{t("ProspectLoading")}</p>
+        <output className={cn(panel, "block px-[18px] py-4")}>{t("ProspectLoading")}</output>
       ) : <LeadStatus q={q} />}
       {q.linkedElsewhere && (
         <p className={cn(panel, "px-[18px] py-4")}>
