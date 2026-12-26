@@ -13,7 +13,8 @@ import { findConnection, orgAccounts } from "./metaConnectionInternal";
 import { enumerateAccountAds, readAdsAccountTimeZone, readVerifiedAdSpend } from "./metaGraph";
 import { requireMetaAdsPilotOrg } from "./metaPilot";
 import { groupCampaignDays, isCurrentSpendFence, MAX_SPEND_ROWS, reportingWindow, sumConversations, type DailySpend } from "./metaSpendData";
-import { windowRows } from "./metaSpendInternal";
+import { hasReadHeadroom } from "../utils/transactionReadHeadroom";
+import { currentSnapshot, windowRows } from "./metaSpendInternal";
 import { readCampaignLeadCohort, type LeadReadBudget } from "./metaLeadAttribution";
 
 export const syncAll = internalAction({
@@ -127,13 +128,13 @@ async function accountSpend(ctx: QueryCtx, account: Doc<"metaAdAccounts">, conne
     isCurrentSpendFence(connection, account, fence);
   const syncFailed = account.status !== "healthy" || connection.status !== "healthy" || Boolean(failure && current(failure));
   const state = { accountId: account.metaAccountId, name: account.name, currency: account.currency, syncFailed };
-  if (!window || fetchedAt === undefined || window.currency !== account.currency || !current(window)) {
+  if (!window || fetchedAt === undefined || window.currency !== account.currency || !current(window) || !(await hasReadHeadroom(ctx))) {
     return { ...state, report: null };
   }
   const daily = await windowRows(ctx, account.orgId, account._id, window);
   if (daily.length > MAX_SPEND_ROWS) return { ...state, report: null };
   const byCampaign = new Map<Id<"adCampaigns">, { spendMinor: number; conversations?: number }>();
-  const cohort = await readCampaignLeadCohort(ctx, account, budget);
+  const cohort = currentSnapshot(connection, account) ? await readCampaignLeadCohort(ctx, account, budget) : null;
   const cohortSpend = new Map<Id<"adCampaigns">, number>();
   let totalMinor = 0;
   for (const row of daily) {
@@ -149,19 +150,20 @@ async function accountSpend(ctx: QueryCtx, account: Doc<"metaAdAccounts">, conne
     }
   }
   if (!Number.isSafeInteger(totalMinor)) return { ...state, report: null };
-  const campaigns = await Promise.all([...byCampaign].map(async ([id, totals]) => {
+  const campaigns = [];
+  for (const [id, totals] of byCampaign) {
+    if (!(await hasReadHeadroom(ctx))) return { ...state, report: null };
     const campaign = await ctx.db.get(id);
-    if (campaign?.orgId !== account.orgId || campaign.accountId !== account._id) return null;
+    if (campaign?.orgId !== account.orgId || campaign.accountId !== account._id) return { ...state, report: null };
     const { spendMinor, conversations = null } = totals;
-    return {
+    campaigns.push({
       id, name: campaign.name, spendMinor, conversations,
       costPerConversationMinor: costPerResult(spendMinor, conversations),
       attribution: campaignAttribution(cohort, id, cohortSpend.get(id) ?? 0),
-    };
-  }));
-  if (campaigns.some((campaign) => campaign === null)) return { ...state, report: null };
+    });
+  }
   return { ...state, report: { since: window.since, until: window.until, fetchedAt, totalMinor,
-    campaigns: campaigns.filter((campaign) => campaign !== null).sort((a, b) => b.spendMinor - a.spendMinor) } };
+    campaigns: campaigns.sort((a, b) => b.spendMinor - a.spendMinor) } };
 }
 
 export const dashboardSpend = query({
@@ -192,7 +194,12 @@ export const dashboardSpend = query({
       if (!connection || connection.status === "disconnected") return [];
       const accounts = (await orgAccounts(ctx, orgId)).filter((account) => account.reasonCode !== "deselected");
       const budget = { remaining: 1800 };
-      return await Promise.all(accounts.map((account) => accountSpend(ctx, account, connection, budget)));
+      // Sales and activity reads share one transaction's budget across accounts.
+      const reports = [];
+      for (const account of accounts) {
+        reports.push(await accountSpend(ctx, account, connection, budget));
+      }
+      return reports;
     } catch (error) {
       return rethrowFixed("Meta ads spend report failed", error);
     }

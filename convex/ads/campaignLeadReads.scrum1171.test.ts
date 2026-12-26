@@ -85,6 +85,8 @@ test.each(["failure", "zero owned"] as const)("campaign access is fenced to the 
   await expect(s.t.query(internal.ads.metaSpendInternal.canReadSpend, attempt)).resolves.toBe(true);
   adsGraph({ "1001": [theirs("9999")] }, ({ url }) => refresh === "failure" && url.pathname.endsWith("/ads") ? "throw" : undefined);
   await s.owner.action(api.ads.metaOwnershipCheck.checkAdOwnership, { orgId: s.orgId });
+  const dashboard = await s.owner.query(api.ads.metaSpend.dashboardSpend, { orgId: s.orgId });
+  expect(dashboard[0].report?.campaigns[0]).toMatchObject({ attribution: null });
   await expect(s.t.query(internal.ads.metaSpendInternal.canReadSpend, attempt)).resolves.toBe(false);
   await expect(s.t.mutation(internal.ads.metaSpendInternal.publishSpend, { ...attempt,
     result: { kind: "failed", reason: "superseded" } })).resolves.toBe(false);

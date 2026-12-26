@@ -5,7 +5,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { requireOwnedRow } from "../utils/tenancy";
 import { isCurrent } from "./metaOwnershipStatus";
 import { findConnection, isCheckableOrg, orgAccounts, sealedTokenOf } from "./metaConnectionInternal";
-import { campaignDayValidator, MAX_SPEND_ROWS, spendWindowValidator, type SpendWindow } from "./metaSpendData";
+import { campaignDayValidator, isCurrentSpendFence, MAX_SPEND_ROWS, spendWindowValidator, type SpendWindow } from "./metaSpendData";
 
 const fenceFields = { generation: v.number(), identityVersion: v.number() };
 const targetFields = { orgId: v.id("organizations"), accountId: v.id("metaAdAccounts") };
@@ -26,6 +26,22 @@ export function readyAccount(account: Doc<"metaAdAccounts">, connection: Doc<"me
   return account.status === "healthy" && account.reasonCode !== "deselected" &&
     account.ownershipCheck !== undefined && isCurrent(connection, account.ownershipCheck) &&
     !(account.ownershipFailure && isCurrent(connection, account.ownershipFailure));
+}
+
+export function currentSnapshot(connection: Doc<"metaAdConnections"> | null, account: Doc<"metaAdAccounts">) {
+  const window = account.spendWindow;
+  const attribution = account.spendAttribution;
+  const verifiedAt = account.ownershipCheck?.checkedAt;
+  const syncedAt = account.lastSpendSyncAt;
+  const failure = account.spendFailure;
+  const verifiedWithSnapshot = attribution?.ownershipRevision === undefined
+    ? verifiedAt !== undefined && syncedAt !== undefined && syncedAt > verifiedAt
+    : attribution.ownershipRevision === (account.ownershipCheck?.revision ?? 0);
+  if (connection?.status !== "healthy" || !readyAccount(account, connection) || !window || !attribution ||
+      !isCurrentSpendFence(connection, account, window) || window.currency !== account.currency ||
+      !verifiedWithSnapshot ||
+      (failure?.reason === "ownership_unavailable" && isCurrentSpendFence(connection, account, failure))) return null;
+  return { window, attribution };
 }
 
 export const listVerifiedAccounts = internalQuery({

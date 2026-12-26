@@ -154,6 +154,15 @@ test("counts a lead that qualified before being lost and uses spend from the sam
   await s.t.run((ctx) => ctx.db.patch(saleId, { status: "CANCELLED" }));
   expect((await read())?.attribution).toMatchObject({ sales: 0, costPerSaleMinor: null });
   await s.t.run(async (ctx) => {
+    const sale = await ctx.db.get(saleId);
+    if (!sale) throw Error("Missing test sale");
+    for (let index = 0; index < 6; index++) {
+      await ctx.db.insert("sales", { ...linked, vehicleId, orgId: s.orgId, salespersonId: sale.salespersonId,
+        saleDate: Date.now(), salePrice: 1000, status: "COMPLETED" });
+    }
+  });
+  expect((await read())?.attribution).toMatchObject({ sales: null, costPerSaleMinor: null, qualificationRate: 50 });
+  await s.t.run(async (ctx) => {
     await ctx.db.patch(linked.leadId, { isDeleted: true });
     const day = await ctx.db.query("adInsightsDaily").first();
     if (!day) throw Error("Expected campaign spend");
