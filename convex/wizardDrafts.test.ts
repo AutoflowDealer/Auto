@@ -173,6 +173,24 @@ describe("wizardDrafts", () => {
     ).resolves.not.toThrow();
   });
 
+  test("conditional cleanup preserves a newer draft and is safe to retry for the same revision", async () => {
+    const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
+    const { orgId, asUser } = await seedMember(t, "sales_wd_revision");
+    const draft = { orgId, paymentType: "CASH", currentStep: 1, wizardData: DRAFT_DATA };
+    const first = await asUser.mutation(api.wizardDrafts.saveDraft, draft);
+    const newer = await asUser.mutation(api.wizardDrafts.saveDraft, { ...draft, currentStep: 2 });
+    expect(first.id).toBe(newer.id);
+    expect(newer.savedAt).toBeGreaterThan(first.savedAt);
+    await expect(asUser.mutation(api.wizardDrafts.clearDraft, { orgId, expected: first })).resolves.toBe("changed");
+    expect((await asUser.query(api.wizardDrafts.getMyDraft, { orgId }))?.currentStep).toBe(2);
+    await expect(asUser.mutation(api.wizardDrafts.clearDraft, { orgId, expected: newer })).resolves.toBe("cleared");
+    await expect(asUser.mutation(api.wizardDrafts.clearDraft, { orgId, expected: newer })).resolves.toBe("cleared");
+    const replacement = await asUser.mutation(api.wizardDrafts.saveDraft, draft);
+    expect(replacement.id).not.toBe(newer.id);
+    await expect(asUser.mutation(api.wizardDrafts.clearDraft, { orgId, expected: newer })).resolves.toBe("changed");
+    expect((await asUser.query(api.wizardDrafts.getMyDraft, { orgId }))?._id).toBe(replacement.id);
+  });
+
   test("drafts are scoped per user — two users have independent drafts", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
 
