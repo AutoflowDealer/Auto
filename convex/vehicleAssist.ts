@@ -15,8 +15,13 @@ import {
   ANTHROPIC_LEAD_READING_MODEL,
 } from "./domains/ai";
 import { rateLimiter } from "./rateLimit";
+import { isEgressSinkActive, sinkEgress } from "./utils/egressSink";
 import { getValidatedEnv, vehiclePhotoPilotOrgs } from "./utils/env";
-import { lookup, parsePhoto, photoInstructions } from "./carIntake/lookup.shared";
+import {
+  lookup,
+  parsePhoto,
+  photoInstructions,
+} from "./carIntake/lookup.shared";
 import { assertIntakeRole, fieldTargets } from "./carIntake/proposals.shared";
 import type { CarGuess } from "../lib/carIntake/fields";
 
@@ -93,6 +98,7 @@ export async function canIdentifyVehiclePhoto(
   ctx: QueryCtx,
   orgId: Id<"organizations">,
 ) {
+  if (isEgressSinkActive()) return false;
   const pilot = vehiclePhotoPilotOrgs();
   if (!pilot.split(",").some((id) => id.trim() === orgId)) return false;
   const org = await ctx.db.get(orgId);
@@ -165,6 +171,7 @@ export const identify = action({
       !/^[A-Za-z0-9+/]+=*$/.test(jpeg)
     )
       return null;
+    if (sinkEgress("ai", "vehicleAssist.identify")) return null;
     try {
       const sealed = await ctx.runMutation(
         internal.vehicleAssist.preparePhoto,
