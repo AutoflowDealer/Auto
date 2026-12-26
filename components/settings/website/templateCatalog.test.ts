@@ -7,6 +7,8 @@ import { designKey, websiteFormsFor } from "./siteFacts";
 
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { accentColors } from "@/app/dealer-site/[[...slug]]/themes/showcase-colors";
+import { filterKineticInventory } from "@/app/dealer-site/[[...slug]]/themes/kinetic-filters";
 import { dealerHref } from "@/app/dealer-site/[[...slug]]/dealer-link";
 import DealerSitePage from "@/app/dealer-site/[[...slug]]/page";
 
@@ -64,6 +66,7 @@ test.each(web)("$id renders both languages with empty inventory and a partial li
       };
       const html = renderToStaticMarkup(createElement(DealerSitePage));
       expect(html, language + "/" + path).toContain(language === "ar" ? 'dir="rtl"' : 'dir="ltr"');
+      expect(html).toMatch(new RegExp(`<(?:main|div) [^>]*lang="${language}"[^>]*>`));
       if (path === "" && web.find(template => template.id === id)?.tier === "standard") {
         expect(html.includes('data-catalog="' + id + '"')).toBe(true);
       }
@@ -92,6 +95,67 @@ test.each(web)("$id renders both languages with empty inventory and a partial li
         if (disabled.includes('href="#vehicle-lead-form"')) expect(disabled.includes('id="vehicle-lead-form"')).toBe(true);
       }
       expect(html.includes("NaN"), language + "/" + path).toBe(false);
+    }
+  }
+});
+
+test("brand backgrounds keep the dealer color while prices and labels stay legible", () => {
+  expect(accentColors("#16304b", "#b5965a", ["#080908", "#111310"])).toEqual({
+    fill: "#16304b", text: "#b5965a", onFill: "#fff",
+  });
+  expect(accentColors("#fff", "#fff", ["#ffffff"])).toEqual({
+    fill: "#fff", text: "var(--wf-text)", onFill: "#000",
+  });
+  expect(accentColors("#fffff", "#111111", ["#fff"]).fill).toBe("#111111");
+});
+
+test("a Kinetic price ceiling only includes known prices, and hiding all prices clears its effect", () => {
+  const car = { id: "a", slug: "a", trim: null, make: "Test", model: "City", year: 2025, status: "AVAILABLE",
+    imageUrls: [], mileage: 0, price: 15000, financePrice: null };
+  const hidden = { ...car, id: "b", price: null };
+  const higher = {...car, price: 17000};
+  expect(filterKineticInventory([car, hidden, higher], "2025", "Test", 15000).results).toEqual([car]);
+  expect(filterKineticInventory([car, hidden], "", "all", 12000).results).toEqual([]);
+  expect(filterKineticInventory([hidden], "", "all", 12000).results).toEqual([hidden]);
+  expect(filterKineticInventory([car, hidden], "", "all", null).results).toEqual([car, hidden]);
+  expect(filterKineticInventory([car, hidden], "", "Missing", 20000).results).toEqual([car, hidden]);
+});
+
+const inventoryThemes = web.filter(({id}) => ![
+  "modern-showroom", "classic-inventory", "premium-minimal", "prestige", "velocity", "avant", "bloom-showroom",
+].includes(id));
+
+test.each(inventoryThemes)("$id keeps availability localized and never advertises a sold car as available", ({id}) => {
+  const sold = { id: "sold", slug: "sold", make: "Sample", model: "SoldModel", year: 2025,
+    imageUrls: [], price: 12345, financePrice: 12345, mileage: 0, status: "SOLD", websiteCondition: "new" };
+  const available = { ...sold, id: "stock", slug: "stock", model: "StockModel", status: "AVAILABLE",
+    price: null, financePrice: null };
+  for (const ar of [true, false]) {
+    fixture.response = {
+      settings: { templateId: id, defaultLanguage: ar ? "ar" : "en", supportedLanguages: ["en", "ar"],
+        primaryColor: "#16304b", secondaryColor: "#ffffff" },
+      sections: { "finance.calculator": true },
+      profile: { dealershipName: "Example Motors", branches: [], phones: [] },
+      vehicles: [sold, available], financeCompany: null, legal: {},
+    };
+    for (const path of ["inventory", "inventory/sold", "inventory/stock"]) {
+      fixture.slug = path.split("/");
+      const markup = renderToStaticMarkup(createElement(DealerSitePage));
+      const visible = markup.replaceAll(/<style[^>]*>[\s\S]*?<\/style>/g, "").replaceAll(/<[^>]*>/g, " ");
+      expect(visible.match(/\b(?:SOLD|AVAILABLE)\b/), path).toBeNull();
+      if (path === "inventory" && !id.startsWith("kinetic-")) {
+        const soldCard = markup.match(/<article\b[^>]*>[\s\S]*?<\/article>/g)?.find(entry => entry.includes("SoldModel"));
+        expect(soldCard).toBeDefined();
+        expect(soldCard).not.toContain("wf-card-solar-ribbon");
+        expect(soldCard).not.toMatch(/متاح الآن|Available now|تمويل متاح|Finance available/i);
+      }
+      if (path !== "inventory/stock") expect(visible.includes(ar ? "مباعة" : "Sold")).toBe(true);
+      if (path !== "inventory/sold") expect(visible.includes(ar ? "متوفرة" : "Available")).toBe(true);
+      if (path === "inventory/sold") expect(visible).not.toMatch(/is available now|متوفرة الآن/);
+      if (id.startsWith("kinetic-") && path !== "inventory") {
+        expect(visible.includes(ar ? "حاسبة التمويل" : "Finance Calculator")).toBe(false);
+        expect(visible).toMatch(ar ? /[0٠]\s*كم/ : /0\s*km/);
+      }
     }
   }
 });

@@ -280,7 +280,8 @@ const KINETIC_TEXT = {
 
   // Inventory list / card / detail
   filterInventory: ["Filter Inventory", "تصفية المخزون"],
-  priceRangeLabel: ["Price Range", "نطاق السعر"],
+  priceRangeLabel: ["Maximum price", "الحد الأعلى للسعر"],
+  resetFilters: ["Clear filters", "مسح الفلاتر"],
   makeLabel: ["Make", "الصانع"],
   allMakes: ["All Makes", "جميع الصانعين"],
   searchPlaceholder: ["Search vehicle...", "ابحث عن مركبة..."],

@@ -1,7 +1,7 @@
 "use client";
 
 import { RequestAlternative } from "./request-alternative";
-import Link from "../dealer-link";
+import { KineticTopNav } from "./kinetic-nav";
 import type { ChangeEvent, ReactElement } from "react";
 import type { FormState, PublicSite, ThemeProps } from "./theme-props";
 import { TurnstileWidget } from "../turnstile-widget";
@@ -39,7 +39,7 @@ function KineticRoot({ props, design }: { props: ThemeProps; design: KineticDesi
     const Home = HOME_BY_DESIGN[design];
     return <Home {...props} />;
   }
-  if (page === "inventory" && detailVehicle) return <KineticVehicleDetail {...props} />;
+  if (page === "inventory" && detailVehicle) return <KineticVehicleDetail key={detailVehicle.id} {...props} />;
   if (page === "inventory") return <KineticInventoryList {...props} />;
   if (page === "finance") return <KineticFinanceCalculator {...props} />;
 
@@ -50,8 +50,9 @@ function KineticFallbackPage({ props }: { props: ThemeProps }) {
   const page = props.page;
 
   return (
-    <main className="theme-kinetic min-h-screen bg-background text-on-background font-body-md" dir={props.dir}>
-      <FallbackNav props={props} />
+    <main className="theme-kinetic min-h-screen bg-background text-on-background font-body-md" dir={props.dir} lang={props.lang}>
+      {props.isPreviewMode && <div className="bg-secondary px-4 py-2 text-center text-sm font-bold text-white">{props.t.previewBanner}</div>}
+      <KineticTopNav props={props} />
       <section className="mx-auto max-w-screen-2xl px-margin-desktop py-section-gap">
         {page === "branches" ? <BranchesContent props={props} /> : null}
         {page === "contact" ? <ContactContent props={props} /> : null}
@@ -59,33 +60,6 @@ function KineticFallbackPage({ props }: { props: ThemeProps }) {
       </section>
       <FallbackFooter site={props.site} />
     </main>
-  );
-}
-
-function FallbackNav({ props }: { props: ThemeProps }) {
-  const { site, t } = props;
-  return (
-    <header className="sticky top-0 z-50 bg-surface/90 shadow-sm backdrop-blur-xl">
-      <nav className="mx-auto flex w-full max-w-screen-2xl items-center justify-between px-gutter py-3">
-        <Link href="/">
-          <KineticBrand profile={site.profile} size="lg" />
-        </Link>
-        <div className="hidden items-center gap-8 md:flex">
-          <Link className="font-label-caps text-sm text-on-surface-variant hover:text-primary" href="/inventory">
-            {t.nav.inventory}
-          </Link>
-          <Link className="font-label-caps text-sm text-on-surface-variant hover:text-primary" href="/finance">
-            {t.nav.finance}
-          </Link>
-          <Link className="font-label-caps text-sm text-on-surface-variant hover:text-primary" href="/branches">
-            {t.nav.branches}
-          </Link>
-          <Link className="font-label-caps text-sm text-secondary" href="/contact">
-            {t.nav.contact}
-          </Link>
-        </div>
-      </nav>
-    </header>
   );
 }
 

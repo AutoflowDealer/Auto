@@ -200,10 +200,9 @@ export async function websitePublicProjection(
 
 /** Snapshot consumers inside the backend, including Marketplace matching, retain their finance inputs. */
 export function publicDealerWebsiteResponse<T extends {
-  settings?: { templateId?: string };
   vehicles?: Array<{ price?: number | null; financePrice?: number | null }>;
 }>(site: T): T {
-  if (site.settings?.templateId !== "bloom-showroom" || !site.vehicles) return site;
+  if (!Array.isArray(site.vehicles)) return site;
   return {
     ...site,
     vehicles: site.vehicles.map(vehicle => vehicle.price == null ? { ...vehicle, financePrice: null } : vehicle),

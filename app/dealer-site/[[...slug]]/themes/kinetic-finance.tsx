@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { KineticTopNav } from "./kinetic-nav";
 import { RequestAlternative } from "./request-alternative";
 import Link from "../dealer-link";
 import type { ThemeProps } from "./theme-props";
@@ -41,31 +42,11 @@ export function KineticFinanceCalculator(props: ThemeProps) {
   const profitRate = financeCompany?.profitRate ?? 4.5;
 
   return (
-    <div className="theme-kinetic bg-surface font-body-md text-on-surface" dir={dir}>
+    <div className="theme-kinetic bg-surface font-body-md text-on-surface" dir={dir} lang={lang}>
       {isPreviewMode && (
         <div className="bg-secondary px-4 py-2 text-center text-sm font-bold text-white">{t.previewBanner}</div>
       )}
-      <header className="bg-surface/90 backdrop-blur-xl docked full-width top-0 sticky z-50 shadow-sm">
-        <nav className="flex justify-between items-center px-gutter py-3 w-full max-w-screen-2xl mx-auto">
-          <div className="flex items-center gap-10">
-            <Link href="/">
-              <KineticBrand profile={profile} size="lg" />
-            </Link>
-            <div className="hidden md:flex gap-8 items-center">
-              <Link className="text-on-surface-variant hover:text-primary transition-colors font-label-caps text-sm" href="/inventory">{t.nav.inventory}</Link>
-              <Link className="text-secondary border-b-2 border-secondary font-bold pb-1 font-label-caps text-sm" href="/finance">{t.nav.finance}</Link>
-              <Link className="text-on-surface-variant hover:text-primary transition-colors font-label-caps text-sm" href="/contact">{t.nav.contact}</Link>
-            </div>
-          </div>
-          {profile.phone && (
-            <a className="hidden lg:flex items-center gap-2 px-4 py-2 bg-whatsapp-green text-white rounded-lg font-bold hover:scale-95 transition-transform"
-              href={waLink(profile.phone, `Hi ${profile.dealershipName}, I have a finance question.`)} target="_blank" rel="noopener noreferrer">
-              <span className="material-symbols-outlined">whatshot</span>
-              {k.whatsappSupport}
-            </a>
-          )}
-        </nav>
-      </header>
+      <KineticTopNav props={props} />
 
       <main className="max-w-screen-2xl mx-auto px-margin-desktop py-12 lg:py-20">
         <div className="mb-12 border-l-4 border-secondary pl-6">

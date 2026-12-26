@@ -321,13 +321,16 @@ test("Bloom draft and published responses protect hidden prices and preserve exp
   });
 });
 
-test("Bloom transforms only hidden website prices and leaves other templates' pricing response intact", async () => {
+test("Dealer sites redact hidden finance prices on preview and publish, preserving internal snapshots", async () => {
   const cell = await owner();
   vi.stubEnv("BLOOM_SHOWROOM_ORG_ID", cell.orgId);
   const vehicleId = await addVehicle(cell, "BLOOMPRICE");
   for (const [templateId, showPrice, expectedPrice] of [
     [BLOOM_WEBSITE_TEMPLATE_ID, true, 7000],
     ["classic-inventory", false, null],
+    ["obsidian-atelier", false, null],
+    ["kinetic-luxury", false, null],
+    ["kinetic-luxury", true, 7000],
   ] as const) {
     await cell.as.mutation(api.websites.saveDraft, {
       orgId: cell.orgId,
@@ -335,9 +338,10 @@ test("Bloom transforms only hidden website prices and leaves other templates' pr
       sections: [{ sectionKey: "vehicle.price", enabled: showPrice }],
     });
     const draft = await projectionOf(cell, "preview");
-    expect(draft.vehicles.find(({ id }) => id === vehicleId)).toMatchObject({ price: expectedPrice, financePrice: 7000 });
-    await cell.as.mutation(api.websites.publish, { orgId: cell.orgId });
+    expect(draft.vehicles.find(({ id }) => id === vehicleId)).toMatchObject({ price: expectedPrice, financePrice: expectedPrice });
+    const frozen = await projectionOf(cell, "publish");
+    expect(frozen.vehicles.find(({ id }) => id === vehicleId)).toMatchObject({price: expectedPrice, financePrice: 7000});
     const published = await cell.t.query(api.websites.resolveDomain, { host: HOST }) as Projection | null;
-    expect(published?.vehicles.find(({ id }) => id === vehicleId)).toMatchObject({ price: expectedPrice, financePrice: 7000 });
+    expect(published?.vehicles.find(({ id }) => id === vehicleId)).toMatchObject({ price: expectedPrice, financePrice: expectedPrice });
   }
 });

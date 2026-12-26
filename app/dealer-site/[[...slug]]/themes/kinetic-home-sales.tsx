@@ -1,5 +1,8 @@
 "use client";
 
+import { availability } from "./availability";
+import { mileageText } from "./vehicle-copy";
+
 import { useState } from "react";
 import Link from "../dealer-link";
 import type { ThemeProps } from "./theme-props";
@@ -26,7 +29,7 @@ export function KineticSalesHome(props: ThemeProps) {
       : null;
 
   return (
-    <div className="theme-kinetic bg-background text-on-background font-body-md selection:bg-secondary selection:text-white" dir={dir}>
+    <div className="theme-kinetic bg-background text-on-background font-body-md selection:bg-secondary selection:text-white" dir={dir} lang={lang}>
       {isPreviewMode && (
         <div className="bg-secondary px-4 py-2 text-center text-sm font-bold text-white">{t.previewBanner}</div>
       )}
@@ -53,7 +56,7 @@ export function KineticSalesHome(props: ThemeProps) {
             {showLangToggle && (
               <button onClick={onToggleLang} className="flex items-center gap-3">
                 <span className="material-symbols-outlined text-primary cursor-pointer p-2 hover:bg-surface-container-highest/50 rounded-full transition-colors">language</span>
-                <span className="font-arabic-ui text-arabic-ui text-primary font-bold">{lang === "en" ? "العربية" : "English"}</span>
+                <span className="font-arabic-ui text-arabic-ui text-primary font-bold" lang={lang === "en" ? "ar" : "en"}>{lang === "en" ? "العربية" : "English"}</span>
               </button>
             )}
           </div>
@@ -115,7 +118,7 @@ export function KineticSalesHome(props: ThemeProps) {
               {deals.map((v) => (
                 <Link key={v.id} href={`/inventory/${v.slug}`} className="group bg-surface-container-lowest rounded-xl overflow-hidden shadow-sm hover:shadow-xl transition-shadow border border-outline-variant relative block">
                   <div className="absolute top-4 left-4 z-10">
-                    <span className="bg-secondary text-white px-3 py-1 font-bold text-xs rounded uppercase">{v.status}</span>
+                    <span className="bg-secondary text-white px-3 py-1 font-bold text-xs rounded uppercase">{availability(v.status, lang === "ar")}</span>
                   </div>
                   <div className="h-64 overflow-hidden relative">
                     <KineticVehicleImage vehicle={v} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700" />
@@ -123,7 +126,7 @@ export function KineticSalesHome(props: ThemeProps) {
                   <div className="p-6">
                     <div className="flex justify-between items-start mb-2">
                       <h3 className="text-xl font-bold text-primary">{v.year} {v.make} {v.model}</h3>
-                      {v.mileage != null && <span className="text-outline text-sm">{v.mileage.toLocaleString()} KM</span>}
+                      {v.mileage != null && <span className="text-outline text-sm">{mileageText(v.mileage, lang === "ar")}</span>}
                     </div>
                     <div className="flex items-center gap-4 text-sm text-on-surface-variant mb-6">
                       {v.fuelType && <span className="flex items-center gap-1"><span className="material-symbols-outlined text-sm">local_gas_station</span>{v.fuelType}</span>}
