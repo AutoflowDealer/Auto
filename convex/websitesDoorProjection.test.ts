@@ -390,10 +390,20 @@ test("Bloom visibility applies to preview and published pages without changing m
       });
     }
   }
-  await cell.as.mutation(api.websites.saveDraft, { orgId, sections: [{ sectionKey: "dealership.branches", enabled: false }] });
-  expect((await projectionOf(cell, "preview")).profile.branches).toEqual([]);
+  await cell.t.run(async ctx => {
+    const dealer = await ctx.db.query("orgSettings").withIndex("by_org", q => q.eq("orgId", orgId)).unique();
+    if (!dealer) throw new Error("Missing dealership fixture");
+    await ctx.db.patch(dealer._id, { dealershipPhone: undefined, dealershipPhones: ["+962791230001", "+962791230002"] });
+  });
+  await cell.as.mutation(api.websites.saveDraft, { orgId, sections: [
+    { sectionKey: "dealership.branches", enabled: false },
+    { sectionKey: "dealership.phone", enabled: false },
+    { sectionKey: "dealership.whatsapp", enabled: true },
+  ] });
+  const messagingOnly = { branches: [], phones: [], phone: null, whatsappNumber: "+962791230001" };
+  expect((await projectionOf(cell, "preview")).profile).toMatchObject(messagingOnly);
   await projectionOf(cell, "publish");
-  expect((await cell.t.query(api.websites.resolveDomain, { host: HOST }))?.profile.branches).toEqual([]);
+  expect((await cell.t.query(api.websites.resolveDomain, { host: HOST }))?.profile).toMatchObject(messagingOnly);
 });
 
 test.each(["trade_in", "test_drive"])("Bloom %s suppresses amendments to open leads only in the same window", async formType => {
@@ -449,6 +459,10 @@ test("getStatus verifies the published snapshot, domain, tenant and effective po
   await cell.t.run(ctx => ctx.db.patch(domainId, { orgId, websiteSettingsId: cell.rivalSettingsId }));
   await blocked();
   await cell.t.run(ctx => ctx.db.patch(domainId, { websiteSettingsId: settingsId }));
+  await cell.t.run(ctx => ctx.db.patch(snapshotId, { orgId: cell.rivalOrgId }));
+  await blocked();
+  await cell.t.run(ctx => ctx.db.patch(snapshotId, { orgId }));
+  expect((await status()).publishedAddress).toBe(HOST);
   await cell.t.run(ctx => ctx.db.patch(snapshotId, { websiteSettingsId: cell.rivalSettingsId }));
   await blocked();
   await cell.t.run(ctx => ctx.db.patch(snapshotId, { websiteSettingsId: settingsId, domain: "missing.example" }));
@@ -481,7 +495,7 @@ test("getStatus finds a published address beyond the first fifty domains after c
   await cell.as.mutation(api.websites.publish, { orgId });
   await cell.as.mutation(api.websites.saveDraft, { orgId, subdomainSlug: "replacement-draft" });
   const site = await cell.as.query(api.websites.getStatus, { orgId });
-  expect(site.domains).toHaveLength(50);
+  expect(site.domains.map(domain => domain.domain)).not.toContain("published-after-fifty.autoflowdealer.com");
   expect(site.publicationUnavailable).toBe(false);
   expect(site.publishedAddress).toBe("published-after-fifty.autoflowdealer.com");
   expect(site.primaryDomain?.domain).toBe("replacement-draft.autoflowdealer.com");

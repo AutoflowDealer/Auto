@@ -149,3 +149,57 @@ test("the next follow-up page reaches a verified waiting lead even without an In
   await expect(queue(0)).resolves.toMatchObject({ waiting: [], complete: true, lastPage: 1 });
   await expect(queue(1)).resolves.toMatchObject({ waiting: [{ leadId, name: "Still Waiting" }], complete: true, page: 1 });
 });
+
+test("a verified inbox delivery can restore an ad conversation without creating a CRM lead", async () => {
+  const { t, owner, orgId, customerId, eventId, otherOrgId, leadId } = await setup();
+  const defaults = { currency: "USD", currencySymbol: "$", enabledPaymentTypes: [] };
+  const settingsId = await t.run((ctx) => ctx.db.insert("orgSettings", {
+    ...defaults, orgId, facebookPageId: OUR_PAGE, instagramBusinessAccountId: "222",
+  }));
+  async function receipt(adId: string, sender: string) {
+    const rawPayload = JSON.stringify({ object: "instagram", entry: [{ id: "222", messaging: [{
+      recipient: { id: "222" }, sender: { id: sender },
+      message: { mid: "existing-dm", referral: { source: "ADS", ad_id: adId } },
+    }] }] });
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(rawPayload));
+    const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    await t.run((ctx) => ctx.db.insert("webhookLogs", {
+      source: "instagram", status: "success", summary: "fixture", eventId: hash, payloadSha256: hash,
+      payloadTruncated: false, rawPayload, createdAt: Date.now(),
+    }));
+    return { orgId, source: "instagram" as const, hash };
+  }
+  const restore = internal.ads.campaignLeadReads.restoreAdConversation;
+  const list = () => owner.query(adsLeadApi.recentAdConversations, { orgId });
+  const args = await receipt("9001", "sender");
+  expect(await t.mutation(restore, args)).toBe(0);
+  const duplicate = await t.run(async ctx => {
+    await ctx.db.patch(settingsId, { instagramWebhookAccountId: "222" });
+    return ctx.db.insert("orgSettings", { ...defaults, orgId: otherOrgId, instagramWebhookAccountId: "222" });
+  });
+  expect(await t.mutation(restore, args)).toBe(0);
+  await t.run(ctx => ctx.db.delete(duplicate));
+  expect(await t.mutation(restore, await receipt("9999", "sender"))).toBe(0);
+  expect(await t.mutation(restore, await receipt("9001", "wrong"))).toBe(0);
+  expect(await t.mutation(restore, args)).toBe(1);
+  expect(await t.mutation(restore, args)).toBe(0);
+  expect(await list()).toMatchObject([{ customerId, platform: "instagram" }]);
+  expect((await t.run((ctx) => ctx.db.get(eventId)))?.leadId).toBeUndefined();
+  await t.run(ctx => ctx.db.patch(eventId, { leadId }));
+  await addMember(t, orgId, "inbox-only", [PERMISSIONS.VIEW_LEADS]);
+  const reader = t.withIdentity({ subject: "inbox-only" });
+  const inbox = await reader.query(api.instagramEngagement.listEvents, { orgId, paginationOpts: { cursor: null, numItems: 10 } });
+  const linked = await reader.query(api.instagramEngagement.listEventsForLead, { orgId, leadId });
+  for (const rows of [inbox.page, linked]) {
+    expect(rows[0]?._id).toBe(eventId);
+    expect(rows[0]).not.toHaveProperty("adReferral");
+  }
+  await addMember(t, orgId, "ads-only", [PERMISSIONS.VIEW_ADS_PERFORMANCE]);
+  await expect(t.withIdentity({ subject: "ads-only" }).query(adsLeadApi.recentAdConversations, { orgId }))
+    .rejects.toThrow(/Forbidden/);
+  await t.run(async (ctx) => {
+    const foreign = await ctx.db.insert("customers", { orgId: otherOrgId, firstName: "Other", lastName: "Shop" });
+    await ctx.db.patch(eventId, { customerId: foreign });
+  });
+  expect(await list()).toEqual([]);
+});

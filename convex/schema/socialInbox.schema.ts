@@ -2,6 +2,7 @@ import { defineTable } from "convex/server";
 import { v } from "convex/values";
 
 const socialEventReplyFields = {
+  adReferral: v.optional(v.object({ adId: v.string(), at: v.number() })),
   vehicleMatchHintText: v.optional(v.string()),
   vehicleMatchHintSource: v.optional(v.union(v.literal("message"), v.literal("post"))),
   autoRepliedAt: v.optional(v.number()),
@@ -114,6 +115,7 @@ export const socialInboxTables = {
     postId: v.optional(v.string()),
     ...socialEventReplyFields,
   })
+    .index("by_org_ad_time", ["orgId", "adReferral.at"])
     .index("by_org_external", ["orgId", "externalId"])
     .index("by_org_sender", ["orgId", "senderInstagramId"])
     .index("by_org", ["orgId"])
@@ -136,6 +138,7 @@ export const socialInboxTables = {
     sourceSurface: v.optional(v.union(v.literal("post"), v.literal("reel"), v.literal("story"), v.literal("ad"), v.literal("unknown"))),
     ...socialEventReplyFields,
   })
+    .index("by_org_ad_time", ["orgId", "adReferral.at"])
     .index("by_org_external", ["orgId", "externalId"])
     .index("by_org_sender", ["orgId", "senderFacebookId"])
     .index("by_org", ["orgId"])
