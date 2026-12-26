@@ -1,3 +1,4 @@
+import { balanceMinor, reviewedRun } from "./exactAmount";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
@@ -42,13 +43,7 @@ function Spotlight({ p, r: saved }: { p: Payroll; r: Run }) {
     p.activeOrgId ? { orgId: p.activeOrgId, runId: saved._id } : "skip",
   );
   const projection = items?.[0];
-  const r = projection
-    ? {
-        ...saved,
-        totalNet: projection.reviewNet,
-        totalGross: projection.reviewGross,
-      }
-    : saved;
+  const r = reviewedRun(saved, items);
   const { t } = p,
     stage = r.status === "PAID" ? 2 : r.status === "APPROVED" ? 1 : 0;
   return (
@@ -69,7 +64,8 @@ function Spotlight({ p, r: saved }: { p: Payroll; r: Run }) {
             <Money
               p={p}
               currency={r.currency}
-              value={projection ? r.totalNet : undefined}
+              minor
+              value={projection ? r.totalNetMinor : undefined}
             />
           </p>
         </div>
@@ -79,7 +75,8 @@ function Spotlight({ p, r: saved }: { p: Payroll; r: Run }) {
             <Money
               p={p}
               currency={r.currency}
-              value={projection ? r.totalGross : undefined}
+              minor
+              value={projection ? r.totalGrossMinor : undefined}
             />
           </p>
         </div>
@@ -102,7 +99,7 @@ function Spotlight({ p, r: saved }: { p: Payroll; r: Run }) {
                   {i.userName}
                 </p>
                 <strong>
-                  <Money p={p} currency={r.currency} value={i.net} />
+                  <Money p={p} currency={r.currency} minor value={i.netMinor} />
                 </strong>
               </div>
             </li>
@@ -393,11 +390,12 @@ export function RunOverview({
                   <Money
                     p={p}
                     currency={row.currency}
+                    minor
                     value={
                       row.status === "DRAFT" ||
                       row.status === "NEEDS_REAPPROVAL"
                         ? undefined
-                        : row.totalGross
+                        : row.totalGrossMinor
                     }
                   />
                 </TableCell>
@@ -409,7 +407,12 @@ export function RunOverview({
                       {t("PayReviewNow")}
                     </span>
                   ) : (
-                    <Money p={p} currency={row.currency} value={row.totalNet} />
+                    <Money
+                      p={p}
+                      currency={row.currency}
+                      minor
+                      value={row.totalNetMinor}
+                    />
                   )}
                 </TableCell>
                 <TableCell className="max-md:col-start-2 max-md:row-start-1">
@@ -508,7 +511,8 @@ function TeamList({
                   {debts.length === 1 ? (
                     <Money
                       p={p}
-                      value={debts[0].outstanding}
+                      minor
+                      value={balanceMinor(debts[0])}
                       currency={debts[0].currency}
                     />
                   ) : (

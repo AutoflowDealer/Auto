@@ -66,11 +66,17 @@ test.skipIf(!dir).each(["en", "ar"] as const)(
       date: Date.UTC(2026, 11, 21),
       currency: "JOD",
       amount: 300,
+      amountMinor: 300000,
       recovered: 0,
       recoveredMinor: 0,
       outstanding: 300,
       eligibleEmployee: true,
       status: "OUTSTANDING",
+      repaymentPlan: [
+        { date: Date.UTC(2027, 0, 31), amountMinor: 50000 },
+        { date: Date.UTC(2027, 2, 31), amountMinor: 100000 },
+        { date: Date.UTC(2027, 3, 30), amountMinor: 150000 },
+      ],
       installments: [
         { date: Date.UTC(2027, 0, 31), amount: 50 },
         { date: Date.UTC(2027, 2, 31), amount: 100 },
@@ -108,6 +114,14 @@ test.skipIf(!dir).each(["en", "ar"] as const)(
           reviewKey: "review",
           reviewNet: 550,
           reviewGross: 600,
+          netMinor: 550000,
+          grossMinor: 600000,
+          baseSalaryMinor: 600000,
+          commissionMinor: 0,
+          advanceDeductionMinor: 50000,
+          advanceAllocations: [
+            { ...advance.repaymentPlan[0], advanceId: advance._id },
+          ],
           net: 550,
           gross: 600,
           baseSalary: 600,
@@ -205,6 +219,15 @@ test("another future installment does not prevent server reapproval of a changed
         currency: "JOD",
         reviewGross: 600,
         reviewNet: 530,
+        netMinor: 530000,
+        grossMinor: 600000,
+        baseSalaryMinor: 600000,
+        commissionMinor: 0,
+        advanceDeductionMinor: 70000,
+        advanceAllocations: [unchanged, removed].map((row) => ({
+          ...row,
+          amountMinor: row.amount * 1000,
+        })),
         net: 530,
         gross: 600,
         baseSalary: 600,
@@ -270,5 +293,73 @@ test.each([
       fireEvent.click(button()!);
       expect(cancel).toHaveBeenCalledWith("run");
     } else expect(button()).toBeNull();
+  },
+);
+
+test.each(["DRAFT", "APPROVED"])(
+  "shows exact net at %s confirmation",
+  (status) => {
+    state.locale = "en";
+    state.mode = "normal";
+    const grossMinor = 9000000000000000;
+    const netMinor = grossMinor - 971;
+    state.payroll = {
+      t: translate,
+      code: "JOD",
+      activeOrgId: "org",
+      locale: "en",
+      canManage: true,
+      members: [],
+      compensation: [],
+      payMethods: { run: "CASH" },
+      payBankIds: {},
+      uncertainRun: null,
+      openRun: "run",
+      payrollBanks: { banks: [] },
+      runs: [
+        {
+          _id: "run",
+          currency: "JOD",
+          status,
+          periodYear: 2026,
+          periodMonth: 1,
+          approvalRevision: 4,
+          totalNetMinor: 0,
+          totalGrossMinor: 0,
+        },
+      ],
+      runItems: [
+        {
+          _id: "slip",
+          runId: "run",
+          userId: "staff",
+          userName: "Sam",
+          currency: "JOD",
+          reviewKey: "review",
+          reviewNet: netMinor / 1000,
+          reviewGross: grossMinor / 1000,
+          netMinor,
+          grossMinor,
+          baseSalaryMinor: grossMinor,
+          commissionMinor: 0,
+          net: netMinor / 1000,
+          advanceDeductionMinor: 971,
+          advanceAllocations: [
+            { date: Date.UTC(2026, 0, 1), amountMinor: 971, advanceId: "one" },
+          ],
+        },
+      ],
+    };
+    render(<PayrollPage />);
+    const action =
+      status === "DRAFT"
+        ? dictionaries.en.PayApproveRun
+        : dictionaries.en.PayRecord;
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(action) }));
+    const confirmation = screen
+      .getByText(dictionaries.en.PayCheck)
+      .closest('[role="dialog"]');
+    expect(confirmation?.textContent).toContain("8,999,999,999,999.029");
+    expect(confirmation?.textContent).not.toContain("8,999,999,999,999.030");
   },
 );

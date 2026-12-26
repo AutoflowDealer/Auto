@@ -5,7 +5,7 @@ import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/sonner";
-import { exactAmount } from "./exactAmount";
+import { exactAmount, balanceMinor, scheduledEntries } from "./exactAmount";
 import { isConvexError } from "@/lib/errors";
 import { Confirm, Modal, Money } from "./PayrollUI";
 import { dayLabel, dayText, repeatDates, todayText } from "./planDates";
@@ -22,12 +22,12 @@ export function AdvanceSchedule({ p, advance, close }: Props) {
   const save = useMutation(api.payroll.setAdvancePlan);
   // Keep the original revision with the fields the dealer actually opened.
   const [original] = useState(advance);
-  const saved = original.installments ?? [];
+  const saved = scheduledEntries(original);
   const [rows, setRows] = useState<Draft[]>(() =>
     saved.map((i, key) => ({
       key,
       day: dayText(i.date),
-      amount: String(i.amount),
+      amount: i.text,
     })),
   );
   const serial = useRef(rows.length);
@@ -56,8 +56,8 @@ export function AdvanceSchedule({ p, advance, close }: Props) {
       !r.amount,
   );
   const changed =
-    JSON.stringify(rows.map((r) => [r.day, Number(r.amount)])) !==
-    JSON.stringify(saved.map((i) => [dayText(i.date), i.amount]));
+    JSON.stringify(rows.map((r) => [r.day, r.amount])) !==
+    JSON.stringify(saved.map((i) => [dayText(i.date), i.text]));
   const blocked =
     busy ||
     stale ||
@@ -105,8 +105,8 @@ export function AdvanceSchedule({ p, advance, close }: Props) {
       setBusy(false);
     }
   }
-  const cash = (value: number | string) => (
-    <Money p={p} value={value} currency={original.currency} />
+  const cash = (value: number) => (
+    <Money p={p} minor value={value} currency={original.currency} />
   );
   const warning = stale
     ? t("PayChanged")
@@ -135,11 +135,11 @@ export function AdvanceSchedule({ p, advance, close }: Props) {
         </div>
         <div>
           <p className="text-muted-foreground">{t("PayAmount")}</p>
-          <strong>{cash(original.amount)}</strong>
+          <strong>{cash(original.amountMinor)}</strong>
         </div>
         <div>
           <p className="text-muted-foreground">{t("PayBalance")}</p>
-          <strong>{cash(original.outstanding)}</strong>
+          <strong>{cash(balanceMinor(original))}</strong>
         </div>
       </div>
       <div className="space-y-1 text-sm">
@@ -303,13 +303,13 @@ export function AdvanceSchedule({ p, advance, close }: Props) {
             <bdi>{original._id.slice(-6)}</bdi>
           </strong>
           <p>
-            {t("PayBalance")} · {cash(original.outstanding)}
+            {t("PayBalance")} · {cash(balanceMinor(original))}
           </p>
           {reviewed.length ? (
             reviewed.map((r) => (
               <p key={r.date} className="flex justify-between gap-2">
                 <span>{dayLabel(r.date, p.locale)}</span>
-                {cash(r.amount)}
+                <Money p={p} value={r.amount} currency={original.currency} />
               </p>
             ))
           ) : (

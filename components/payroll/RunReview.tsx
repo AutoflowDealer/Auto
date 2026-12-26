@@ -1,3 +1,4 @@
+import { reviewedRun } from "./exactAmount";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { dayLabel, todayText, dayText } from "./planDates";
@@ -118,7 +119,7 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
     <>
       <p className="font-semibold">{period(p, r)}</p>
       <p>
-        {t("PayNet")} · <Money p={p} value={r.totalNet} />
+        {t("PayNet")} · <Money p={p} minor value={r.totalNetMinor} />
       </p>
     </>
   );
@@ -149,7 +150,7 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
             trigger={
               <>
                 <span className="inline-flex gap-1.5">
-                  {approve} <Money p={p} value={r.totalNet} />
+                  {approve} <Money p={p} minor value={r.totalNetMinor} />
                 </span>
                 {people && (
                   <span>
@@ -160,6 +161,8 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
             }
             key={JSON.stringify(p.runItems?.map((i) => i.reviewKey))}
             disabled={
+              !Number.isSafeInteger(r.totalNetMinor) ||
+              !Number.isSafeInteger(r.totalGrossMinor) ||
               !p.runItems?.length ||
               p.runItems.some(
                 (i) => i.reviewBlocked || i.runId !== id || !i.reviewKey,
@@ -182,7 +185,12 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
                 <li key={i._id} className="space-y-1 py-2">
                   <div className="flex flex-wrap justify-between gap-2">
                     <strong>{i.userName}</strong>
-                    <Money p={p} value={i.net} currency={i.currency} />
+                    <Money
+                      p={p}
+                      minor
+                      value={i.netMinor}
+                      currency={i.currency}
+                    />
                   </div>
                   {i.inactive && <span>{t("PayInactive")}</span>}
                   <DeductionLines p={p} item={i} />
@@ -190,7 +198,7 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
               ))}
             </ul>
             <p>
-              {t("PayGross")} · <Money p={p} value={r.totalGross} />
+              {t("PayGross")} · <Money p={p} minor value={r.totalGrossMinor} />
             </p>
           </Confirm>
         </div>
@@ -220,7 +228,8 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
                   {t("PayRecord")} <ArrowRight className="rtl:rotate-180" />
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <Money p={p} value={r.totalNet} /> · {people ?? t("Loading")}
+                  <Money p={p} minor value={r.totalNetMinor} /> ·{" "}
+                  {people ?? t("Loading")}
                 </span>
                 {validSource && source && (
                   <span>
@@ -234,7 +243,7 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
               !validSource ||
               !p.runItems?.length ||
               p.runItems.some((i) => i.runId !== id) ||
-              !Number.isFinite(r.totalNet)
+              !Number.isSafeInteger(r.totalNetMinor)
             }
             onConfirm={() => p.payRunHandler(id, r.approvalRevision)}
           >
@@ -251,7 +260,12 @@ function Actions({ p: payroll, r }: { p: Payroll; r: Run }) {
                 <li key={i._id} className="flex justify-between gap-2 py-1.5">
                   <bdi>{i.userName}</bdi>
                   <strong>
-                    <Money p={p} value={i.net} currency={i.currency} />
+                    <Money
+                      p={p}
+                      minor
+                      value={i.netMinor}
+                      currency={i.currency}
+                    />
                   </strong>
                 </li>
               ))}
@@ -272,7 +286,7 @@ function DeductionLines({
 }) {
   return (
     <>
-      {item.deductions?.map((row) => {
+      {item.advanceAllocations?.map((row) => {
         const source = p.advances?.find((a) => a._id === row.advanceId);
         return (
           <div
@@ -288,7 +302,8 @@ function DeductionLines({
               {p.t("PayScheduledDay")} · {dayLabel(row.date, p.locale)} ·{" "}
               <Money
                 p={p}
-                value={row.amount}
+                minor
+                value={row.amountMinor}
                 currency={item.currency}
                 deduction
               />
@@ -337,15 +352,7 @@ export function RunReview({
       </Modal>
     );
   }
-  const preview = p.runItems?.[0];
-  const r =
-    preview && preview.runId === saved._id
-      ? {
-          ...saved,
-          totalNet: preview.reviewNet,
-          totalGross: preview.reviewGross,
-        }
-      : saved;
+  const r = reviewedRun(saved, p.runItems);
   const paymentReview = r.status === "APPROVED";
   const early =
     paymentReview &&
@@ -382,14 +389,14 @@ export function RunReview({
       <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 px-4 py-2 dark:bg-slate-800/70">
         {(
           [
-            [t("PayGross"), r.totalGross],
-            [t("PayNet"), r.totalNet],
+            [t("PayGross"), r.totalGrossMinor],
+            [t("PayNet"), r.totalNetMinor],
           ] as const
         ).map(([label, value]) => (
           <div key={label} className="min-w-0">
             <p className="text-sm text-muted-foreground">{label}</p>
             <strong className="text-lg">
-              <Money p={p} currency={r.currency} value={value} />
+              <Money p={p} currency={r.currency} minor value={value} />
             </strong>
           </div>
         ))}
@@ -456,7 +463,8 @@ export function RunReview({
                     <Money
                       ledger
                       p={p}
-                      value={r.totalGross}
+                      minor
+                      value={r.totalGrossMinor}
                       currency={r.currency}
                     />
                   </TableCell>
@@ -467,7 +475,8 @@ export function RunReview({
                     <Money
                       ledger
                       p={p}
-                      value={r.totalNet}
+                      minor
+                      value={r.totalNetMinor}
                       currency={r.currency}
                     />
                   </TableCell>
@@ -496,7 +505,8 @@ export function RunReview({
                       ledger
                       p={p}
                       currency={item.currency}
-                      value={item.baseSalary}
+                      minor
+                      value={item.baseSalaryMinor}
                     />
                   </TableCell>
                   <TableCell>
@@ -505,7 +515,11 @@ export function RunReview({
                       ledger
                       p={p}
                       currency={item.currency}
-                      value={item.commission}
+                      minor
+                      value={
+                        item.commissionMinor +
+                        (item.openingCommissionMinor ?? 0)
+                      }
                     />
                   </TableCell>
                   <TableCell
@@ -520,7 +534,8 @@ export function RunReview({
                       ledger
                       p={p}
                       currency={item.currency}
-                      value={item.advanceDeduction}
+                      minor
+                      value={item.advanceDeductionMinor}
                       deduction
                     />
                     <DeductionLines p={p} item={item} />
@@ -531,7 +546,8 @@ export function RunReview({
                       ledger
                       p={p}
                       currency={item.currency}
-                      value={item.net}
+                      minor
+                      value={item.netMinor}
                     />
                   </TableCell>
                 </TableRow>

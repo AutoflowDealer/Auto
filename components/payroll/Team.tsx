@@ -1,5 +1,5 @@
 import { moneyDisplayLabel } from "@/lib/moneyDisplay";
-import { exactAmount } from "./exactAmount";
+import { exactAmount, balanceEntry, balanceMinor } from "./exactAmount";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -78,7 +78,8 @@ export function IssueAdvance({ p, close }: { p: Payroll; close: () => void }) {
                   <li key={a._id}>
                     <Money
                       p={{ ...p, code: a.currency || p.code }}
-                      value={a.outstanding}
+                      minor
+                      value={balanceMinor(a)}
                     />
                   </li>
                 ))}
@@ -204,7 +205,7 @@ export function Repayment({
       <p className="flex flex-wrap justify-between rounded-xl bg-muted p-3 text-sm">
         {t("Outstanding")}
         <strong>
-          <Money p={p} currency={a.currency} value={a.outstanding} />
+          <Money p={p} currency={a.currency} minor value={balanceMinor(a)} />
         </strong>
       </p>
       <label className="space-y-1 text-sm font-medium">
@@ -231,7 +232,7 @@ export function Repayment({
         variant="outline"
         disabled={payment.locked || !!a.installments?.length}
         onClick={() =>
-          p.setRecoverAmounts((m) => ({ ...m, [id]: String(a.outstanding) }))
+          p.setRecoverAmounts((m) => ({ ...m, [id]: balanceEntry(a) }))
         }
       >
         {t("PayFullDirect")}

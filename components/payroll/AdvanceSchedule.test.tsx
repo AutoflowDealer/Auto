@@ -24,6 +24,7 @@ const source = {
   userName: "Sam",
   currency: "JOD",
   amount: 300,
+  amountMinor: 300000,
   outstanding: 300,
   recoveredMinor: 0,
   planRevision: 2,
@@ -31,14 +32,18 @@ const source = {
   date: Date.UTC(2026, 11, 15),
 };
 const close = vi.fn();
-function editor(revision = 2) {
+function editor(revision = 2, saved: Partial<Advance> = {}) {
   const p = {
     t: translate,
     locale: state.locale,
     code: "JOD",
     activeOrgId: "org",
   } as unknown as Payroll;
-  const advance = { ...source, planRevision: revision } as unknown as Advance;
+  const advance = {
+    ...source,
+    planRevision: revision,
+    ...saved,
+  } as unknown as Advance;
   return <AdvanceSchedule p={p} advance={advance} close={close} />;
 }
 beforeEach(() => {
@@ -128,3 +133,19 @@ test.each(["en", "ar"] as const)(
     });
   },
 );
+
+test("editing a saved installment reads its exact minor units", () => {
+  const date = Date.UTC(2027, 0, 31);
+  const amountMinor = 8999999999999022;
+  render(
+    editor(2, {
+      installments: [{ date, amount: amountMinor / 1000 }],
+      repaymentPlan: [{ date, amountMinor }],
+    }),
+  );
+  const entry = screen.getByLabelText(dictionaries.en.PayDueLabel + " 1");
+  expect((entry as HTMLInputElement).value).toBe("8999999999999.022");
+  expect(screen.getByRole("alert").textContent).toBe(
+    dictionaries.en.PayExactAmount,
+  );
+});

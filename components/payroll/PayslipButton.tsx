@@ -175,22 +175,26 @@ function Payslip({
     (b) => b._id === run.paidBankAccountId,
   );
   const lines = [
-    [t("Salary"), item.baseSalary],
-    [t("Commission"), item.commission],
+    [t("Salary"), item.baseSalaryMinor, true],
+    [
+      t("Commission"),
+      item.commissionMinor + (item.openingCommissionMinor ?? 0),
+      true,
+    ],
     ...(item.openingCommission
       ? [
           [
             t("SlipOpening"),
-            item.openingCommission,
-            false,
+            item.openingCommissionMinor,
+            true,
             false,
             true,
           ] as const,
         ]
       : []),
     [t("SlipOther"), item.otherEarningsMinor, true],
-    [t("SlipGross"), item.gross],
-    [t("AdvanceDeduction"), item.advanceDeduction, false, true],
+    [t("SlipGross"), item.grossMinor, true],
+    [t("AdvanceDeduction"), item.advanceDeductionMinor, true, true],
     [t("SlipDeductions"), item.otherDeductionMinor, true, true],
   ] as const;
   return (
@@ -269,7 +273,7 @@ function Payslip({
       </table>
       <div className="flex flex-wrap items-center justify-between gap-2 border-y-2 border-indigo-900 bg-indigo-50 px-2 py-4 text-lg font-bold text-indigo-950">
         {t("SlipNet")}
-        <Money p={p} value={item.net} currency={item.currency} />
+        <Money p={p} minor value={item.netMinor} currency={item.currency} />
       </div>
       {paid ? (
         <dl className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3">

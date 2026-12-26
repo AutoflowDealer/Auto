@@ -14,6 +14,9 @@ test.each([
   ["JOD", "-3", false],
   ["JOD", "0", false],
   ["JOD", "1e3", false],
-] as const)("confirming %s %s preserves the typed value: %s", (code, amount, expected) => {
-  expect(exactAmount(amount, code)).toBe(expected);
-});
+] as const)(
+  "confirming %s %s preserves the typed value: %s",
+  (code, amount, expected) => {
+    expect(exactAmount(amount, code)).toBe(expected);
+  },
+);

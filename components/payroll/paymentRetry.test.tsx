@@ -151,3 +151,31 @@ test("a repayment confirmed past UTC midnight keeps its reviewed accounting day"
     time.mockRestore();
   }
 });
+
+test("full balance uses the original fils and blocks lossy repayment", () => {
+  pay.mockReset();
+  function Form() {
+    const p = usePayroll();
+    const a = p.advances?.[0];
+    return a ? (
+      <Repayment
+        p={p}
+        close={vi.fn()}
+        a={{
+          ...a,
+          amountMinor: 9000000000000000,
+          recoveredMinor: 978,
+          outstanding: 8999999999999022 / 1000,
+        }}
+      />
+    ) : null;
+  }
+  render(<Form />);
+  fireEvent.click(screen.getByRole("button", { name: "PayFullDirect" }));
+  expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe(
+    "8999999999999.022",
+  );
+  expect(screen.getByText("PayExactAmount")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "MarkRecovered" }));
+  expect(pay).not.toHaveBeenCalled();
+});

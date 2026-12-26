@@ -1,3 +1,4 @@
+import { balanceMinor, scheduledEntries } from "./exactAmount";
 import { useState } from "react";
 import { usePaginatedQuery } from "convex/react";
 import {
@@ -81,14 +82,14 @@ function AdvanceRow({ p, a }: Props) {
   const [action, setAction] = useState<"plan" | "direct" | null>(null);
   const close = () => setAction(null);
   const open = a.status === "OUTSTANDING";
-  const rows = a.installments ?? [];
+  const rows = scheduledEntries(a);
   const today = todayText();
   const next = rows.find((row) => dayText(row.date) >= today);
   const earlier = rows.filter((row) => dayText(row.date) < today);
   const retry = p.uncertainRecoveries.has(a._id);
   const manage = p.canManage && !a.selfRestricted;
   const money = (value: number) => (
-    <Money p={p} value={value} currency={a.currency} />
+    <Money p={p} minor value={value} currency={a.currency} />
   );
   const date = (time: number) => dayLabel(time, p.locale);
   return (
@@ -125,9 +126,9 @@ function AdvanceRow({ p, a }: Props) {
         <dl className="grid min-w-0 grid-cols-3 gap-x-3 gap-y-1">
           {(
             [
-              ["PayAmount", a.amount],
-              ["PayCleared", a.recovered],
-              ["PayBalance", a.outstanding],
+              ["PayAmount", a.amountMinor],
+              ["PayCleared", a.recoveredMinor],
+              ["PayBalance", balanceMinor(a)],
             ] as const
           ).map(([key, value]) => (
             <div key={key} className="min-w-0">
@@ -153,7 +154,7 @@ function AdvanceRow({ p, a }: Props) {
                 </p>
                 <p className="mt-1 font-semibold">
                   {date((next ?? rows[0]).date)} ·{" "}
-                  {money((next ?? rows[0]).amount)}
+                  {money((next ?? rows[0]).amountMinor)}
                 </p>
                 {next && earlier.length > 0 && (
                   <p className="mt-1 text-xs text-muted-foreground">
@@ -237,7 +238,7 @@ function AdvanceRow({ p, a }: Props) {
                       key={row.date}
                     >
                       <span>{date(row.date)}</span>
-                      <strong>{money(row.amount)}</strong>
+                      <strong>{money(row.amountMinor)}</strong>
                     </li>
                   ))}
                 </ol>
