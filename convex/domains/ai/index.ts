@@ -94,3 +94,7 @@ export {
   expenseOutcomeValidator,
   expenseProposalViewValidator,
 } from "./expenseProposalValidators";
+
+export { isBeingDeleted } from "./settings";
+export { openSealedKey } from "./draftLifecycle";
+export { createClient, ANTHROPIC_LEAD_READING_MODEL } from "./anthropicAdapter";

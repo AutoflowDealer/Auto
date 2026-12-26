@@ -34,6 +34,12 @@ async function setup() {
   await t.run((ctx) =>
     ctx.db.insert("memberships", { orgId, userId: managerId, roleId: managerRoleId })
   );
+  await t.run(async (ctx) => {
+    const roleId = await ctx.db.insert("roles", {
+      orgId, name: "SALES", permissions: ["view:vehicles", "edit:vehicles:request"],
+    });
+    await ctx.db.insert("memberships", { orgId, userId: salespersonId, roleId });
+  });
   const insertVehicle = (vin: string, make: string) =>
     t.run((ctx) =>
       ctx.db.insert("vehicles", {

@@ -1,10 +1,8 @@
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
-import type { MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { prepareFields, applyFields, choice, assertIntakeRole } from "./carIntake/proposals";
-import { runWithIdempotency } from "./utils/idempotency";
+import { applyFields, choice, assertIntakeRole } from "./carIntake/proposals";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { assertNoHeldSupplierConcession } from "./utils/supplierConcession";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
@@ -18,21 +16,18 @@ import { notifyManagers, getActorName, toApprove } from "./utils/notifications";
 import { ConvexError } from "convex/values";
 import { maybeAutoPostToInstagram, maybeAutoPostToFacebook } from "./utils/socialAutoPost";
 import { assertStatusChangeAllowed } from "./accounting/scrum1082EstarEvent";
-import { Id } from "./_generated/dataModel";
+import { assertDirectVehicleCreateStatus } from "./utils/vehicleStatusGuards";
 import {
-  assertDirectVehicleCreateStatus,
-  normalizeVehicleStatus,
-  trustPassportFieldValidators,
-  type VehicleLifecycleStatus,
-} from "./utils/vehicleStatusGuards";
+  assertValidOwnerCount, normalizeVehicleEditPayload, ownershipDecisionValidator, stripOwnershipFields,
+  submitVehicleRequest, validateRequestedAcquisitionBank, vehicleEditValidator, requestMember, assertCurrentRequester,
+  type VehicleEditPayload, type NormalizedVehicleEditPayload,
+} from "./carIntake/request";
 import { assertNoPendingBeforeAvailable } from "./utils/depositCancellationPending";
 import { assertVehicleImagesAllowed } from "./utils/storageValidation";
-import { acquisitionPaymentMethodValidator, type AcquisitionPaymentMethod } from "./utils/paymentMethods";
 import { postVehicleAcquisitionIfOwned, hasVehicleAcquisitionAccountingExposure, throwVehicleCostPosted } from "./vehicles";
 import { assertOpeningVehicleBasis } from "./utils/openingVehicleBasis";
 import { getOrgCurrency } from "./accounting/workflowHooks";
 import { assertVehicleCostPrecision } from "./utils/supplierPaymentAmounts";
-import { requireActiveBankInCurrency } from "./utils/bankAccountGuards";
 import { retroactiveOwnershipChangeRefusal } from "./utils/vehicleOwnership";
 import { syncVehicleHoldStatus } from "./utils/depositHelpers";
 import { supplierCostRecoveryConversionRefusal } from "./utils/costBearer";
@@ -57,142 +52,16 @@ import {
   withServerSupplierNames,
 } from "./utils/vehicleSupplierIdentity";
 
-/**
- * SCRUM-717 (D-45): the ownership decision an approver makes when approving a
- * CREATE request that was submitted without one (a WhatsApp intake request has no
- * sourceType). It REPLACES the request's six ownership fields wholesale, so an
- * approver can never be left holding a half-stripped shape.
- */
-const ownershipDecisionValidator = v.object({
-  sourceType: v.union(v.literal("STOCK"), v.literal("SOURCED")),
-  sourcedFromName: v.optional(v.string()),
-  sourceCost: v.optional(v.number()),
-  purchasePrice: v.optional(v.number()),
-  purchasePaymentMethod: v.optional(acquisitionPaymentMethodValidator),
-  bankAccountId: v.optional(v.id("bankAccounts")),
-  purchaseSupplierName: v.optional(v.string()),
-  /** SCRUM-868 P2: the supplier master ids; a name without its id is refused. */
-  sourcedSupplierId: v.optional(v.id("suppliers")),
-  purchaseSupplierId: v.optional(v.id("suppliers")),
-});
-
-function stripOwnershipFields(payload: VehicleEditPayload): VehicleEditPayload {
-  const copy: Record<string, unknown> = { ...payload };
-  for (const key of VEHICLE_OWNERSHIP_FIELD_KEYS) delete copy[key];
-  return copy as VehicleEditPayload;
-}
-
-type VehicleEditPayload = {
-  vin?: string;
-  make?: string;
-  model?: string;
-  year?: number;
-  trim?: string;
-  mileage?: number;
-  color?: string;
-  fuelType?: string;
-  transmission?: string;
-  purchasePrice?: number;
-  purchasePaymentMethod?: AcquisitionPaymentMethod;
-  bankAccountId?: Id<"bankAccounts">;
-  /** SCRUM-717: the creditor of an owned car bought ON_ACCOUNT; never `sourcedFromName`. */
-  purchaseSupplierName?: string;
-  /** SCRUM-868 P2: the creditor's supplier master id (the name above is the server snapshot). */
-  purchaseSupplierId?: Id<"suppliers">;
-  minimumProfit?: number;
-  sellingPrice?: number;
-  status?: string;
-  sourceType?: "STOCK" | "SOURCED";
-  sourcedFromName?: string;
-  /** SCRUM-868 P2: the consignment supplier's master id (the name above is the server snapshot). */
-  sourcedSupplierId?: Id<"suppliers">;
-  sourceCost?: number;
-  notes?: string;
-  imageIds?: Id<"_storage">[];
-  inspectionStatus?: "NONE" | "SELF_REPORTED";
-  accidentDisclosed?: boolean;
-  ownerCount?: number;
-  dealerGuarantee?: boolean;
-};
-
-type NormalizedVehicleEditPayload = Omit<VehicleEditPayload, "status"> & {
-  status?: VehicleLifecycleStatus;
-};
-
-function normalizeVehicleEditPayload(payload: VehicleEditPayload): NormalizedVehicleEditPayload {
-  const normalizedStatus = normalizeVehicleStatus(payload.status);
-  const { status: _status, ...rest } = payload;
-  if (!normalizedStatus) return rest;
-  return { ...rest, status: normalizedStatus };
-}
-
-async function validateRequestedAcquisitionBank(
-  ctx: MutationCtx,
-  orgId: Id<"organizations">,
-  payload: Pick<VehicleEditPayload, "purchasePaymentMethod" | "bankAccountId">
-) {
-  const bankMethod = payload.purchasePaymentMethod === "BANK_TRANSFER" ||
-    payload.purchasePaymentMethod === "CARD" || payload.purchasePaymentMethod === "CHEQUE";
-  if (bankMethod) {
-    await requireActiveBankInCurrency(ctx, {
-      orgId, bankAccountId: payload.bankAccountId,
-      currency: await getOrgCurrency(ctx, orgId),
-      missingMessage: "Choose the bank account used to purchase this vehicle.",
-      currencySubject: "vehicle purchase",
-    });
-  } else if (payload.bankAccountId) {
-    throw new ConvexError("A bank account is only valid for a bank-funded vehicle purchase.");
-  }
-}
-
-// The direct vehicles.create/update mutations reject a non-integer or
-// negative ownerCount via CreateVehicleSchema/UpdateVehicleSchema's zod
-// validation; this request/approval path bypasses that schema entirely, so
-// an approved request could otherwise persist invalid data straight onto
-// the vehicle.
-function assertValidOwnerCount(ownerCount: number | undefined) {
-  if (ownerCount === undefined) return;
-  if (!Number.isInteger(ownerCount) || ownerCount < 0) {
-    throw new ConvexError("Owner count must be a non-negative integer.");
-  }
-}
-
 export const requestCreate = mutation({
   args: {
     idempotencyKey: v.optional(v.string()),
     intake: v.optional(v.array(choice)),
     orgId: v.id("organizations"),
-    payload: v.object({
-      vin: v.optional(v.string()),
-      make: v.optional(v.string()),
-      model: v.optional(v.string()),
-      year: v.optional(v.number()),
-      trim: v.optional(v.string()),
-      mileage: v.optional(v.number()),
-      color: v.optional(v.string()),
-      fuelType: v.optional(v.string()),
-      transmission: v.optional(v.string()),
-      purchasePrice: v.optional(v.number()),
-      purchasePaymentMethod: v.optional(acquisitionPaymentMethodValidator),
-      bankAccountId: v.optional(v.id("bankAccounts")),
-      purchaseSupplierName: v.optional(v.string()),
-      purchaseSupplierId: v.optional(v.id("suppliers")),
-      minimumProfit: v.optional(v.number()),
-      sellingPrice: v.optional(v.number()),
-      status: v.optional(v.string()),
-      sourceType: v.optional(v.union(v.literal("STOCK"), v.literal("SOURCED"))),
-      sourcedFromName: v.optional(v.string()),
-      sourcedSupplierId: v.optional(v.id("suppliers")),
-      sourceCost: v.optional(v.number()),
-      notes: v.optional(v.string()),
-      imageIds: v.optional(v.array(v.id("_storage"))),
-      ...trustPassportFieldValidators,
-    }), // The vehicle creation payload
+    payload: vehicleEditValidator, // The vehicle creation payload
   },
   handler: async (ctx, args) => {
     const { user, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_VEHICLES]);
     assertIntakeRole(args.orgId, role);
-    const submittedPayload = normalizeVehicleEditPayload(args.payload);
     if (
       !isSystemOwnerRole(role) &&
       !role.permissions.includes(PERMISSIONS.CREATE_VEHICLES) &&
@@ -202,51 +71,7 @@ export const requestCreate = mutation({
         `Forbidden: Missing required permissions: ${PERMISSIONS.CREATE_VEHICLES_REQUEST}`
       );
     }
-    // SCRUM-868 P2: the request stores the supplier master ids and the names the SERVER read from the
-    // master, so the manager approves what will be recorded, not text the requester typed.
-    const payload = withServerSupplierNames(
-      submittedPayload,
-      await resolveIntakeSuppliers(ctx, args.orgId, submittedPayload),
-    );
-    assertDirectVehicleCreateStatus(payload.status);
-    await assertVehicleImagesAllowed(ctx, payload.imageIds);
-    assertValidOwnerCount(payload.ownerCount);
-
-    // SCRUM-717 (D-45): the same explicit, coherent ownership decision
-    // `vehicles.create` requires — refused here so it never becomes a request a
-    // manager is asked to approve.
-    assertVehicleIntake(payload);
-    assertVehicleCostPrecision(payload, await getOrgCurrency(ctx, args.orgId));
-    if (payload.sourceType === "STOCK" && (payload.purchasePrice ?? 0) > 0) {
-      await validateRequestedAcquisitionBank(ctx, args.orgId, payload);
-    }
-
-    if (args.intake && !args.idempotencyKey) throw new ConvexError("Please reopen the vehicle form.");
-    // The request only records intent. Financial entries are created on approval.
-    // Store a digest so the replay record never duplicates registration details.
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([args.payload, args.intake])));
-    return runWithIdempotency(ctx, {
-      orgId: args.orgId, actorId: user._id, operation: "vehicleEdits.requestCreate",
-      economic: false, idempotencyKey: args.idempotencyKey,
-      fingerprint: Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join(""),
-    }, async () => {
-      const requestId = await ctx.db.insert("vehicleEdits", {
-        orgId: args.orgId,
-        requestedBy: user._id,
-        type: "CREATE",
-        ...(args.intake ? { intake: await prepareFields(ctx, args.orgId, args.intake) } : {}),
-        payload,
-        status: "PENDING",
-        createdAt: Date.now(),
-      });
-      const actorName = await getActorName(ctx);
-      await notifyManagers(
-        ctx, args.orgId, "vehicle.create_requested",
-        { actorName, vehicleLabel: `${payload.year} ${payload.make} ${payload.model}` },
-        toApprove(args.orgId, requestId)
-      );
-      return requestId;
-    });
+    return submitVehicleRequest(ctx, user._id, args);
   },
 });
 
@@ -254,32 +79,7 @@ export const requestUpdate = mutation({
   args: {
     orgId: v.id("organizations"),
     vehicleId: v.id("vehicles"),
-    payload: v.object({
-      vin: v.optional(v.string()),
-      make: v.optional(v.string()),
-      model: v.optional(v.string()),
-      year: v.optional(v.number()),
-      trim: v.optional(v.string()),
-      mileage: v.optional(v.number()),
-      color: v.optional(v.string()),
-      fuelType: v.optional(v.string()),
-      transmission: v.optional(v.string()),
-      purchasePrice: v.optional(v.number()),
-      purchasePaymentMethod: v.optional(acquisitionPaymentMethodValidator),
-      bankAccountId: v.optional(v.id("bankAccounts")),
-      purchaseSupplierName: v.optional(v.string()),
-      purchaseSupplierId: v.optional(v.id("suppliers")),
-      minimumProfit: v.optional(v.number()),
-      sellingPrice: v.optional(v.number()),
-      status: v.optional(v.string()),
-      sourceType: v.optional(v.union(v.literal("STOCK"), v.literal("SOURCED"))),
-      sourcedFromName: v.optional(v.string()),
-      sourcedSupplierId: v.optional(v.id("suppliers")),
-      sourceCost: v.optional(v.number()),
-      notes: v.optional(v.string()),
-      imageIds: v.optional(v.array(v.id("_storage"))),
-      ...trustPassportFieldValidators,
-    }), // The vehicle update payload (patch)
+    payload: vehicleEditValidator, // The vehicle update payload (patch)
   },
   handler: async (ctx, args) => {
     const { user, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_VEHICLES]);
@@ -294,10 +94,7 @@ export const requestUpdate = mutation({
       );
     }
 
-    const vehicle = await ctx.db.get(args.vehicleId);
-    if (!vehicle || vehicle.orgId !== args.orgId) {
-      throw new ConvexError("Vehicle not found.");
-    }
+    const vehicle = await requireOwnedRow(ctx, args.orgId, "vehicles", args.vehicleId, "Vehicle not found.");
     // SCRUM-886 (OWASP API3:2023, write side): a caller who cannot read vehicle cost cannot propose a
     // cost change either. They never saw the stored value, and every later check compares the submitted
     // value with it (the precision check, the "No changes detected" refusal), which would let them
@@ -458,8 +255,9 @@ export const listPending = query({
     // Enrich with user and vehicle info
     return Promise.all(
       requests.map(async (req) => {
-        const user = await ctx.db.get(req.requestedBy);
-        const vehicle = req.vehicleId ? await ctx.db.get(req.vehicleId) : null;
+        const user = await requestMember(ctx, args.orgId, req.requestedBy);
+        const linked = req.vehicleId ? await ctx.db.get(req.vehicleId) : null;
+        const vehicle = linked?.orgId === args.orgId ? linked : null;
         return {
           ...req,
           payload: projectVehicleEditPayloadForRole(req.payload, role),
@@ -498,6 +296,7 @@ export const resolve = mutation({
     if (args.ownership && parseVehicleSourceType(request.payload.sourceType) !== null) {
       throwVehicleSourceShape("VEHICLE_OWNERSHIP_ALREADY_CLASSIFIED");
     }
+    if (args.status === "APPROVED") await assertCurrentRequester(ctx, args.orgId, request.requestedBy);
     const appliedOwnership = args.ownership && args.status === "APPROVED" ? args.ownership : null;
 
     await ctx.db.patch(request._id, {
@@ -775,6 +574,7 @@ export const getHistory = query({
     const { role } = await requireTenantAuth(ctx, args.orgId);
     assertIntakeRole(args.orgId, role);
 
+    await requireOwnedRow(ctx, args.orgId, "vehicles", args.vehicleId, "Vehicle not found.");
     const edits = await ctx.db
       .query("vehicleEdits")
       .withIndex("by_org_vehicle", (q) => q.eq("orgId", args.orgId).eq("vehicleId", args.vehicleId))
@@ -784,8 +584,8 @@ export const getHistory = query({
     // Enrich with user names
     return Promise.all(
       edits.map(async (edit) => {
-        const requestedBy = await ctx.db.get(edit.requestedBy);
-        const resolvedBy = edit.resolvedBy ? await ctx.db.get(edit.resolvedBy) : null;
+        const requestedBy = await requestMember(ctx, args.orgId, edit.requestedBy);
+        const resolvedBy = await requestMember(ctx, args.orgId, edit.resolvedBy);
         
         return {
           ...edit,

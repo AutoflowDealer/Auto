@@ -5,7 +5,10 @@ import { requireOwnedRow } from "../utils/tenancy";
 import { isSystemOwnerRole, PERMISSIONS } from "../utils/permissions";
 import { equipment } from "../../lib/carIntake/fields";
 
-export function assertIntakeRole(orgId: Id<"organizations">, role: Doc<"roles">) {
+export function assertIntakeRole(
+  orgId: Id<"organizations">,
+  role: Doc<"roles">,
+) {
   if (role.orgId !== orgId || role.isDeleted) {
     throw new ConvexError("Vehicle access is unavailable.");
   }
@@ -41,13 +44,30 @@ function invalid(): never {
 }
 const numeric = (code: number) => code >= 43 && code <= 45;
 
-export async function fieldTargets(ctx: QueryCtx, orgId: Id<"organizations">) {
+// Never infer that a field is missing from a truncated list.
+const MAX_FIELDS = 256;
+async function vehicleDefinitions(ctx: QueryCtx, orgId: Id<"organizations">) {
   const fields = await ctx.db
     .query("orgCustomFields")
     .withIndex("by_org_entity", (q) =>
       q.eq("orgId", orgId).eq("entityType", "vehicle"),
     )
-    .collect();
+    .take(MAX_FIELDS + 1);
+  return fields.length > MAX_FIELDS ? null : fields;
+}
+
+export async function fieldTargets(ctx: QueryCtx, orgId: Id<"organizations">) {
+  return matchFields(await vehicleDefinitions(ctx, orgId));
+}
+
+function matchFields(fields: Doc<"orgCustomFields">[] | null) {
+  if (!fields)
+    return equipment.map(([name], code) => ({
+      code,
+      name,
+      existing: false,
+      blocked: true,
+    }));
   return equipment.map(([en, ar], code) => {
     const names = [en, ar, customKey(code)].map(normalized);
     const matches = fields.filter(
@@ -56,7 +76,13 @@ export async function fieldTargets(ctx: QueryCtx, orgId: Id<"organizations">) {
         names.includes(normalized(f.fieldKey)),
     );
     const f = matches[0];
-    if (!f) return { code, name: en, existing: false, blocked: false };
+    if (!f)
+      return {
+        code,
+        name: en,
+        existing: false,
+        blocked: fields.length >= MAX_FIELDS,
+      };
     const yes =
       f.fieldType === "select" && code < 43
         ? f.options?.find((o) => ["yes", "نعم"].includes(normalized(o)))
@@ -101,8 +127,23 @@ export async function prepareFields(
   orgId: Id<"organizations">,
   items: Choice[],
 ): Promise<Proposal[]> {
+  return (await validateFields(ctx, orgId, items)).proposals;
+}
+
+async function validateFields(
+  ctx: QueryCtx,
+  orgId: Id<"organizations">,
+  items: Choice[],
+) {
   if (!items.length || items.length > 80) invalid();
-  const targets = await fieldTargets(ctx, orgId);
+  const definitions = await vehicleDefinitions(ctx, orgId);
+  if (
+    !definitions ||
+    definitions.length + items.filter((item) => !item.fieldId).length >
+      MAX_FIELDS
+  )
+    invalid();
+  const targets = matchFields(definitions);
   const seen = new Set<string>();
   const result: Proposal[] = [];
   for (const { code, fieldId, value } of items) {
@@ -154,7 +195,7 @@ export async function prepareFields(
       ...(fieldId ? { fieldId } : {}),
     });
   }
-  return result;
+  return { proposals: result, definitions };
 }
 
 export async function applyFields(
@@ -173,13 +214,11 @@ export async function applyFields(
     )
   )
     throw new ConvexError("Manager approval is required.");
-  const checked = await prepareFields(ctx, orgId, items);
-  const definitions = await ctx.db
-    .query("orgCustomFields")
-    .withIndex("by_org_entity", (q) =>
-      q.eq("orgId", orgId).eq("entityType", "vehicle"),
-    )
-    .collect();
+  const { proposals: checked, definitions } = await validateFields(
+    ctx,
+    orgId,
+    items,
+  );
   let order = definitions.reduce((next, f) => Math.max(next, f.order + 1), 0);
   for (const [index, item] of checked.entries()) {
     if (

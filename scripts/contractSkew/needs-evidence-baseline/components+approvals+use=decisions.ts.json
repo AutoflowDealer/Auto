@@ -135,7 +135,7 @@
       "rationale": "Sends the id of the request on the page, inside the VEHICLE_EDIT branch only. The approvals feed (convex/approvalFeed.ts) fills id with the _id of the vehicleEdits row of that kind and returns it as a string; the backend declares v.id(\"vehicleEdits\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/vehicleEdits.ts\",\"456092b8846d04f80eb52aafefc3f7edf14af57e\"]]"
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/vehicleEdits.ts\",\"456092b8846d04f80eb52aafefc3f7edf14af57e\"]] SCRUM-1288 Codex source review 2026-12-26 at components/approvals/useDecisions.ts:134:30. Both ownership branches still use the feed id cast. The server checks the vehicleEdits id and ownership before resolving. UNKNOWN retained. Owner and independent approval pending. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/vehicleEdits.ts\",\"71816a46c82aab36f6b678fbf829cd4bf5aaa75c\"]]"
     },
     {
       "surface": "web",
@@ -150,7 +150,7 @@
       "rationale": "Sends the id of the request on the page, inside the VEHICLE_EDIT branch only. The approvals feed (convex/approvalFeed.ts) fills id with the _id of the vehicleEdits row of that kind and returns it as a string; the backend declares v.id(\"vehicleEdits\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/vehicleEdits.ts\",\"456092b8846d04f80eb52aafefc3f7edf14af57e\"]]"
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/vehicleEdits.ts\",\"456092b8846d04f80eb52aafefc3f7edf14af57e\"]] SCRUM-1288 Codex source review 2026-12-26 at components/approvals/useDecisions.ts:135:20. Both ownership branches still use the feed id cast. The server checks the vehicleEdits id and ownership before resolving. UNKNOWN retained. Owner and independent approval pending. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/vehicleEdits.ts\",\"71816a46c82aab36f6b678fbf829cd4bf5aaa75c\"]]"
     },
     {
       "surface": "web",

@@ -124,6 +124,10 @@ it("keeps registration local, waits for reviewed identity and never sends regist
   fireEvent.change(select, { target: { value: "0" } });
   fireEvent.click(screen.getByRole("checkbox", { name: /فتحة سقف/ }));
   expect(screen.getByText("Sunroof", { selector: "output" })).toBeDefined();
+  mocks.query.mockRejectedValueOnce(new Error("catalog unavailable"));
+  fireEvent.click(screen.getByRole("button", { name: /تأكيد وبحث/ }));
+  await screen.findByText(/تعذّرت القراءة/);
+  expect(screen.getByText("Sunroof", { selector: "output" })).toBeDefined();
   fireEvent.change(select, { target: { value: "1" } });
   expect(screen.queryByText("Sunroof", { selector: "output" })).toBeNull();
   fireEvent.change(screen.getByLabelText("model"), {
@@ -162,4 +166,26 @@ it("shares only the locally previewed crop after confirmation", async () => {
     jpeg: "/9j/AA==",
     carPhotoConfirmed: true,
   });
+});
+
+it("locks previous choices while reading a replacement", async () => {
+  const file = new File(["synthetic"], "private.png", { type: "image/png" });
+  mocks.readLicense.mockResolvedValueOnce({
+    fields: [{ code: 47, value: "00-11111" }],
+  });
+  mocks.query.mockResolvedValue([
+    { code: 47, name: "Plate number", existing: false, blocked: false },
+  ]);
+  start();
+  const input = screen.getByLabelText("قراءة الرخصة محليًا");
+  fireEvent.change(input, { target: { files: [file] } });
+  const plate = await screen.findByRole("checkbox", { name: /رقم اللوحة/ });
+  const reading = Promise.withResolvers<null>();
+  mocks.readLicense.mockReturnValueOnce(reading.promise);
+  fireEvent.change(input, { target: { files: [file] } });
+  await waitFor(() => expect(mocks.readLicense).toHaveBeenCalledTimes(2));
+  expect(plate.matches(":disabled")).toBe(true);
+  reading.resolve(null);
+  await screen.findByText(/تعذّرت القراءة/);
+  expect(plate.matches(":disabled")).toBe(false);
 });

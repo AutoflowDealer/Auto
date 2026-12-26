@@ -121,9 +121,6 @@ function AssistantControls({ form, orgId, selected, change }: Props) {
         return;
       }
       if (kind === "catalog") {
-        setCars([]);
-        setVariant("");
-        change(selected.filter((s) => !s.fromCatalog));
         const matches = await client.query(api.vehicleAssist.catalog, {
           orgId,
           make,
@@ -132,6 +129,15 @@ function AssistantControls({ form, orgId, selected, change }: Props) {
           confirmed: true,
         });
         if (job.signal.aborted) return;
+        const list = await client.query(api.vehicleAssist.targets, { orgId });
+        if (
+          job.signal.aborted ||
+          JSON.stringify(form.getValues(["make", "model", "year"])) !== identity
+        )
+          return;
+        setTargets(list ?? []);
+        setVariant("");
+        change(selected.filter((s) => !s.fromCatalog));
         setLookupId(identity);
         setCars(matches);
         if (!matches?.length)
@@ -163,10 +169,19 @@ function AssistantControls({ form, orgId, selected, change }: Props) {
           setMessage(failed);
           return;
         }
-        if (selected.length && !window.confirm(copy(
-          "Replace the selected vehicle fields with a new reading?",
-          "استبدال حقول السيارة اللي اخترتها بقراءة جديدة؟"
-        ))) return;
+        const list = await client.query(api.vehicleAssist.targets, { orgId });
+        if (job.signal.aborted) return;
+        if (
+          selected.length &&
+          !window.confirm(
+            copy(
+              "Replace the selected vehicle fields with a new reading?",
+              "استبدال حقول السيارة اللي اخترتها بقراءة جديدة؟",
+            ),
+          )
+        )
+          return;
+        setTargets(list ?? []);
         setCars([]);
         setVariant("");
         change([]);
@@ -177,8 +192,6 @@ function AssistantControls({ form, orgId, selected, change }: Props) {
         );
         setGuess(result);
       }
-      const list = await client.query(api.vehicleAssist.targets, { orgId });
-      if (!job.signal.aborted) setTargets(list ?? []);
     } catch {
       if (!job.signal.aborted) setMessage(failed);
     } finally {
@@ -199,7 +212,7 @@ function AssistantControls({ form, orgId, selected, change }: Props) {
               type="button"
               variant="outline"
               size="sm"
-              disabled={applied}
+              disabled={busy || applied}
               key={k}
               onClick={() =>
                 form.setValue(k, value, {
@@ -219,7 +232,7 @@ function AssistantControls({ form, orgId, selected, change }: Props) {
   function choices(title: string, items?: FieldChoice[]) {
     if (!items?.length) return null;
     return (
-      <fieldset className="grid gap-2 sm:grid-cols-2">
+      <fieldset disabled={busy} className="grid gap-2 sm:grid-cols-2">
         <legend className="mb-2 font-medium">{title}</legend>
         {items.map((item) => {
           const dest = targets.find((t) => t.code === item.code);
@@ -392,6 +405,7 @@ function AssistantControls({ form, orgId, selected, change }: Props) {
               "اختر السوق والفئة المطابقين",
             )}
             <select
+              disabled={busy}
               className="mt-1 w-full min-w-0 rounded-md border bg-background p-2"
               value={car ? variant : ""}
               onChange={(e) => {
