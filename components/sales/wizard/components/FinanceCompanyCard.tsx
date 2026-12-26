@@ -1,25 +1,12 @@
 "use client";
 
-import { Check, AlertTriangle, FileText } from "lucide-react";
+import { useId } from "react";
+import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { FinanceComparisonResult } from "../hooks/useFinanceComparison";
+import type { FinanceComparisonResult } from "../hooks/useFinanceComparison";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
-
-const DOC_TRANSLATIONS: Record<string, string> = {
-  "هوية": "ID Card",
-  "كشف ضمان": "Social Security Statement",
-  "شهادة راتب": "Salary Certificate",
-  "اي كفيلين": "Any Two Guarantors",
-  "كفيل درجة اولى": "First-Degree Guarantor",
-  "اثبات دخل كفيل درجة اولى": "First-Degree Guarantor Proof of Income",
-  "اي كفيل": "Any Guarantor",
-  "فاتورة كهرباء": "Electricity Bill",
-  "دفتر عائلة": "Family Book",
-  "عقد ايجار": "Lease Agreement",
-  "كفيل انثى او كفيل عادي (يفضل انثى)": "Female Guarantor or Regular (Female Preferred)",
-  "هوية/كفيل انثى": "ID / Female Guarantor",
-};
+import { documentDisplayName } from "./ReviewFinanceSummary";
 
 const DESC_TRANSLATIONS: Record<string, string> = {
   "في حال كان العمل على تطبيقات التوصيل يطلب كفيل درجة اولى بالاضافة الى كفيل عادي": "If working on delivery apps, a 1st-degree guarantor and a regular guarantor are required.",
@@ -43,198 +30,90 @@ export function FinanceCompanyCard({
   const { isRtl, t } = useLanguage();
   const money = useMoneyDisplay();
 
+  const info = useId();
+  const blocked = !result.feesConfigured || result.exceedsValuation;
+  const docs = result.companyDocs ?? [];
+
   return (
-    <button
-      type="button"
-      onClick={() => {
-        if (!result.exceedsValuation && result.feesConfigured) {
-          onSelect(result.companyId);
-        }
-      }}
-      className={cn(
-        "text-start rounded-xl border transition-all duration-200 overflow-hidden",
-        !result.feesConfigured
-          ? "border-amber-500/40 opacity-75 cursor-not-allowed"
-          : result.exceedsValuation
-            ? "border-red-500/40 opacity-70 cursor-not-allowed"
-            : selected
-              ? "border-indigo-500 ring-2 ring-indigo-500/30 shadow-lg shadow-indigo-500/10"
-              : "border-border hover:border-indigo-500/50 hover:shadow-md"
-      )}
-    >
-      {/* Header */}
-      <div
+    <div className="border-t py-1 [overflow-wrap:anywhere]">
+      <button
+        type="button"
+        disabled={blocked}
+        aria-label={result.companyName}
+        aria-describedby={info + "-terms" + (result.feesConfigured && result.monthlyInstallment !== undefined ? " " + info + "-monthly" : "") + (blocked ? " " + info + "-reason" : "")}
+        aria-pressed={selected && !blocked}
+        onClick={() => onSelect(result.companyId)}
         className={cn(
-          "px-4 py-3 border-b flex items-center justify-between",
-          selected
-            ? "bg-indigo-500/10 border-indigo-500/30"
-            : "bg-muted/30 border-border"
+          "flex min-h-20 w-full flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-2xl px-3 py-3 text-start enabled:hover:bg-(--show-panel) disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-(--show-accent-text)",
+          selected && !blocked && "bg-(--show-panel)"
         )}
       >
-        <div>
-          <p className="font-semibold text-sm">
-            {result.companyName}
-          </p>
-
-          <p className="text-xs text-muted-foreground">
-            {result.profitRate}% {t("ProfitRate" as any) || "Profit Rate"}
-          </p>
-        </div>
-
-        {selected && (
-          <div className="w-5 h-5 rounded-full bg-indigo-500 flex items-center justify-center">
-            <Check className="w-3 h-3 text-white" />
-          </div>
-        )}
-
-        {!result.feesConfigured && (
-          <span className="text-[10px] font-medium text-amber-500 bg-amber-500/10 px-2 py-0.5 rounded-full">
-            {t("FeesNotConfigured" as any) || "Fees not configured"}
+        <span className="min-w-0 grow basis-48">
+          <span className="flex flex-wrap items-center gap-2 text-lg font-extrabold">
+            <bdi>{result.companyName}</bdi>
+            {selected && !blocked && (
+              <span className="inline-flex items-center gap-1 text-sm text-[#2c664c] dark:text-[#93d3b2]">
+                {t("CompanySelected")}
+              </span>
+            )}
+          </span>
+          <span id={info + "-terms"} className="block text-sm text-muted-foreground">
+            {t("ProfitRate")} <bdi>{result.profitRate}%</bdi>
+            {result.feesConfigured && result.totalFinancedAmount !== undefined && (
+              <> · {t("FinancedAmount")} <bdi>{money.format(result.totalFinancedAmount)}</bdi></>
+            )}
+          </span>
+        </span>
+        {result.feesConfigured && result.monthlyInstallment !== undefined && (
+          <span id={info + "-monthly"} className="min-w-0">
+            <span className="block text-sm text-muted-foreground">{t("MonthlyInstallment")}</span>
+            <bdi className="text-xl font-extrabold tabular-nums">{money.format(result.monthlyInstallment)}</bdi>
           </span>
         )}
-
-        {result.feesConfigured && result.exceedsValuation && (
-          <AlertTriangle className="w-4 h-4 text-red-400" />
-        )}
-      </div>
-
-      {/* Monthly installment */}
-      <div className="px-4 pt-3 pb-2 text-center bg-gradient-to-b from-background to-muted/10">
-        <p className="text-xs text-muted-foreground mb-0.5">
-          {t("MonthlyInstallment" as any)}
-        </p>
-
-        <p
-          className={cn(
-            "text-2xl font-bold",
-            !result.feesConfigured
-              ? "text-amber-500 text-base"
-              : result.exceedsValuation
-                ? "text-rose-600 dark:text-rose-400"
-                : selected
-                  ? "text-indigo-400"
-                  : "text-foreground"
-          )}
-        >
-          {result.feesConfigured && result.monthlyInstallment !== undefined ? (
-            <>
-              {money.amount(result.monthlyInstallment)}
-              <span className="text-sm font-normal text-muted-foreground ms-1">
-                {money.label}
+        {blocked && (
+          <span id={info + "-reason"} className="basis-full font-bold text-(--show-amber-text)">
+            {result.feesConfigured ? t("ExceedsLimit") : t("FeesNotConfigured")}
+            {!result.feesConfigured && <span className="block text-sm font-normal">{t("ConfigureFeesInSettings")}</span>}
+            {result.exceedsValuation && result.totalFinancedAmount !== undefined && result.minimumDownPayment !== undefined && (
+              <span className="block text-sm font-normal">
+                {t("ExceedingBy")} <bdi>{money.format(result.totalFinancedAmount - result.maxFinancingAllowed)}</bdi>
+                {" · "}{t("MinDownPayment")} <bdi>{money.format(result.minimumDownPayment)}</bdi>
               </span>
-            </>
-          ) : (
-            t("FeesNotConfigured" as any) || "Fees not configured"
-          )}
-        </p>
-      </div>
-
-      {/* Details */}
-      <div className="px-4 pb-3 space-y-1.5 text-xs">
-        {result.feesConfigured && result.totalFinancedAmount !== undefined ? (
-          <>
-            <div className="flex justify-between text-muted-foreground">
-              <span>{t("FinancedAmount" as any)}</span>
-
-              <span className="font-medium text-foreground">
-                {money.format(result.totalFinancedAmount)}
-              </span>
-            </div>
-
-            <div className="flex justify-between text-muted-foreground">
-              <span>{t("TotalProfit" as any) || "Total Profit"}</span>
-
-              <span className="font-medium text-foreground">
-                {money.format(result.totalProfit ?? 0)}
-              </span>
-            </div>
-
-            {result.takafulAmount !== undefined && result.takafulAmount > 0 && (
-              <div className="flex justify-between text-muted-foreground">
-                <span>{t("Takaful" as any)}</span>
-
-                <span className="font-medium text-foreground">
-                  {money.format(result.takafulAmount)}
-                </span>
-              </div>
             )}
-          </>
-        ) : (
-          <div className="text-center text-muted-foreground/80 py-1">
-            {t("ConfigureFeesInSettings" as any) || "Execution fees must be configured in settings"}
-          </div>
+          </span>
         )}
-
-        {/* Exceeds valuation warning */}
-        {result.exceedsValuation && result.totalFinancedAmount !== undefined && result.minimumDownPayment !== undefined && (
-          <div className="rounded-md bg-rose-50 dark:bg-rose-950/60 border border-rose-300 dark:border-rose-700 p-2 mt-2 space-y-0.5">
-            <p className="font-semibold text-rose-700 dark:text-rose-300">
-              {t("ExceedsLimit" as any) || "Exceeds Financing Limit"}
-            </p>
-
-            <p className="text-rose-700 dark:text-rose-300">
-              {t("ExceedingBy" as any) || "Exceeding by"}:{" "}
-              {money.format(result.totalFinancedAmount - result.maxFinancingAllowed)}
-            </p>
-
-            <p className="text-rose-700 dark:text-rose-300">
-              {t("MinDownPayment" as any)}:{" "}
-              {money.format(result.minimumDownPayment)}
-            </p>
-          </div>
-        )}
-
-        {/* Required Documents */}
-        {result.companyDocs.length > 0 && (
-          <div className="mt-2 pt-2 border-t border-border">
-            <p className="font-medium text-muted-foreground mb-1 flex items-center gap-1">
-              <FileText className="w-3 h-3" />
-              {t("RequiredDocuments" as any)}
-            </p>
-
-            <ul className="space-y-0.5">
-              {result.companyDocs.map((doc: any) => (
-                <li
-                  key={doc._id}
-                  className="flex items-center gap-1.5"
-                >
-                  <span
-                    className={cn(
-                      "w-1.5 h-1.5 rounded-full flex-shrink-0",
-                      doc.isRequired
-                        ? "bg-amber-400"
-                        : "bg-muted-foreground"
-                    )}
-                  />
-
-                  <div className="flex flex-col">
-                    <span
-                      className={
-                        doc.isRequired
-                          ? "text-foreground/80"
-                          : "text-muted-foreground"
-                      }
-                    >
-                      {isRtl ? doc.documentName : (DOC_TRANSLATIONS[doc.documentName] || doc.documentName)}
-
-                      {doc.isRequired && (
-                        <span className="text-amber-400 ms-0.5">
-                          *
-                        </span>
+      </button>
+      {(result.totalProfit !== undefined || docs.length > 0 || !!result.takafulAmount) && (
+        <details className="group px-3 text-sm">
+          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 font-bold text-(--show-accent-text)">
+            <span>{t("WizOfferDetails")}</span><bdi className="sr-only">{result.companyName}</bdi><ChevronDown className="size-4 group-open:rotate-180" aria-hidden />
+          </summary>
+          <div className="space-y-1 pb-4">
+            {result.totalProfit !== undefined && <p>{t("TotalProfit")} <bdi>{money.format(result.totalProfit)}</bdi></p>}
+            {result.takafulAmount !== undefined && result.takafulAmount > 0 && (
+              <p>{t("Takaful")} <bdi>{money.format(result.takafulAmount)}</bdi></p>
+            )}
+            {docs.length > 0 && (
+              <>
+                <p className="font-bold">{t("RequiredDocuments")}</p>
+                <ul className="list-disc space-y-1 ps-5">
+                  {docs.map((doc) => (
+                    <li key={doc._id}>
+                      <bdi>{documentDisplayName(doc.documentName, isRtl)}</bdi>
+                      {doc.isRequired && <span className="ms-1 text-(--show-amber-text)">*</span>}
+                      {doc.description && (
+                        <bdi className="block text-muted-foreground">
+                          {isRtl ? doc.description : DESC_TRANSLATIONS[doc.description] || doc.description}
+                        </bdi>
                       )}
-                    </span>
-                    {doc.description && (
-                      <span className="text-[10px] text-muted-foreground/80 leading-tight mt-0.5">
-                        {isRtl ? doc.description : (DESC_TRANSLATIONS[doc.description] || doc.description)}
-                      </span>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </div>
-        )}
-      </div>
-    </button>
+        </details>
+      )}
+    </div>
   );
 }

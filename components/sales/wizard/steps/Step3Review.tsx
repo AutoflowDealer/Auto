@@ -20,14 +20,15 @@ import { OTHER_COMPANY_ID } from "../types";
 
 import { FileText } from "lucide-react";
 
-import  ReviewVehicleCard  from "../components/ReviewVehicleCard";
-import  ReviewVehicleListCard  from "../components/ReviewVehicleListCard";
-import  ReviewCustomerCard  from "../components/ReviewCustomerCard";
-import  ReviewFinanceSummary, { documentDisplayName }  from "../components/ReviewFinanceSummary";
+import ReviewVehicleCard from "../components/ReviewVehicleCard";
+import ReviewVehicleListCard from "../components/ReviewVehicleListCard";
+import ReviewCustomerCard from "../components/ReviewCustomerCard";
+import ReviewFinanceSummary, { documentDisplayName } from "../components/ReviewFinanceSummary";
 import { buildWizardQuotePayload } from "../quotePayload";
 import type { QuoteCompletionLock } from "./quoteCompletionLock";
 
 export function Step3Review({
+  canChangePayment,
   paymentType,
   wizardData,
   selectedCustomer,
@@ -37,6 +38,7 @@ export function Step3Review({
   submission,
   onSuccess,
 }: {
+  canChangePayment: boolean;
   paymentType: "CASH" | "INSTALLMENT";
   wizardData: any;
   selectedCustomer: Doc<"customers">;
@@ -91,6 +93,10 @@ export function Step3Review({
         })
         .filter(Boolean) as Array<{ vehicle: Doc<"vehicles">; unitPrice: number }>)
     : undefined;
+
+  const carsReady = selectedVehicles
+    ? selectedVehicles.length === wizardData.vehicleItems.length
+    : !!selectedVehicle;
 
   const isManualFinance = wizardData.selectedCompanyId === OTHER_COMPANY_ID;
 
@@ -207,8 +213,9 @@ export function Step3Review({
 
   const recipientName = wizardData.recipientName?.trim() ?? "";
 
+  const blocked = isSubmitting || !!unfinished || !carsReady || downPaymentCoversPrice;
   const handleGenerate = async () => {
-    if (isSubmitting || unfinished || !activeOrgId || !selectedResult || downPaymentCoversPrice) return;
+    if (blocked || !activeOrgId || !selectedResult) return;
 
     try {
       await submission.run("QUOTE", async () => {
@@ -257,23 +264,6 @@ export function Step3Review({
 
   return (
     <div className="space-y-6">
-      {/* HEADER SUMMARY GRID */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {selectedVehicles ? (
-          <ReviewVehicleListCard vehicles={selectedVehicles} />
-        ) : (
-          selectedVehicle && (
-            <ReviewVehicleCard
-              vehicle={selectedVehicle}
-              basePrice={wizardData.vehiclePrice}
-              desiredProfit={wizardData.desiredProfit}
-            />
-          )
-        )}
-
-        <ReviewCustomerCard customer={selectedCustomer} />
-      </div>
-
       {/* FINANCE SUMMARY */}
       {downPaymentCoversPrice ? (
         <div
@@ -290,16 +280,58 @@ export function Step3Review({
             salePrice={effectivePrice}
             downPayment={wizardData.downPayment || 0}
             termMonths={wizardData.termMonths}
-            // The documents box below is the one list, with its loading and empty states.
-            companyDocs={[]}
           />
         )
       )}
 
+      <div className="divide-y border-y [overflow-wrap:anywhere]">
+        <div className="space-y-2 py-4">
+          {!carsReady ? (
+            !unfinished?.blocker && (
+              orgVehicles === undefined
+                ? <p role="status">{t("WizChecking")}</p>
+                : <p role="alert" className="text-(--show-amber-text)">{t("WizReviewCarsMissing")}</p>
+            )
+          ) : selectedVehicles ? (
+            <ReviewVehicleListCard vehicles={selectedVehicles} />
+          ) : (
+            selectedVehicle && (
+              <ReviewVehicleCard
+                vehicle={selectedVehicle}
+                basePrice={wizardData.vehiclePrice}
+                desiredProfit={wizardData.desiredProfit}
+              />
+            )
+          )}
+          <div className="flex flex-wrap gap-x-6">
+            <button type="button" disabled={isSubmitting} onClick={() => onStep(1)} className={quietLink}>
+              {t("WizReviewCar")}
+            </button>
+            {canChangePayment && (
+              <button type="button" disabled={isSubmitting} onClick={() => onStep(2)} className={quietLink}>
+                {t("WizReviewPayment")}
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="space-y-2 py-4">
+          <ReviewCustomerCard customer={selectedCustomer} />
+          {recipientName && (
+            <p>
+              <span className="text-muted-foreground">{t("QuoteTo")}: </span>
+              <bdi className="font-bold">{recipientName}</bdi>
+            </p>
+          )}
+          <button type="button" disabled={isSubmitting} onClick={() => onStep(3)} className={quietLink}>
+            {t("WizReviewCustomer")}
+          </button>
+        </div>
+      </div>
+
       {/* DOCUMENTS */}
       {selectedResult && !selectedResult.isCash && !downPaymentCoversPrice && (
-        <div className="border rounded-xl p-4">
-          <p className="text-xs font-semibold uppercase text-muted-foreground mb-2 flex items-center gap-1">
+        <div className="space-y-3 [overflow-wrap:anywhere]">
+          <p className="text-lg font-extrabold flex items-center gap-1">
             <FileText className="w-3.5 h-3.5" />
             {t("RequiredDocuments")}
           </p>
@@ -309,8 +341,8 @@ export function Step3Review({
           ) : (selectedResult.companyDocs?.length ?? 0) === 0 ? (
             <p className="text-sm text-muted-foreground">{t("NoRequiredDocuments" as any)}</p>
           ) : (
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-2 text-sm">
-              {selectedResult.companyDocs?.map((doc: any) => (
+            <div className="grid gap-3 @min-[540px]:grid-cols-2">
+              {selectedResult.companyDocs?.map((doc: Doc<"companyDocumentRules">) => (
                 <div key={doc._id} className="flex items-center gap-2">
                   <span
                     className={cn(
@@ -321,7 +353,7 @@ export function Step3Review({
                   <span className={doc.isRequired ? "text-foreground/80" : "text-muted-foreground"}>
                     {documentDisplayName(doc.documentName, isRtl)}
                     {doc.isRequired && (
-                      <span className="text-amber-400 ms-1" data-testid="doc-required-marker">*</span>
+                      <span className="text-(--show-amber-text) ms-1" data-testid="doc-required-marker">*</span>
                     )}
                   </span>
                 </div>
@@ -329,13 +361,6 @@ export function Step3Review({
             </div>
           )}
         </div>
-      )}
-
-      {recipientName && (
-        <p>
-          <span className="text-muted-foreground">{t("QuoteTo")}: </span>
-          <bdi className="font-bold">{recipientName}</bdi>
-        </p>
       )}
 
       {unfinished?.blocker && unfinished.blocker.kind !== "pending" && (
@@ -354,7 +379,7 @@ export function Step3Review({
         backDisabled={isSubmitting}
         onNext={handleGenerate}
         next={t(isSubmitting ? "GeneratingQuote" : "GenerateQuote")}
-        disabled={isSubmitting || !!unfinished || !selectedResult || downPaymentCoversPrice}
+        disabled={blocked || !activeOrgId || !selectedResult}
         note={unfinished?.blocker?.kind === "pending" ? t("WizChecking") : null}
       />
     </div>

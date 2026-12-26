@@ -7,7 +7,7 @@
  * financing left; the review must say so and refuse to generate, instead of
  * rendering negative figures behind an enabled button.
  */
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
@@ -19,6 +19,7 @@ const COMPANY = "company_1" as Id<"financeCompanies">;
 const stubs = vi.hoisted(() => ({
   saveQuote: vi.fn(async () => "quote_1"),
   orgSettings: null as null | { currency: string },
+  cars: undefined as unknown[] | undefined,
   rules: [] as unknown[] | undefined,
 }));
 
@@ -38,7 +39,7 @@ vi.mock("convex/react", async () => {
       if (name === "vehicles:listAll") {
         // SCRUM-689: the car lives only in the unfiltered list (as a held/sold car would).
         return (args as { status?: string }).status === undefined
-          ? [{ _id: VEHICLE, orgId: ORG, make: "Kia", model: "K5", year: 2022, sellingPrice: 11_100 }]
+          ? stubs.cars
           : [];
       }
       if (name === "finance:listCompanies") {
@@ -67,7 +68,6 @@ vi.mock("convex/react", async () => {
 vi.mock("../components/ReviewVehicleCard", () => ({
   default: ({ vehicle }: { vehicle: { make: string } }) => <div data-testid="review-vehicle">{vehicle.make}</div>,
 }));
-vi.mock("../components/ReviewVehicleListCard", () => ({ default: () => null }));
 vi.mock("../components/ReviewCustomerCard", () => ({ default: () => null }));
 
 import { Step3Review } from "./Step3Review";
@@ -93,6 +93,7 @@ function renderReview(
 ) {
   return render(
     <ReviewWithLock
+      canChangePayment
       paymentType="INSTALLMENT"
       wizardData={{
         vehicleId: VEHICLE,
@@ -113,6 +114,12 @@ function renderReview(
   );
 }
 
+const kia = { _id: VEHICLE, orgId: ORG, make: "Kia", model: "K5", year: 2022, sellingPrice: 11_100 };
+
+beforeEach(() => {
+  stubs.cars = [kia];
+});
+
 afterEach(() => {
   cleanup();
   onStep.mockClear();
@@ -122,6 +129,15 @@ afterEach(() => {
 });
 
 describe("Step3Review — committed deal terms (SCRUM-609 F-03)", () => {
+  test("each correction returns to its step without generating a quote", () => {
+    renderReview(3_000);
+    for (const name of ["WizReviewCar", "WizReviewPayment", "WizReviewCustomer"]) {
+      fireEvent.click(screen.getByRole("button", { name }));
+    }
+    expect(onStep.mock.calls).toEqual([[1], [2], [3]]);
+    expect(stubs.saveQuote).not.toHaveBeenCalled();
+  });
+
   test("shows the sale price and the down payment of a financed quote", () => {
     renderReview(3_000);
 
@@ -158,6 +174,63 @@ describe("Step3Review — your profit (SCRUM-1255)", () => {
 });
 
 describe("Step3Review — vehicle lookup (SCRUM-689)", () => {
+  test("a missing single car requires correction before saving", () => {
+    stubs.cars = [];
+    renderReview(3_000);
+    expect(screen.getByRole("alert").textContent).toContain("WizReviewCarsMissing");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "GenerateQuote" }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "WizReviewCar" }));
+    expect(onStep).toHaveBeenCalledWith(1);
+    expect(stubs.saveQuote).not.toHaveBeenCalled();
+  });
+
+  test("cash review needs every car, then retries with the same reviewed lines and total", async () => {
+    const other = { ...kia, _id: "vehicle_2", model: "Rio" };
+    const vehicleItems = [{ vehicleId: VEHICLE, unitPrice: 15_000 }, { vehicleId: other._id, unitPrice: 21_500 }];
+    const onSuccess = vi.fn();
+    const review = () => (
+      <ReviewWithLock
+        canChangePayment={false}
+        paymentType="CASH"
+        wizardData={{ vehicleId: VEHICLE, vehicleItems, vehiclePrice: 36_500, customerStatuses: [] }}
+        selectedCustomer={customer}
+        unfinished={null}
+        onStep={onStep}
+        onBack={vi.fn()}
+        onSuccess={onSuccess}
+      />
+    );
+    const generate = () => screen.getByRole<HTMLButtonElement>("button", { name: "GenerateQuote" });
+    stubs.cars = undefined;
+    const { rerender } = render(review());
+    expect(generate().disabled).toBe(true);
+    expect(screen.getByText("WizChecking")).toBeTruthy();
+    expect(screen.queryByText(/^Vehicle \(/)).toBeNull();
+    stubs.cars = [kia];
+    rerender(review());
+    expect(generate().disabled).toBe(true);
+    expect(screen.getByRole("alert").textContent).toContain("WizReviewCarsMissing");
+    expect(screen.queryByText(/^15,000\sJOD$/)).toBeNull();
+    expect(stubs.saveQuote).not.toHaveBeenCalled();
+
+    stubs.cars = [other, kia];
+    rerender(review());
+    expect(screen.getByText(/^15,000\sJOD$/)).toBeTruthy();
+    expect(screen.getByText(/^21,500\sJOD$/)).toBeTruthy();
+    expect(screen.getByText(/^36,500\sJOD$/)).toBeTruthy();
+    stubs.saveQuote.mockRejectedValueOnce(new Error("refused"));
+    fireEvent.click(generate());
+    await waitFor(() => expect(generate().disabled).toBe(false));
+    expect(onSuccess).not.toHaveBeenCalled();
+    fireEvent.click(generate());
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
+    expect(stubs.saveQuote).toHaveBeenCalledTimes(2);
+    expect(stubs.saveQuote).toHaveBeenNthCalledWith(2, expect.objectContaining({ vehicleItems, vehiclePrice: 36_500 }));
+    expect(onSuccess).toHaveBeenCalledWith(expect.objectContaining({
+      selectedVehicles: [{ vehicle: kia, unitPrice: 15_000 }, { vehicle: other, unitPrice: 21_500 }],
+    }));
+  });
+
   test("resolves the quoted car from the whole stock, not a per-status list", () => {
     renderReview(3_000);
     expect(screen.getByTestId("review-vehicle").textContent).toBe("Kia");
