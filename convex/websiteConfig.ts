@@ -1,7 +1,15 @@
 export const WEBSITE_PLATFORM_DOMAIN = "autoflowdealer.com";
-export const WEBSITE_DOMAIN_TARGET = "sites.autoflowdealer.com";
+const DEALER_FALLBACK_SLUG = "sites";
+export const WEBSITE_DOMAIN_TARGET = `${DEALER_FALLBACK_SLUG}.${WEBSITE_PLATFORM_DOMAIN}`;
 
 export const RESERVED_WEBSITE_SUBDOMAINS = new Set([
+  // The SaaS fallback and dedicated service hosts cannot serve a dealer subdomain.
+  DEALER_FALLBACK_SLUG,
+  "convex",
+  "convex-site",
+  "clerk",
+  "accounts",
+  "clkmail",
   "www",
   "app",
   "admin",
