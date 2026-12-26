@@ -73,8 +73,18 @@ export async function createRunHandler(
     );
 
     const openingByUser = await collectOpeningCommissions(ctx, args.orgId, currency, activeMemberIds, periodEndMs);
+    // An inactive employee can still have an installment. Require the dealer to
+    // resolve it rather than closing the month without showing that obligation.
+    const outstanding = await ctx.db.query("employeeAdvances").withIndex("by_org_status",
+      q => q.eq("orgId", args.orgId).eq("status","OUTSTANDING")).collect();
+    const start = Date.UTC(args.periodYear, args.periodMonth - 1, 1);
+    const scheduled = outstanding.filter(a => !a.isDeleted &&
+      a.repaymentPlan?.some(r => r.date >= start && r.date <= periodEndMs));
+    if (scheduled.some(a => !activeMemberIds.has(a.userId))) {
+      throw new ConvexError("Clear the inactive employee's scheduled deductions before preparing payroll.");
+    }
     const userIds = new Set<string>([
-      ...activeMemberIds,
+      ...scheduled.map(a => a.userId),
       ...openingByUser.keys(),
       ...salaryByUser.keys(),
       ...commissionByUser.keys(),

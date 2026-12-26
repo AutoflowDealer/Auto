@@ -165,11 +165,20 @@ describe("Dealer-directed payroll repayments (SCRUM-1207)", () => {
     await asAdmin.mutation(api.payroll.setAdvancePlan, {
       orgId, advanceId, expectedRevision: 0, expectedRecoveredMinor: 0, installments: [row(5, 40, 15)],
     });
-    const id = await create(5);
-    await approve(id);
     const setPending = (pending: boolean) => t.run(ctx => ctx.db.patch(employee.membership, {
       offboardingStatus: pending ? "PENDING_EXTERNAL_REMOVAL" : undefined,
     }));
+    await setPending(true);
+    await expect(create(5)).rejects.toThrow(/inactive/);
+    await setPending(false);
+    const id = await create(5);
+    await approve(id);
+    await t.run(async ctx => {
+      const slip = await ctx.db.query("payrollItems").withIndex("by_org_user_run",
+        q=>q.eq("orgId",orgId).eq("userId",userId).eq("runId",id)).unique();
+      if (!slip) throw new Error("Expected employee payslip");
+      await ctx.db.patch(slip._id, {approvedGrossMinor:undefined});
+    });
     await setPending(true);
     await expect(pay(id)).rejects.toThrow(/eligibility/);
     expect((await list()).find(a => a._id === advanceId)?.outstanding).toBe(100);
@@ -243,6 +252,8 @@ describe("Dealer-directed payroll repayments (SCRUM-1207)", () => {
     const direct = { orgId, advanceId, amount: 10, method: "CASH" as const, idempotencyKey: "direct" };
     await expect(asAdmin.mutation(api.payroll.recoverAdvance, { ...direct, amount:10.0004 })).rejects.toThrow(/represented/);
     const id = await asAdmin.mutation(api.payroll.recoverAdvance, direct);
+    // Older completed commands used the same minor-unit identity even for rounded input.
+    expect(await asAdmin.mutation(api.payroll.recoverAdvance, {...direct,amount:10.0004})).toEqual(id);
     await expect(plan([row(1, 5)])).rejects.toThrow(/changed/);
     await plan([row(3, 290)], 0, advanceId, 10000);
     expect(await asAdmin.mutation(api.payroll.recoverAdvance, direct)).toEqual(id);

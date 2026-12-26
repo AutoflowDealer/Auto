@@ -56,7 +56,7 @@ export const setCompensation = mutation({
         .query("memberships")
         .withIndex("by_org_user", (q) => q.eq("orgId", args.orgId).eq("userId", args.userId))
         .unique();
-      if (!membership) {
+      if (!membership || membership.offboardingStatus) {
         throw new ConvexError("User is not a member of this organization.");
       }
 
@@ -97,7 +97,7 @@ export const setCompensation = mutation({
 /** Lists the active compensation for every member (salary shown in major units). */
 export const listCompensation = query({
   args: { orgId: v.id("organizations") },
-  handler: compensationRows,
+  handler: (ctx, args) => compensationRows(ctx, args),
 });
 
 // ─── Employee advances (سلفة) — a recoverable ASSET, not an expense ─────────────
@@ -148,12 +148,7 @@ export const recordAdvance = mutation({
           economic: true,
           idempotencyKey: args.idempotencyKey,
           actorId: user._id,
-          // `method` selects the credit account in hookEmployeeAdvancePaid, so
-          // two advances identical except for it are different economic
-          // instructions. It is normalized here the same way the callback
-          // normalizes it, so the fingerprint matches the effect rather than
-          // the raw input. `note` is hashed too: it is caller-stable, and a
-          // changed one under a reused identity is a different record.
+          // Normalize the payment method identically for replay and posting.
           fingerprint: JSON.stringify({
             userId: args.userId,
             amount: args.amount,
@@ -258,7 +253,7 @@ export const listAdvances = query({
     orgId: v.id("organizations"),
     onlyOutstanding: v.optional(v.boolean()),
   },
-  handler: advanceRows,
+  handler: (ctx, args) => advanceRows(ctx, args),
 });
 
 export const listAdvanceRepayments = query({
@@ -268,7 +263,7 @@ export const listAdvanceRepayments = query({
     source: v.union(v.literal("DIRECT"), v.literal("PAYROLL")),
     plannedDate: v.optional(v.number()), method: v.optional(paymentMethodValidator),
   })),
-  handler: repaymentPage,
+  handler: (ctx, args) => repaymentPage(ctx, args),
 });
 
 // ─── Monthly payroll run (Option A: commissions paid through payroll) ───────────
@@ -436,11 +431,11 @@ export const payRun = mutation({
 /** Lists payroll runs (newest first) with their item counts. */
 export const listRuns = query({
   args: { orgId: v.id("organizations") },
-  handler: runRows,
+  handler: (ctx, args) => runRows(ctx, args),
 });
 
 /** Lists the payslip items of one run (amounts in major units). */
 export const listRunItems = query({
   args: { orgId: v.id("organizations"), runId: v.id("payrollRuns") },
-  handler: payslipRows,
+  handler: (ctx, args) => payslipRows(ctx, args),
 });

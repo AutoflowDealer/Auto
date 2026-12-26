@@ -68,7 +68,7 @@ export async function approvalPreview(
     // release that same liability. Never add wages or collect a new installment.
     const inactive = !active.has(item.userId);
     const eligible = !inactive || (isReapproval && advanceDeductionMinor === 0 &&
-      item.approvedGrossMinor !== undefined && grossMinor <= item.approvedGrossMinor);
+      grossMinor <= (item.approvedGrossMinor ?? item.grossMinor));
     const reviewKey = JSON.stringify([item._id, run.status, run.approvalRevision, inactive, baseSalaryMinor, commissionMinor, opening.minor,
       figures.commissionSaleIds, commissionLineIds, figures.openingCommissionLiabilityIds, allocationKey(advanceAllocations)]);
     rows.push({ item, figures, sales, reviewKey, eligible, inactive });

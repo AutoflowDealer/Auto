@@ -66,7 +66,12 @@ export async function computeCurrentPayable(
   const grossMinor = item.baseSalaryMinor + commissions.commissionMinor + opening.minor;
   const due = await allocationsForMonth(ctx, orgId, item.userId, item.currency, run);
   const deduction = planTotal(due);
-  const matches = sameAllocations(item.advanceAllocations, due) && deduction === item.advanceDeductionMinor &&
+  const identical = (saved: string[] | undefined, live: string[]) =>
+    JSON.stringify(saved ?? []) === JSON.stringify(live);
+  const sameSources = identical(item.commissionSaleIds, commissions.saleIdsToSettle) &&
+    identical(item.commissionLineIds, commissions.lineIdsToSettle) &&
+    identical(item.openingCommissionLiabilityIds, opening.settlements.map(row => row.liabilityId));
+  const matches = sameSources && sameAllocations(item.advanceAllocations, due) && deduction === item.advanceDeductionMinor &&
     (item.advanceAllocations !== undefined || deduction === 0) && grossMinor >= deduction;
   return { grossMinor, netMinor: grossMinor - deduction, matches, commissions, opening };
 }

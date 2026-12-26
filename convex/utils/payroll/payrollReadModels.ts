@@ -46,6 +46,11 @@ export async function advanceRows(ctx: QueryCtx, args: Org & { onlyOutstanding?:
     return [userId, user?.name ?? user?.email ?? "Unknown"] as const;
   })));
   const filtered = args.onlyOutstanding ? rows.filter((r) => r.status === "OUTSTANDING") : rows;
+  for (const r of filtered) {
+    if (r.bankAccountId) await requireOwnedRow(ctx, args.orgId, "bankAccounts", r.bankAccountId);
+    if (r.openingBalanceDraftId) await requireOwnedRow(ctx, args.orgId, "openingBalanceDrafts", r.openingBalanceDraftId);
+    if (r.prepaidReclassificationId) await requireOwnedRow(ctx, args.orgId, "openingPrepaidReclassifications", r.prepaidReclassificationId);
+  }
   return filtered.map(r => {
       const membership = members.get(r.userId);
       return {
@@ -113,6 +118,9 @@ export async function runRows(ctx: QueryCtx, args: Org) {
     .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
     .order("desc")
     .collect();
+  for (const r of runs) {
+    if (r.paidBankAccountId) await requireOwnedRow(ctx, args.orgId, "bankAccounts", r.paidBankAccountId);
+  }
   return runs.map(r => ({
     ...r,
     totalGross: fromMinorUnits(r.totalGrossMinor, r.currency),

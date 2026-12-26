@@ -93,7 +93,6 @@ export async function recoverAdvanceHandler(
       if (requestedMinor <= 0) {
         throw new ConvexError("Repayment amount is smaller than the smallest unit of currency.");
       }
-      assertMajorAmountRepresentable(args.amount, advance.currency, "Repayment amount", 0);
     }
 
     // ONE authoritative replay boundary.
@@ -177,6 +176,9 @@ export async function recoverAdvanceHandler(
         // economic decision reads its own state rather than inheriting a value
         // captured before the boundary was entered — which is what stops a
         // later edit from quietly reintroducing the original defect.
+        // Completed legacy keys used the rounded minor-unit fingerprint.
+        // Apply exact precision to new commands only, after resolving a matching replay.
+        if (args.amount !== undefined) assertMajorAmountRepresentable(args.amount, advance.currency, "Repayment amount", 0);
         const current = await ctx.db.get(args.advanceId);
         if (!current || current.isDeleted || current.orgId !== args.orgId) {
           throw new ConvexError("Advance not found.");
