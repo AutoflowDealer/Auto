@@ -2106,15 +2106,13 @@ function SimilarVehiclesSection({
   );
 }
 
-function DetailActionPanel({
-  props,
-  copy,
-  vehicle,
-}: {
+type DetailActionProps = Readonly<{
   props: ThemeProps;
   copy: ShowcaseCopy;
   vehicle: PublicVehicle;
-}) {
+}>;
+
+function DetailActionPanel({ props, copy, vehicle }: DetailActionProps) {
   const profile = props.site.profile;
 
   return (
@@ -2130,18 +2128,9 @@ function DetailActionPanel({
   );
 }
 
-function DetailActionButtons({
-  props,
-  copy,
-  vehicle,
-}: {
-  props: ThemeProps;
-  copy: ShowcaseCopy;
-  vehicle: PublicVehicle;
-}) {
+function DetailActionButtons({ props, copy, vehicle }: DetailActionProps) {
   const phone = props.site.profile.phone;
   const inquiryMessage = vehicleContactMessage(props, vehicle);
-  const shareMessage = vehicleShareMessage(props, vehicle);
 
   return (
     <div className="wf-detail-action-grid">
@@ -2172,7 +2161,7 @@ function DetailActionButtons({
         {copy.requestFinance}
       </Link>
       {!props.isPreviewMode && <a
-        href={`https://wa.me/?text=${encodeURIComponent(shareMessage)}`}
+        href={`https://wa.me/?text=${encodeURIComponent(vehicleShareMessage(props, vehicle))}`}
         className="wf-detail-action"
         target="_blank"
         rel="noopener noreferrer"
