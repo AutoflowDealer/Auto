@@ -1,0 +1,55 @@
+{
+  "id": "payroll-unplanned-advance-preserves-net",
+  "domain": "money",
+  "level": "backend",
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum1207-payroll",
+    "firstSeen": "2026-12-26"
+  },
+  "matrixRow": "payroll-dealer-directed-advances",
+  "steps": [
+    {
+      "actor": {
+        "role": "owner",
+        "org": "A"
+      },
+      "action": "payroll.recordAdvance",
+      "input": {
+        "amount": 300
+      }
+    },
+    {
+      "actor": {
+        "role": "owner",
+        "org": "A"
+      },
+      "action": "payroll.payRun",
+      "input": {
+        "periodMonth": 1
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "payrollItems.netMinor",
+      "value": 500000
+    },
+    {
+      "observable": "employeeAdvanceRecoveries.delta",
+      "value": 0
+    }
+  ],
+  "impl": {
+    "file": "convex/payrollPlans.test.ts",
+    "testName": "no instruction leaves all salary and the entire outstanding balance intact"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-1141#c27887",
+      "digest": "ccd6d7f6a847d2b529b9a35d8819e66473ea4c3992ad1eb1ed620e5ad1b59f09"
+    }
+  ],
+  "fingerprint": "39c32383b38ee538ef2978e6b64dc21005e033056960a828224c67e27406b6fd"
+}

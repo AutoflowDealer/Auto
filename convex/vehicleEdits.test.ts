@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { setup } from "./vehicleEdits.fixture";
+import { setup as setupFixture } from "../test-utils/vehicleEditsFixture";
 import { api } from "./_generated/api";
+
+const setup = () => setupFixture(import.meta.glob("./**/*.*s"));
 
 // vehicleEdits.ts had no test file. Its authorization was covered indirectly
 // via vehicles.test.ts, but nothing asserted that approving a request actually

@@ -79,7 +79,10 @@ export function useLotChanges({ orgId, access, said: { t } }: LotPage) {
     answerEdit: (request: EditRequest, status: Answer, ownership?: OwnershipDecision) =>
       whileAnswering(
         saved(
-          resolveEditRequest({ orgId, requestId: request._id, status, ...(ownership ? { ownership } : {}) }),
+          resolveEditRequest({
+            orgId, requestId: request._id, status, ...(ownership ? { ownership } : {}),
+            reviewedIntake: status === "APPROVED" && request.intake?.length ? true : undefined,
+          }),
           status === "APPROVED" ? "LotApproved" : "LotRejected",
           // Some refusals carry a code with a text of its own, such as a cost that is already in the books.
           (error) => getLocalizedErrorMessage(error, t),

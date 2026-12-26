@@ -1,4 +1,4 @@
-import { proposal } from "../carIntake/proposals";
+import { proposal } from "../carIntake/validators.shared";
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
 import { acquisitionPaymentMethodValidator } from "../utils/paymentMethods";

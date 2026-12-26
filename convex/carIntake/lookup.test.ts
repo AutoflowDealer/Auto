@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lookup, parsePhoto } from "./lookup";
+import { lookup, parsePhoto } from "./lookup.shared";
 
 describe("review-only vehicle intake", () => {
   it("requires exact year and model, keeps distinct E-Star batteries separate", () => {

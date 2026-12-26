@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { setup } from "./vehicleEdits.fixture";
+import { setup as setupFixture } from "../test-utils/vehicleEditsFixture";
 import { api, internal } from "./_generated/api";
+
+const setup = () => setupFixture(import.meta.glob("./**/*.*s"));
 
 describe("Vehicle equipment approval", () => {
   const payload = {
@@ -104,6 +106,7 @@ describe("Vehicle equipment approval", () => {
         orgId,
         requestId,
         status: "APPROVED",
+        reviewedIntake: true,
       }),
     ).rejects.toThrow("The requester is no longer a member");
     expect((await t.run((ctx) => ctx.db.get(requestId)))?.status).toBe(
@@ -167,6 +170,7 @@ describe("Vehicle equipment approval", () => {
         orgId,
         requestId,
         status: "APPROVED",
+        reviewedIntake: true,
       }),
     ).rejects.toThrow();
     await expect(
@@ -266,6 +270,7 @@ describe("Vehicle equipment approval", () => {
           orgId,
           requestId,
           status: "APPROVED",
+          reviewedIntake: true,
         });
       await expect(resolve()).rejects.toThrow("Manager approval is required.");
       expect(
@@ -284,6 +289,12 @@ describe("Vehicle equipment approval", () => {
           ],
         }),
       );
+      await expect(asManager.mutation(api.vehicleEdits.resolve, {
+        orgId, requestId, status: "APPROVED",
+      })).rejects.toThrow("Review the proposed vehicle fields");
+      expect((await t.run(ctx => ctx.db.get(requestId)))?.status).toBe("PENDING");
+      expect(await t.run(ctx => ctx.db.query("vehicles").collect())).toHaveLength(1);
+      expect(await t.run(ctx => ctx.db.query("orgCustomFieldValues").collect())).toHaveLength(0);
       await resolve();
       const values = await t.run((ctx) =>
         ctx.db.query("orgCustomFieldValues").collect(),
@@ -339,6 +350,7 @@ describe("Vehicle equipment approval", () => {
         orgId,
         requestId,
         status: "APPROVED",
+        reviewedIntake: true,
       }),
     ).rejects.toThrow("review the vehicle fields");
     await asManager.mutation(api.vehicleEdits.resolve, {

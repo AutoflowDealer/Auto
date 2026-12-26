@@ -12,11 +12,10 @@
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { LEAD_STAGES } from "./constants";
 import { pendingDepositResolution } from "./domains/deal";
 import { toThousandths } from "./utils/dashboardExpenseSummary";
 import { financierDisplay } from "./utils/financierDisplay";
-import { ACTIVE_LEADS_CAP } from "./utils/leadStageHelpers";
+import { readOpenLeads } from "./utils/leadStageHelpers";
 import { calendarDateInTimeZone, getOrgTimeZone, resolveOrgTimeZone, startOfCalendarDateInZone } from "./utils/orgBusinessDay";
 import { PERMISSIONS } from "./utils/permissions";
 import { createOrgUserReader, requireTenantAuth } from "./utils/tenancy";
@@ -39,8 +38,6 @@ export const WAITING_ITEMS_CAP = 100;
 /** AVAILABLE rows read, soft-deleted ones included. */
 export const AVAILABLE_VEHICLES_CAP = 1000;
 export const AGING_LOOKAHEAD_DAYS = 21;
-
-const ACTIVE_LEAD_STAGES = LEAD_STAGES.filter((stage) => stage !== "WON" && stage !== "LOST");
 
 const nullableString = v.union(v.string(), v.null());
 const nullableNumber = v.union(v.number(), v.null());
@@ -280,24 +277,6 @@ export const waitingDeals = query({
   },
 });
 
-async function activeLeads(ctx: QueryCtx, orgId: Id<"organizations">) {
-  const rows: Doc<"leads">[] = [];
-  let complete = true;
-  for (const stage of ACTIVE_LEAD_STAGES) {
-    const remaining = ACTIVE_LEADS_CAP - rows.length;
-    const read = await ctx.db
-      .query("leads")
-      .withIndex("by_org_stage", (q) => q.eq("orgId", orgId).eq("stage", stage))
-      .take(remaining + 1);
-    rows.push(...read.slice(0, remaining));
-    if (read.length > remaining) {
-      complete = false;
-      break;
-    }
-  }
-  return { rows: rows.filter((lead) => !lead.isDeleted), complete };
-}
-
 export const quietLeads = query({
   args: clockedArgs,
   returns: v.object({
@@ -310,7 +289,7 @@ export const quietLeads = query({
   }),
   handler: async (ctx, args) => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_LEADS]);
-    const { rows, complete } = await activeLeads(ctx, args.orgId);
+    const { rows, complete } = await readOpenLeads(ctx, args.orgId);
     const now = Date.now();
     let quietCount = 0;
     let unassignedQuietCount = 0;

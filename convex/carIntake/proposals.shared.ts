@@ -1,8 +1,9 @@
-import { ConvexError, v, type Infer } from "convex/values";
+import { ConvexError, type Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { requireOwnedRow } from "../utils/tenancy";
 import { isSystemOwnerRole, PERMISSIONS } from "../utils/permissions";
+import { choice, proposal } from "./validators.shared";
 import { equipment } from "../../lib/carIntake/fields";
 
 export function assertIntakeRole(
@@ -14,16 +15,6 @@ export function assertIntakeRole(
   }
 }
 
-export const choice = v.object({
-  code: v.number(),
-  value: v.string(),
-  fieldId: v.optional(v.id("orgCustomFields")),
-});
-export const proposal = v.object({
-  ...choice.fields,
-  name: v.string(),
-  existing: v.boolean(),
-});
 type Choice = Infer<typeof choice>;
 type Proposal = Infer<typeof proposal>;
 

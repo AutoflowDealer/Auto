@@ -2,7 +2,8 @@ import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
-import { applyFields, choice, assertIntakeRole } from "./carIntake/proposals";
+import { applyFields, assertIntakeRole } from "./carIntake/proposals.shared";
+import { choice } from "./carIntake/validators.shared";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { assertNoHeldSupplierConcession } from "./utils/supplierConcession";
 import { PERMISSIONS, isSystemOwnerRole } from "./utils/permissions";
@@ -21,7 +22,7 @@ import {
   assertValidOwnerCount, normalizeVehicleEditPayload, ownershipDecisionValidator, stripOwnershipFields,
   submitVehicleRequest, validateRequestedAcquisitionBank, vehicleEditValidator, requestMember, assertCurrentRequester,
   type VehicleEditPayload, type NormalizedVehicleEditPayload,
-} from "./carIntake/request";
+} from "./carIntake/request.shared";
 import { assertNoPendingBeforeAvailable } from "./utils/depositCancellationPending";
 import { assertVehicleImagesAllowed } from "./utils/storageValidation";
 import { postVehicleAcquisitionIfOwned, hasVehicleAcquisitionAccountingExposure, throwVehicleCostPosted } from "./vehicles";
@@ -274,21 +275,19 @@ export const resolve = mutation({
     orgId: v.id("organizations"),
     requestId: v.id("vehicleEdits"),
     status: v.union(v.literal("APPROVED"), v.literal("REJECTED")),
-    /** SCRUM-717: the approver's ownership decision for a CREATE request. Refused for UPDATE. */
+    reviewedIntake: v.optional(v.literal(true)),
     ownership: v.optional(ownershipDecisionValidator),
   },
   handler: async (ctx, args) => {
     const { user, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.EDIT_VEHICLES]);
     assertIntakeRole(args.orgId, role);
     const request = await requireOwnedRow(ctx, args.orgId, "vehicleEdits", args.requestId, "Request not found.");
-
     if (request.status !== "PENDING") {
       throw new ConvexError("Request is already resolved.");
     }
     if (args.ownership && request.type !== "CREATE") {
       throwVehicleSourceShape("VEHICLE_OWNERSHIP_CHANGE_NOT_REQUESTABLE");
     }
-
     // SCRUM-717: the approver's decision only FILLS a missing classification. A
     // request that already names a recognised sourceType carries the requester's
     // explicit, validated ownership; replacing it would be an unrecorded override.
@@ -296,9 +295,11 @@ export const resolve = mutation({
     if (args.ownership && parseVehicleSourceType(request.payload.sourceType) !== null) {
       throwVehicleSourceShape("VEHICLE_OWNERSHIP_ALREADY_CLASSIFIED");
     }
-    if (args.status === "APPROVED") await assertCurrentRequester(ctx, args.orgId, request.requestedBy);
+    if (args.status === "APPROVED") {
+      if (request.intake?.length && !args.reviewedIntake) throw new ConvexError("Review the proposed vehicle fields before approving.");
+      await assertCurrentRequester(ctx, args.orgId, request.requestedBy);
+    }
     const appliedOwnership = args.ownership && args.status === "APPROVED" ? args.ownership : null;
-
     await ctx.db.patch(request._id, {
       status: args.status,
       resolvedBy: user._id,

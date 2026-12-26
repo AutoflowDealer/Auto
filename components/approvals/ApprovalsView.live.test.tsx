@@ -269,6 +269,23 @@ test.each(CLOSED)("%s says so before anybody tries to approve it", (_, item, why
   expect(screen.getAllByRole("button")).toHaveLength(1);
 });
 
+
+test("approving a car in Approvals acknowledges the displayed dealership fields", async () => {
+  mock.answers.set(EDITS, [{
+    _id: "e2",
+    payload: { make: "Nissan", sourceType: "STOCK" },
+    intake: [{ code: 12, name: "Sunroof", value: "Yes", existing: false }],
+    vehicle: null,
+  }]);
+  show([newCar]);
+  press("Approve and add it");
+  expect(dialog().getByText("Sunroof")).toBeTruthy();
+  await send("Approve and add it");
+  expect(mock.mutate).toHaveBeenCalledWith("vehicleEdits:resolve", expect.objectContaining({
+    requestId: "e2", status: "APPROVED", reviewedIntake: true,
+  }));
+});
+
 test("a new car is not taken for one that is gone", () => {
   show([newCar]);
   expect(page()).not.toContain("no longer in your cars");

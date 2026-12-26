@@ -31,9 +31,10 @@ function reportCampaigns() {
     accountId: MAIN.accountId, name: MAIN.name, currency: "USD", syncFailed: false,
     report: { since: "2026-11-27", until: "2026-12-24", fetchedAt: 0, totalMinor: 1200,
       campaigns: [
-        { id: "campaign-a", name: "Bloom Campaign", spendMinor: 700,
-          attribution: { since: "2026-12-20", leads: 3, qualified: 2, costPerQualifiedMinor: 350 } },
-        { id: "campaign-b", name: "New Campaign", spendMinor: 500, attribution: null },
+        { id: "campaign-a", name: "Bloom Campaign", spendMinor: 700, conversations: 4, costPerConversationMinor: 175,
+          attribution: { since: "2026-12-20", leads: 3, qualified: 2, costPerQualifiedMinor: 350,
+            qualificationRate: 66.7, sales: 1, costPerSaleMinor: 499 } },
+        { id: "campaign-b", name: "New Campaign", spendMinor: 500, conversations: 0, costPerConversationMinor: null, attribution: null },
       ] },
   }];
 }
@@ -50,6 +51,7 @@ test.each([["en", en], ["ar", ar]] as const)("expands a campaign inside the exis
   const disclosure = summary?.closest("details");
   if (!summary || !disclosure) throw new Error("Expected a campaign disclosure.");
 
+  expect(summary.textContent).toContain(words.AdsCostPerConversation);
   expect(summary.textContent).toContain(words.AdsCostPerQualified);
   expect(summary.textContent).toContain(words.AdsQualifiedLeads);
   expect(summary.textContent).not.toContain(words.AdsTrackedLeads);
@@ -64,6 +66,16 @@ test.each([["en", en], ["ar", ar]] as const)("expands a campaign inside the exis
 
   expect(disclosure.open).toBe(true);
   expect(disclosure.textContent).toContain(words.AdsTrackedLeads);
+  expect(disclosure.textContent).toContain(words.AdsConversationStarts);
+  expect(disclosure.textContent).toContain(words.AdsQualificationRate);
+  expect(disclosure.textContent).toContain(words.AdsLinkedSales);
+  expect(disclosure.textContent).toContain(words.AdsCostPerSale);
+  expect(within(disclosure).getByText("4").tagName).toBe("BDI");
+  if (locale === "en") {
+    expect(summary.textContent).toContain("$1.75");
+    expect(disclosure.textContent).toContain("66.7%");
+    expect(disclosure.textContent).toContain("$4.99");
+  }
   expect(disclosure.textContent).toContain(words.AdsLeadTrackingPeriod);
   expect(disclosure.textContent).toContain("2026-12-20 – 2026-12-24");
   expect(within(disclosure).getByRole("link", { name: words.AdsViewCampaignLeads }).getAttribute("href"))
@@ -73,9 +85,32 @@ test.each([["en", en], ["ar", ar]] as const)("expands a campaign inside the exis
   if (!pendingSummary || !pendingDisclosure) throw new Error("Expected a pending campaign disclosure.");
   expect(pendingSummary.textContent).toContain(words.AdsLeadTrackingPending);
   fireEvent.click(pendingSummary);
+  expect(pendingDisclosure.textContent).toContain(words.AdsNoConversations);
+  expect(pendingDisclosure.textContent).toContain(words.AdsCostPerSale);
+  expect(pendingDisclosure.textContent).not.toContain("0%");
   expect(within(pendingDisclosure).getByRole("link", { name: words.AdsViewCampaignLeads }).getAttribute("href"))
     .toBe("/org-a/ads/campaigns/campaign-b/leads");
   expect(screen.queryByText(words.AdsSpendingPending)).toBeNull();
+});
+
+test("keeps missing Meta data and undefined ratios distinct from a measured zero", () => {
+  server.reset();
+  Object.assign(server.membership ?? {}, { permissions: [PERMISSIONS.VIEW_ADS_PERFORMANCE] });
+  server.spend = [{
+    accountId: MAIN.accountId, name: MAIN.name, currency: "USD", syncFailed: false,
+    report: { since: "2026-11-27", until: "2026-12-24", fetchedAt: 0, totalMinor: 100,
+      campaigns: [{ id: "c", name: "Sparse", spendMinor: 100, conversations: null, costPerConversationMinor: null,
+        attribution: { since: "2026-12-20", leads: 0, qualified: 0, qualificationRate: null,
+          sales: 0, costPerSaleMinor: null, costPerQualifiedMinor: null } }] },
+  }];
+  render(<AdsPage />);
+  const disclosure = screen.getByText("Sparse").closest("details");
+  if (!disclosure) throw new Error("Missing campaign");
+  expect(disclosure.textContent).toContain(en.AdsMetricUnavailable);
+  expect(disclosure.textContent).not.toContain(en.AdsNoConversations);
+  expect(disclosure.textContent).not.toContain("0%");
+  expect(disclosure.textContent).not.toContain("$0.00");
+  expect(disclosure.textContent).not.toContain("NaN");
 });
 
 test("Ads-only operators can see figures and do not subscribe to or link to lead details", () => {

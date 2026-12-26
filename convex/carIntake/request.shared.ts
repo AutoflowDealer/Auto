@@ -30,7 +30,8 @@ import {
   withServerSupplierNames,
   resolveIntakeSuppliers,
 } from "../utils/vehicleSupplierIdentity";
-import { prepareFields, choice } from "./proposals";
+import { prepareFields } from "./proposals.shared";
+import { choice } from "./validators.shared";
 
 export const vehicleEditValidator = v.object({
   vin: v.optional(v.string()),

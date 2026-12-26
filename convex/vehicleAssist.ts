@@ -16,8 +16,8 @@ import {
 } from "./domains/ai";
 import { rateLimiter } from "./rateLimit";
 import { getValidatedEnv, vehiclePhotoPilotOrgs } from "./utils/env";
-import { lookup, parsePhoto, photoInstructions } from "./carIntake/lookup";
-import { assertIntakeRole, fieldTargets } from "./carIntake/proposals";
+import { lookup, parsePhoto, photoInstructions } from "./carIntake/lookup.shared";
+import { assertIntakeRole, fieldTargets } from "./carIntake/proposals.shared";
 import type { CarGuess } from "../lib/carIntake/fields";
 
 function check(

@@ -1,8 +1,8 @@
-import { convexTestWithComponents } from "../test-utils/convexTest";
-import schema from "./schema";
+import { convexTestWithComponents } from "./convexTest";
+import schema from "../convex/schema";
 
-export async function setup() {
-  const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
+export async function setup(modules: Record<string, () => Promise<unknown>>) {
+  const t = convexTestWithComponents(schema, modules);
 
   const orgId = await t.run((ctx) =>
     ctx.db.insert("organizations", {

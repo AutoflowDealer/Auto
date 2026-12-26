@@ -10,7 +10,7 @@ function key(value: string) {
 }
 
 function indices(s: string) {
-  return s ? s.split(",").map(Number) : [];
+  return s ? s.split(",").map((code) => Number(code)) : [];
 }
 
 export function lookup(

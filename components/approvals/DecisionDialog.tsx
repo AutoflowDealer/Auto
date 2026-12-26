@@ -122,6 +122,7 @@ export function DecisionDialog({ page, opened, live, status, decisions, onClose 
       method: draft.method,
       bankAccountId: required ? draft.bank : undefined,
       ownership: ownership ?? undefined,
+      reviewedIntake: yes && edit?.intake?.length ? true : undefined,
     });
     if (!outcome.saved) {
       setGone(outcome.gone);
