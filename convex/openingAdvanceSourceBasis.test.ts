@@ -8,6 +8,8 @@ import schema from "./schema";
 // An ordinary legacy row lacks both an issuance and a verified opening allocation.
 // Posting immediately and enqueueing must both leave its balance untouched.
 test.each([false, true])("a legacy advance without issuance refuses recovery (period open=%s)", async (openInitially) => withFrozenScheduler(async () => {
+  // Load the scheduled target before the bounded timer pump starts.
+  await import("./accountingOutbox");
   const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
   registerRateLimiter(t);
   const ids = await t.run(async (ctx) => {
