@@ -1,0 +1,173 @@
+import { v } from "convex/values";
+import { internalAction, query, type QueryCtx } from "../_generated/server";
+import { internal } from "../_generated/api";
+import type { Doc, Id } from "../_generated/dataModel";
+import { getValidatedEnv } from "../utils/env";
+import { supportedCurrencyScale } from "../utils/money";
+import { PERMISSIONS } from "../utils/permissions";
+import { requireTenantAuth } from "../utils/tenancy";
+import { classifyById } from "./metaAdOwnership";
+import { openStoredMetaAdsToken } from "./metaAdsCrypto";
+import { logMetaAdsFailure, rethrowFixed } from "./metaConnectionErrors";
+import { findConnection, orgAccounts } from "./metaConnectionInternal";
+import { enumerateAccountAds, readAdsAccountTimeZone, readVerifiedAdSpend } from "./metaGraph";
+import { requireMetaAdsPilotOrg } from "./metaPilot";
+import { groupCampaignDays, isCurrentSpendFence, MAX_SPEND_ROWS, reportingWindow, type DailySpend } from "./metaSpendData";
+import { windowRows } from "./metaSpendInternal";
+import { readCampaignLeadCohort, type LeadReadBudget } from "./metaLeadAttribution";
+
+export const syncAll = internalAction({
+  args: {},
+  handler: async (ctx) => {
+    try {
+      const orgIds = await ctx.runQuery(internal.ads.metaConnectionInternal.listOrgsToCheck, {});
+      for (const orgId of orgIds) {
+        const accountIds = await ctx.runQuery(internal.ads.metaSpendInternal.listVerifiedAccounts, { orgId });
+        for (const accountId of accountIds) {
+          await ctx.scheduler.runAfter(0, internal.ads.metaSpend.syncAccount, { orgId, accountId });
+        }
+      }
+    } catch (error) {
+      logMetaAdsFailure("Meta ads spend scheduling failed", error);
+    }
+  },
+});
+
+export const syncAccount = internalAction({
+  args: { orgId: v.id("organizations"), accountId: v.id("metaAdAccounts") },
+  handler: async (ctx, args): Promise<boolean> => {
+    const startedAt = Date.now();
+    try {
+      const scope = await ctx.runQuery(internal.ads.metaSpendInternal.readSpendStart, args);
+      if (!scope) return false;
+      const { metaAccountId, currency } = scope.account;
+      const attempt = { ...args, generation: scope.generation, identityVersion: scope.identityVersion,
+        selectionVersion: scope.selectionVersion, startedAt, currency };
+      const deadline = startedAt + 8 * 60_000;
+      const canRead = () => ctx.runQuery(internal.ads.metaSpendInternal.canReadSpend, attempt);
+      const fail = async (reason: string) => await ctx.runMutation(internal.ads.metaSpendInternal.publishSpend, {
+        ...attempt, result: { kind: "failed", reason },
+      });
+      if (supportedCurrencyScale(currency) === null) return await fail("unsupported_currency");
+      const opened = await openStoredMetaAdsToken({
+        orgId: args.orgId, ...scope.sealed, masterKey: getValidatedEnv().META_ADS_ENCRYPTION_KEY,
+      });
+      if (opened.kind !== "ok") return await fail(opened.reasonCode);
+      const ads = await enumerateAccountAds(opened.token, metaAccountId, deadline, canRead, true);
+      if (ads.kind !== "ok") return await fail(ads.reasonCode);
+      if (!(await canRead())) return false;
+      const zone = await readAdsAccountTimeZone(opened.token, metaAccountId, currency);
+      if (zone.kind !== "ok") return await fail(zone.reasonCode);
+      let window: ReturnType<typeof reportingWindow>;
+      try {
+        window = reportingWindow(zone.value, startedAt);
+      } catch (error) {
+        logMetaAdsFailure("Meta ads reporting time zone unavailable", error);
+        return await fail("reporting_zone_unavailable");
+      }
+      const classified = classifyById(ads.value, scope.identity);
+      const owned = [...classified].filter(([, owner]) => owner === "ours").map(([adId]) => adId);
+      if (owned.length === 0 && [...classified.values()].includes("unknown")) return await fail("ownership_unavailable");
+      const rows: DailySpend[] = [];
+      for (let offset = 0; offset < owned.length; offset += 20) {
+        const response = await readVerifiedAdSpend(opened.token, {
+          accountId: metaAccountId, currency, adIds: owned.slice(offset, offset + 20), window,
+        }, deadline, canRead);
+        if (response.kind !== "ok") return await fail(response.reasonCode);
+        rows.push(...response.value);
+        if (rows.length > MAX_SPEND_ROWS * 3) return await fail("incomplete");
+      }
+      const days = groupCampaignDays(rows);
+      if (!days) return await fail("incomplete");
+      const timeZone = zone.value;
+      const nextDay = new Date(Date.parse(window.until + "T00:00:00Z") + 2 * 86400000).toISOString().slice(0, 10);
+      const links = new Map<string, string>();
+      for (const ad of ads.value) {
+        if (classified.get(ad.adId) !== "ours" || !ad.campaignId) continue;
+        const campaign = links.get(ad.adId);
+        links.set(ad.adId, campaign === undefined || campaign === ad.campaignId ? ad.campaignId : "");
+      }
+      const resolved = [...links].filter(([, campaign]) => campaign !== "");
+      return await ctx.runMutation(internal.ads.metaSpendInternal.publishSpend, {
+        ...attempt, result: { kind: "ok", window, days, timeZone, trackingSince: nextDay,
+          mappingComplete: resolved.length === owned.length,
+          links: resolved.map(([adId, metaCampaignId]) => ({ adId, metaCampaignId })) },
+      });
+    } catch (error) {
+      logMetaAdsFailure("Meta ads spend sync failed", error);
+      return false;
+    }
+  },
+});
+
+async function accountSpend(ctx: QueryCtx, account: Doc<"metaAdAccounts">, connection: Doc<"metaAdConnections">, budget: LeadReadBudget) {
+  const window = account.spendWindow;
+  const fetchedAt = account.lastSpendSyncAt;
+  const failure = account.spendFailure;
+  const current = (fence: { generation: number; identityVersion: number; selectionVersion: number }) =>
+    isCurrentSpendFence(connection, account, fence);
+  const syncFailed = account.status !== "healthy" || connection.status !== "healthy" || Boolean(failure && current(failure));
+  const state = { accountId: account.metaAccountId, name: account.name, currency: account.currency, syncFailed };
+  if (!window || fetchedAt === undefined || window.currency !== account.currency || !current(window)) {
+    return { ...state, report: null };
+  }
+  const daily = await windowRows(ctx, account.orgId, account._id, window);
+  if (daily.length > MAX_SPEND_ROWS) return { ...state, report: null };
+  const byCampaign = new Map<Id<"adCampaigns">, number>();
+  const cohort = await readCampaignLeadCohort(ctx, account, budget);
+  const cohortSpend = new Map<Id<"adCampaigns">, number>();
+  let totalMinor = 0;
+  for (const row of daily) {
+    if (row.fetchedAt !== fetchedAt || row.currency !== account.currency) continue;
+    totalMinor += row.spendMinor;
+    byCampaign.set(row.campaignId, (byCampaign.get(row.campaignId) ?? 0) + row.spendMinor);
+    if (cohort && row.date >= cohort.since) {
+      cohortSpend.set(row.campaignId, (cohortSpend.get(row.campaignId) ?? 0) + row.spendMinor);
+    }
+  }
+  if (!Number.isSafeInteger(totalMinor)) return { ...state, report: null };
+  const campaigns = await Promise.all([...byCampaign].map(async ([id, spendMinor]) => {
+    const campaign = await ctx.db.get(id);
+    const stats = cohort?.counts.get(id);
+    const qualified = stats?.qualified ?? 0;
+    const attribution = cohort ? { since: cohort.since, leads: stats?.leads ?? 0, qualified,
+      costPerQualifiedMinor: qualified > 0 ? Math.round((cohortSpend.get(id) ?? 0) / qualified) : null } : null;
+    return campaign?.orgId === account.orgId && campaign.accountId === account._id ?
+      { id, name: campaign.name, spendMinor, attribution } : null;
+  }));
+  if (campaigns.some((campaign) => campaign === null)) return { ...state, report: null };
+  return { ...state, report: { since: window.since, until: window.until, fetchedAt, totalMinor,
+    campaigns: campaigns.filter((campaign) => campaign !== null).sort((a, b) => b.spendMinor - a.spendMinor) } };
+}
+
+export const dashboardSpend = query({
+  args: { orgId: v.id("organizations") },
+  returns: v.array(v.object({
+    accountId: v.string(),
+    name: v.string(),
+    currency: v.string(),
+    syncFailed: v.boolean(),
+    report: v.union(v.null(), v.object({
+      since: v.string(),
+      until: v.string(),
+      fetchedAt: v.number(),
+      totalMinor: v.number(),
+      campaigns: v.array(v.object({ id: v.id("adCampaigns"), name: v.string(), spendMinor: v.number(),
+        attribution: v.union(v.null(), v.object({ since: v.string(), leads: v.number(), qualified: v.number(),
+          costPerQualifiedMinor: v.union(v.number(), v.null()) })) })),
+    })),
+  })),
+  handler: async (ctx, { orgId }) => {
+    try {
+      await requireTenantAuth(ctx, orgId, [PERMISSIONS.VIEW_ADS_PERFORMANCE]);
+      requireMetaAdsPilotOrg(orgId);
+      const connection = await findConnection(ctx, orgId);
+      if (!connection || connection.status === "disconnected") return [];
+      const accounts = (await orgAccounts(ctx, orgId)).filter((account) => account.reasonCode !== "deselected");
+      const budget = { remaining: 1800 };
+      return await Promise.all(accounts.map((account) => accountSpend(ctx, account, connection, budget)));
+    } catch (error) {
+      return rethrowFixed("Meta ads spend report failed", error);
+    }
+  },
+});

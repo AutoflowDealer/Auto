@@ -1,0 +1,143 @@
+"use client";
+
+import Link from "next/link";
+import { useQuery } from "convex/react";
+import { RoleGuard } from "@/components/auth/RoleGuard";
+import { DashboardPanel } from "@/components/dashboard/showroom/ReadFailure";
+import { lowerGrid } from "@/components/dashboard/showroom/Frame";
+import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
+import { mainButton, outlineButton, panel } from "@/components/page-kit/styles";
+import { useLanguage } from "@/components/providers/LanguageProvider";
+import { useOrg } from "@/components/providers/OrgProvider";
+import { AccountRow } from "@/components/settings/ads/AccountRow";
+import { useConnection } from "@/components/settings/ads/useConnection";
+import { useNow } from "@/components/page-kit/When";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import { PERMISSIONS } from "@/convex/utils/permissions";
+import { fromMinorUnits, supportedCurrencyScale } from "@/convex/utils/money";
+import { formatInCurrency } from "@/lib/currencyFormat";
+import { cn } from "@/lib/utils";
+
+export default function AdsPage() {
+  const { activeOrgId } = useOrg();
+  const { t } = useLanguage();
+
+  return (
+    <RoleGuard permissions={[PERMISSIONS.VIEW_ADS_PERFORMANCE]}>
+      <PageFrame className="space-y-7">
+        <PageHead title={t("AdsPage")} />
+        {activeOrgId && (
+          <DashboardPanel key={activeOrgId} label={t("AdsConnectionFailed")}>
+            <AdsConnection orgId={activeOrgId} />
+          </DashboardPanel>
+        )}
+      </PageFrame>
+    </RoleGuard>
+  );
+}
+
+function AdsConnection({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
+  const { t } = useLanguage();
+  const now = useNow();
+  const connection = useConnection(orgId);
+  const membership = useQuery(api.memberships.getMyMembership, { orgId });
+  const settingsHref = `/${orgId}/settings/ads`;
+
+  if (connection === undefined || membership === undefined) {
+    return <p role="status">{t("AdsConnectionLoading")}</p>;
+  }
+  if (connection === "unavailable") {
+    return <p className={cn(panel, "p-6")}>{t("SetAdsNotAvailable")}</p>;
+  }
+
+  const accounts = connection.accounts.filter((account) => account.reasonCode !== "deselected");
+  const owner = membership?.isSystemOwnerRole === true;
+  const connected = connection.status === "healthy" && accounts.length > 0;
+  const connectionTitle = {
+    disconnected: "SetAdsOffTitle",
+    healthy: connected ? "AdsConnectionReady" : "SetAdsPickFirst",
+    lost: "SetAdsDead",
+    failed: "SetAdsTokenUnchecked",
+  } as const;
+
+  return (
+    <div className="space-y-7">
+      <section className={cn(panel, "space-y-4 p-6 @min-[640px]:p-8")}>
+        <h2 className="text-balance text-xl font-extrabold">{t(connectionTitle[connection.status])}</h2>
+        {owner && (
+          <Link href={settingsHref} className={connected ? outlineButton : mainButton}>
+            {t("AdsSettingsLink")}
+          </Link>
+        )}
+        {accounts.length > 0 && (
+          <ul className="border-t" aria-label={t("SetAdsAccounts")}>
+            {accounts.map((account) => (
+              <AccountRow key={account.accountId} account={account} all={accounts} connection={connection.status} now={now} />
+            ))}
+          </ul>
+        )}
+      </section>
+      {connection.status !== "disconnected" && accounts.length > 0 && (
+        <DashboardPanel label={t("AdsFiguresFailed")}>
+          <AdsFigures orgId={orgId} connected={connected} />
+        </DashboardPanel>
+      )}
+    </div>
+  );
+}
+
+function AdsFigures({ orgId, connected }: Readonly<{ orgId: Id<"organizations">; connected: boolean }>) {
+  const { isRtl, t } = useLanguage();
+  const result = useQuery(api.ads.metaSpend.dashboardSpend, { orgId });
+  const accounts = Array.isArray(result) ? result : [];
+  const published = accounts.flatMap((account) => account.report ? [{ ...account, report: account.report }] : []);
+  const failed = accounts.some((account) => account.syncFailed);
+
+  if (!connected && published.length === 0) return null;
+
+  const displayed = (minor: number, currency: string) =>
+    formatInCurrency(isRtl ? "ar" : "en-US", currency, fromMinorUnits(minor, currency), supportedCurrencyScale(currency) ?? 2);
+
+  return (
+    <>
+      <div className={lowerGrid}>
+        <section className="min-w-0 space-y-2">
+          <h2 className="text-lg font-extrabold">{t("AdsSuggestions")}</h2>
+          <p className="text-muted-foreground">{t(published.length > 0 ? "AdsSuggestionsEmpty" : "AdsSuggestionsPending")}</p>
+        </section>
+        <section data-showroom-cash className="min-w-0 space-y-3 rounded-[22px] bg-(--show-cash) p-6 text-(--show-ink-text)">
+          <h2 className="font-bold text-(--show-cash-soft)">{t("AdsSpending")}</h2>
+          {published.length === 0 && <p className="text-balance text-2xl font-extrabold">{t("AdsSpendingPending")}</p>}
+          {published.map(({ accountId, name, currency, report }) => (
+            <div key={accountId}>
+              {accounts.length > 1 && <p className="break-words"><bdi>{name}</bdi></p>}
+              <p className="text-2xl font-extrabold"><bdi>{displayed(report.totalMinor, currency)}</bdi></p>
+              <p className="text-sm"><bdi>{report.since} – {report.until}</bdi></p>
+            </div>
+          ))}
+          {failed && <p role="status">{t("AdsFiguresFailed")}</p>}
+        </section>
+      </div>
+      <section className="space-y-2 border-t pt-5">
+        <h2 className="text-lg font-extrabold">{t("AdsCampaigns")}</h2>
+        {published.length === 0 && <p className="text-muted-foreground">{t("AdsCampaignsPending")}</p>}
+        {published.map(({ accountId, name, currency, report }) => (
+          <div key={accountId} className="space-y-2">
+            {accounts.length > 1 && <h3 className="break-words font-semibold"><bdi>{name}</bdi></h3>}
+            {!report.campaigns?.length ? <p className="text-muted-foreground">{t("AdsCampaignsEmpty")}</p> : (
+              <ul className="divide-y">
+                {report.campaigns.map((campaign) => (
+                  <li key={campaign.id} className="flex min-w-0 flex-wrap justify-between gap-2 py-2">
+                    <bdi className="min-w-0 break-words">{campaign.name}</bdi>
+                    <bdi className="shrink-0">{displayed(campaign.spendMinor, currency)}</bdi>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ))}
+      </section>
+    </>
+  );
+}

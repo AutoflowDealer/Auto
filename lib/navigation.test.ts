@@ -193,6 +193,7 @@ describe("the grouped sidebar and the Settings page offer the same hrefs as befo
     const legacyDoors = legacy.filter((href) => href.startsWith("/settings/"));
     expect([...doors].sort()).toEqual([...legacyDoors].sort());
     const expected = legacy.filter((href) => !MOVED_OUT_OF_THE_LIST.includes(href) && !href.startsWith("/settings/"));
+    if (permissions.includes("view:ads_performance")) expected.push("/ads");
     if (doors.length > 0) expected.push("/settings");
     expect([...sidebarHrefs(permissions, isOwner)].sort()).toEqual([...expected].sort());
     // Notifications is the bell's and Billing the plan card's: never a list row, whoever asks.
@@ -212,7 +213,7 @@ describe("the grouped sidebar and the Settings page offer the same hrefs as befo
       ])
     ).toEqual([
       ["overview", ["Dashboard", "Tasks", "Approvals"]],
-      ["customersSales", ["Leads", "SocialInbox", "Customers", "DealsTitle", "Sales"]],
+      ["customersSales", ["Leads", "AdsPage", "SocialInbox", "Customers", "DealsTitle", "Sales"]],
       ["inventorySourcing", ["Vehicles", "Sourcing", "Suppliers", "MarketplaceRequests"]],
       ["financeReports", ["Accounting", "Expenses", "Commissions", "Payroll", "Reports"]],
       ["settings", ["Team", "Settings"]],
