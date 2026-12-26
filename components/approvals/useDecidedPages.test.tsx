@@ -76,6 +76,9 @@ type Opened = ReturnType<typeof open>;
 const ids = ({ current }: Opened) => current.pages.flatMap(({ items }) => items.map(({ id }) => id));
 const markOf = ({ lacks }: HistoryPage) => (typeof lacks === "string" ? { nothing: "", everything: "failed" }[lacks] : "unread");
 const marks = ({ current }: Opened) => [...current.pages.map(markOf), current.loading === null ? "" : "loading"].filter(Boolean);
+/** The rows and, under those of its page, what a page says that it lacks: one list, as they stand on the screen. */
+const listOf = ({ current }: Opened) =>
+  current.pages.flatMap((page) => [...page.items.map(({ id }) => id), markOf(page)]).filter(Boolean);
 /** Asks the page that has this mark again. */
 const retry = ({ current }: Opened, mark: string) =>
   act(() => {
@@ -183,8 +186,7 @@ test("a gap that cannot be read is said in its place, between what is new and wh
   arrival(100);
   server.instead.set(90, new Error("PRIVATE"));
   await settle();
-  expect(marks(history)).toEqual(["failed"]);
-  expect(ids(history)).toEqual(["at100", "at90", "at70", "at60"]);
+  expect(listOf(history)).toEqual(["at100", "at90", "failed", "at70", "at60"]);
   server.instead.clear();
   retry(history, "failed");
   await letGoTurn();
@@ -201,6 +203,98 @@ test("a first page that suddenly reaches further back does not repeat what later
   server.instead.set(undefined, pastPage([90, 80, 70, 60, 50].map(row), { olderThan: 50 }));
   await arrive();
   expect(ids(history)).toEqual(["at90", "at80", "at70", "at60", "at50", "at40"]);
+});
+
+test("a gap that lacks a kind which the older page has leaves the rows newest first", async () => {
+  server.rows = [row(90), row(80), decided("REFUND", "at75", 75), row(70), row(60)];
+  const history = open();
+  await settle();
+  await older(history);
+  arrival(100);
+  server.instead.set(90, pastPage([row(80), row(70)], { olderThan: 70, unreadKinds: ["REFUND"] }));
+  await settle();
+  expect(listOf(history)).toEqual(["at100", "at90", "at80", "unread", "at75", "at70"]);
+});
+
+test("a page that does not know where it ends keeps the rows newest first, over a failed page too", async () => {
+  const history = open();
+  await settle();
+  await older(history);
+  await older(history);
+  server.rows = [row(90), row(80), row(70), decided("REFUND", "at65", 65), row(50), decided("REFUND", "at45", 45)];
+  const lacking = pastPage([90, 80, 70, 50].map(row), { unreadKinds: ["REFUND"] });
+  server.instead.set(undefined, lacking);
+  await settle();
+  expect(listOf(history)).toEqual(["at90", "at80", "unread", "at70", "at65", "at50", "at45"]);
+  // The page from 80 fails: what is known of its time stands above the one that says so.
+  server.instead.set(80, new Error("PRIVATE"));
+  await settle();
+  expect(listOf(history)).toEqual(["at90", "at80", "at70", "unread", "failed", "at50", "at45"]);
+});
+
+test("the server's order of one instant holds over two pages", async () => {
+  const [car, deal, refund] = (["VEHICLE_EDIT", "PROFIT", "REFUND"] as const).map((kind) => decided(kind, `x${kind}`, 70));
+  const history = open();
+  await settle();
+  server.instead.set(80, pastPage([deal, refund]));
+  await older(history);
+  server.instead.set(undefined, pastPage([row(90), car],{ unreadKinds: ["REFUND"] }));
+  await settle();
+  expect(ids(history)).toEqual(["at90", "xPROFIT", "xREFUND", "xVEHICLE_EDIT"]);
+});
+
+test("newer decisions are said to be on their way from their arrival until they are shown", async () => {
+  const history = open();
+  await settle();
+  await older(history);
+  expect(history.current.newer).toBe(false);
+  arrival(100);
+  await arrive();
+  expect(history.current.newer).toBe(true);
+  await arrive();
+  expect(history.current.newer).toBe(false);
+  expect(ids(history)).toEqual(["at100", "at90", "at80", "at70", "at60"]);
+});
+
+test("newer decisions are said to be on their way also above a first page that lacks a kind", async () => {
+  const lacking = (rows: Decided[], olderThan: number) => pastPage(rows, { olderThan, unreadKinds: ["REFUND"] });
+  server.instead.set(undefined, lacking([row(90), row(80)], 80));
+  const history = open();
+  await settle();
+  arrival(100);
+  server.instead.set(undefined, lacking([row(100), row(90)], 90));
+  await arrive();
+  expect(history.current.newer).toBe(true);
+  await settle();
+  expect(history.current.newer).toBe(false);
+});
+
+test("neither a retry nor older ones are said to be newer, together or alone", async () => {
+  const history = open();
+  await settle();
+  await older(history);
+  await older(history);
+  server.instead.set(80, new Error("PRIVATE"));
+  await settle();
+  expect(listOf(history)).toEqual(["at90", "at80", "failed", "at50", "at40"]);
+  // The page has more to say than before, so that a page is read under it, too.
+  server.rows.splice(2, 0, row(75));
+  server.instead.clear();
+  retry(history, "failed");
+  expect(history.current.newer).toBe(false);
+  await letGoTurn();
+  await arrive();
+  expect(ids(history)).not.toContain("at75");
+  expect(history.current.newer).toBe(false);
+  act(() => history.current.older());
+  expect(history.current.loading).not.toBeNull();
+  expect(history.current.newer).toBe(false);
+  await settle();
+  expect(ids(history)).toEqual(["at90", "at80", "at75", "at70", "at60", "at50", "at40", "at30"]);
+  // The next decision is news again, on the page that was asked again as on any other.
+  arrival(100);
+  await arrive();
+  expect(history.current.newer).toBe(true);
 });
 
 test("a history that became shorter drops the pages after its end", async () => {

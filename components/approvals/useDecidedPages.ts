@@ -4,7 +4,7 @@ import { reportWidgetError } from "@/components/layout/OptionalWidgetBoundary";
 import { api } from "@/convex/_generated/api";
 import type { OrgId } from "./approvalItems";
 import {
-  contentsOf, endOf, FIRST, keyOfPage, leftAfter, nextAsks, sameAnswer, samePages, startOf,
+  contentsOf, endOf, FIRST, hasNewer, keyOfPage, leftAfter, nextAsks, sameAnswer, samePages, startOf,
   type Answer, type Ask, type Asked, type Shown,
 } from "./decidedPages";
 
@@ -33,6 +33,8 @@ export function useDecidedPages(orgId: OrgId) {
   const [asks, setAsks] = useState(FIRST);
   const [letGo, setLetGo] = useState<Ask | null>(null);
   const [kept, setKept] = useState<readonly Asked[]>([]);
+  /** The names of the pages that the person asked for, the last one last, until all is shown. */
+  const [wanted, setWanted] = useState<readonly string[]>([]);
   const pages = useMemo(() => listed(asks, letGo), [asks, letGo]);
   const queries = useMemo(
     (): RequestForQueries =>
@@ -50,6 +52,7 @@ export function useDecidedPages(orgId: OrgId) {
   if (next !== asks) setAsks(next);
   const settled = next === asks && live.every(({ answer }) => answer !== undefined);
   if (settled && !samePages(kept, live)) setKept(live);
+  if (settled && wanted.length > 0) setWanted([]);
   const shown = settled ? live : kept;
 
   const failure = live.find(({ answer }) => answer instanceof Error)?.answer;
@@ -58,7 +61,9 @@ export function useDecidedPages(orgId: OrgId) {
     if (message !== undefined) reportWidgetError("approvals-history", new Error(message));
   }, [message]);
 
+  const want = (ask: Ask) => setWanted((now) => [...now, keyOfPage(ask)]);
   const askAgain = (ask: Ask) => {
+    want(ask);
     setLetGo(ask);
     setTimeout(() => setLetGo((now) => (now === ask ? null : now)), LET_GO_MS);
   };
@@ -77,9 +82,14 @@ export function useDecidedPages(orgId: OrgId) {
     end: leftAfter(last),
     /** The name of the first page, or of the one that `older` asked for, until it is shown. */
     loading: shown.length === 0 || reading ? keyOfPage(asks[asks.length - 1]) : null,
+    /** Newer decisions came, and are shown once the pages under them are read. A page asked again says so itself. */
+    newer: !settled && hasNewer(live.filter(({ ask }) => !wanted.includes(keyOfPage(ask))), shown),
+    /** The name of the page that the person asked for last, until it is shown. */
+    wanted: wanted.at(-1) ?? null,
     /** Reads one page more, from where the last one on the screen ends. */
     older: () => {
       if (typeof end !== "number") return;
+      want({ before: end });
       setAsks((now) => (startOf(now[now.length - 1]) > end ? [...now, { before: end }] : now));
     },
   };

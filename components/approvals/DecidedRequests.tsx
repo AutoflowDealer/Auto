@@ -134,7 +134,7 @@ function Notice({ say, part }: Readonly<{ say: Say; part: HistoryPage }>) {
 
 /**
  * One page's place in the list. The button that asked for the page can be gone when the answer comes; focus is then
- * lost, and goes to the page that came. Focus that the person moved elsewhere stays there, and one who had none
+ * lost, and goes to the page that came, of several to the one asked for last. Focus that the person moved elsewhere stays there, and one who had none
  * gets none.
  */
 function Place({ asking, children }: Readonly<{ asking: boolean; children: ReactNode }>) {
@@ -217,16 +217,17 @@ function saidOf({ pages, end, loading }: Pages, pressed: boolean): { key: string
 function History({ page, receipts }: Readonly<{ page: Page; receipts: Receipts }>) {
   const { say, now, orgId } = page;
   const { t } = say;
-  const { pages, end, loading, older } = useDecidedPages(orgId);
+  const { pages, end, loading, newer, wanted, older } = useDecidedPages(orgId);
   const [pressed, setPressed] = useState(false);
-  const listed = new Set(pages.flatMap(({ items }) => items.map(rowOf)));
-  const yours = receipts.filter(({ item }) => !listed.has(rowOf(item)));
+  // A deal can be confirmed again under the same id, and then it was asked for again, later: both times the server's.
+  const askedAt = new Map(pages.flatMap(({ items }) => items.map((item) => [rowOf(item), item.askedAt] as const)));
+  const yours = receipts.filter(({ item }) => (askedAt.get(rowOf(item)) ?? -Infinity) < item.askedAt);
   const lastDays = pages.map(({ items }) => (items.length > 0 ? dayNamed(say, items[items.length - 1].decidedAt, now) : undefined));
   const said = saidOf({ pages, end, loading }, pressed);
   // What this person decided just now stands above, so beside it the list does not say that there is nothing.
   const words = said === null || (said.key === "ApvPastNone" && yours.length > 0) ? "" : t(said.key);
   const places = pages.map((part, index) => (
-    <Place key={part.key} asking={part.asking}>
+    <Place key={part.key} asking={part.asking && (wanted ?? part.key) === part.key}>
       <Days page={page} items={part.items} under={lastDays.slice(0, index).findLast(Boolean)} />
       <Notice say={say} part={part} />
     </Place>
@@ -234,7 +235,7 @@ function History({ page, receipts }: Readonly<{ page: Page; receipts: Receipts }
   // In the same list, so that the page that comes takes the place of its own bars.
   if (loading !== null)
     places.push(
-      <Place key={loading} asking={pages.length > 0}>
+      <Place key={loading} asking={wanted === loading}>
         <Skeleton />
       </Place>,
     );
@@ -245,6 +246,9 @@ function History({ page, receipts }: Readonly<{ page: Page; receipts: Receipts }
   return (
     <>
       {yours.length > 0 && <Yours page={page} receipts={yours} />}
+      <p role="status" className={newer ? "py-2 text-muted-foreground" : "sr-only"}>
+        {newer && t("ApvPastNewer")}
+      </p>
       <div>{places}</div>
       <p role="status" className={cn((words === "" || said?.heard) && "sr-only")}>
         {words}

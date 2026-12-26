@@ -151,9 +151,15 @@ On the screen a new decision moves the end of the page that holds it. The screen
 leaves, and the older pages keep their cursor; they are asked once more, because the list of questions is keyed by
 place. What was on the screen stays until every page of the new list has
 answered (*a new answer takes nothing away*, `components/approvals/useDecidedPages.test.tsx`), and the new list reaches
-at least as far back (*new answers over %s reach as far back as before*). Pages can overlap, and a decision on two of
-them is shown once. A page that cannot be read says so in its place and can be asked again (*a gap that cannot be read
-is said in its place*).
+at least as far back (*new answers over %s reach as far back as before*). Until then a line above the list says that
+newer decisions are being loaded (*newer decisions are said to be on their way from their arrival until they are shown*).
+Pages can overlap. A decision stands once, on the last page that starts after it and could be read, so the whole list is
+newest first even where a page does not know its end (*a gap that lacks a kind which the older page has*, *a page that
+does not know where it ends*). A page that cannot be read says so in its place and can be asked again (*a gap that
+cannot be read is said in its place*). An answer the person gave in this visit stays above the list until the history
+has the same request with the same or a later `askedAt`: a deal whose costs were declared again keeps its id, and both
+times are the server's (*a new confirmation of a deal stays until the history shows it*,
+`components/approvals/DecidedRequests.test.tsx`).
 
 A page has 20 decisions by default and at most 30, plus the rest of its last instant. For an owner (11 kinds) the worst
 usual cost is about 340 rows of the kinds, up to 200 more for the car edits and as many for the deposits, and for each listed decision its car, its

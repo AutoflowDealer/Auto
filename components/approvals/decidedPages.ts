@@ -25,12 +25,14 @@ export function leftAfter(answer: Answer): "more" | "whole" | null {
   return answer.olderThan === null ? "whole" : "more";
 }
 
+const rowsOf = (answer: Answer): readonly Decided[] =>
+  answer === undefined || answer instanceof Error ? [] : answer.items;
+
 /** How far back these pages go. */
 function reachOf(pages: readonly Asked[]): number {
   const end = endOf(pages.at(-1)?.answer);
   if (typeof end === "number") return end;
-  const rows = pages.flatMap(({ answer }) => (answer === undefined || answer instanceof Error ? [] : answer.items));
-  return Math.min(...rows.map(({ decidedAt }) => decidedAt));
+  return Math.min(...pages.flatMap(({ answer }) => rowsOf(answer)).map(({ decidedAt }) => decidedAt));
 }
 
 /**
@@ -70,13 +72,43 @@ export type Shown = Readonly<{ items: readonly Decided[]; lacks: "nothing" | "ev
 
 export const rowOf = ({ kind, id }: Pick<Decided, "kind" | "id">): string => `${kind}:${id}`;
 
-/** Two pages can overlap and hold one row, which is then shown where it comes first. */
+/** The server's own order (`newestFirst` in convex/approvalFeed.ts). */
+const newestFirst = (one: Decided, other: Decided): number =>
+  other.decidedAt - one.decidedAt || one.kind.localeCompare(other.kind) || one.id.localeCompare(other.id);
+
+/**
+ * Pages can overlap. A row stands on the last page that starts after it and could be read, so all rows are newest
+ * first and each is there once. Where a page starts is always known; where it ends is not.
+ */
 export function contentsOf(pages: readonly Asked[]): Shown[] {
+  const places = pages.map((): Decided[] => []);
   const seen = new Set<string>();
-  return pages.map(({ answer }): Shown => {
+  for (const [index, { answer }] of pages.entries()) {
+    for (const item of rowsOf(answer)) {
+      if (seen.has(rowOf(item))) continue;
+      seen.add(rowOf(item));
+      const place = pages.findLastIndex(
+        (page) => startOf(page.ask) > item.decidedAt && page.answer !== undefined && !(page.answer instanceof Error),
+      );
+      places[Math.max(place, index)].push(item);
+    }
+  }
+  for (const items of places) items.sort(newestFirst);
+  return pages.map(({ answer }, index): Shown => {
     if (answer === undefined || answer instanceof Error) return { items: [], lacks: "everything" };
-    const items = answer.items.filter((item) => !seen.has(rowOf(item)));
-    for (const item of items) seen.add(rowOf(item));
-    return { items, lacks: answer.unreadKinds.length > 0 ? answer.unreadKinds : "nothing" };
+    return { items: places[index], lacks: answer.unreadKinds.length > 0 ? answer.unreadKinds : "nothing" };
   });
+}
+
+/**
+ * Whether a page of the screen now has a decision that the screen does not show. One that is only older than all
+ * that is shown does not count.
+ */
+export function hasNewer(live: readonly Asked[], shown: readonly Asked[]): boolean {
+  const known = new Set(shown.flatMap(({ answer }) => rowsOf(answer)).map((item) => `${rowOf(item)}:${item.decidedAt}`));
+  const reach = reachOf(shown);
+  return live
+    .filter(({ ask }) => shown.some((page) => page.ask === ask))
+    .flatMap(({ answer }) => rowsOf(answer))
+    .some((item) => item.decidedAt > reach && !known.has(`${rowOf(item)}:${item.decidedAt}`));
 }

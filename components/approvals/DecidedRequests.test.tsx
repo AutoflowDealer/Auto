@@ -188,7 +188,7 @@ test("names that are not there are said to be missing", async () => {
 
 test("nothing decided is said only for a history that was read to its end", async () => {
   await showPast(undefined);
-  expect(history().getByRole("status").textContent).toContain("Loading the decisions");
+  expect(history().getAllByRole("status").at(-1)!.textContent).toContain("Loading the decisions");
   expect(text()).not.toContain(NOTHING);
   push(DECIDED, pastPage([], { unreadKinds: ["REFUND", "DEPOSIT"] }));
   expect(text()).toContain("We could not read these here: Money back to a customer and Deposit.");
@@ -234,12 +234,13 @@ test("one day over two pages has one heading, and show older asks from where the
 
 const SPORTAGE = decided("PROFIT", "p9", TODAY, { vehicleLabel: "Kia Sportage" });
 const SARA = decided("REFUND", "r9", TODAY - 60_000, { customerName: "Sara", amount: 1250 });
+/** What the server says to the first page and to every other; the same object each time, as Convex gives it. */
+const byPage = (first?: DecidedPage, other?: DecidedPage | Error) => (args: { before?: number }) => (args.before === undefined ? first : other);
 const olderButton = () => history().queryByRole("button", { name: "Show older" });
 /** Opens a history of one car with older ones left, and asks for them; `answer` gives the older page. */
 const askOlder = async ({ focused = true } = {}) => {
   const first = pastPage([SPORTAGE], { olderThan: TODAY });
-  const answers = (older?: DecidedPage | Error) => (args: { before?: number }) => (args.before === undefined ? first : older);
-  mock.answers.set(DECIDED, answers());
+  mock.answers.set(DECIDED, byPage(first));
   show();
   await openHistory();
   const button = olderButton()!;
@@ -250,7 +251,7 @@ const askOlder = async ({ focused = true } = {}) => {
   fireEvent.click(button);
   expect(document.activeElement).toBe(focused ? button : document.body);
   expect(button.getAttribute("aria-disabled")).toBe("true");
-  return { button, line, answer: (older: DecidedPage | Error) => push(DECIDED, answers(older)) };
+  return { button, line, answer: (older: DecidedPage | Error) => push(DECIDED, byPage(first, older)) };
 };
 
 const OLDER: [string, DecidedPage | Error, string, string | null][] = [
@@ -323,6 +324,78 @@ test.each(LACKING)("a page that %s keeps all it says while it is asked again, an
   expect(document.activeElement?.textContent).toMatch(/Kia Sportage.*Sara/);
 });
 
+const BOTH: [string, string][] = [
+  ["Show older", "Sara"],
+  ["Try again", "Kia Sportage"],
+];
+test.each(BOTH)("of two pages that were asked for, focus goes to the last one: %s", async (last, landsOn) => {
+  mock.answers.set(DECIDED, byPage(pastPage([SPORTAGE], { olderThan: TODAY, unreadKinds: ["DEPOSIT"] })));
+  show();
+  await openHistory();
+  for (const name of last === "Show older" ? ["Try again", last] : ["Show older", last]) {
+    const button = history().getByRole("button", { name });
+    // From here on the first page has no answer either, until both come together.
+    if (name === "Try again") mock.answers.set(DECIDED, byPage());
+    button.focus();
+    fireEvent.click(button);
+  }
+  push(DECIDED, byPage(pastPage([SPORTAGE], { olderThan: TODAY }), pastPage([SARA])));
+  await waitFor(() => expect(text()).toContain("Sara"));
+  expect(history().queryAllByRole("button")).toEqual([]);
+  await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+  expect(document.activeElement?.textContent).toContain(landsOn);
+  expect(document.activeElement?.textContent).not.toContain(landsOn === "Sara" ? "Kia Sportage" : "Sara");
+});
+
+test("a day has one heading, and its answers stand newest first, when pages overlap", async () => {
+  const YESTERDAY = TODAY - 86_400_000;
+  const omar = decided("REFUND", "r8", YESTERDAY, { customerName: "Omar", amount: 90 });
+  const { answer } = await askOlder();
+  answer(pastPage([SARA]));
+  push(DECIDED, byPage(pastPage([SPORTAGE, omar], { unreadKinds: ["DEPOSIT"] }), pastPage([SARA])));
+  expect(history().getAllByRole("heading").map((day) => day.textContent)).toEqual(["Today", "Yesterday"]);
+  expect(text()).toMatch(/Today.*Kia Sportage.*Sara.*Yesterday.*Omar/);
+});
+
+const NEWER: ["en" | "ar", string][] = [
+  ["en", "Newer decisions are being loaded…"],
+  ["ar", "عم نجيب قرارات أحدث…"],
+];
+test.each(NEWER)("newer decisions on their way are said above the list, in one lasting line: %s", async (locale, words) => {
+  mock.locale = locale;
+  await showPast(pastPage([SPORTAGE], { olderThan: TODAY }));
+  const line = history().getAllByRole("status")[0];
+  expect(line.textContent).toBe("");
+  const newest = decided("REFUND", "r7", TODAY + 60_000, { customerName: "Huda", amount: 70 });
+  const first = pastPage([newest], { olderThan: newest.decidedAt });
+  push(DECIDED, byPage(first));
+  expect(line.textContent).toBe(words);
+  expect(line.className).not.toContain("sr-only");
+  expect(line.compareDocumentPosition(history().getByText(/Kia Sportage/))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(text()).not.toContain("Huda");
+  push(DECIDED, byPage(first, pastPage([SPORTAGE])));
+  expect(line.isConnected).toBe(true);
+  expect(line.textContent).toBe("");
+  expect(text()).toMatch(/Huda.*Kia Sportage/);
+});
+
+test("a new confirmation of a deal stays until the history shows it, not an older one of the same deal", async () => {
+  const older = decided("NO_COSTS", "a1", TODAY, { subject: "D-001042", askedAt: noCosts.askedAt - 1 });
+  mock.answers.set(DECIDED, pastPage([older], { olderThan: TODAY }));
+  show([noCosts]);
+  press("Confirm nothing was spent");
+  await send("Confirm nothing was spent");
+  await openHistory();
+  expect(text()).toMatch(/You decided just now.*D-001042.*Today.*D-001042/);
+  // The server's own time of the answer, which this computer's clock need not agree with.
+  const first = pastPage([{ ...older, decidedAt: TODAY + 1, askedAt: noCosts.askedAt }], { olderThan: TODAY + 1 });
+  push(DECIDED, byPage(first));
+  expect(text()).toContain("You decided just now");
+  push(DECIDED, byPage(first, pastPage([])));
+  expect(count("D-001042")).toBe(1);
+  expect(text()).not.toContain("You decided just now");
+});
+
 test("an answer given now is shown until the history has it, and then only once", async () => {
   show([price]);
   press("Refuse");
@@ -337,7 +410,7 @@ test("an answer given now is shown until the history has it, and then only once"
   push(DECIDED, pastPage([]));
   expect(count("Kia Sportage")).toBe(1);
   expect(text()).not.toContain(NOTHING);
-  push(DECIDED, pastPage([decided("PROFIT", "p1", NOW, { vehicleLabel: "Kia Sportage", amount: 15400, outcome: "REFUSED" })]));
+  push(DECIDED, pastPage([decided("PROFIT", "p1", NOW, { askedAt: price.askedAt, vehicleLabel: "Kia Sportage", amount: 15400, outcome: "REFUSED" })]));
   expect(count("Kia Sportage")).toBe(1);
   expect(text()).not.toContain("You decided just now");
   expect(text()).toContain("Refused by Rami");
@@ -352,6 +425,6 @@ test("two confirmations of one deal give way to the one the server keeps", async
   await send("Confirm nothing was spent");
   await openHistory();
   expect(count("D-001042")).toBe(2);
-  push(DECIDED, pastPage([decided("NO_COSTS", "a1", NOW, { subject: "D-001042" })]));
+  push(DECIDED, pastPage([decided("NO_COSTS", "a1", NOW, { askedAt: noCosts.askedAt, subject: "D-001042" })]));
   expect(count("nothing was spent")).toBe(1);
 });
