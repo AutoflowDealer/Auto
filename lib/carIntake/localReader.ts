@@ -1,4 +1,5 @@
 import { vehicleCells, type Box } from "./licenseGrid";
+import type { Worker as OcrWorker } from "tesseract.js";
 import type { CarGuess } from "./fields";
 import { validateVinChecksum } from "../vinHelpers";
 
@@ -77,6 +78,44 @@ function crop(src: HTMLCanvasElement, { x, y, w, h }: Box, scale: number) {
 }
 type Cell = keyof NonNullable<ReturnType<typeof vehicleCells>>;
 type Readings = Partial<Record<Cell, { text: string; confidence: number }>>;
+const OCR_LANGUAGE_TIMEOUT_MS = 60_000;
+
+async function runOcrLanguage(
+  signal: AbortSignal,
+  start: (onError: () => void) => Promise<OcrWorker>,
+  recognize: (worker: OcrWorker) => Promise<void>,
+) {
+  signal.throwIfAborted();
+  let worker: OcrWorker | undefined;
+  let stopped = false;
+  let rejectFailure: (reason: Error) => void = () => {};
+  // A language-load failure can reach errorHandler without settling createWorker.
+  const failure = new Promise<never>((_, reject) => { rejectFailure = reject; });
+  const stop = () => {
+    stopped = true;
+    rejectFailure(new Error("Licence reading stopped"));
+  };
+  const timer = setTimeout(stop, OCR_LANGUAGE_TIMEOUT_MS);
+  signal.addEventListener("abort", stop, { once: true });
+
+  async function read() {
+    const ready = await start(stop);
+    if (stopped) {
+      await ready.terminate();
+      return;
+    }
+    worker = ready;
+    await recognize(ready);
+  }
+
+  try {
+    await Promise.race([failure, read()]);
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
+    await worker?.terminate();
+  }
+}
 
 // A single misread glyph in a long dictionary word can still be shown as a suggestion.
 function dictionary(value: string, words: string[]) {
@@ -166,40 +205,40 @@ export async function readLicense(file: File, signal: AbortSignal) {
   const base = location.origin + assets;
   const parts: Readings = {};
   for (const lang of ["eng", "ara"]) {
-    signal.throwIfAborted();
-    const worker = await createWorker(lang, OEM.LSTM_ONLY, {
-      langPath: base.slice(0, -1),
-      corePath: base.slice(0, -1),
-      workerPath: base + "worker.min.js",
-      workerBlobURL: false,
-      cacheMethod: "none",
-      gzip: true,
-      errorHandler: () => {},
-    });
-    try {
-      for (const key of Object.keys(boxes) as Cell[]) {
-        if (["color", "fuel"].includes(key) !== (lang === "ara")) continue;
-        signal.throwIfAborted();
-        const whitelist =
-          key === "fuel"
-            ? "كهرباءديزلنبزيتغاهجن "
-            : key === "vin"
-              ? "0123456789ABCDEFGHJKLMNPRSTUVWXYZ"
-              : ["year", "plate", "engine", "seats"].includes(key)
-                ? "0123456789-"
-                : "";
-        await worker.setParameters({
-          tessedit_pageseg_mode: PSM.SINGLE_LINE,
-          tessedit_char_whitelist: whitelist,
-        });
-        const { data } = await worker.recognize(
-          crop(ctx.canvas, boxes[key], key === "fuel" ? 6 : 4),
-        );
-        parts[key] = { text: data.text, confidence: data.confidence };
-      }
-    } finally {
-      await worker.terminate();
-    }
+    await runOcrLanguage(
+      signal,
+      (errorHandler) => createWorker(lang, OEM.LSTM_ONLY, {
+        langPath: base.slice(0, -1),
+        corePath: base.slice(0, -1),
+        workerPath: base + "worker.min.js",
+        workerBlobURL: false,
+        cacheMethod: "none",
+        gzip: true,
+        errorHandler,
+      }),
+      async (worker) => {
+        for (const key of Object.keys(boxes) as Cell[]) {
+          if (["color", "fuel"].includes(key) !== (lang === "ara")) continue;
+          signal.throwIfAborted();
+          const whitelist =
+            key === "fuel"
+              ? "كهرباءديزلنبزيتغاهجن "
+              : key === "vin"
+                ? "0123456789ABCDEFGHJKLMNPRSTUVWXYZ"
+                : ["year", "plate", "engine", "seats"].includes(key)
+                  ? "0123456789-"
+                  : "";
+          await worker.setParameters({
+            tessedit_pageseg_mode: PSM.SINGLE_LINE,
+            tessedit_char_whitelist: whitelist,
+          });
+          const { data } = await worker.recognize(
+            crop(ctx.canvas, boxes[key], key === "fuel" ? 6 : 4),
+          );
+          parts[key] = { text: data.text, confidence: data.confidence };
+        }
+      },
+    );
   }
   return suggestions(parts);
 }

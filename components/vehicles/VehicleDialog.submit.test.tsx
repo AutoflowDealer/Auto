@@ -176,6 +176,39 @@ describe("SCRUM-939 vehicle wizard confirmation", () => {
     expect(mutations.get("vehicles:create")).not.toHaveBeenCalled();
   });
 
+  test("an unacknowledged approval request keeps its key after reopening", async () => {
+    vi.mocked(crypto.randomUUID).mockReturnValueOnce("00000000-0000-4000-8000-000000000002");
+    const close = vi.fn();
+    const { rerender } = render(<VehicleDialog open onOpenChange={close} />);
+    const submit = mutations.get("vehicleEdits:requestCreate")!;
+    submit.mockRejectedValueOnce(new Error("Response lost"));
+
+    async function sendRequest() {
+      fillCreate();
+      await continueTo("VehicleWizardDetails");
+      await continueTo("VehicleWizardAcquisitionCost");
+      await continueTo("Photos");
+      await continueTo("VehicleWizardAvailability");
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "SubmitForApproval" })); });
+    }
+
+    await sendRequest();
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+    rerender(<VehicleDialog open={false} onOpenChange={close} />);
+    rerender(<VehicleDialog open onOpenChange={close} />);
+    await sendRequest();
+
+    expect(submit).toHaveBeenCalledTimes(2);
+    expect(submit.mock.calls[1][0].idempotencyKey).toBe(submit.mock.calls[0][0].idempotencyKey);
+    expect(close).toHaveBeenCalledWith(false);
+    rerender(<VehicleDialog open={false} onOpenChange={close} />);
+    rerender(<VehicleDialog open onOpenChange={close} />);
+    await sendRequest();
+    expect(submit).toHaveBeenCalledTimes(3);
+    expect(submit.mock.calls[2][0].idempotencyKey).not.toBe(submit.mock.calls[0][0].idempotencyKey);
+  });
+
   test("edit mode still saves through its submit button", async () => {
     const vehicle: Doc<"vehicles"> = {
       _id: "vehicle_1" as Id<"vehicles">, _creationTime: 1, orgId: "org_1" as Id<"organizations">,

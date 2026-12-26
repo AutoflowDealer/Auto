@@ -117,6 +117,7 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
   // id, so a per-attempt key would let a lost response capitalize the same car
   // twice. VIN cannot stand in for this — it is optional.
   const createVehicleKeyRef = useRef<string | null>(null);
+  // Keep the request key across close and reopen until the server acknowledges it.
   const reviewKeyRef = useRef<string | null>(null);
   const updateVehicle = useMutation(api.vehicles.update);
   const requestCreate = useMutation(api.vehicleEdits.requestCreate);
@@ -185,7 +186,6 @@ export function VehicleDialog({ open, onOpenChange, vehicle, canCreate = false, 
 
   useEffect(() => {
     if (open) setWizardStep(0);
-    reviewKeyRef.current = null;
     setCustomFieldValues({});
     setIntake([]);
     if (vehicle && open) {
