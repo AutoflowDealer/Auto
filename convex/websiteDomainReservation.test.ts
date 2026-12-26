@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import { HOST, publishedDealer } from "../test-utils/websiteDoorFixture";
-import { WEBSITE_DOMAIN_TARGET, validateCustomDomain, validateSubdomainSlug } from "./websiteConfig";
+import { WEBSITE_DOMAIN_TARGET, normalizedWebsiteHost, validateCustomDomain, validateSubdomainSlug } from "./websiteConfig";
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: { limit: vi.fn().mockResolvedValue({ ok: true }) },
@@ -32,6 +32,13 @@ test("checking or saving the fallback address leaves the existing published site
   expect(await domains()).toEqual(before);
   expect(await t.query(api.websites.resolveDomain, { host: HOST })).toBeTruthy();
   expect(await t.query(api.websites.resolveDomain, { host: WEBSITE_DOMAIN_TARGET })).toBeNull();
+});
+
+test("analytics coalesces the platform redirect only, preserving exact dealer hosts", () => {
+  expect(normalizedWebsiteHost("WWW.AutoFlowDealer.com:443")).toBe("autoflowdealer.com");
+  expect(normalizedWebsiteHost("autoflowdealer.com")).toBe("autoflowdealer.com");
+  expect(normalizedWebsiteHost("www.bloomcars.autoflowdealer.com")).toBe("www.bloomcars.autoflowdealer.com");
+  expect(normalizedWebsiteHost("www.dealer.example")).toBe("www.dealer.example");
 });
 
 test("public pages and analytics only resolve the exact deployed host", async () => {

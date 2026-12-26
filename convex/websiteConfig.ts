@@ -125,7 +125,9 @@ export const WEBSITE_FORM_TYPES = [
 
 export function normalizedWebsiteHost(host: string): string {
   // An external hostname is verified individually. www and the apex have distinct ownership records.
-  return host.trim().toLowerCase().replace(/:\d+$/, "");
+  const normalized = host.trim().toLowerCase().replace(/:\d+$/, "");
+  // AutoFlow alone redirects its apex to www while analytics is configured with the apex.
+  return normalized === "www." + WEBSITE_PLATFORM_DOMAIN ? WEBSITE_PLATFORM_DOMAIN : normalized;
 }
 
 export function normalizedCustomDomain(domain: string): string {
