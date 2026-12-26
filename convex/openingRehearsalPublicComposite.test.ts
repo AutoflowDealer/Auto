@@ -24,7 +24,10 @@ type Defect =
   | "amount"
   | "recoverable-amount"
   | "expense"
-  | "payroll"
+  | "payroll-draft"
+  | "payroll-planned"
+  | "payroll-approved"
+  | "payroll-native-approved"
   | "management"
   | "credit"
   | "identity"
@@ -89,6 +92,10 @@ async function execute(defect?: Defect) {
   >;
   type Row = Record<string, unknown>;
   const calls: string[] = [];
+  const payrollRuns: unknown[] = [];
+  const plannedOrgs = new Set<unknown>();
+  const approvedRuns = new Set<unknown>();
+  const paidRuns = new Set<unknown>();
   let currentOrg: unknown, currentPlan: unknown;
   let currentApproved = false;
   let nativeUseOrg: unknown;
@@ -120,7 +127,7 @@ async function execute(defect?: Defect) {
       if (
         defect === "refusal" &&
         name === "payroll:payRun" &&
-        calls.filter((value) => value === name).length === 2
+        paidRuns.has(args.runId)
       )
         throw new Error(
           "Synthetic transport failure, not the required business refusal",
@@ -139,6 +146,10 @@ async function execute(defect?: Defect) {
           return "synthetic-sdk-accepted";
         throw error;
       }
+      if (name === "payroll:createRun") payrollRuns.push(result);
+      if (name === "payroll:setAdvancePlan") plannedOrgs.add(args.orgId);
+      if (name === "payroll:approveRun") approvedRuns.add(args.runId);
+      if (name === "payroll:payRun") paidRuns.add(args.runId);
       if (name === "memberships:updateRole")
         roleUpdatesByOrg.set(args.orgId, (roleUpdatesByOrg.get(args.orgId) ?? 0) + 1);
       if (defect === "native-role-overgrant" && name === "memberships:getMyMembership" &&
@@ -264,10 +275,20 @@ async function execute(defect?: Defect) {
         value.items[0].amountDueMinor = "11001";
         return value;
       }
-      if (defect === "payroll" && name === "payroll:listRunItems") {
-        const value = structuredClone(result) as Row[];
-        value[0].netMinor = 20003;
-        return value;
+      if (name === "payroll:listRunItems") {
+        const approved = approvedRuns.has(args.runId);
+        const planned = plannedOrgs.has(args.orgId);
+        const primaryRun = args.runId === payrollRuns[0];
+        if (
+          (defect === "payroll-draft" && primaryRun && !planned) ||
+          (defect === "payroll-planned" && primaryRun && planned && !approved) ||
+          (defect === "payroll-approved" && primaryRun && approved) ||
+          (defect === "payroll-native-approved" && args.runId === payrollRuns[1] && approved)
+        ) {
+          const value = structuredClone(result) as Row[];
+          value[0].netMinor = 20003;
+          return value;
+        }
       }
       if (
         defect === "management" &&
@@ -311,6 +332,24 @@ test("opening composite fixes Date while scheduler callbacks remain real", async
   await new Promise<void>(resolve => setTimeout(resolve, 0));
   expect(Date.now()).toBe(harnessDate);
 }, 1000);
+
+test.each([
+  ["payroll-draft", "native payroll netMinor before instruction", 0, "UNPROVEN"],
+  ["payroll-planned", "native payroll planned netMinor", 0, "UNPROVEN"],
+  ["payroll-approved", "native payroll netMinor", 1, "UNPROVEN"],
+  ["payroll-native-approved", "native payroll netMinor", 2, "PASS"],
+] as const)("stops %s corruption before paying the affected run", async (defect, label, approvals, containment) => {
+  const { results, calls } = await execute(defect);
+  expect(results).toMatchObject([
+    { id: "S858-OPENING", status: "FAIL", detail: `Opening assertion refused: ${label}` },
+    { id: "S858-CONTAINMENT", status: containment },
+  ]);
+  expect(calls.filter(name => name === "payroll:setAdvancePlan")).toHaveLength(defect === "payroll-planned" ? 1 : approvals);
+  expect(calls.filter(name => name === "payroll:approveRun")).toHaveLength(approvals);
+  // Only the successful first run and its refused replay can precede a native-use fault.
+  expect(calls.filter(name => name === "payroll:payRun")).toHaveLength(approvals === 2 ? 2 : 0);
+  expect(summarize(results).complete).toBe(false);
+}, 30000);
 
 test("independent opening containment executes when subsequent native use fails", async () => {
   const { results } = await execute("native-consumer-ap");
@@ -434,7 +473,6 @@ test.each([
   ["amount", "S858-OPENING", "opening debit"],
   ["recoverable-amount", "S858-OPENING", "Opening minor-unit readback unavailable"],
   ["expense", "S858-OPENING", "no fake sale or expense"],
-  ["payroll", "S858-OPENING", "native payroll netMinor"],
   ["management", "S858-CONTAINMENT", "future management recognition zero"],
   ["credit", "S858-CONTAINMENT", "identified receipt denomination"],
 ] as const)(

@@ -684,7 +684,11 @@ async function settleOpening(must, fixture) {
     orgId, advanceId: sourceFor("advance"), expectedRevision: 0, expectedRecoveredMinor: 0,
     installments: [{ date: Date.UTC(year, month, 1), amount: 30.001 }],
   });
-  const review = { reviewed: (await slips()).map(slip => id(slip.reviewKey)) };
+  const planned = await slips();
+  equal(planned.length, 1, "one planned payslip");
+  equal(planned[0].advanceDeductionMinor, 30001, "native payroll planned deduction");
+  equal(planned[0].netMinor, 20002, "native payroll planned netMinor");
+  const review = { reviewed: planned.map(slip => id(slip.reviewKey)) };
   await must("mutation", "payroll:approveRun", { orgId, runId, ...review });
   const payslips = await slips();
   equal(payslips.length, 1, "one actual employee payslip");
