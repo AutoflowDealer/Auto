@@ -44,8 +44,8 @@ export function AnswerDialog({ title, about, note, ok, block, advisory, prepare,
   const reason = useRef<HTMLParagraphElement>(null);
   // Sending switched the fields off, and the keyboard with them: it goes on from the reason.
   useEffect(() => {
-    if (refused) reason.current?.focus();
-  }, [refused]);
+    if (refused && !sending) reason.current?.focus();
+  }, [refused, sending]);
 
   async function finish(send: PreparedAnswer["send"]): Promise<boolean> {
     try {
@@ -53,7 +53,7 @@ export function AnswerDialog({ title, about, note, ok, block, advisory, prepare,
       toast.success(done);
       return true;
     } catch (error) {
-      reportWidgetError("market-answer", error);
+      reportWidgetError("market-answer", new Error("Market answer failed"));
       setConfirmed(null);
       setRefused({ why: refusalOf(error) });
       return false;

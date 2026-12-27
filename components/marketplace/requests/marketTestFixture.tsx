@@ -17,6 +17,7 @@ const PROFILE = "marketplaceDealers:getMyProfile";
 const server = vi.hoisted(() => ({
   rows: {} as Record<string, unknown>,
   asked: new Set<string>(),
+  report: vi.fn(),
   sent: [] as [string, Record<string, unknown>][],
   answer: (): Promise<unknown> => Promise.resolve(null),
 }));
@@ -39,7 +40,7 @@ vi.mock("convex/react", async () => {
   };
 });
 vi.mock("@/components/ui/sonner", () => ({ toast: { success: () => {}, error: () => {} } }));
-vi.mock("@/components/layout/OptionalWidgetBoundary", () => ({ reportWidgetError: () => {} }));
+vi.mock("@/components/layout/OptionalWidgetBoundary", () => ({ reportWidgetError: server.report }));
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org-a" }) }));
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({
@@ -69,6 +70,7 @@ const said = (kind: string) => ({ kind, createdAt: NOW });
 
 beforeEach(() => {
   server.asked.clear();
+  server.report.mockClear();
   server.sent = [];
   server.answer = () => Promise.resolve(null);
   server.rows = { [REQUESTS]: [request()], [TRADES]: [], "orgSettings:get": null };

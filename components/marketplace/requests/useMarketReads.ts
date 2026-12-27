@@ -16,14 +16,14 @@ const LET_GO_MS = 50;
 
 /** A failure is handed back, never shown as an empty list, and reported once. */
 function useRead(widget: string, answers: Record<string, unknown>) {
-  const failure = Object.values(answers).find((answer): answer is Error => answer instanceof Error);
+  const failed = Object.values(answers).some(answer => answer instanceof Error);
   useEffect(() => {
-    if (failure) reportWidgetError(widget, failure);
-  }, [widget, failure]);
+    if (failed) reportWidgetError(widget, new Error("Market read failed"));
+  }, [widget, failed]);
   return function read<T>(name: string, retry: () => void): Read<T> {
     const answer = answers[name];
     if (answer === undefined) return { state: "loading" };
-    return answer instanceof Error ? { state: "failed", error: answer, retry } : { state: "ready", data: answer as T };
+    return answer instanceof Error ? { state: "failed", error: new Error("Market read failed"), retry } : { state: "ready", data: answer as T };
   };
 }
 
