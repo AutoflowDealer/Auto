@@ -4,7 +4,7 @@ import { mutation } from "./functions";
 import { internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
 import { PERMISSIONS } from "./utils/permissions";
-import { requireTenantAuth } from "./utils/tenancy";
+import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { refreshDealerBadges, checkMarketplaceQuota, consumeMarketplaceLead, getOwnProfile } from "./marketplaceDealers";
 import { calculateUnifiedMurabaha } from "../lib/financing";
 import { assertFiniteNumber } from "./utils/money";
@@ -52,8 +52,8 @@ async function buildFinanceOffer(
   orgId: Id<"organizations">,
   args: { vehiclePrice: number; downPayment: number; termMonths: number; financeCompanyId: Id<"financeCompanies">; expiresAt?: number }
 ): Promise<FinanceOffer> {
-  const company = await ctx.db.get(args.financeCompanyId);
-  if (!company || company.orgId !== orgId || !company.isActive) {
+  const company = await requireOwnedRow(ctx, orgId, "financeCompanies", args.financeCompanyId, "Finance company not found.");
+  if (!company.isActive) {
     throw new ConvexError("Finance company not found.");
   }
   const orgCurrency = await getOrgCurrency(ctx, orgId);
@@ -191,7 +191,9 @@ export const respond = mutation({
     note: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MARKETPLACE_RESPOND]);
+    const { user } = await requireTenantAuth(ctx, args.orgId, args.vehicleId
+      ? [PERMISSIONS.MARKETPLACE_RESPOND, PERMISSIONS.VIEW_VEHICLES]
+      : [PERMISSIONS.MARKETPLACE_RESPOND]);
 
     // A dealer may only respond to requests actually routed to them — never
     // the full request pool. See master plan A9.
@@ -236,8 +238,9 @@ export const respond = mutation({
     }
 
     if (args.vehicleId) {
-      const vehicle = await ctx.db.get(args.vehicleId);
-      if (!vehicle || vehicle.orgId !== args.orgId || vehicle.isDeleted) {
+      // The inventory may change after review. Check stock before using a lead.
+      const vehicle = await requireOwnedRow(ctx, args.orgId, "vehicles", args.vehicleId, "Vehicle not found.");
+      if (vehicle.isDeleted || vehicle.status !== "AVAILABLE") {
         throw new ConvexError("Vehicle not found.");
       }
     }

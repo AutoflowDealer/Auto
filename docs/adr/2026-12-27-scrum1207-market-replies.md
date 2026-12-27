@@ -4,7 +4,7 @@ SCRUM-1207, Market Requests 4.5. Applies to the reply path before the redesigned
 
 ## Decision
 
-A member with marketplace:respond can answer a request routed to their dealership once. A pass also uses one lead on a metered plan. Other matched dealerships keep their own turn. The reply grants no inventory access and does not reveal the buyer's phone number. Contact access remains a separate buyer action.
+A member with marketplace:respond can answer a request routed to their dealership once. A pass also uses one lead on a metered plan. Other matched dealerships keep their own turn. Attaching a vehicle requires view:vehicles and an available, undeleted vehicle owned by the dealership at submission. A member without that permission can still pass, offer to source or describe a similar car without a vehicle ID. The reply grants no inventory access and does not reveal the buyer's phone number. Contact access remains a separate buyer action.
 
 The response mutation reads the routed match, the buyer's status and the first existing reply for this request and dealership before it writes. The compound index bounds the lookup to the request and dealership. The list and mutation apply the expiry sweep's strict cutoff to OPEN and MATCHED requests even before the sweep runs. A cached list can outlive that cutoff, so the mutation checks again. A first match is enough even when historical duplicates exist. This follows the pending-offer check in marketplaceTradeIns.makeOffer, with a different scope because several dealers can receive the same buyer request.
 

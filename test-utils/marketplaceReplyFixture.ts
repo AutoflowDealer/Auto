@@ -8,7 +8,7 @@ export const CAN_SOURCE_REPLY = {
   sourcingRange: { minJod: 15000, maxJod: 18000, etaDays: 14 },
 };
 
-export async function seedDealerOrg(t: ReturnType<typeof convexTestWithComponents>, opts?: { name?: string }) {
+export async function seedDealerOrg(t: ReturnType<typeof convexTestWithComponents>, opts?: { name?: string; inventory?: boolean }) {
   const orgId = await t.run((ctx) =>
     ctx.db.insert("organizations", { name: opts?.name ?? "Dealer Org", createdAt: Date.now() })
   );
@@ -16,7 +16,7 @@ export async function seedDealerOrg(t: ReturnType<typeof convexTestWithComponent
     ctx.db.insert("users", { clerkId: `sales_${orgId}`, email: `sales_${orgId}@test.com`, name: "Sales Rep" })
   );
   const roleId = await t.run((ctx) =>
-    ctx.db.insert("roles", { orgId, name: "SALES", permissions: ["marketplace:respond"] })
+    ctx.db.insert("roles", { orgId, name: "SALES", permissions: opts?.inventory ? ["marketplace:respond", "view:vehicles"] : ["marketplace:respond"] })
   );
   await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId, roleId }));
   await t.run((ctx) =>
