@@ -53,6 +53,36 @@ test("no connection control without domain permission", () => {
   expect(screen.queryByLabelText("Domain name")).toBeNull();
 });
 
+test.each([
+  { token: undefined }, { token: "" }, { token: " " }, { token: 42 },
+  { hostname: undefined }, { hostname: " " }, { hostname: 42 },
+])("invalid removal details (%j) never offer disconnect", invalid => {
+  server.rows["subscriptions:getMySubscription"] = { plan: "starter", status: "active", planDetails: PLANS.starter };
+  server.rows["ownedDomains:removalInfo"] = { hostname: host, token, removing: false, ...invalid };
+  render(<WebsitePage />);
+  expect(screen.queryByRole("button", { name: /^Disconnect$/ })).toBeNull();
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(server.sent).toHaveLength(0);
+});
+
+test("a new token requires fresh confirmation after a downgrade", async () => {
+  server.rows["subscriptions:getMySubscription"] = { plan: "starter", status: "active", planDetails: PLANS.starter };
+  server.rows["ownedDomains:removalInfo"] = { hostname: host, token, removing: false };
+  render(<WebsitePage />);
+  click(/^Disconnect$/);
+  act(() => {
+    server.rows["ownedDomains:removalInfo"] = { hostname: host, token: "replacement", removing: false };
+    server.version++;
+    server.listeners.forEach(listener => listener());
+  });
+  click(/^Disconnect$/);
+  expect(server.sent).toHaveLength(0);
+  click(/^Disconnect$/);
+  await waitFor(() => expect(server.sent).toEqual([
+    ["ownedDomains:manage", { orgId: "org-a", token: "replacement", remove: true }],
+  ]));
+});
+
 test("a downgrade leaves only confirmed removal for a connected address", async () => {
   server.rows["subscriptions:getMySubscription"] = { plan: "starter", status: "active", planDetails: PLANS.starter };
   server.rows["ownedDomains:removalInfo"] = { hostname: host, token, removing: false };

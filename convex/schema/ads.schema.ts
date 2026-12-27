@@ -100,10 +100,20 @@ export const signalKind = v.union(
   v.literal("qualifiedCost"), v.literal("qualification"), v.literal("expensive"), v.literal("efficient"),
 );
 export const signalCopy = v.object({ en: v.string(), ar: v.string() });
+export const adDetail = v.object({
+  adId: v.string(), metaCampaignId: v.string(), spendMinor: v.number(),
+  settings: v.record(v.string(), v.string()),
+  metrics: v.record(v.string(), v.number()),
+  events: v.record(v.string(), v.number()),
+  platforms: v.array(v.object({ name: v.string(), spendMinor: v.number(),
+    impressions: v.optional(v.number()), clicks: v.optional(v.number()), starts: v.optional(v.number()) })),
+});
+
 export const signalEvidence = v.object({
   campaignId: v.id("adCampaigns"), kind: signalKind,
   value: v.number(), average: v.number(), count: v.number(), since: v.string(), until: v.string(),
   copy: v.optional(signalCopy),
+  experiment: v.optional(v.union(v.literal("model"), v.literal("appointment"), v.literal("quote"))),
 });
 
 export const adsTables = {
@@ -153,6 +163,7 @@ export const adsTables = {
     // D9: spend and leads keep separate freshness clocks; each moves only on a successful sync.
     lastSpendSyncAt: v.optional(v.number()),
     lastSpendAttemptStartedAt: v.optional(v.number()),
+    details: v.optional(v.array(adDetail)),
     spendWindow: v.optional(v.object({
       since: v.string(), until: v.string(), currency: v.string(), generation: v.number(), identityVersion: v.number(),
       selectionVersion: v.number(),

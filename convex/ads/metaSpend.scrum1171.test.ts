@@ -171,3 +171,60 @@ test("counts a lead that qualified before being lost and uses spend from the sam
   expect(await read()).toMatchObject({ conversations: null, costPerConversationMinor: null,
     attribution: { leads: 1, qualified: 0, qualificationRate: 0 } });
 });
+
+test("full-period metrics and ad settings are verified separately and never replace or mix spend", async () => {
+  const s = await connectedAdsOrg(modules);
+  const orgId = s.orgId;
+  await s.owner.mutation(api.ads.metaOwnershipCheck.confirmIdentity, { orgId, pageId: OUR_PAGE });
+  const rows = [spendRow("9001", "1.20", "2026-12-23", "2"), spendRow("9001", "2.80")];
+  let wrong = false;
+  let throttle = false;
+  const foreign = { ...theirs("9101"), campaign_id: "72" };
+  const calls = adsGraph({ "1001": [{ ...ours("9001"), campaign_id: "71" }, foreign] }, ({ url }) => {
+    if (url.pathname.endsWith("/act_1001")) return { body: { account_id: "1001", currency: "USD", timezone_name: "UTC" } };
+    if (url.pathname.endsWith("/9001")) return { body: {
+      id: "9001", account_id: "1001", adset_id: "12", campaign_id: "71", effective_status: "ACTIVE",
+      campaign: { id: "71", objective: "OUTCOME_ENGAGEMENT" },
+      adset: { id: "12", campaign_id: wrong ? "72" : "71", daily_budget: "500", targeting: {
+        age_min: 25, publisher_platforms: ["facebook", "instagram"], custom_audiences: [{ name: "SECRET" }],
+        geo_locations: { cities: [{ name: "Amman" }] },
+      } },
+    } };
+    if (!url.pathname.endsWith("/insights")) return;
+    if (url.searchParams.has("time_increment")) return { body: { data: rows } };
+    if (throttle && url.searchParams.has("breakdowns")) return { status: 429, body: { error: { code: 4 } } };
+    return { body: { data: [{ ...rows[0], ad_id: wrong ? "9101" : "9001", date_start: "2026-11-27",
+      date_stop: "2026-12-24", spend: "4.00", impressions: "100", reach: "65", frequency: "1.538462",
+      clicks: "20", publisher_platform: "facebook", video_play_actions: [{ value: "18" }] }] } };
+  });
+  await s.owner.action(api.ads.metaOwnershipCheck.checkAdOwnership, { orgId });
+  const [account] = await s.t.run(ctx => ctx.db.query("metaAdAccounts").collect());
+  const sync = () => s.t.action(internal.ads.metaSpend.syncAccount, { orgId, accountId: account._id });
+  const read = async () => (await s.owner.query(api.ads.metaSpend.dashboardSpend, { orgId }))[0].report?.campaigns[0];
+  expect(await sync()).toBe(true);
+  const campaign = await read();
+  expect(campaign).toMatchObject({ spendMinor: 400, ads: [{ adId: "9001", spendMinor: 400,
+    metrics: { reach: 65, impressions: 100, clicks: 20, frequency: 1.538462, video_play_actions: 18 },
+    events: { "onsite_conversion.messaging_conversation_started_7d": 2 },
+    settings: { set_daily_budget: "500", cities: "Amman", age_min: "25", effective_status: "ACTIVE" },
+    platforms: [{ name: "facebook", spendMinor: 400, impressions: 100, clicks: 20, starts: 2 }] }] });
+  expect(JSON.stringify(campaign)).not.toContain("SECRET");
+  expect(calls.some(c => c.url.href.includes("9101"))).toBe(false);
+  foreign.campaign_id = "71";
+  vi.setSystemTime(moment + 500);
+  expect(await sync()).toBe(true);
+  expect((await read())?.ads?.[0]).toMatchObject({ settings: {}, metrics: { reach: 65 } });
+  expect((await read())?.ads?.[0].settings).toEqual({});
+  foreign.campaign_id = "72";
+  throttle = true;
+  vi.setSystemTime(moment + 1000);
+  expect(await sync()).toBe(true);
+  expect(calls.at(-1)?.url.searchParams.get("breakdowns")).toBe("publisher_platform");
+  expect((await read())?.ads).toBeUndefined();
+  throttle = false;
+  wrong = true;
+  vi.setSystemTime(moment + 2000);
+  expect(await sync()).toBe(true);
+  expect((await read())?.ads?.[0]).toEqual({ adId: "9001", metaCampaignId: "71", spendMinor: 400,
+    settings: {}, metrics: {}, events: {}, platforms: [] });
+});

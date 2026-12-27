@@ -1,3 +1,4 @@
+import { adDetail } from "../schema/ads.schema";
 import { v } from "convex/values";
 import { internalQuery, type MutationCtx, type QueryCtx } from "../_generated/server";
 import { internalMutation } from "../functions";
@@ -111,7 +112,7 @@ export const publishSpend = internalMutation({
     accountId: v.id("metaAdAccounts"),
     ...attemptFields,
     result: v.union(v.object({ kind: v.literal("failed"), reason: v.string() }),
-      v.object({ kind: v.literal("ok"), window: spendWindowValidator, days: v.array(campaignDayValidator),
+      v.object({ kind: v.literal("ok"), details: v.optional(v.array(adDetail)), window: spendWindowValidator, days: v.array(campaignDayValidator),
         timeZone: v.string(), trackingSince: v.string(), mappingComplete: v.boolean(),
         ownedAdIds: v.optional(v.array(v.string())), ownedAdsComplete: v.optional(v.boolean()),
         links: v.array(v.object({ adId: v.string(), metaCampaignId: v.string() })) })),
@@ -162,6 +163,7 @@ export const publishSpend = internalMutation({
       return campaignId ? [{ adId, campaignId }] : [];
     });
     await ctx.db.patch(account._id, {
+      details: result.details,
       lastSpendSyncAt: now,
       lastSpendAttemptStartedAt: args.startedAt,
       spendWindow: { ...fence, ...result.window, currency: args.currency },

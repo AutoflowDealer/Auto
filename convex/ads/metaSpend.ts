@@ -1,6 +1,6 @@
 import { campaignSignals, freshWindow, type Signal } from "./adSignals";
 import { adviceClock, visibleAdvice } from "./adviceState";
-import { signalEvidence } from "../schema/ads.schema";
+import { adDetail, signalEvidence } from "../schema/ads.schema";
 import { v } from "convex/values";
 import { internalAction, query, type QueryCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
@@ -13,7 +13,7 @@ import { classifyById } from "./metaAdOwnership";
 import { openStoredMetaAdsToken } from "./metaAdsCrypto";
 import { logMetaAdsFailure, rethrowFixed } from "./metaConnectionErrors";
 import { findConnection, orgAccounts } from "./metaConnectionInternal";
-import { enumerateAccountAds, readAdsAccountTimeZone, readVerifiedAdSpend } from "./metaGraph";
+import { readAdDetails, enumerateAccountAds, readAdsAccountTimeZone, readVerifiedAdSpend } from "./metaGraph";
 import { requireMetaAdsPilotOrg } from "./metaPilot";
 import { groupCampaignDays, isCurrentSpendFence, MAX_SPEND_ROWS, reportingWindow, sumConversations, type DailySpend } from "./metaSpendData";
 import { hasReadHeadroom } from "../utils/transactionReadHeadroom";
@@ -92,9 +92,15 @@ export const syncAccount = internalAction({
         const campaign = links.get(ad.adId);
         links.set(ad.adId, campaign === undefined || campaign === ad.campaignId ? ad.campaignId : "");
       }
+      const shared = new Set(ads.value.filter(ad => !links.get(ad.adId)).map(ad => ad.campaignId ?? "*"));
+      const details = await readAdDetails(opened.token, { accountId: metaAccountId, currency, window }, rows,
+        links, shared, Math.min(deadline, Date.now() + 75_000), canRead).catch(error => {
+        logMetaAdsFailure("Meta ad details unavailable", error);
+        return undefined;
+      });
       const resolved = [...links].filter(([, campaign]) => campaign !== "");
       return await ctx.runMutation(internal.ads.metaSpendInternal.publishSpend, {
-        ...attempt, result: { kind: "ok", window, days, timeZone, trackingSince: nextDay,
+        ...attempt, result: { kind: "ok", window, days, details, timeZone, trackingSince: nextDay,
           mappingComplete: resolved.length === owned.length,
           ownedAdIds: owned, ownedAdsComplete,
           links: resolved.map(([adId, metaCampaignId]) => ({ adId, metaCampaignId })) },
@@ -155,7 +161,9 @@ async function accountSpend(ctx: QueryCtx, account: Doc<"metaAdAccounts">, conne
   }
   const daily = await windowRows(ctx, account.orgId, account._id, window);
   if (daily.length > MAX_SPEND_ROWS) return { ...state, report: null };
-  const cohort = currentSnapshot(connection, account) ? await readCampaignLeadCohort(ctx, account, budget) : null;
+  const snapshot = currentSnapshot(connection, account);
+  const details = snapshot && !syncFailed && freshWindow(account, Date.now()) ? account.details : undefined;
+  const cohort = snapshot ? await readCampaignLeadCohort(ctx, account, budget) : null;
   const { totalMinor, byCampaign, cohortSpend } = campaignTotals(daily, fetchedAt, account.currency, cohort);
   if (!Number.isSafeInteger(totalMinor)) return { ...state, report: null };
   const campaigns = [];
@@ -164,7 +172,10 @@ async function accountSpend(ctx: QueryCtx, account: Doc<"metaAdAccounts">, conne
     const campaign = await ctx.db.get(id);
     if (campaign?.orgId !== account.orgId || campaign.accountId !== account._id) return { ...state, report: null };
     const { spendMinor, conversations = null } = totals;
+    const ads = details?.filter(ad => ad.metaCampaignId === campaign.metaCampaignId &&
+      snapshot?.attribution.ads.some(link => link.campaignId === id && link.adId === ad.adId));
     campaigns.push({
+      ads: ads?.length && ads.reduce((sum, ad) => sum + ad.spendMinor, 0) === spendMinor ? ads : undefined,
       id, name: campaign.name, spendMinor, conversations,
       costPerConversationMinor: costPerResult(spendMinor, conversations),
       attribution: campaignAttribution(cohort, id, cohortSpend.get(id) ?? 0),
@@ -198,7 +209,7 @@ export const dashboardSpend = query({
       until: v.string(),
       fetchedAt: v.number(),
       totalMinor: v.number(),
-      campaigns: v.array(v.object({ id: v.id("adCampaigns"), name: v.string(), spendMinor: v.number(),
+      campaigns: v.array(v.object({ ads: v.optional(v.array(adDetail)), id: v.id("adCampaigns"), name: v.string(), spendMinor: v.number(),
         conversations: v.union(v.number(), v.null()), costPerConversationMinor: v.union(v.number(), v.null()),
         attribution: v.union(v.null(), v.object({ since: v.string(), leads: v.number(), qualified: v.number(),
           qualificationRate: v.union(v.number(), v.null()), sales: v.union(v.number(), v.null()),
