@@ -320,3 +320,95 @@ test.each([true,false])("a translated retry keeps its original business day afte
   else expect(retry.kind).toBe("blocked");
   expect(await expenses()).toHaveLength(completed ? 2 : 0);
 });
+
+test.each([
+  ["صرف ٥ بنزين نقدا", "paid 5 fuel cash"],
+  ["صرف ٥ بنزين نقدا", "spent 5 petrol cash"],
+  ["صرف ٥ بنزين نقدا", "دفعت ٥ بنزين نقدا"],
+  ["صرف ٥ بنزين نقدا", "صرفت ٥ بنزين كاش"],
+  ["صرف ٥ بنزين نقدا", "دفعنا ٥ بنزين نقدا"],
+  ["قبض ٢٥ على Installment 7 نقدا", "receipt 25 for Installment 7 cash"],
+  ["receive 25 for Installment 7 cash", "سجل قبض ٢٥ على Installment 7 نقدا"],
+])("standalone retry recovers the saved result for %s then %s", async (first, next) => {
+  const { t, d, debt, review, net } = await setup();
+  await debt();
+  const { confirm } = await review(first);
+  const saved = await confirm();
+  expect(saved.kind).toBe("done");
+  const ledger = () => t.run(async ctx => ({
+    payments: await ctx.db.query("collectionPayments").collect(),
+    bills: await ctx.db.query("expenses").collect(),
+    journals: await ctx.db.query("journalEntries").collect(),
+  }));
+  const before = await ledger();
+  expect(before.payments.length + before.bills.length).toBe(1);
+  const caller = t.withIdentity({ subject: d.subject });
+  const args = { orgId: d.orgId, ar: false, requestId: crypto.randomUUID(), message: next };
+  expect(await caller.action(api.dealerAssistant.send, args)).toEqual(saved);
+  expect(await caller.action(api.dealerAssistant.send, args)).toEqual(saved);
+  expect(await ledger()).toEqual(before);
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("standalone payment still requires a method, confirmation and current permission", async () => {
+  const { t, roleId, review, send, expenses, net } = await setup();
+  for (const bad of ["paid 5 fuel", "paid 5 fuel card", "receipt 25 cash", "paid 5 tell a joke cash"]) {
+    expect((await send(bad)).kind).toBe("blocked");
+  }
+  const cancelled = await review("paid 5 fuel cash");
+  expect((await cancelled.confirm("confirm")).kind).toBe("review");
+  expect((await cancelled.confirm("cancel")).kind).toBe("cancelled");
+  expect(await expenses()).toHaveLength(0);
+  const current = await review("دفعت ٥ بنزين نقدا");
+  expect((await current.confirm()).kind).toBe("done");
+  await t.run(ctx => ctx.db.patch(roleId, { permissions: [] }));
+  expect((await send("spent 5 fuel cash")).kind).toBe("blocked");
+  expect(await expenses()).toHaveLength(1);
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test.each([false, true])("standalone review fails after a direct settlement, restored=%s", async restored => {
+  const { t, d, debt, review } = await setup();
+  const id = await debt();
+  const { confirm } = await review("receipt 25 for Installment 7 cash");
+  const { reopenLegacyReceivableDebt } = await import("./collections/receivableState");
+  await t.run(async ctx => {
+    // Model the legacy mirror decrease in paymentIntents without a revision bump.
+    await ctx.db.patch(id, { outstandingAmount: 90, status: "PARTIALLY_PAID" });
+    if (restored) await reopenLegacyReceivableDebt(ctx, {
+      orgId: d.orgId, receivableId: id, amountMinor: 10000, currency: "JOD", now: Date.now(),
+    });
+  });
+  expect((await t.run(ctx => ctx.db.get(id)))?.outstandingAmount).toBe(restored ? 100 : 90);
+  expect((await confirm()).kind).toBe("blocked");
+  expect(await t.run(ctx => ctx.db.query("collectionPayments").take(1))).toHaveLength(0);
+});
+
+test("a standalone retry after a currency change or expiry cannot silently pay", async () => {
+  const { t, review, send, expenses } = await setup();
+  const { confirm } = await review("paid 5 fuel cash");
+  expect((await confirm()).kind).toBe("done");
+  await t.run(async ctx => {
+    const settings = (await ctx.db.query("orgSettings").first())!;
+    await ctx.db.patch(settings._id, { currency: "USD" });
+  });
+  expect((await send("صرف ٥ بنزين نقدا")).kind).toBe("blocked");
+  vi.setSystemTime(Date.now() + 610_000);
+  expect((await send("صرف ٥ بنزين نقدا")).kind).toBe("review");
+  expect(await expenses()).toHaveLength(1);
+});
+
+test("a translated receipt retry after debt reopening does not collect again", async () => {
+  const { t, d, debt, review, send } = await setup();
+  const id = await debt();
+  const { confirm } = await review("receipt 25 for Installment 7 cash");
+  const original = await confirm();
+  expect(original.kind).toBe("done");
+  const { reopenLegacyReceivableDebt } = await import("./collections/receivableState");
+  await t.run(ctx => reopenLegacyReceivableDebt(ctx, {
+    orgId: d.orgId, receivableId: id, amountMinor: 25000, currency: "JOD", now: Date.now(),
+  }));
+  expect(await send("قبض ٢٥ على Installment 7 نقدا")).toEqual(original);
+  expect((await t.run(ctx => ctx.db.get(id)))?.outstandingAmount).toBe(100);
+  expect(await t.run(ctx => ctx.db.query("collectionPayments").collect())).toHaveLength(1);
+});

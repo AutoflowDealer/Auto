@@ -35,13 +35,17 @@ export type Item =
       category: NonPrepaidExpenseCategory | null; categoryAr: string; method: "CASH" | "BANK_TRANSFER" | "CARD" | null; bank?: string };
 const info = /^(?:show deal|deal info|deal status|status of deal|معلومات (?:عن |بخصوص )?(?:ال)?صفق[ةه]|حالة (?:ال)?صفق[ةه]|اعرض (?:ال)?صفق[ةه]) (?:رقم )?((?:(?:d-?|#) ?)?\d{1,15})[؟?]?$/u;
 
+// Route every explicit payment and receipt through the same review and
+// replay lookup, even when a request contains just one operation.
+const movement = /^(?:سجل |اضف )?(?:(paid|spent|صرف|صرفت|دفعت|دفعنا)|(receipt|received?|collect(?:ed)?|قبض|استلمت)) /u;
+
 // Split only explicit separators and connectors followed by an operation.
 // A failure to parse even one clause rejects the whole request.
 export function clauses(input: string): string[] | null {
   const clean = words(input.replace(/\r?\n/gu, ";")).replace(/[.。]$/u, "");
   // words() collapses every run of whitespace to one space.
   const parts = clean.split(/(?:[;؛،]|,(?= )| then | ثم | (?:and |و ?)(?=(?:\d|قبض|استلم|صرف|دفعت|مصروف|معلومات|حالة |سجل |paid |spent |pending |unpaid |expense |receive|collect|deal info|show deal)))(?: ?(?:and |و(?=قبض|صرف|مصروف|دفعت|\d)|ثم ))?/u);
-  if (parts.length === 1 && !info.test(clean) && !/^(?:قبض|استلمت|صرف|receive|received|collect|collected)\s/u.test(clean)) return null;
+  if (parts.length === 1 && !info.test(clean) && !movement.test(clean)) return null;
   return parts.map(s => s.trim().replace(/[.]$/u, ""));
 }
 
@@ -53,14 +57,14 @@ export function parseItem(raw: string, currency: string, today: string): Item | 
   }
   let line = raw;
   let date = today;
-  const receipt = /^(?:سجل |اضف )?(?:receipt|received?|collected|collect|قبض|استلمت) /u.test(line);
+  const initial = movement.exec(line);
   // Never strip a date out of a bank's name. A date following the
   // bank method is ambiguous, so require it before the method.
   const day = /(?:^| )(today|yesterday|اليوم|امس|مبارح|\d{4}-\d\d-\d\d)(?= |$)/u.exec(line);
   if (day && / (?:bank transfer|card|حوالة|حواله|بطاقة|بطاقه)(?: |$)/u.test(line.slice(0, day.index))) return null;
   // A date can be part of a receivable name. Accept a date for a receipt
   // only immediately after the verb, before the amount.
-  if (receipt && day && !/^(?:سجل |اضف )?(?:receipt|received?|collected|collect|قبض|استلمت)$/u.test(line.slice(0, day.index))) return null;
+  if (initial?.[2] && day && day.index !== initial[0].length - 1) return null;
   if (day) {
     line = line.replace(day[0], "").trim();
     if (/^\d/u.test(day[1])) date = day[1];
@@ -73,12 +77,11 @@ export function parseItem(raw: string, currency: string, today: string): Item | 
   const bank = pay?.[2]?.trim();
   if ((method === "CASH" && bank) || (method && method !== "CASH" && !bank)) return null;
   if (pay) line = line.slice(0, pay.index);
-  const prefix = /^(?:سجل |اضف )?(paid|spent|صرف|صرفت|دفعت|دفعنا|receipt|received?|collected|collect|قبض|استلمت|pending expense|unpaid expense|مصروف معلق|مصروف غير مدفوع|expense|مصروف) /u.exec(line);
+  const action = movement.exec(line);
+  const prefix = action ?? /^(?:سجل |اضف )?(pending expense|unpaid expense|مصروف معلق|مصروف غير مدفوع|expense|مصروف) /u.exec(line);
   if (prefix) line = line.slice(prefix[0].length);
-  const verb = prefix?.[1] ?? "";
-  const incoming = /^(receipt|received?|collected|collect|قبض|استلمت)$/u.test(verb);
-  if (!method && (incoming || /^(paid|spent|صرف|صرفت|دفعت|دفعنا)$/u.test(verb))) return null;
-  if (method && /pending|unpaid|معلق|غير مدفوع/u.test(verb)) return null;
+  if (action && !method) return null;
+  if (method && /pending|unpaid|معلق|غير مدفوع/u.test(prefix?.[0] ?? "")) return null;
   const values = /^(\d{1,9}(?:[.٫]\d{1,3})?) (?:((?!for )[a-z]{3}|دينار|دنانير) )?(?:(for|from|على|عن|من) )?(.+)$/u.exec(line);
   // Currency is consumed only when explicitly supported. "for" is a preposition.
   if (!values) return null;
@@ -90,7 +93,7 @@ export function parseItem(raw: string, currency: string, today: string): Item | 
   if (!minor.ok || minor.minor <= 0) return null;
   const amount = minor.minor / 10 ** scale;
   const title = values[4].trim();
-  if (incoming) {
+  if (action?.[2]) {
     // Require a single explicit title delimiter. "From Home" is a possible
     // debt name, so never infer a shorter target from "receive 12 From Home".
     if (values[3] !== "for" && values[3] !== "على") return null;
