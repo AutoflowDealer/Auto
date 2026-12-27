@@ -35,7 +35,7 @@ export function visibleAdvice(connection: Connection, day: string, current: Sign
   for (const saved of today(connection, day)?.items ?? []) {
     const live = current.find(s => s.campaignId === saved.campaignId && s.kind === saved.kind &&
       s.since === saved.since && s.until === saved.until);
-    if (live) items.push(saved.copy ? { ...live, copy: saved.copy } : live);
+    if (live) items.push(saved.copy ? { ...live, copy: saved.copy, experiment: saved.experiment } : live);
   }
   return items;
 }

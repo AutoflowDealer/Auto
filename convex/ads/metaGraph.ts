@@ -12,7 +12,7 @@
  */
 
 import { parseCreativeSignals, type CreativeSignals } from "./metaAdOwnership";
-import { parseDailySpend, type DailySpend, type SpendWindow } from "./metaSpendData";
+import { adSettings, conversationStarts, decimalToMinor, deliveryFields, objectRow, readMetrics, videoFields, type AdDetail, parseDailySpend, type DailySpend, type SpendWindow } from "./metaSpendData";
 
 export const META_ADS_GRAPH_VERSION = "v25.0";
 const GRAPH_ORIGIN = "https://graph.facebook.com";
@@ -321,4 +321,81 @@ export async function readVerifiedAdSpend(
   return await readAllPages(url, token, (row) => parseDailySpend(row, scope, allowed), {
     maxPages: 10, deadline, canRead, adsRead: true,
   });
+}
+
+const settingsFields = [
+  "id,account_id,campaign_id,adset_id,name,status,effective_status,created_time,updated_time",
+  "creative{call_to_action_type,object_type}",
+  "campaign{id,status,effective_status,objective,buying_type,daily_budget,lifetime_budget,bid_strategy,special_ad_categories}",
+  "adset{id,campaign_id,name,status,effective_status,optimization_goal,billing_event,destination_type,start_time,end_time,daily_budget,lifetime_budget,bid_strategy,bid_amount,targeting}",
+].join(",");
+
+type DetailScope = { accountId: string; currency: string; window: SpendWindow };
+
+function verifiedTotals(rows: DailySpend[], links: Map<string, string>) {
+  const totals = new Map<string, AdDetail>();
+  for (const { adId, metaCampaignId, spendMinor } of rows) {
+    if (links.get(adId) !== metaCampaignId || !/^\d+$/.test(adId)) continue;
+    const entry = totals.get(adId) ?? { adId, metaCampaignId, spendMinor: 0, settings: {}, metrics: {}, events: {}, platforms: [] };
+    entry.spendMinor += spendMinor;
+    totals.set(adId, entry);
+  }
+  return [...totals.values()].filter(x => x.spendMinor > 0);
+}
+
+function periodRow(raw: unknown, scope: DetailScope, ads: AdDetail[]) {
+  const row = objectRow(raw);
+  const detail = ads.find(a => a.adId === row.ad_id && a.metaCampaignId === row.campaign_id);
+  const minor = decimalToMinor(row.spend, scope.currency);
+  if (!detail || minor === null || row.account_id !== scope.accountId || row.account_currency !== scope.currency ||
+    row.date_start !== scope.window.since || row.date_stop !== scope.window.until) return null;
+  return { detail, row, minor };
+}
+
+function platformTotals(rows: NonNullable<ReturnType<typeof periodRow>>[], detail: AdDetail) {
+  const parts = rows.filter(r => r.detail === detail);
+  const seen = new Set<string>();
+  const platforms: AdDetail["platforms"] = [];
+  for (const { row, minor } of parts) {
+    const name = row.publisher_platform;
+    if (typeof name !== "string" || !/^[a-z_]{1,32}$/.test(name) || seen.has(name)) return;
+    seen.add(name);
+    const count = (n: unknown) => typeof n === "string" && /^\d{1,15}$/.test(n) ? Number(n) : undefined;
+    platforms.push({ name, spendMinor: minor, impressions: count(row.impressions), clicks: count(row.clicks),
+      starts: conversationStarts(row.actions) });
+  }
+  if (platforms.length <= 10 && parts.reduce((sum, x) => sum + x.minor, 0) === detail.spendMinor) {
+    detail.platforms = platforms;
+  }
+}
+
+// Optional enrichment never substitutes account-wide figures. Reach and frequency are read once per full window.
+export async function readAdDetails(token: string, scope: DetailScope, daily: DailySpend[], links: Map<string, string>,
+  deadline: number, canRead: () => Promise<boolean>): Promise<AdDetail[] | undefined> {
+  const ads = verifiedTotals(daily, links);
+  if (!ads.length || ads.length > 20 || !/^\d+$/.test(scope.accountId)) return undefined;
+  const read = (fields: string[], platform = false) => readAllPages(
+    graphUrl(`/act_${scope.accountId}/insights`, {
+      fields: ["account_id,account_currency,ad_id,campaign_id,date_start,date_stop,spend,actions", ...fields].join(","),
+      level: "ad", time_range: JSON.stringify(scope.window), limit: "200",
+      filtering: JSON.stringify([{ field: "ad.id", operator: "IN", value: ads.map(a => a.adId) }]),
+      ...(platform ? { breakdowns: "publisher_platform" } : {}),
+    }), token, row => periodRow(row, scope, ads), { maxPages: 3, deadline, canRead, adsRead: true });
+  let result = await read([...deliveryFields, ...videoFields]);
+  if (result.kind === "failed" && result.reasonCode === "request_refused") result = await read(deliveryFields.slice(0, 12));
+  if (result.kind === "ok") {
+    for (const ad of ads) {
+      const matches = result.value.filter(r => r.detail === ad);
+      if (matches.length === 1 && matches[0].minor === ad.spendMinor) readMetrics(matches[0].row, ad);
+    }
+    const platforms = await read(["impressions", "clicks"], true);
+    if (platforms.kind === "ok") for (const ad of ads) platformTotals(platforms.value, ad);
+  } else if (result.kind === "lost" || result.reasonCode === "throttled") return undefined;
+  for (const ad of ads) {
+    if (Date.now() >= deadline || !(await canRead())) return undefined;
+    const settings = await getJson(graphUrl("/" + ad.adId, { fields: settingsFields }), token, true);
+    if (settings.kind === "ok") adSettings(settings.value, scope.accountId, ad);
+    else if (settings.kind === "lost" || settings.reasonCode === "throttled") break;
+  }
+  return JSON.stringify(ads).length < 120_000 ? ads : undefined;
 }

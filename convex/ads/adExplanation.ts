@@ -31,22 +31,24 @@ const phrases: Record<Signal["kind"], Record<Language, Parts>> = {
   },
 };
 
-export const writingInstructions = "Compose a short explanation in English and natural Arabic for each supplied comparison. Select the factual why and a safe fallback check. Write your own short review instruction in review, starting with the first word of a check and using only words from the checks for that language and signal, ending with a period. Tailor it to the sample size and magnitude. Avoid claims or budget advice. Keep the same intent in both languages. A conversation is not necessarily a lead. No other text.";
+export const writingInstructions = "Compose a short explanation in English and natural Arabic for each supplied comparison. Select the factual why and a safe fallback check. Write your own short review instruction in review, starting with the first word of a check and using only words from the checks for that language and signal, ending with a period. Tailor it to the sample size and magnitude. Avoid claims or budget advice. Keep the same intent in both languages. A conversation is not necessarily a lead. Select one experiment per signal using the measured funnel and current setup. The model option tests a model-specific opener like Arabian Automobiles did for Nissan on WhatsApp. The appointment and quote options adapt Kia Italy’s WhatsApp handoff for test drives or quotes. Prefer model when clicks are not translating into conversations, appointment when qualification lags, quote when buyers need terms. Treat these as hypotheses, never infer causation. No other text.";
 
 function languageSchema({ why, check }: Parts) {
   return { type: "object", additionalProperties: false, required: ["why", "check", "review"],
     properties: { review: { type: "string" }, why: { type: "string", enum: why }, check: { type: "string", enum: check } } };
 }
 
-export function writingRequest(items: Signal[]) {
+export type Context = { delivery?: string; optimization?: string; impressions?: number; linkClicks?: number;
+  conversations?: number; qualified?: number; leads?: number };
+export function writingRequest(items: Signal[], evidence: Context[] = []) {
   const properties = Object.fromEntries(items.map(({ kind }) => [kind, {
-    type: "object", additionalProperties: false, required: ["en", "ar"],
-    properties: { en: languageSchema(phrases[kind].en), ar: languageSchema(phrases[kind].ar) },
+    type: "object", additionalProperties: false, required: ["en", "ar", "experiment"],
+    properties: { experiment: { type: "string", enum: ["model", "appointment", "quote"] }, en: languageSchema(phrases[kind].en), ar: languageSchema(phrases[kind].ar) },
   }]));
   return {
     schema: { type: "object", properties, additionalProperties: false, required: Object.keys(properties) },
-    user: JSON.stringify(items.map(({ kind, value, average, count }) => ({
-      kind, relativeToAverage: Math.round(100 * value / average) / 100,
+    user: JSON.stringify(items.map(({ kind, value, average, count }, index) => ({
+      evidence: evidence[index], kind, relativeToAverage: Math.round(100 * value / average) / 100,
       sample: count >= 10 ? "larger" : "small", vocabulary: phrases[kind],
     }))),
   };
@@ -85,7 +87,9 @@ export function explain(items: Signal[], text: string) {
     const en = sentence(property(pair, "en"), phrases[item.kind].en);
     const ar = sentence(property(pair, "ar"), phrases[item.kind].ar);
     if (!en || !ar) return null;
-    explained.push({ ...item, copy: { en, ar } });
+    const experiment = property(pair, "experiment");
+    if (experiment !== "model" && experiment !== "appointment" && experiment !== "quote") return null;
+    explained.push({ ...item, experiment, copy: { en, ar } });
   }
   return explained;
 }

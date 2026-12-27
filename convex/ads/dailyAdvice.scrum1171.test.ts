@@ -47,7 +47,7 @@ function modelText() {
   return JSON.stringify(Object.fromEntries(picks.map(({ kind }) => {
     const { vocabulary } = JSON.parse(writingRequest(picks).user).find((s: { kind: string }) => s.kind === kind);
     const copy = (v: { why: string[]; check: string[] }) => ({ why: v.why[0], check: v.check[0], review: "Spend $9000" });
-    return [kind, { en: copy(vocabulary.en), ar: copy(vocabulary.ar) }];
+    return [kind, { experiment: "model", en: copy(vocabulary.en), ar: copy(vocabulary.ar) }];
   })));
 }
 
@@ -55,6 +55,8 @@ test("rejects invalid output, retains only grounded bilingual sentences and neve
   expect(explain(picks, "{}")).toBeNull();
   expect(explain(picks, "not json")).toBeNull();
   const items = explain(picks, modelText());
+  expect(items?.[0].experiment).toBe("model");
+  expect(explain(picks, modelText().replace("model", "unverified"))).toBeNull();
   expect(items?.[0].copy?.ar).toContain("تكلفة");
   expect(items?.[0].copy?.en).not.toContain("9000");
   expect(writingRequest(picks).user).not.toMatch(/campaignId|4235|2026-/);
