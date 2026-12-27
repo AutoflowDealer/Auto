@@ -32,6 +32,23 @@ test.beforeAll(async () => {
   expect(css).toContain("--background");
 });
 
+// Role paint uses its own two widths and a separate role-access-* artifact inventory.
+const marketWidths = [320, 390, 1440] as const;
+
+function checkMarketFrames(info: TestInfo) {
+  const expected = ["market-list", "market-review", "market-empty", "market-loading", "market-failed"].flatMap(state =>
+    ["en", "ar"].flatMap(locale => ["light", "dark"].flatMap(theme =>
+      marketWidths.map(width => `${state}-${locale}-${theme}-${width}.png`))));
+  const frames = readdirSync(info.outputDir).filter(name => name.startsWith("market-"));
+  expect(frames.sort()).toEqual(expected.sort());
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  for (const name of frames) {
+    const bytes = readFileSync(info.outputPath(name));
+    expect(bytes.length, name).toBeGreaterThan(signature.length);
+    expect(bytes.subarray(0, signature.length), name).toEqual(signature);
+  }
+}
+
 const marketText = {
   "market-list": ["Synthetic Buyer", "Synthetic Buyer"],
   "market-review": ["Send the offer", "ابعت العرض"],
@@ -44,7 +61,7 @@ test("market requests fit the shell and show an exact trade-in review", async ({
   test.setTimeout(180_000);
   for (const locale of ["en", "ar"]) {
     const dir = locale === "ar" ? "rtl" : "ltr";
-    for (const width of [320, 390, 1440]) {
+    for (const width of marketWidths) {
       const context = await newContainedContext(browser, { viewport: { width, height: 900 } });
       try {
         const page = await context.newPage();
@@ -72,6 +89,7 @@ test("market requests fit the shell and show an exact trade-in review", async ({
       } finally { await context.close(); }
     }
   }
+  checkMarketFrames(info);
 });
 
 // Literals are written independently of the markup and dictionary producer.
