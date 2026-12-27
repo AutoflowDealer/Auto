@@ -14,7 +14,7 @@ import { api } from "@/convex/_generated/api";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 
 import { assistantNavigation, resolvePage } from "./assistantNavigation";
-import { deviceRecognizer, dictation, spokenCommand, type Dictation } from "./deviceSpeech";
+import { appendDictation, deviceRecognizer, dictation, type Dictation } from "./deviceSpeech";
 import { useVoiceNoteRecorder, type RecordedVoiceNote } from "./useVoiceNoteRecorder";
 import { MAX_VOICE_NOTE_BYTES } from "./voiceNote";
 import { closeExpenseAssistant, useExpenseAssistantState } from "./expenseAssistantStore";
@@ -140,7 +140,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       const response = await transcribe({ orgId, audio, mimeType });
       if (!alive.current) return;
       if (response?.status !== "ready" || !response.text.trim()) throw Error();
-      setText((old) => [old.trim(), spokenCommand(response.text)].filter(Boolean).join(" "));
+      setText((old) => appendDictation(old, response.text, !pending && !screen && !review));
       setNote(l("Check the transcript before sending.", "راجع النص قبل الإرسال."));
     } catch {
       if (alive.current) setNote(voiceError);
@@ -200,7 +200,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
           setNote(voiceError);
           return;
         }
-        setText((old) => [old.trim(), spokenCommand(transcript)].filter(Boolean).join(" "));
+        setText((old) => appendDictation(old, transcript, !pending && !screen && !review));
         setNote(l("Check the transcript before sending.", "راجع النص قبل الإرسال."));
       });
       localSpeech.current = local;

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { useDealerChat } from "./useDealerChat";
-import { spokenCommand } from "./deviceSpeech";
+import { appendDictation } from "./deviceSpeech";
 import { useVoiceNoteRecorder, type RecordedVoiceNote } from "./useVoiceNoteRecorder";
 import { browserCanRecordVoice, MAX_VOICE_NOTE_BYTES } from "./voiceNote";
 import { localTranscript } from "./localVoice";
@@ -13,7 +13,8 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
   const { ar, l, setText } = chat;
   const uiLanguage = ar ? "ar" : "en";
   const [chosen, setSpeechLanguage] = useState<"ar" | "en" | "service">();
-  const allowService = voice && !chat.engine;
+  // Discovery can finish after Record. Keep the actual server mode visible until transcription ends.
+  const allowService = (voice && !chat.engine) || (chosen === "service" && chat.locked);
   const speechLanguage = chosen === "service" && !allowService ? uiLanguage : chosen ?? uiLanguage;
   const captureLanguage = useRef<"ar" | "en">(uiLanguage);
   const [transcribing, setTranscribing] = useState(false);
@@ -43,7 +44,7 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
       });
       if (!alive.current) return;
       const standalone = !chat.pending && !chat.screen && !chat.review;
-      setText((old) => [old.trim(), spokenCommand(transcript, standalone && !old.trim())].filter(Boolean).join(" "));
+      setText((old) => appendDictation(old, transcript, standalone));
       setNote(l("Check the transcript before sending.", "راجع النص قبل الإرسال."));
     } catch {
       if (alive.current) setNote(l("Couldn’t transcribe. Try keyboard dictation or type instead.", "تعذّر تحويل الصوت. جرّب إملاء لوحة المفاتيح أو اكتب الرسالة."));

@@ -200,23 +200,7 @@ test("a recorded Arabic command on an English screen stays editable until Send",
   const release = vi.fn();
   const terminate = vi.fn();
   const transcribed = vi.fn();
-  vi.stubGlobal("navigator", {
-    ...navigator,
-    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: release }] }) },
-  });
-  vi.stubGlobal("MediaRecorder", class {
-    static isTypeSupported() { return true; }
-    state = "recording";
-    mimeType = "audio/webm";
-    ondataavailable?: (event: { data: Blob }) => void;
-    onstop?: () => void;
-    start() {}
-    stop() {
-      this.state = "inactive";
-      this.ondataavailable?.({ data: new Blob(["audio"]) });
-      this.onstop?.();
-    }
-  });
+  stubRecorder(release);
   vi.stubGlobal("OfflineAudioContext", class {
     async decodeAudioData() {
       return { duration: 1, getChannelData: () => new Float32Array(16000).fill(0.2) };
@@ -228,7 +212,7 @@ test("a recorded Arabic command on an English screen stays editable until Send",
     postMessage({ language }: {language: string}) {
       transcribed(language);
       this.onmessage?.({ data: { kind: "ready" } });
-      this.onmessage?.({ data: { kind: "result", text: "مهامي" } });
+      this.onmessage?.({ data: { kind: "result", text: "مهامي." } });
     }
   });
   const language = screen.getByRole("combobox", { name: "Spoken language" });
@@ -265,4 +249,57 @@ test("microphone denial leaves the draft intact and offers a retry", async () =>
   expect(screen.getByDisplayValue("draft").hasAttribute("readonly")).toBe(false);
   expect(screen.getByRole("button", {name: "Record"}).hasAttribute("disabled")).toBe(false);
   expect(api.send).not.toHaveBeenCalled();
+});
+
+function stubRecorder(release: () => void) {
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: release }] }) },
+  });
+  vi.stubGlobal("MediaRecorder", class {
+    static isTypeSupported() { return true; }
+    state = "recording";
+    mimeType = "audio/webm";
+    ondataavailable?: (event: { data: Blob }) => void;
+    onstop?: () => void;
+    start() {}
+    stop() {
+      this.state = "inactive";
+      this.ondataavailable?.({ data: new Blob(["audio"]) });
+      this.onstop?.();
+    }
+  });
+}
+
+test("late native discovery keeps the selected server label through Stop and both paths review spoken reads", async () => {
+  let ready!: (value: string) => void;
+  const discovery = new Promise<string>((resolve) => { ready = resolve; });
+  vi.stubGlobal("SpeechRecognition", class {
+    static available() { return discovery; }
+    get processLocally() { return true; }
+    set processLocally(_local: boolean) { /* already local */ }
+    onresult?: (event: {results: {transcript: string}[][]}) => void;
+    start() { this.onresult?.({results: [[{transcript: "My tasks."}]]}); }
+    abort() {}
+  });
+  stubRecorder(vi.fn());
+  mounted.rerender(<LanguageProvider><DealerChat orgId={"org2" as Id<"organizations">}
+    permissions={["view:tasks"]} voice owner={false} onExpenseForm={api.openExpense} /></LanguageProvider>);
+  api.send.mockResolvedValueOnce({status: "ready", text: "Tasks."});
+  const language = screen.getByRole("combobox", {name: "Spoken language"});
+  fireEvent.change(language, {target: {value: "service"}});
+  fireEvent.click(screen.getByRole("button", {name: "Record"}));
+  const stop = await screen.findByRole("button", {name: "Stop"});
+  await act(async () => { ready("available"); });
+  expect(screen.getByDisplayValue("Server transcription")).toBe(language);
+  expect(api.send).not.toHaveBeenCalled();
+  fireEvent.click(stop);
+  const draft = await screen.findByDisplayValue("Tasks");
+  expect(api.send).toHaveBeenCalledOnce();
+  expect(api.send.mock.calls[0][0].mimeType).toBe("audio/webm");
+  fireEvent.change(draft, {target: {value: ""}});
+  fireEvent.click(screen.getByRole("button", {name: "Record"}));
+  await screen.findByDisplayValue("My tasks");
+  expect(api.send).toHaveBeenCalledOnce();
+  expect(api.confirm).not.toHaveBeenCalled();
 });

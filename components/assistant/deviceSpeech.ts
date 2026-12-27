@@ -116,6 +116,11 @@ const readPhrases = new Set([
   "sales", "المبيعات", "expenses", "المصاريف", "المصروفات", "notifications", "اشعاراتي", "الاشعارات",
 ]);
 
+export function appendDictation(draft: string, transcript: string, standalone: boolean) {
+  const prefix = draft.trim();
+  return [prefix, spokenCommand(transcript, standalone && !prefix)].filter(Boolean).join(" ");
+}
+
 export function spokenCommand(raw: string, standalone = false) {
   const text = raw.trim();
   if (cancelsReview(text)) return stripCommandStops(text);
