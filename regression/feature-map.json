@@ -2240,10 +2240,20 @@
       "pageFile": "app/(dashboard)/[orgId]/marketplace/requests/page.tsx",
       "sources": [
         "app/(dashboard)/[orgId]/marketplace/requests/**",
+        "components/marketplace/requests/**",
+        "convex/customers.ts",
+        "convex/dashboardShowroom.ts",
+        "convex/leadActivities.ts",
+        "convex/leadReplies.ts",
+        "convex/leads.ts",
+        "convex/marketplaceDealers.ts",
         "convex/marketplaceResponses.ts",
         "convex/marketplaceTradeIns.ts",
         "convex/memberships.ts",
+        "convex/orgPipelineStages.ts",
+        "convex/orgSettings.ts",
         "convex/organizations.ts",
+        "convex/tasks.ts",
         "convex/vehicles.ts"
       ],
       "entryPoints": [
@@ -2288,8 +2298,18 @@
         },
         {
           "covers": "interaction",
+          "file": "components/marketplace/requests/MarketRequests.test.tsx",
+          "testName": "the four answers each send their own facts and nothing else"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/marketplace/requests/MarketRequests.test.tsx",
+          "testName": "not available sends no car and no price, even when both were given first"
+        },
+        {
+          "covers": "interaction",
           "testName": null,
-          "gap": "no browser scenario sends a reply or answers a trade-in; offer prices are tested in the backend only"
+          "gap": "no browser scenario sends a reply or an offer to a real backend"
         }
       ]
     }
