@@ -44,7 +44,7 @@
   "status": "active",
   "source": {
     "hunter": "scripted",
-    "runId": "cleared-cheque-requires-payment-before-return-fee",
+    "runId": "scrum-1287-cheque",
     "firstSeen": "2026-12-27"
   },
   "rulings": [

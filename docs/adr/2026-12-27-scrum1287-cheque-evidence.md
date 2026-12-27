@@ -29,13 +29,13 @@ so even a late posting failure rolls back the entire command.
   the existing due-date logic. A fully unallocated cheque needs no original debt.
 * Read bounded histories. The existing 100 combined application cap remains. Refuse an
   ambiguous or oversized payment, allocation or cashflow history beyond the 200-row proofs.
-  Ordinary receipt and retained-application journals have at most two credit legs and a debit.
-  Refuse an unexpected journal shape. No automatic backfill or repair of old data.
+  Verify each leg, buyer, account and bank against the original posting rules. Refuse an
+  unexpected pending key or a cancelled target still carrying an active application. No automatic backfill or repair of old data.
 
 ## Verification and release
 
 SCRUM-316 and SCRUM-317 describe the original missing mirror and silent debt cases.
-The serial lifecycle suite compares 17 tables on refusal, with separate coverage of
+The serial lifecycle suite compares 19 tables on refusal, with separate coverage of
 cashflow, payment history, original bank, fee bank, invoice cancellation, 2110, surviving
 payments and replay. The legacy refund and post-delivery switches are opened only by
 existing local fixtures. The production containment suite uses the shipped switch.

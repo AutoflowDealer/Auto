@@ -172,6 +172,7 @@ import type * as collections_chequeClearedReturns from "../collections/chequeCle
 import type * as collections_chequeClearing from "../collections/chequeClearing.js";
 import type * as collections_chequeLifecycle from "../collections/chequeLifecycle.js";
 import type * as collections_chequeReplacement from "../collections/chequeReplacement.js";
+import type * as collections_chequeReturnEvidence from "../collections/chequeReturnEvidence.js";
 import type * as collections_collectionLinks from "../collections/collectionLinks.js";
 import type * as collections_collectionReads from "../collections/collectionReads.js";
 import type * as collections_invoiceReceipts from "../collections/invoiceReceipts.js";
@@ -1016,6 +1017,7 @@ declare const fullApi: ApiFromModules<{
   "collections/chequeClearing": typeof collections_chequeClearing;
   "collections/chequeLifecycle": typeof collections_chequeLifecycle;
   "collections/chequeReplacement": typeof collections_chequeReplacement;
+  "collections/chequeReturnEvidence": typeof collections_chequeReturnEvidence;
   "collections/collectionLinks": typeof collections_collectionLinks;
   "collections/collectionReads": typeof collections_collectionReads;
   "collections/invoiceReceipts": typeof collections_invoiceReceipts;

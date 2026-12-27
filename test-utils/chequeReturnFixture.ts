@@ -1,3 +1,4 @@
+import { SYSTEM_KEYS } from "../convex/utils/defaultChart";
 import type { convexTestWithComponents } from "./convexTest";
 import type schema from "../convex/schema";
 import type { Id } from "../convex/_generated/dataModel";
@@ -124,4 +125,97 @@ export async function netOn(t: TestHarness, orgId: Id<"organizations">, systemKe
     }
     return { debitMinor: debit, creditMinor: credit, netCreditMinor: credit - debit };
   });
+}
+
+/**
+ * An org with a chart, an open period for the CURRENT calendar year, and 2110.
+ *
+ * The open period covers this year only, so a date in a PREVIOUS year has no
+ * open period and any event dated there routes to the durable outbox instead of
+ * posting. That is how the tests below obtain a genuinely PENDING occurrence
+ * without hand-writing an outbox row.
+ */
+export async function seedReturnOrg(t: TestHarness, suffix: string) {
+  const orgId = (await t.run((ctx) =>
+    ctx.db.insert("organizations", { name: `Return ${suffix}`, createdAt: Date.now() })
+  )) as Id<"organizations">;
+  await t.run((ctx) =>
+    ctx.db.insert("subscriptions", {
+      orgId, plan: "professional", status: "active",
+      createdAt: Date.now(), updatedAt: Date.now(),
+    })
+  );
+  const userId = (await t.run((ctx) =>
+    ctx.db.insert("users", { clerkId: `cr_${suffix}`, email: `${suffix}@cr.com`, name: "Owner" })
+  )) as Id<"users">;
+  const roleId = await t.run((ctx) =>
+    ctx.db.insert("roles", {
+      orgId, name: "OWNER", isSystemOwnerRole: true,
+      permissions: ["view:finance", "manage:finance"],
+    })
+  );
+  await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId, roleId }));
+  await t.run((ctx) =>
+    ctx.db.insert("orgSettings", {
+      orgId, currency: "USD", currencySymbol: "$",
+      enabledPaymentTypes: ["CASH", "CHEQUE", "BANK_TRANSFER"],
+    })
+  );
+  const asAdmin = t.withIdentity({ subject: `cr_${suffix}`, clerkId: `cr_${suffix}` });
+  await asAdmin.mutation(api.chartOfAccounts.initialize, { orgId });
+
+  const year = new Date().getUTCFullYear();
+  await asAdmin.mutation(api.accountingPeriods.create, {
+    orgId,
+    startDate: Date.UTC(year, 0, 1),
+    endDate: Date.UTC(year, 11, 31, 23, 59, 59, 999),
+    fiscalYear: year,
+    periodNumber: 1,
+  });
+  const period = (await asAdmin.query(api.accountingPeriods.list, { orgId }))[0];
+  await asAdmin.mutation(api.accountingPeriods.open, { orgId, periodId: period._id });
+
+  // 2110 exactly as SCRUM-231's cutover must define it. LIABILITY / CREDIT is
+  // the point: 1220 is ASSET / DEBIT and would make every assertion below pass
+  // while the books said the opposite thing.
+  await t.run((ctx) =>
+    ctx.db.insert("chartOfAccounts", {
+      orgId,
+      code: "2110",
+      name: "Unapplied Customer Receipts",
+      type: "LIABILITY",
+      normalBalance: "CREDIT",
+      isControlAccount: true,
+      allowManualPosting: false,
+      active: true,
+      systemKey: SYSTEM_KEYS.UNAPPLIED_CUSTOMER_RECEIPTS_LIABILITY,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    })
+  );
+
+  // A SECOND member who can approve: `respondToApproval` refuses to let the
+  // requester approve their own request, so a one-user org cannot drive the
+  // real refund path at all.
+  const approverId = (await t.run((ctx) =>
+    ctx.db.insert("users", { clerkId: `ap_${suffix}`, email: `ap_${suffix}@cr.com`, name: "Approver" })
+  )) as Id<"users">;
+  const approverRoleId = await t.run((ctx) =>
+    ctx.db.insert("roles", {
+      orgId, name: "MANAGER",
+      permissions: ["view:finance", "manage:finance", "approve:requests"],
+    })
+  );
+  await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId: approverId, roleId: approverRoleId }));
+  const asApprover = t.withIdentity({ subject: `ap_${suffix}`, clerkId: `ap_${suffix}` });
+
+  const customerId = (await t.run((ctx) =>
+    ctx.db.insert("customers", { orgId, firstName: "Cust", lastName: suffix, createdAt: Date.now() })
+  )) as Id<"customers">;
+  const bankAccountId = await t.run((ctx) => ctx.db.insert("bankAccounts", {
+    orgId, name: "Receipt bank", currency: "USD", openingBalanceMinor: 0,
+    openingBalanceDate: Date.now(), isActive: true, isReconciliationTarget: false,
+    createdBy: userId, createdAt: Date.now(), updatedAt: Date.now(),
+  }));
+  return { t, asAdmin, asApprover, orgId, userId, customerId, bankAccountId };
 }

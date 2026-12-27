@@ -484,6 +484,26 @@ async function retainedCreditFixture(suffix: string, receiptAmount = 100) {
   return { ...seeded, paymentId, movement };
 }
 
+async function recordPostedSale(
+  t: TestHarness, orgId: Id<"organizations">, userId: Id<"users">, saleId: Id<"sales">, journalNumber: string,
+) {
+  await t.run(async (ctx) => {
+    const eventId = await ctx.db.insert("accountingEvents", {
+      orgId, eventType: "SALE_COMPLETED", sourceType: "sales", sourceId: String(saleId),
+      eventVersion: 1, idempotencyKey: saleCompletedKey(saleId),
+      occurredAt: Date.now(), accountingDate: Date.now(), currency: "USD",
+      payload: {}, status: "POSTED", createdBy: userId, createdAt: Date.now(),
+    });
+    const journalEntryId = await ctx.db.insert("journalEntries", {
+      orgId, accountingEventId: eventId, journalNumber,
+      accountingDate: Date.now(), sourceType: "sales", sourceId: String(saleId),
+      category: "SYSTEM", memo: "sale", currency: "USD", status: "POSTED",
+      postedBy: userId, postedAt: Date.now(), createdAt: Date.now(),
+    });
+    await ctx.db.patch(eventId, { journalEntryId });
+  });
+}
+
 async function completedSaleInvoice(
   t: TestHarness,
   orgId: Id<"organizations">,
@@ -828,21 +848,7 @@ describe("SCRUM-218-C §4 — applying retained credit", () => {
     const applicationId = await t.run((ctx) => reservePendingInvoiceReceipt(ctx, {
       orgId, receiptMovementId: movement._id, saleId, amountMinor: 3000, actorId: userId,
     }));
-    await t.run(async (ctx) => {
-      const eventId = await ctx.db.insert("accountingEvents", {
-        orgId, eventType: "SALE_COMPLETED", sourceType: "sales", sourceId: String(saleId),
-        eventVersion: 1, idempotencyKey: saleCompletedKey(saleId),
-        occurredAt: Date.now(), accountingDate: Date.now(), currency: "USD",
-        payload: {}, status: "POSTED", createdBy: userId, createdAt: Date.now(),
-      });
-      const journalEntryId = await ctx.db.insert("journalEntries", {
-        orgId, accountingEventId: eventId, journalNumber: "S723-AUTH",
-        accountingDate: Date.now(), sourceType: "sales", sourceId: String(saleId),
-        category: "SYSTEM", memo: "sale", currency: "USD", status: "POSTED",
-        postedBy: userId, postedAt: Date.now(), createdAt: Date.now(),
-      });
-      await ctx.db.patch(eventId, { journalEntryId });
-    });
+    await recordPostedSale(t, orgId, userId, saleId, "S723-AUTH");
     await t.run((ctx) => activatePendingInvoiceReceipt(ctx, {
       orgId, applicationId, amountMinor: 3000, actorId: userId,
     }));
@@ -1981,21 +1987,7 @@ describe("SCRUM-218-C §10 RM-01 — a bounced cheque cannot silently strand spe
     const applicationId = await t.run((ctx) => reservePendingInvoiceReceipt(ctx, {
       orgId, receiptMovementId: movement._id, saleId, amountMinor: 8000, actorId: userId,
     }));
-    await t.run(async (ctx) => {
-      const eventId = await ctx.db.insert("accountingEvents", {
-        orgId, eventType: "SALE_COMPLETED", sourceType: "sales", sourceId: String(saleId),
-        eventVersion: 1, idempotencyKey: saleCompletedKey(saleId),
-        occurredAt: Date.now(), accountingDate: Date.now(), currency: "USD",
-        payload: {}, status: "POSTED", createdBy: userId, createdAt: Date.now(),
-      });
-      const journalEntryId = await ctx.db.insert("journalEntries", {
-        orgId, accountingEventId: eventId, journalNumber: "S723-RETURN",
-        accountingDate: Date.now(), sourceType: "sales", sourceId: String(saleId),
-        category: "SYSTEM", memo: "sale", currency: "USD", status: "POSTED",
-        postedBy: userId, postedAt: Date.now(), createdAt: Date.now(),
-      });
-      await ctx.db.patch(eventId, { journalEntryId });
-    });
+    await recordPostedSale(t, orgId, userId, saleId, "S723-RETURN");
     const activated = await t.run((ctx) => activatePendingInvoiceReceipt(ctx, {
       orgId, applicationId, amountMinor: 3000, actorId: userId,
     }));
@@ -2004,9 +1996,16 @@ describe("SCRUM-218-C §10 RM-01 — a bounced cheque cannot silently strand spe
     expect((await t.run((ctx) => ctx.db.get(activated.remainderApplicationId!)))?.status).toBe("PENDING");
     expect(await t.run((ctx) => getReceivableOutstandingMinor(ctx, invoiceId))).toBe(7000);
 
-    await asAdmin.mutation(api.collections.returnClearedCheque, {
-      idempotencyKey: crypto.randomUUID(), orgId, chequeId,
-    });
+    const attempt = () => asAdmin.mutation(api.collections.returnClearedCheque, { idempotencyKey: crypto.randomUUID(), orgId, chequeId });
+    const refused = () => expect(attempt()).rejects.toMatchObject({ data: { code: "CHEQUE_RETURN_NO_RECEIPT_LINEAGE" } });
+    await t.run(ctx => ctx.db.patch(invoiceId, { status: "CANCELLED" }));
+    await refused();
+    await t.run(ctx => ctx.db.patch(invoiceId, { status: "PARTIALLY_PAID" }));
+    await t.run(ctx => ctx.db.patch(saleId, { status: "CANCELLED" }));
+    await refused();
+    await t.run(ctx => ctx.db.patch(saleId, { status: "COMPLETED" }));
+    expect((await t.run(ctx => ctx.db.get(applicationId)))?.status).toBe("ACTIVE");
+    await attempt();
 
     expect((await t.run((ctx) => ctx.db.get(chequeId)))?.status).toBe("RETURNED");
     expect((await t.run((ctx) => ctx.db.get(applicationId)))?.status).toBe("REVERSED");
