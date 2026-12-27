@@ -1,12 +1,10 @@
-import Link from "next/link";
 import { ClosedRow } from "@/components/page-kit/ClosedRow";
 import { outlineButton, skeletonBar } from "@/components/page-kit/styles";
 import type { Id } from "@/convex/_generated/dataModel";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
-import { quietAction } from "../page/parts";
 import { atLeast, money, type Said } from "../page/said";
-import { DebtActions, DebtLine, DebtList } from "./DebtLine";
+import { customerHref, DebtActions, DebtLine, DebtList, PaidFromDeal } from "./DebtLine";
 import { whenDue, type OnAct, type Person } from "./duesView";
 import { useDebtsOf, type PersonDebts } from "./useDuesReads";
 
@@ -34,10 +32,7 @@ function Item({ item, person, orgId, said, onAct }: PersonShared & Readonly<{ it
   if (item.source === "INVOICE" || !receivableId)
     return (
       <DebtLine {...shown} title={<bdi>{interpolate(t("DuesInvoice"), { number: `\u2068${item.title}\u2069` })}</bdi>}>
-        <span className="text-[0.9375rem] text-muted-foreground">{t("DuesInvoiceWhere")}</span>
-        <Link prefetch={false} href={`/${orgId}/customers/${person.customerId}`} className={quietAction}>
-          {t("DuesOpenCustomer")}
-        </Link>
+        <PaidFromDeal customerHref={customerHref(orgId, person.customerId)} said={said} />
       </DebtLine>
     );
   const debt = {
@@ -97,8 +92,9 @@ function Debts({ person, ...shared }: PersonShared & Readonly<{ person: Person }
   );
 }
 
-/** How much against the person who owes the most on this list, and how much of it is late. */
-function Bar({ person: { amount, late }, most }: Readonly<{ person: Person; most: number }>) {
+/** How much against the person who owes the most on this list, and how much of it is late when all of it was read. */
+function Bar({ person: { amount, late: known }, most, whole }: Readonly<{ person: Person; most: number; whole: boolean }>) {
+  const late = whole ? known : 0;
   return (
     <span aria-hidden className="order-last block w-full @min-[760px]:order-none">
       <span data-bar className="flex h-2 min-w-1 gap-px overflow-hidden rounded-full @min-[760px]:h-2.5" style={{ width: `${(amount / most) * 100}%` }}>
@@ -131,7 +127,7 @@ export function PersonRow({ person, most, whole, ...shared }: PersonShared & Rea
         summary={
           <span className="flex flex-wrap items-center gap-x-4 gap-y-1.5 @min-[760px]:grid @min-[760px]:grid-cols-[12.5rem_minmax(0,1fr)_9.5rem]">
             <span className="font-semibold text-(--show-accent-text) empty:hidden @min-[760px]:empty:block">{late}</span>
-            <Bar person={person} most={most} />
+            <Bar person={person} most={most} whole={whole} />
             <span className="ms-auto text-end font-extrabold text-foreground">{whole ? money(said, person.amount) : atLeast(said, person.amount)}</span>
           </span>
         }

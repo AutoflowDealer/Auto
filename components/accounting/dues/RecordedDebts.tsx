@@ -7,7 +7,7 @@ import type { Doc } from "@/convex/_generated/dataModel";
 import { isLegacyCollectionRefundDisabled } from "@/lib/collectionRefund";
 import { cn } from "@/lib/utils";
 import { collectionLabel } from "../collections/collectionLabels";
-import { DebtActions, DebtLine, DebtList } from "./DebtLine";
+import { customerHref, DebtActions, DebtLine, DebtList, PaidFromDeal } from "./DebtLine";
 import { whenDue, type DebtAct } from "./duesView";
 import type { PersonShared } from "./PersonRow";
 
@@ -21,7 +21,7 @@ const AT_ONCE = 25;
  * Every debt that was recorded by hand or as an instalment, settled ones too. Invoices of sales are not among them,
  * so nothing here is added up. Its reads throw when they fail, so it stands inside a LoadBoundary.
  */
-export function RecordedDebts({ orgId, said, onAct }: PersonShared) {
+export function RecordedDebts({ orgId, said, onAct, seesCustomers }: PersonShared & Readonly<{ seesCustomers: boolean }>) {
   const { t } = said;
   const [status, setStatus] = useState<Status | undefined>(undefined);
   const { results, status: reading, loadMore } = usePaginatedQuery(
@@ -49,7 +49,14 @@ export function RecordedDebts({ orgId, said, onAct }: PersonShared) {
         <DebtList>
           {results.map((row) => {
             const open = row.outstandingAmount > 0 && !SETTLED.has(row.status);
-            const acts: DebtAct[] = [...(open ? (["payment", "cheque", "date"] as const) : []), ...(refundOff ? [] : (["refund"] as const))];
+            // The server refuses every payment and cheque on a debt that carries a sale, and accepts a new date for it.
+            const ofSale = open && row.saleId !== undefined;
+            const acts: DebtAct[] = [
+              ...(open && !ofSale ? (["payment", "cheque"] as const) : []),
+              ...(open ? (["date"] as const) : []),
+              ...(refundOff ? [] : (["refund"] as const)),
+            ];
+            const buttons = onAct && acts.length > 0 && <DebtActions debt={row} acts={acts} onAct={onAct} said={said} />;
             return (
               <DebtLine
                 key={row._id}
@@ -61,7 +68,14 @@ export function RecordedDebts({ orgId, said, onAct }: PersonShared) {
                 original={row.originalAmount}
                 said={said}
               >
-                {onAct && acts.length > 0 && <DebtActions debt={row} acts={acts} onAct={onAct} said={said} />}
+                {ofSale ? (
+                  <>
+                    <PaidFromDeal customerHref={seesCustomers ? customerHref(orgId, row.customerId) : undefined} said={said} />
+                    {buttons}
+                  </>
+                ) : (
+                  buttons
+                )}
               </DebtLine>
             );
           })}

@@ -9,6 +9,9 @@ import type { Owing } from "./useDuesReads";
 const line = "text-[0.9375rem] text-muted-foreground";
 const GROUPS = ["late", "next"] as const;
 
+/** Of a total read in part, nobody who was not seen late can be called on time: a late debt may lie past the read. */
+const wordOf = (one: Show, whole: boolean) => (one === "next" && !whole ? "unknown" : one);
+
 export type Choice = Readonly<{ show: Show; typed: string }>;
 
 /** Everyone the total names, late first, as the filter and the search keep them. */
@@ -41,7 +44,7 @@ export function People({ owing, choice: { show, typed }, onChoice, onOpenAll, ..
         <ListTools
           search={t("DuesSearch")}
           filter={t("FolkFilter")}
-          shows={bothGroups ? (["all", ...GROUPS] as const).map((one) => ({ show: one, words: t(`DuesShow_${one}`) })) : []}
+          shows={bothGroups ? (["all", ...GROUPS] as const).map((one) => ({ show: one, words: t(`DuesShow_${wordOf(one, complete)}`) })) : []}
           show={kept}
           typed={typed}
           said={said}
@@ -59,9 +62,9 @@ export function People({ owing, choice: { show, typed }, onChoice, onOpenAll, ..
           <section key={group} aria-labelledby={`dues-${group}`}>
             <div className="mb-2.5 flex flex-wrap items-baseline gap-x-3">
               <h2 id={`dues-${group}`} className="text-[1.1875rem] font-extrabold leading-snug">
-                {t(`DuesGroup_${group}`)}
+                {t(`DuesGroup_${wordOf(group, complete)}`)}
               </h2>
-              {people.length > 1 && <p className={line}>{t(`DuesGroup_${group}_order`)}</p>}
+              {complete && people.length > 1 && <p className={line}>{t(`DuesGroup_${group}_order`)}</p>}
             </div>
             <div className="border-t">
               {people.map((person) => (

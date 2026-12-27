@@ -77,7 +77,7 @@ function Owed({ onOpenAll, ...shared }: PersonShared & Readonly<{ onOpenAll: () 
   );
 }
 
-function Recorded(shared: PersonShared) {
+function Recorded(shared: PersonShared & Readonly<{ seesCustomers: boolean }>) {
   const { t } = shared.said;
   return (
     <LoadBoundary failed={t("DuesListFailed")}>
@@ -157,7 +157,7 @@ function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
               {t("DuesAll")}
             </h2>
             <p className="mb-4 max-w-[68ch] text-muted-foreground">{t("DuesNoCustomers")}</p>
-            <Recorded {...shared} />
+            <Recorded {...shared} seesCustomers={false} />
             {!records && <p className="mt-3 text-[0.9375rem] text-muted-foreground">{t("BooksLookOnly")}</p>}
           </section>
         )}
@@ -166,7 +166,7 @@ function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
             <div id="dues-recorded">
               <ClosedRow title={t("DuesAll")} summary={t("DuesAllHint")}>
                 <p className="text-[0.9375rem] text-muted-foreground">{t("DuesAllNote")}</p>
-                <Recorded {...shared} />
+                <Recorded {...shared} seesCustomers />
               </ClosedRow>
             </div>
           )}

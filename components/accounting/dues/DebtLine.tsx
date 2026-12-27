@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import Link from "next/link";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { outlineButton } from "@/components/page-kit/styles";
 import { cn } from "@/lib/utils";
@@ -27,7 +28,7 @@ export function DebtLine({ title, about, when, state, amount, original, said, ch
 }>) {
   const parts = [...new Set(about.filter((part) => typeof part === "string" && part !== ""))];
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1.5 py-4 [overflow-wrap:anywhere] @min-[640px]:grid-cols-[minmax(0,1fr)_10rem_7.5rem] @min-[1000px]:items-center @min-[1000px]:group-has-[[data-acts]]/debts:grid-cols-[minmax(0,1fr)_10rem_7.5rem_28rem]">
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1.5 py-4 [overflow-wrap:anywhere] @min-[640px]:grid-cols-[minmax(0,1fr)_10rem_7.5rem] @min-[1000px]:items-center @min-[1000px]:group-has-[[data-acts]]/debts:grid-cols-[minmax(0,1fr)_10rem_7.5rem_30rem]">
       <div className="min-w-0">
         <p className="font-bold">{title}</p>
         {parts.length > 0 && (
@@ -56,6 +57,26 @@ export function DebtLine({ title, about, when, state, amount, original, said, ch
       </div>
       {children && <div data-acts className="col-span-full mt-1 flex flex-wrap items-center gap-x-3.5 gap-y-1 @min-[1000px]:col-auto @min-[1000px]:mt-0 @min-[1000px]:justify-end">{children}</div>}
     </li>
+  );
+}
+
+export const customerHref = (orgId: string, customerId: string) => `/${orgId}/customers/${customerId}`;
+
+/** Instead of a payment button: what a sale left to pay is recorded on the sale's own deal. */
+export function PaidFromDeal({ customerHref: href, said: { t } }: Readonly<{
+  /** Absent for someone who may not see customers. */
+  customerHref?: string;
+  said: Said;
+}>) {
+  return (
+    <>
+      <span className="text-[0.9375rem] text-muted-foreground">{t("DuesInvoiceWhere")}</span>
+      {href && (
+        <Link prefetch={false} href={href} className={quietAction}>
+          {t("DuesOpenCustomer")}
+        </Link>
+      )}
+    </>
   );
 }
 
