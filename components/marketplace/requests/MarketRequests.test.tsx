@@ -278,6 +278,27 @@ describe("what is sent", () => {
 });
 
 describe("when nothing may be sent, or the server refuses", () => {
+  test("a synchronous send failure preserves the amount and requires review again before retry", async () => {
+    server.answer = () => { throw new Error("internal details"); };
+    onlySanad();
+    open();
+    offer();
+    write(words.SoukOfferAmount, "8249.999");
+    review();
+    await settle();
+    press(dialog(), words.SoukSendOffer);
+    expect((await dialog().findByRole("alert")).textContent).toBe(words.SoukNo_other);
+    expect(document.body.textContent).not.toContain("internal details");
+    expect(field(words.SoukOfferAmount).value).toBe("8249.999");
+    server.answer = () => Promise.resolve(null);
+    review();
+    await settle();
+    expect(server.sent).toHaveLength(1);
+    press(dialog(), words.SoukSendOffer);
+    await closes();
+    expect(server.sent).toHaveLength(2);
+  });
+
   test.each([
     ["Forbidden: Missing required permissions: view:vehicles", words.SoukNo_access],
     ["Upgrade required: you've used all the marketplace leads in your current package this period. Upgrade your AutoFlow plan for more.", words.SoukNo_quota],

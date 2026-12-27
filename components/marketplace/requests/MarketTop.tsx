@@ -99,7 +99,7 @@ export function MarketBones() {
   const { t } = useLanguage();
   return (
     <>
-      <p role="status" className="sr-only">{t("SoukWait")}</p>
+      <output className="sr-only">{t("SoukWait")}</output>
       <div aria-hidden className={cn(panel, "space-y-4 px-[18px] py-[22px] @min-[640px]:p-8")}>
         <div className={cn(skeletonBar, "h-5 w-1/3")} />
         <div className={cn(skeletonBar, "h-9 w-4/5")} />

@@ -26,6 +26,7 @@ export function MarketList({ rows, whole, page }: Readonly<{
   const words = search.trim();
   const shown = rows.filter((row) => isShown(row, show) && matches(row, words));
   const groups = groupsOf(shown);
+  const emptyLabel = words ? "WorkNoMatch" : "SoukNoneHere";
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2.5 border-b pb-3.5">
@@ -37,7 +38,8 @@ export function MarketList({ rows, whole, page }: Readonly<{
           onChange={(event) => setSearch(event.target.value)}
           className="min-h-11 min-w-0 flex-[1_1_230px] rounded-full border border-input bg-(--show-page) px-[18px] py-1.5 placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text) @min-[640px]:max-w-[340px]"
         />
-        <div role="group" aria-label={t("WorkShow")} className="flex flex-wrap gap-2">
+        <fieldset className="flex min-w-0 flex-wrap gap-2">
+          <legend className="sr-only">{t("WorkShow")}</legend>
           {SHOWS.map((one) => (
             <button key={one} type="button" aria-pressed={show === one} onClick={() => setShow(one)} className={cn(outlineButton, pressed, "gap-2 px-4")}>
               {/* The space is for whoever hears the name: "All 4", not "All4". */}
@@ -45,7 +47,7 @@ export function MarketList({ rows, whole, page }: Readonly<{
               {whole && <span className="font-medium opacity-70">{rows.filter((row) => isShown(row, one)).length}</span>}
             </button>
           ))}
-        </div>
+        </fieldset>
       </div>
       {groups.map(({ place, rows: group }) => (
         <section key={place} aria-labelledby={`market-${place}`} className="mt-7">
@@ -62,7 +64,7 @@ export function MarketList({ rows, whole, page }: Readonly<{
       {groups.length === 0 && (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3 border-b py-6">
           {/* Nothing found among some of the requests is not nothing. */}
-          <p role="status">{t(!whole ? "SoukNoneRead" : words ? "WorkNoMatch" : "SoukNoneHere")}</p>
+          <output>{t(whole ? emptyLabel : "SoukNoneRead")}</output>
           <button
             type="button"
             onClick={() => {

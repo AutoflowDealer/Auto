@@ -65,6 +65,31 @@ type Cars = Readonly<{
   seen: boolean;
 }>;
 
+function readCar(draft: ReplyDraft, cars: Cars, t: Wording["t"], problems: ReplyProblems) {
+  const selected = cars.ids?.find(id => id === draft.carId);
+  if (selected) return selected;
+  if (!draft.carId && draft.kind !== "HAVE_MATCH") return undefined;
+  // An unread list cannot tell us whether a previously selected car is gone.
+  if (!cars.ids) problems.carId = t("SoukCarsUnread");
+  else problems.carId = t(draft.carId ? "SoukCarGone" : "SoukNeedCar");
+  return undefined;
+}
+
+function readRange(draft: ReplyDraft, t: Wording["t"], problems: ReplyProblems) {
+  const lowest = readAmount(draft.lowest, t);
+  const highest = readAmount(draft.highest, t);
+  const days = readDays(draft.days);
+  if (lowest.problem) problems.lowest = lowest.problem;
+  if (highest.problem) problems.highest = highest.problem;
+  if (days === null) problems.days = t("SoukNeedDays");
+  if (lowest.value === undefined || highest.value === undefined || days === null) return undefined;
+  if (highest.value < lowest.value) {
+    problems.highest = t("SoukBelowLowest");
+    return undefined;
+  }
+  return { minJod: lowest.value, maxJod: highest.value, etaDays: days };
+}
+
 /** What to send, or what is still missing. */
 export function readReply(draft: ReplyDraft, cars: Cars, t: Wording["t"]): { send: ReplyWords } | { problems: ReplyProblems } {
   const problems: ReplyProblems = {};
@@ -73,30 +98,13 @@ export function readReply(draft: ReplyDraft, cars: Cars, t: Wording["t"]): { sen
   const send: ReplyWords = { note: note || undefined };
 
   if (asksForCar(draft.kind)) {
-    if (cars.seen) {
-      send.vehicleId = cars.ids?.find((id) => id === draft.carId);
-      // A list nobody could read says nothing about the car: it is not gone, it is not checked.
-      if (!cars.ids && (draft.carId || draft.kind === "HAVE_MATCH")) problems.carId = t("SoukCarsUnread");
-      else if (draft.carId && !send.vehicleId) problems.carId = t("SoukCarGone");
-      else if (draft.kind === "HAVE_MATCH" && !send.vehicleId) problems.carId = t("SoukNeedCar");
-    }
+    if (cars.seen) send.vehicleId = readCar(draft, cars, t, problems);
     if (draft.price.trim()) {
       const { value, problem } = readAmount(draft.price, t);
       if (problem) problems.price = problem;
       else send.offerPriceJod = value;
     }
   }
-  if (draft.kind === "CAN_SOURCE") {
-    const lowest = readAmount(draft.lowest, t);
-    const highest = readAmount(draft.highest, t);
-    const days = readDays(draft.days);
-    if (lowest.problem) problems.lowest = lowest.problem;
-    if (highest.problem) problems.highest = highest.problem;
-    if (days === null) problems.days = t("SoukNeedDays");
-    if (lowest.value !== undefined && highest.value !== undefined && days !== null) {
-      if (highest.value < lowest.value) problems.highest = t("SoukBelowLowest");
-      else send.sourcingRange = { minJod: lowest.value, maxJod: highest.value, etaDays: days };
-    }
-  }
+  if (draft.kind === "CAN_SOURCE") send.sourcingRange = readRange(draft, t, problems);
   return Object.keys(problems).length > 0 ? { problems } : { send };
 }

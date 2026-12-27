@@ -32,8 +32,8 @@ export function AnswerDialog({ title, about, note, ok, block, advisory, prepare,
 }>) {
   const { t } = useLanguage();
   const [refused, setRefused] = useState<{ why: Refusal } | null>(null);
-  const [confirmed, setReview] = useState<{ rows: Review; scope?: boolean } | null>(null);
-  if (confirmed && confirmed.scope !== reviewScope) setReview(null);
+  const [confirmed, setConfirmed] = useState<{ rows: Review; scope?: boolean } | null>(null);
+  if (confirmed && confirmed.scope !== reviewScope) setConfirmed(null);
   const review = confirmed?.rows;
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -47,19 +47,16 @@ export function AnswerDialog({ title, about, note, ok, block, advisory, prepare,
     if (refused) reason.current?.focus();
   }, [refused]);
 
-  async function finish(answer: Promise<unknown>): Promise<boolean> {
+  async function finish(send: PreparedAnswer["send"]): Promise<boolean> {
     try {
-      await answer;
+      await send();
       toast.success(done);
       return true;
     } catch (error) {
       reportWidgetError("market-answer", error);
-      setReview(null);
+      setConfirmed(null);
       setRefused({ why: refusalOf(error) });
       return false;
-    } finally {
-      inFlight.current = null;
-      setSending(false);
     }
   }
   // Nothing is awaited between the checks and the sending, so what was checked is what is sent.
@@ -73,22 +70,28 @@ export function AnswerDialog({ title, about, note, ok, block, advisory, prepare,
     }
     const answer = prepare();
     if (!answer) {
-      setReview(null);
+      setConfirmed(null);
       return false;
     }
     if (needsReview && (!review || JSON.stringify(review) !== JSON.stringify(answer.review))) {
-      setReview({ rows: answer.review, scope: reviewScope });
+      setConfirmed({ rows: answer.review, scope: reviewScope });
       return false;
     }
     setSending(true);
-    inFlight.current = finish(answer.send());
-    return inFlight.current;
+    inFlight.current = finish(answer.send);
+    try {
+      return await inFlight.current;
+    } finally {
+      inFlight.current = null;
+      setSending(false);
+    }
   }
 
   // Our own answer can reach the list before the server confirms it: that is not a colleague's.
   const paused = !sending && Boolean(block || advisory);
   const why = sending ? null : block ?? refused?.why;
-  const message = why ? t(why) : paused ? advisory?.text : null;
+  const pauseMessage = paused ? advisory?.text : null;
+  const message = why ? t(why) : pauseMessage;
   return (
     <WorkDialog
       title={title}
@@ -107,7 +110,7 @@ export function AnswerDialog({ title, about, note, ok, block, advisory, prepare,
       onSubmit={paused ? undefined : submit}
       onClose={onClose}
     >
-      {paused ? null : review ? (
+      {!paused && review && (
         <div className="grid min-w-0 gap-3 sm:col-span-full">
           <h3 tabIndex={-1} ref={reviewHeading} className="font-extrabold">{t("SoukReview")}</h3>
           <dl className="grid gap-2">
@@ -118,9 +121,10 @@ export function AnswerDialog({ title, about, note, ok, block, advisory, prepare,
               </div>
             ))}
           </dl>
-          <button type="button" className={outlineButton} onClick={() => setReview(null)}>{t("SoukEditAnswer")}</button>
+          <button type="button" className={outlineButton} onClick={() => setConfirmed(null)}>{t("SoukEditAnswer")}</button>
         </div>
-      ) : children}
+      )}
+      {!paused && !review && children}
       {message && (
         <p ref={reason} role="alert" tabIndex={-1} className="font-bold text-(--show-accent-text) outline-none sm:col-span-full">
           {message}

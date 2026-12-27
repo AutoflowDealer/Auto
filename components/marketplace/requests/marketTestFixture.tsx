@@ -18,7 +18,7 @@ const server = vi.hoisted(() => ({
   rows: {} as Record<string, unknown>,
   asked: new Set<string>(),
   sent: [] as [string, Record<string, unknown>][],
-  answer: async (): Promise<unknown> => null,
+  answer: (): Promise<unknown> => Promise.resolve(null),
 }));
 
 vi.mock("convex/react", async () => {
@@ -70,7 +70,7 @@ const said = (kind: string) => ({ kind, createdAt: NOW });
 beforeEach(() => {
   server.asked.clear();
   server.sent = [];
-  server.answer = async () => null;
+  server.answer = () => Promise.resolve(null);
   server.rows = { [REQUESTS]: [request()], [TRADES]: [], "orgSettings:get": null };
   cars(car());
   may("view:vehicles");

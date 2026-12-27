@@ -109,7 +109,7 @@ function BuyerOpened({ row, page }: Readonly<{ row: BuyerRow; page: RowPage }>) 
           [t("SoukPay"), t(`SoukPay_${request.paymentType}`)],
           [t("SoukBudget"), rangeWords(request.priceMin, request.priceMax, money, t)],
           [t("SoukMonthly"), request.monthlyBudget !== undefined && money(request.monthlyBudget)],
-          [t("SoukYears"), rangeWords(request.yearMin, request.yearMax, year => String(year), t)],
+          [t("SoukYears"), rangeWords(request.yearMin, request.yearMax, year => `${year}`, t)],
           [t("SoukSoon"), t(`SoukSoon_${request.buyerTimeframe}`)],
           [t("SoukCameAt"), <When key="came" at={row.cameAt} now={now} />],
           [t("SoukSentAt"), sentAt !== undefined && <When key="sent" at={sentAt} now={now} />],

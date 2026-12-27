@@ -68,13 +68,14 @@ function MarketDesk({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
 
   function failure() {
     const failed = [requests, tradeIns].find((read) => read.state === "failed");
-    const text = buyers ? "SoukFailTrades" : trades ? "SoukFailBuyers" : "SoukFailAll";
+    const missingBuyers = trades ? "SoukFailBuyers" : "SoukFailAll";
+    const text = buyers ? "SoukFailTrades" : missingBuyers;
     return (
       <MarketNotice text={t(text)}>
         {failed?.state === "failed" ? (
           <button type="button" onClick={failed.retry} className={outlineButton}>{t("WorkRetry")}</button>
         ) : (
-          <p role="status">{t("WorkLooking")}</p>
+          <output>{t("WorkLooking")}</output>
         )}
       </MarketNotice>
     );
