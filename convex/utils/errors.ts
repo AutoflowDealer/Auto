@@ -305,7 +305,6 @@ export const AppErrorCode = {
   // SCRUM-113. `approvals.respondToApproval` refuses APPROVED when the request's vehicle is
   // missing, in another organisation or soft-deleted; REJECTED stays allowed. Translated under
   // ServerError_<code>.
-  PRICE_APPROVAL_REQUIRES_OTHER: "PRICE_APPROVAL_REQUIRES_OTHER",
   APPROVAL_VEHICLE_UNAVAILABLE: "APPROVAL_VEHICLE_UNAVAILABLE",
   // SCRUM-641 (D-35): see convex/utils/vehicleLiveness.ts. Translated under ServerError_<code>.
   VEHICLE_DELETED: "VEHICLE_DELETED",

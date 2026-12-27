@@ -3,7 +3,7 @@ import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { Doc, Id } from "./_generated/dataModel";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
-import { AppErrorCode, throwAppError } from "./utils/errors";
+import { AppErrorCode, type AppErrorData, throwAppError } from "./utils/errors";
 import { PERMISSIONS } from "./utils/permissions";
 import { notifyManagers, notifyUser, getActorName } from "./utils/notifications";
 import { getOrgCurrency } from "./accounting/workflowHooks";
@@ -289,10 +289,10 @@ export const respondToApproval = mutation({
     }
 
     if (args.status === "APPROVED" && !independentPriceActor(request.salespersonId, user._id)) {
-      throwAppError(
-        AppErrorCode.PRICE_APPROVAL_REQUIRES_OTHER,
-        "Someone else must approve the price you requested."
-      );
+      throw new ConvexError<AppErrorData<"PRICE_APPROVAL_REQUIRES_OTHER">>({
+        code: "PRICE_APPROVAL_REQUIRES_OTHER",
+        message: "Someone else must approve the price you requested.",
+      });
     }
 
     await ctx.db.patch(args.requestId, {
