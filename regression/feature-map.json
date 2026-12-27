@@ -1910,6 +1910,94 @@
       ]
     },
     {
+      "id": "admin-lead-agent-review",
+      "route": "/admin/organizations/[orgId]/lead-agent",
+      "pageFile": "app/admin/organizations/[orgId]/lead-agent/page.tsx",
+      "sources": [
+        "app/admin/layout.tsx",
+        "app/admin/organizations/[orgId]/lead-agent/page.tsx",
+        "components/admin/ai/LeadAgentPlayground.tsx",
+        "components/admin/ai/LeadReviewAccess.tsx",
+        "components/admin/ai/LeadShadowReplies.tsx",
+        "components/admin/ai/LeadShadowReplyCard.tsx",
+        "convex/adminAuth.ts",
+        "convex/adminImpersonation.ts",
+        "convex/aiAdmin.ts",
+        "convex/leadAgent.ts",
+        "convex/domains/ai/leadAgent/**"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "app/admin/organizations/[orgId]/page.tsx",
+          "note": "Platform administrators open reply review from dealership details"
+        }
+      ],
+      "access": {
+        "any": [],
+        "allowed": [],
+        "denied": ["OWNER", "MANAGER", "SALES", "RECEPTION", "ACCOUNTANT", "SENIOR_ACCOUNTANT"]
+      },
+      "primaryTask": "Review private customer replies under an audited session and open the admin test chat as a platform administrator",
+      "languages": ["en", "ar"],
+      "money": false,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "access",
+          "file": "app/admin/layout.test.tsx",
+          "testName": "a signed-in dealership member sees the lead review refusal without seeing private content"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/admin/ai/LeadShadowReplies.test.tsx",
+          "testName": "groups by customer identity and puts each original message above its own reply"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/admin/ai/LeadAgentPlayground.test.tsx",
+          "testName": "renders two tester turns and resets in %s"
+        }
+      ]
+    },
+    {
+      "id": "social-inbox-test-assistant",
+      "route": "/[orgId]/social-inbox/test-assistant",
+      "pageFile": "app/(dashboard)/[orgId]/social-inbox/test-assistant/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/social-inbox/test-assistant/page.tsx",
+        "components/admin/ai/LeadAgentPlayground.tsx",
+        "components/auth/RoleGuard.tsx",
+        "convex/leadAgent.ts",
+        "convex/domains/ai/leadAgent/playground.ts",
+        "convex/memberships.ts",
+        "convex/organizations.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "app/(dashboard)/[orgId]/social-inbox/page.tsx",
+          "note": "Test assistant for staff with edit:leads"
+        }
+      ],
+      "access": {
+        "all": ["edit:leads"],
+        "allowed": ["OWNER", "MANAGER", "SALES", "RECEPTION"],
+        "denied": ["ACCOUNTANT", "SENIOR_ACCOUNTANT"]
+      },
+      "primaryTask": "Send a simulated customer message and review the assistant reply",
+      "languages": ["en", "ar"],
+      "money": false,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "interaction",
+          "file": "components/admin/ai/LeadAgentPlayground.test.tsx",
+          "testName": "renders two tester turns and resets in %s"
+        }
+      ]
+    },
+    {
       "id": "social-inbox",
       "route": "/[orgId]/social-inbox",
       "pageFile": "app/(dashboard)/[orgId]/social-inbox/page.tsx",
@@ -2236,7 +2324,6 @@
     "app/admin/marketplace-listings/page.tsx",
     "app/admin/marketplace/page.tsx",
     "app/admin/notifications/page.tsx",
-    "app/admin/organizations/[orgId]/lead-agent/page.tsx",
     "app/admin/organizations/[orgId]/page.tsx",
     "app/admin/organizations/page.tsx",
     "app/admin/page.tsx",

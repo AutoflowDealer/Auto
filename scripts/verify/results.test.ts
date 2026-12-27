@@ -185,7 +185,12 @@ describe("the cells the spec is handed", () => {
     expect(new Set(planned.map(cellTitle)).size).toBe(planned.length);
     for (const cell of planned) {
       expect(cell.size).toEqual({ width: expect.any(Number), height: expect.any(Number) });
-      expect(cell.route.replace("[orgId]", "org")).toMatch(/^\/org\/[a-z/-]+$/);
+      if (cell.feature === "admin-lead-agent-review") {
+        expect(cell.route).toBe("/admin/organizations/[orgId]/lead-agent");
+        expect(cell.expect).toBe("denied");
+      } else {
+        expect(cell.route.replace("[orgId]", "org")).toMatch(/^\/org\/[a-z/-]+$/);
+      }
     }
   });
 });
