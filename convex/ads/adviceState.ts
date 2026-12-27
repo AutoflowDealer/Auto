@@ -33,7 +33,7 @@ export function today(connection: Connection, day: string) {
 export function visibleAdvice(connection: Connection, day: string, current: Signal[]) {
   const items: Signal[] = [];
   for (const saved of today(connection, day)?.items ?? []) {
-    const live = current.find(s => s.campaignId === saved.campaignId && s.kind === saved.kind &&
+    const live = current.find(s => s.campaignId === saved.campaignId && s.kind === saved.kind && s.phone === saved.phone &&
       s.since === saved.since && s.until === saved.until);
     if (live) items.push(saved.copy ? { ...live, copy: saved.copy, experiment: saved.experiment } : live);
   }

@@ -34,12 +34,31 @@ export function reportingWindow(timeZone: string, now: number): SpendWindow {
 }
 
 export function decimalToMinor(value: unknown, currency: string): number | null {
-  const scale = supportedCurrencyScale(currency);
+  return scaledDecimal(value, supportedCurrencyScale(currency));
+}
+
+export function scaledDecimal(value: unknown, scale: number | null) {
   if (scale === null || typeof value !== "string" || !/^\d{1,16}(?:\.\d{1,6})?$/.test(value)) return null;
   const [whole, fraction = ""] = value.split(".");
   if (/[1-9]/.test(fraction.slice(scale))) return null;
   const minor = Number(whole + fraction.slice(0, scale).padEnd(scale, "0"));
   return Number.isSafeInteger(minor) ? minor : null;
+}
+
+// Meta publisher splits may include millionths of a currency unit. Reconcile them exactly
+// before assigning display pennies to the largest remainders. No account or ledger amount changes.
+export function platformAmounts(micros: number[], currency: string, totalMinor: number) {
+  const scale = supportedCurrencyScale(currency);
+  if (scale === null || !micros.length || micros.length > 10) return null;
+  const divisor = 10 ** (6 - scale);
+  const total = micros.reduce((a, b) => a + b, 0);
+  if (!Number.isSafeInteger(total) || total !== totalMinor * divisor) return null;
+  const amounts = micros.map(value => Math.floor(value / divisor));
+  const extra = totalMinor - amounts.reduce((a, b) => a + b, 0);
+  const order = micros.map((value, index) => ({ index, fraction: value % divisor }));
+  order.sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+  for (const { index } of order.slice(0, extra)) amounts[index]++;
+  return amounts;
 }
 
 // Meta reports a sparse list of action types. Replies and welcome messages are not starts.

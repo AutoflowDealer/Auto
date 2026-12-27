@@ -204,6 +204,7 @@ export const dashboardSpend = query({
     currency: v.string(),
     syncFailed: v.boolean(),
     advice: v.union(v.null(), v.array(signalEvidence)),
+    callAdvice: v.optional(v.array(signalEvidence)),
     report: v.union(v.null(), v.object({
       since: v.string(),
       until: v.string(),
@@ -225,9 +226,12 @@ export const dashboardSpend = query({
       if (!connection || connection.status === "disconnected") return [];
       const clock = await adviceClock(ctx, connection);
       const reports = await accountReports(ctx, connection);
-      return reports.map(({ candidates, ...report }) => ({
-        ...report, advice: clock ? visibleAdvice(connection, clock.day, candidates) : null,
-      }));
+      return reports.map(({ candidates, ...report }) => {
+        if (!clock) return { ...report, advice: null };
+        const advice = visibleAdvice(connection, clock.day, candidates);
+        // Older clients only know how to label messaging results. Keep the channels separate.
+        return { ...report, advice: advice.filter(item => !item.phone), callAdvice: advice.filter(item => item.phone) };
+      });
     } catch (error) {
       return rethrowFixed("Meta ads spend report failed", error);
     }

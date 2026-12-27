@@ -31,7 +31,26 @@ const phrases: Record<Signal["kind"], Record<Language, Parts>> = {
   },
 };
 
-export const writingInstructions = "Compose a short explanation in English and natural Arabic for each supplied comparison. Select the factual why and a safe fallback check. Write your own short review instruction in review, starting with the first word of a check and using only words from the checks for that language and signal, ending with a period. Tailor it to the sample size and magnitude. Avoid claims or budget advice. Keep the same intent in both languages. A conversation is not necessarily a lead. Explain the assigned experiment using only the supplied comparison. Consider the current setup when wording the check. The model option tests a model-specific opener like Arabian Automobiles did for Nissan on WhatsApp. The appointment and quote options adapt Kia Italy’s WhatsApp handoff for test drives or quotes. Never assume current settings were used for the whole period. Treat these as hypotheses, never infer causation. No other text.";
+const phoneWords: Record<"efficient" | "expensive", Record<Language, Parts>> = {
+  expensive: {
+    en: { why: ["Calls lasting at least a minute cost more here than the call campaign average."],
+      check: ["Test greeting callers with the advertised model and confirming availability.", "Test asking which model the caller saw before discussing the offer."] },
+    ar: { why: ["تكلفة المكالمة التي استمرت دقيقة فأكثر أعلى من متوسط حملات الاتصال."],
+      check: ["جرّب بدء المكالمة بذكر الطراز المُعلن وتأكيد توفره.", "جرّب سؤال المتصل عن الطراز الذي شاهده قبل شرح العرض."] },
+  },
+  efficient: {
+    en: { why: ["Calls lasting at least a minute cost less here than the call campaign average."],
+      check: ["Offer two test drive times after answering the caller’s question.", "Ask callers which day suits them for a test drive."] },
+    ar: { why: ["تكلفة المكالمة التي استمرت دقيقة فأكثر أقل من متوسط حملات الاتصال."],
+      check: ["اعرض موعدين لتجربة القيادة بعد الإجابة عن سؤال المتصل.", "اسأل المتصل عن اليوم المناسب لتجربة القيادة."] },
+  },
+};
+
+function wordsFor({ kind, phone }: Signal) {
+  return phone && (kind === "expensive" || kind === "efficient") ? phoneWords[kind] : phrases[kind];
+}
+
+export const writingInstructions = "Compose a short explanation in English and natural Arabic for each supplied comparison. Select the factual why and a safe fallback check. Write your own short review instruction in review, starting with the first word of a check and using only words from the checks for that language and signal, ending with a period. Tailor it to the sample size and magnitude. Avoid claims or budget advice. Keep the same intent in both languages. A conversation is not necessarily a lead. Explain the assigned experiment using only the supplied comparison. Consider the current setup when wording the check. For minuteCalls use only the Christian Brothers Automotive phone example from Invoca. They checked greetings and whether staff offer appointments. Test a model-specific greeting or a test drive offer as assigned. Call duration cannot prove qualification. For messaging, the model option tests a model-specific opener like Arabian Automobiles did for Nissan on WhatsApp. The appointment and quote options adapt Kia Italy’s WhatsApp handoff for test drives or quotes. Never assume current settings were used for the whole period. Treat these as hypotheses, never infer causation. No other text.";
 
 function languageSchema({ why, check }: Parts) {
   return { type: "object", additionalProperties: false, required: ["why", "check", "review"],
@@ -45,17 +64,17 @@ function testFor(kind: Signal["kind"]): NonNullable<Signal["experiment"]> {
 }
 
 export type Context = { delivery?: string; optimization?: string; impressions?: number; linkClicks?: number;
-  conversations?: number; qualified?: number; leads?: number };
+  minuteCalls?: number; placed?: number; connected20s?: number; conversations?: number; qualified?: number; leads?: number };
 export function writingRequest(items: Signal[], evidence: Context[] = []) {
-  const properties = Object.fromEntries(items.map(({ kind }) => [kind, {
+  const properties = Object.fromEntries(items.map((item) => [item.kind, {
     type: "object", additionalProperties: false, required: ["en", "ar", "experiment"],
-    properties: { experiment: { type: "string", enum: [testFor(kind)] }, en: languageSchema(phrases[kind].en), ar: languageSchema(phrases[kind].ar) },
+    properties: { experiment: { type: "string", enum: [testFor(item.kind)] }, en: languageSchema(wordsFor(item).en), ar: languageSchema(wordsFor(item).ar) },
   }]));
   return {
     schema: { type: "object", properties, additionalProperties: false, required: Object.keys(properties) },
     user: JSON.stringify(items.map(({ kind, value, average, count }, index) => ({
       experiment: testFor(kind), evidence: evidence[index], kind, relativeToAverage: Math.round(100 * value / average) / 100,
-      sample: count >= 10 ? "larger" : "small", vocabulary: phrases[kind],
+      sample: count >= 10 ? "larger" : "small", vocabulary: wordsFor(items[index]),
     }))),
   };
 }
@@ -90,8 +109,8 @@ export function explain(items: Signal[], text: string) {
   const explained: Signal[] = [];
   for (const item of items) {
     const pair = property(raw, item.kind);
-    const en = sentence(property(pair, "en"), phrases[item.kind].en);
-    const ar = sentence(property(pair, "ar"), phrases[item.kind].ar);
+    const en = sentence(property(pair, "en"), wordsFor(item).en);
+    const ar = sentence(property(pair, "ar"), wordsFor(item).ar);
     if (!en || !ar) return null;
     const experiment = testFor(item.kind);
     if (property(pair, "experiment") !== experiment) return null;

@@ -112,6 +112,7 @@ export const adDetail = v.object({
 export const signalEvidence = v.object({
   campaignId: v.id("adCampaigns"), kind: signalKind,
   value: v.number(), average: v.number(), count: v.number(), since: v.string(), until: v.string(),
+  phone: v.optional(v.literal(true)),
   copy: v.optional(signalCopy),
   experiment: v.optional(v.union(v.literal("model"), v.literal("appointment"), v.literal("quote"))),
 });
