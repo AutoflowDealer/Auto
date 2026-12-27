@@ -180,3 +180,87 @@ test("a different message needs explicit abandonment while extraction is unresol
   expect(api.send).toHaveBeenCalledTimes(2);
   expect(api.send.mock.calls[1][0].requestId).not.toBe(api.send.mock.calls[0][0].requestId);
 });
+
+test("the microphone remains discoverable without a configured speech service or local language pack", async () => {
+  const record = screen.getByRole("button", { name: "Record" });
+  fireEvent.click(record);
+  expect(await screen.findByText(/recording is unavailable in this browser/i)).toBeTruthy();
+  expect(api.send).not.toHaveBeenCalled();
+  expect(screen.getByRole("textbox").hasAttribute("readonly")).toBe(false);
+});
+
+test("a recorded Arabic command on an English screen stays editable until Send", async () => {
+  const nativeStart = vi.fn();
+  vi.stubGlobal("SpeechRecognition", class {
+    static async available() { return "available"; }
+    get processLocally() { return true; }
+    set processLocally(_local: boolean) { /* already local */ }
+    start = nativeStart;
+  });
+  const release = vi.fn();
+  const terminate = vi.fn();
+  const transcribed = vi.fn();
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: release }] }) },
+  });
+  vi.stubGlobal("MediaRecorder", class {
+    static isTypeSupported() { return true; }
+    state = "recording";
+    mimeType = "audio/webm";
+    ondataavailable?: (event: { data: Blob }) => void;
+    onstop?: () => void;
+    start() {}
+    stop() {
+      this.state = "inactive";
+      this.ondataavailable?.({ data: new Blob(["audio"]) });
+      this.onstop?.();
+    }
+  });
+  vi.stubGlobal("OfflineAudioContext", class {
+    async decodeAudioData() {
+      return { duration: 1, getChannelData: () => new Float32Array(16000).fill(0.2) };
+    }
+  });
+  vi.stubGlobal("Worker", class {
+    onmessage?: (message: {data: unknown}) => void;
+    terminate = terminate;
+    postMessage({ language }: {language: string}) {
+      transcribed(language);
+      this.onmessage?.({ data: { kind: "ready" } });
+      this.onmessage?.({ data: { kind: "result", text: "مهامي" } });
+    }
+  });
+  const language = screen.getByRole("combobox", { name: "Spoken language" });
+  await act(async () => { fireEvent.change(language, { target: { value: "ar" } }); });
+  fireEvent.click(screen.getByRole("button", { name: "Record" }));
+  const stop = await screen.findByRole("button", { name: "Stop" });
+  expect(language.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(stop);
+  await screen.findByDisplayValue("مهامي");
+  expect(transcribed).toHaveBeenCalledExactlyOnceWith("ar");
+  expect(nativeStart).not.toHaveBeenCalled();
+  expect(release).toHaveBeenCalledOnce();
+  expect(terminate).toHaveBeenCalledOnce();
+  expect(api.send).not.toHaveBeenCalled();
+  expect(api.confirm).not.toHaveBeenCalled();
+  type("my tasks");
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+  expect(api.send.mock.calls[0][0].message).toBe("my tasks");
+});
+
+test("microphone denial leaves the draft intact and offers a retry", async () => {
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    mediaDevices: {getUserMedia: async () => { throw new DOMException("denied", "NotAllowedError"); }},
+  });
+  vi.stubGlobal("MediaRecorder", class {});
+  vi.stubGlobal("OfflineAudioContext", class {});
+  vi.stubGlobal("Worker", class {});
+  fireEvent.change(screen.getByRole("textbox"), {target: {value: "draft"}});
+  fireEvent.click(screen.getByRole("button", {name: "Record"}));
+  await screen.findByText(/Allow microphone access/);
+  expect(screen.getByDisplayValue("draft").hasAttribute("readonly")).toBe(false);
+  expect(screen.getByRole("button", {name: "Record"}).hasAttribute("disabled")).toBe(false);
+  expect(api.send).not.toHaveBeenCalled();
+});

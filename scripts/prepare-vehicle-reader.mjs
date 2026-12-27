@@ -57,4 +57,8 @@ export function prepareVehicleReader(output = join(process.cwd(), "public", "veh
   }
 }
 
-if (isRunDirectly(import.meta.url)) prepareVehicleReader();
+// Shared predev/prebuild entry point for browser recognition assets.
+if (isRunDirectly(import.meta.url)) {
+  prepareVehicleReader();
+  await import("./prepare-assistant-speech.mjs");
+}

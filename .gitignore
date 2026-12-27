@@ -118,3 +118,4 @@ playwright/agentic/.e2e/
 
 # Local OCR workers and trained data copied from pinned packages
 /public/vehicle-reader/
+/public/assistant-asr-v1/
