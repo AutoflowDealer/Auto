@@ -12,13 +12,14 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
 type Turn = { customer: string; reply: string; handover: boolean };
+type TestVehicle = { id: Id<"vehicles">; label: string };
 type ChatProps = Readonly<{ orgId: Id<"organizations">; backHref: string }>;
 
 function TestChat({ orgId }: Pick<ChatProps, "orgId">) {
   const { t } = useLanguage();
   const cars = useQuery(api.leadAgent.playgroundCars, { orgId });
   const send = useAction(api.leadAgent.playCustomerMessage);
-  const [vehicle, setVehicle] = useState("");
+  const [vehicle, setVehicle] = useState<TestVehicle>();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -29,11 +30,12 @@ function TestChat({ orgId }: Pick<ChatProps, "orgId">) {
     event.preventDefault();
     const customer = draft.trim();
     if (sending || !customer) return;
-    const vehicleId = cars?.find((car) => car.id === vehicle)?.id;
     setSending(true);
     setError(null);
     try {
-      const result = await send({ orgId, vehicleId, text: customer, isFirstReply: !turns.some((turn) => turn.reply) });
+      const result = await send({
+        orgId, vehicleId: vehicle?.id, text: customer, isFirstReply: !turns.some((turn) => turn.reply),
+      });
       if (!result.ok) {
         setError(result.reason === "limit" ? "limit" : "failed");
         return;
@@ -53,13 +55,21 @@ function TestChat({ orgId }: Pick<ChatProps, "orgId">) {
         <label className="grid min-w-0 gap-1.5 text-sm font-medium">
           {t("AiAdminPlaygroundVehicle")}
           <select className="h-9 max-w-full rounded-md border border-input bg-background px-2"
-            value={vehicle} disabled={sending || cars === undefined || turns.length > 0}
-            onChange={(event) => setVehicle(event.target.value)}>
+            value={vehicle?.id ?? ""} disabled={sending || cars === undefined || turns.length > 0}
+            onChange={(event) => setVehicle(cars?.find((car) => car.id === event.target.value))}>
             <option value="">{t(cars === undefined ? "Loading" : "AiAdminPlaygroundNoVehicle")}</option>
             {(cars ?? []).map((car) => <option key={car.id} value={car.id}>{car.label}</option>)}
+            {vehicle && !cars?.some((car) => car.id === vehicle.id) && (
+              <option value={vehicle.id}>{vehicle.label}</option>
+            )}
           </select>
         </label>
-        <Button variant="outline" disabled={sending} onClick={() => { setTurns([]); setDraft(""); setError(null); }}>
+        <Button variant="outline" disabled={sending} onClick={() => {
+          setTurns([]);
+          setVehicle(undefined);
+          setDraft("");
+          setError(null);
+        }}>
           {t("AiAdminPlaygroundReset")}
         </Button>
       </div>
@@ -80,7 +90,7 @@ function TestChat({ orgId }: Pick<ChatProps, "orgId">) {
       </div>
       <form className="space-y-2" onSubmit={(event) => void sendMessage(event)}>
         <label htmlFor={inputId} className="text-sm font-medium">{t("AiAdminPlaygroundCompose")}</label>
-        <Textarea id={inputId} dir="auto" maxLength={2000} value={draft} disabled={sending}
+        <Textarea id={inputId} dir="auto" maxLength={4000} value={draft} disabled={sending}
           onChange={(event) => setDraft(event.target.value)} />
         {error && (
           <p role="alert" className="text-sm text-destructive">
@@ -103,7 +113,7 @@ export function LeadAgentPlayground({ orgId, backHref }: ChatProps) {
       <PageHeader title={t("AiAdminPlaygroundTitle")} description={t("AiAdminPlaygroundHint")} actions={
         <Button variant="outline" asChild><Link href={backHref}>{t("Back")}</Link></Button>
       } />
-      <MoneySurfaceErrorBoundary key={attempt} fallback={
+      <MoneySurfaceErrorBoundary key={`${orgId}:${attempt}`} fallback={
         <div role="alert" className="flex flex-wrap items-center gap-3">
           <p>{t("AiAdminPlaygroundFailed")}</p>
           <Button variant="outline" onClick={() => setAttempt(attempt + 1)}>{t("QueueRetry")}</Button>

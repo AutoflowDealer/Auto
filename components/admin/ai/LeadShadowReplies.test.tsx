@@ -163,7 +163,8 @@ describe("which replies are listed", () => {
 
 describe("rating", () => {
   test("opens a correction editor and saves the edited suggestion with the verdict", async () => {
-    stubs.pages.set("unrated", done(reply()));
+    stubs.access = { expiresAt: Date.now() + 60_000 };
+    stubs.pages.set("unrated", done(reply({ originalMessage: "Can I see the car?" })));
     show();
     const card = replyCards()[0];
     fireEvent.click(button("Wrong reply", card));
@@ -174,6 +175,18 @@ describe("rating", () => {
     await waitFor(() => expect(stubs.save.mock.calls).toEqual([[RATE, {
       replyId: "r1", verdict: "wrong_reply", correctionText: "Yes, it's available for a test drive.",
     }]]));
+  });
+
+  test("a rater without message access can save the verdict and sees how to enable editing inline", async () => {
+    stubs.pages.set("unrated", done(reply({ correctionText: "Private suggestion", originalMessage: null })));
+    show();
+    const card = replyCards()[0];
+    fireEvent.click(button("Wrong reply", card));
+    expect(within(card).queryByRole("textbox")).toBeNull();
+    expect(within(card).queryByText("Private suggestion")).toBeNull();
+    expect(within(card).getByText("Start a review session on this page to edit the suggested reply.")).toBeTruthy();
+    fireEvent.click(button("Save rating only", card));
+    await waitFor(() => expect(stubs.save.mock.calls).toEqual([[RATE, { replyId: "r1", verdict: "wrong_reply" }]]));
   });
   test.each([
     ["Correct", "correct"],

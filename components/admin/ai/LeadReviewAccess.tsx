@@ -93,7 +93,12 @@ export function LeadReviewAccess({ orgId, active, loading }: Readonly<{
           <Button size="sm" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>{t("AiAdminShadowAccessStart")}</Button>
         )}
       </div>
-      {open && !active && <AccessForm orgId={orgId} />}
+      {open && !active && (
+        <>
+          <p className="text-muted-foreground">{t("AiAdminShadowAccessScope")}</p>
+          <AccessForm orgId={orgId} />
+        </>
+      )}
     </SectionCard>
   );
 }

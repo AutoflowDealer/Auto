@@ -126,6 +126,7 @@ export function LeadShadowReplyCard({ reply, showOriginal, onRate }: Readonly<{
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const editId = useId();
+  const canCorrect = showOriginal && reply.originalMessage !== undefined;
 
   async function rate(verdict: ShadowVerdict, correctionText?: string) {
     if (saving || (verdict === reply.verdict && correctionText === undefined)) return;
@@ -155,7 +156,9 @@ export function LeadShadowReplyCard({ reply, showOriginal, onRate }: Readonly<{
 
       {showOriginal && (
         <div className="space-y-1.5">
-          <p className="text-xs font-medium text-muted-foreground">{t("AiAdminShadowOriginal")}</p>
+          <p className="text-xs font-medium text-muted-foreground">
+            {t(reply.originalMessageExact === false ? "AiAdminShadowOriginalWithContext" : "AiAdminShadowOriginal")}
+          </p>
           <p dir="auto" className="whitespace-pre-wrap break-words rounded-lg border border-border px-4 py-3">
             {reply.originalMessage ?? t(reply.originalMessage === null ? "AiAdminShadowOriginalMissing" : "AiAdminShadowOriginalRestricted")}
           </p>
@@ -216,13 +219,19 @@ export function LeadShadowReplyCard({ reply, showOriginal, onRate }: Readonly<{
           {editing ? (
             <form className="space-y-2" onSubmit={(event) => {
               event.preventDefault();
-              if (draft.trim()) void rate("wrong_reply", draft);
+              if (canCorrect && draft.trim()) void rate("wrong_reply", draft);
             }}>
-              <label htmlFor={editId} className="text-sm font-medium">{t("AiAdminShadowCorrection")}</label>
-              <Textarea id={editId} dir="auto" maxLength={2000} value={draft} onChange={(event) => setDraft(event.target.value)} />
-              <p className="text-xs text-muted-foreground">{t("AiAdminShadowCorrectionHint")}</p>
+              {canCorrect ? (
+                <>
+                  <label htmlFor={editId} className="text-sm font-medium">{t("AiAdminShadowCorrection")}</label>
+                  <Textarea id={editId} dir="auto" maxLength={2000} value={draft} onChange={(event) => setDraft(event.target.value)} />
+                  <p className="text-xs text-muted-foreground">{t("AiAdminShadowCorrectionHint")}</p>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">{t("AiAdminShadowCorrectionAccess")}</p>
+              )}
               <div className="flex flex-wrap gap-2">
-                <Button type="submit" disabled={!draft.trim() || saving !== null}>{t("Save")}</Button>
+                {canCorrect && <Button type="submit" disabled={!draft.trim() || saving !== null}>{t("Save")}</Button>}
                 {reply.verdict !== "wrong_reply" && (
                   <Button type="button" variant="outline" disabled={saving !== null} onClick={() => void rate("wrong_reply")}>
                     {t("AiAdminShadowRateOnly")}
@@ -231,7 +240,7 @@ export function LeadShadowReplyCard({ reply, showOriginal, onRate }: Readonly<{
                 <Button type="button" variant="ghost" onClick={() => setEditing(false)}>{t("Cancel")}</Button>
               </div>
             </form>
-          ) : reply.correctionText && (
+          ) : canCorrect && reply.correctionText && (
             <div className="space-y-1.5">
               <p className="text-xs font-medium text-muted-foreground">{t("AiAdminShadowCorrection")}</p>
               <p dir="auto" className="whitespace-pre-wrap break-words rounded-lg border border-border px-4 py-3">{reply.correctionText}</p>
