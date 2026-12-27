@@ -117,7 +117,7 @@ test.each([true, false])("local 08:00 gate, daily claim, retry, fenced completio
   const read = async () => {
     const row = (await owner.query(api.ads.metaSpend.dashboardSpend, { orgId }))[0];
     if (row.advice === null) {
-      expect(row.callAdvice).toBeUndefined();
+      expect(row).not.toHaveProperty("callAdvice");
       return null;
     }
     if (phone) expect(row.advice).toEqual([]);
