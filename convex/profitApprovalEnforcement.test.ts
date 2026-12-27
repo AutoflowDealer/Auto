@@ -577,21 +577,21 @@ describe("SCRUM-260: every completion door enforces the rule on the persisted pr
     // is seeded as the legacy row it would now be. Completing it is refused first by the same
     // rule (a FINANCED sale needs the Deal's application); the price rule stays on finalizeDeal.
     const { idempotencyKey: _key, ...draftFields } = directFinancedSale(ids, 20400);
-    const saleId = await t.run((ctx: any) =>
+    const saleId = await t.run(ctx =>
       ctx.db.insert("sales", { ...draftFields, status: "PENDING", salespersonId: ids.userId })
     );
     await expectFinancedSaleRequiresDeal(
       ids.asOwner.mutation(api.sales.completeDraft, { orgId: ids.orgId, saleId, idempotencyKey: crypto.randomUUID() })
     );
-    const draft: any = await t.run((ctx: any) => ctx.db.get(saleId));
-    expect(draft.status).toBe("PENDING");
+    const draft = await t.run(ctx => ctx.db.get(saleId));
+    expect(draft?.status).toBe("PENDING");
   });
 
   test("sales.completeFromQuote gates a legacy quote with no mode, which is financed", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
     const ids = await seedOrg(t, "legacymode", 1000);
 
-    const quoteId = await t.run((ctx: any) =>
+    const quoteId = await t.run(ctx =>
       ctx.db.insert("quotes", {
         orgId: ids.orgId,
         customerId: ids.customerId,
