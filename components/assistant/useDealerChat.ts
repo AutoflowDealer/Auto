@@ -112,7 +112,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
   const allowed = (p: string) => owner || permissions.includes(p);
   const access = useMemo(() => assistantNavigation(orgId, permissions, owner), [orgId, permissions, owner]);
   const examples = chatExamples(allowed, l);
-  useEffect(() => {
+  useLayoutEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
@@ -160,7 +160,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
     lang: string;
     engine: Awaited<ReturnType<typeof deviceRecognizer>>;
   } | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     let active = true;
     void deviceRecognizer(lang).then((engine) => {
       if (active) {

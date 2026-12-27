@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { useDealerChat } from "./useDealerChat";
 import { appendDictation } from "./deviceSpeech";
 import { useVoiceNoteRecorder, type RecordedVoiceNote } from "./useVoiceNoteRecorder";
@@ -26,7 +26,7 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
   const [note, setNote] = useState("");
   const alive = useRef(true);
   const decoding = useRef<AbortController | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;

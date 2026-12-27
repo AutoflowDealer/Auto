@@ -327,14 +327,14 @@ test("late native discovery keeps the selected server label through Stop and bot
   expect(api.confirm).not.toHaveBeenCalled();
 });
 
-test("withdrawal during conversion discards audio and never restores server consent", async () => {
+test.each([false, true])("withdrawal invalidates conversion and consent, changed permissions = %s", async (changed) => {
   stubRecorder(vi.fn());
   let finish!: (audio: ArrayBuffer) => void;
   const pending = new Promise<ArrayBuffer>((resolve) => { finish = resolve; });
   const convert = vi.spyOn(Blob.prototype, "arrayBuffer").mockReturnValueOnce(pending);
-  const renderVoice = (voice: boolean) => mounted.rerender(<LanguageProvider>
+  const renderVoice = (voice: boolean, restricted = false) => mounted.rerender(<LanguageProvider>
     <DealerChat orgId={"org1" as Id<"organizations">} voice={voice} owner={false}
-      permissions={["create:tasks", "view:tasks", "create:expenses"]} onExpenseForm={api.openExpense} />
+      permissions={restricted ? ["view:tasks"] : ["create:tasks", "view:tasks", "create:expenses"]} onExpenseForm={api.openExpense} />
   </LanguageProvider>);
   try {
     renderVoice(true);
@@ -343,12 +343,14 @@ test("withdrawal during conversion discards audio and never restores server cons
     fireEvent.click(screen.getByRole("button", {name: "Record"}));
     fireEvent.click(await screen.findByRole("button", {name: "Stop"}));
     expect(convert).toHaveBeenCalledOnce();
-    renderVoice(false);
+    renderVoice(false, changed);
     expect(screen.queryByText("Server transcription")).toBeNull();
     renderVoice(true);
     expect(screen.getByDisplayValue("English")).toBeTruthy();
     await act(async () => { finish(new ArrayBuffer(10)); });
-    expect(screen.getByDisplayValue("draft").hasAttribute("readonly")).toBe(false);
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox");
+    expect(field.value).toBe(changed ? "" : "draft");
+    expect(field.readOnly).toBe(false);
     expect(api.send).not.toHaveBeenCalled();
   } finally {
     convert.mockRestore();

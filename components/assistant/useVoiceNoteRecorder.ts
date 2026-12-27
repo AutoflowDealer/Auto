@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { MAX_RECORDING_MS, VOICE_AUDIO_BITS_PER_SECOND, pickVoiceMimeType } from "./voiceNote";
 
 export type VoiceRecorderState = "idle" | "starting" | "recording";
@@ -67,7 +67,7 @@ export function useVoiceNoteRecorder({ onRecorded, onError }: VoiceNoteRecorderO
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   const handlers = useRef({ onRecorded, onError });
-  useEffect(() => {
+  useLayoutEffect(() => {
     handlers.current = { onRecorded, onError };
   });
 
@@ -175,7 +175,7 @@ export function useVoiceNoteRecorder({ onRecorded, onError }: VoiceNoteRecorderO
   }, [cancel, clearTimers, stop]);
 
   // Leaving the page (or the panel unmounting) while recording releases the microphone.
-  useEffect(() => cancel, [cancel]);
+  useLayoutEffect(() => cancel, [cancel]);
 
   return { state, elapsedSeconds, start, stop, cancel };
 }
