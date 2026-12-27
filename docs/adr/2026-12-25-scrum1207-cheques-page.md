@@ -36,15 +36,30 @@ held list was read past that day. Every other status is in a closed row at the e
 | `CLEARED` | none. The return of a cleared cheque is blocked during the pilot, and the reason is said once |
 | `REPLACED`, `CANCELLED` | none |
 
-These are the actions that the old screen offers, except replacing a cheque that was already replaced: it is offered there
-today, and the server decides it. If the server accepts it, it stays offered. A finance company cheque keeps today's rule:
-deposited and came back only, with a line and a link to its deal, where the rest is done.
+These are the actions that the old screen offers, except replacing a cheque that was already replaced: the server always
+answers that it was replaced before (`convex/collections/chequeReplacement.ts`), so the page does not offer it. A finance
+company cheque keeps today's rule: deposited and came back only, with a line and a link to its deal, where the rest is done.
 
 A held cheque whose sale was cancelled keeps today's sentence about the customer's credit. The page never names it as the
 one to deposit next.
 
 A cheque has no action of its own to register one: it always pays for a debt. "We got a cheque" opens the dues page, where
 each debt has that button.
+
+## Five ways this could be wrong, and the test that catches each
+
+`ChequesPage.test.tsx` and `ChequesWindows.test.tsx` in `components/accounting/cheques/` open the real address.
+
+1. A failed or unfinished list reads as "no cheques" or "nothing today": "the cheques in hand: failed" and "loading",
+   "counts and sums say at least, and a day that was not reached is not known".
+2. A sum adds two currencies, or counts a face that nobody confirmed: "two currencies are never added", "a face that nobody
+   confirmed is not an amount, and is not counted as one".
+3. A cheque of today is put on the wrong day near midnight: "just after midnight", "just before midnight".
+4. A command goes out for another cheque, with another state than the person saw, or twice after a lost answer: "each action
+   is sent for the cheque it was opened from", "the state that was seen is sent", "a clearing whose answer was lost is sent
+   again as the same command".
+5. The page starts with the cheque of a cancelled sale, or offers an action that the table above does not: "says so on its
+   row, and is never the one to start with", "exactly the actions of the decision record".
 
 ## Left out, and why
 

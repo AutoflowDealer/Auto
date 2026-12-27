@@ -110,7 +110,7 @@ export function ChequeGroups({ lists, ...shared }: ChequeShared & Readonly<{ lis
           search={t("ChequesSearch")}
           typed={typed}
           onType={setTyped}
-          filter={t("FolkFilter")}
+          filter={t("ChequesFilter")}
           shows={groups.length > 1 ? (["all", ...groups.map(({ group }) => group)] as const).map((one) => ({ show: one, words: t(`ChequesShow_${one}`) })) : []}
           show={kept}
           onShow={setShow}

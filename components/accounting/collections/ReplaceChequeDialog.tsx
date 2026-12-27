@@ -20,7 +20,8 @@ import { toast } from "@/components/ui/sonner";
 import { reviewedChequeRow, toastChequeActionError } from "./collectionActionErrorMessage";
 import { todayInput, type ChequeRow } from "./collectionShared";
 
-export function ReplaceChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | null; onOpenChange: (open: boolean) => void }) {
+/** What replaces one cheque. It lives as long as the window is open for that cheque, so nothing typed reaches the next one. */
+function Replacement({ cheque, onOpenChange }: Readonly<{ cheque: ChequeRow; onOpenChange: (open: boolean) => void }>) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
   const replaceCheque = useMutation(api.collections.replaceCheque);
@@ -31,7 +32,7 @@ export function ReplaceChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRo
   const [submitting, setSubmitting] = useState(false);
 
   async function submit() {
-    if (!activeOrgId || !cheque) return;
+    if (!activeOrgId) return;
     setSubmitting(true);
     try {
       await replaceCheque({
@@ -44,9 +45,6 @@ export function ReplaceChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRo
       });
       toast.success(t("CollectionToastReplacementChequeRegistered" as any));
       onOpenChange(false);
-      setBank("");
-      setChequeNumber("");
-      setAmount("");
     } catch (error) {
       toastChequeActionError(error, locale, t, () => onOpenChange(false));
     } finally {
@@ -55,22 +53,31 @@ export function ReplaceChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRo
   }
 
   return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Input value={bank} onChange={(event) => setBank(event.target.value)} placeholder={t("Bank" as any)} />
+        <Input value={chequeNumber} onChange={(event) => setChequeNumber(event.target.value)} placeholder={t("ChequeNumber" as any)} />
+        <Input type="date" value={chequeDate} onChange={(event) => setChequeDate(event.target.value)} />
+        <Input type="number" min="0" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder={t("Amount" as any)} />
+      </div>
+      <DialogFooter>
+        <Button variant="outline" onClick={() => onOpenChange(false)}>{t("Cancel" as any)}</Button>
+        <Button onClick={submit} disabled={submitting || !bank || !chequeNumber || !amount}>{submitting ? t("Saving" as any) : t("Replace" as any)}</Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+export function ReplaceChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | null; onOpenChange: (open: boolean) => void }) {
+  const { t } = useLanguage();
+  return (
     <Dialog open={!!cheque} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent closeLabel={t("Close")}>
         <DialogHeader>
           <DialogTitle>{t("ReplacementCheque" as any)}</DialogTitle>
           <DialogDescription>{cheque?.bank} #{cheque?.chequeNumber}</DialogDescription>
         </DialogHeader>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Input value={bank} onChange={(event) => setBank(event.target.value)} placeholder={t("Bank" as any)} />
-          <Input value={chequeNumber} onChange={(event) => setChequeNumber(event.target.value)} placeholder={t("ChequeNumber" as any)} />
-          <Input type="date" value={chequeDate} onChange={(event) => setChequeDate(event.target.value)} />
-          <Input type="number" min="0" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} placeholder={t("Amount" as any)} />
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("Cancel" as any)}</Button>
-          <Button onClick={submit} disabled={submitting || !bank || !chequeNumber || !amount}>{submitting ? t("Saving" as any) : t("Replace" as any)}</Button>
-        </DialogFooter>
+        {cheque && <Replacement key={cheque._id} cheque={cheque} onOpenChange={onOpenChange} />}
       </DialogContent>
     </Dialog>
   );

@@ -3,7 +3,7 @@
  * reads mocked. The rules are in docs/adr/2026-12-25-scrum1207-cheques-page.md.
  */
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { december, forget, LOOKS_ONLY, NOW, server } from "../dues/__fixtures__/duesServer";
 import { openPart, openRow, press, rowOf, words } from "../dues/__fixtures__/openDues";
 import {
@@ -25,11 +25,15 @@ const headline = () => words(document.getElementById("cheques-status"));
 const now = () => document.getElementById("cheques-status")!.closest("section")!;
 const week = () => [...now().querySelectorAll("li")].map(words);
 const group = (name: string) => screen.queryByRole("region", { name });
-const heading = (name: string) => words(group(name)!.querySelector("h2")!.parentElement);
+const heading = (name: string) => [...group(name)!.querySelector("h2")!.parentElement!.children].map(words).join(" ");
 const idsIn = (name: string) => [...(group(name)?.querySelectorAll("[data-cheque]") ?? [])].map((row) => row.getAttribute("data-cheque"));
 const main = () => within(now()).queryByRole("button")?.textContent;
 const none = { HELD: page([]), RETURNED: page([]), DEPOSITED: page([]) };
 
+// jsdom has no scrolling, which an open list of choices asks for.
+beforeAll(() => {
+  Element.prototype.scrollIntoView = () => {};
+});
 beforeEach(() => {
   usualCheques();
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
@@ -364,7 +368,7 @@ describe("finding a cheque", () => {
 
   test("by group", async () => {
     await open();
-    press(screen.getByRole("group"), "At the bank");
+    press(screen.getByRole("group", { name: "Which cheques" }), "At the bank");
     expect(group("At the bank")).toBeTruthy();
     expect(group("Coming up")).toBeNull();
   });

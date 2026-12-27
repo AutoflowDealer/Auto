@@ -7,9 +7,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { ConvexError } from "convex/values";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
+import { commonAr } from "@/lib/i18n/domains/common";
 import { salesAr } from "@/lib/i18n/domains/sales";
 import { ClearChequeBankDialog } from "../ClearChequeBankDialog";
 import type { ChequeRow } from "./collectionShared";
+import { DepositChequeDialog } from "./DepositChequeDialog";
 import { ReturnChequeDialog } from "./ReturnChequeDialog";
 
 const stubs = vi.hoisted(() => ({
@@ -140,6 +142,16 @@ test.each([
   await submit(returning(status), "Return");
   expect(arabic[key]).toMatch(/[\u0600-\u06FF]/);
   expect(toast.error).toHaveBeenCalledWith(arabic[key]);
+});
+
+test("a refusal of a deposit that has only English words is not shown to someone who reads Arabic", async () => {
+  stubs.locale = "ar";
+  stubs.t = (one) => (one === "UnexpectedError" ? commonAr.UnexpectedError : one);
+  stubs.send.mockRejectedValue(new ConvexError("Only held cheques can be deposited."));
+  render(<DepositChequeDialog cheque={cheque("HELD")} who="Layla Haddad" amount="20,000" onOpenChange={() => {}} />);
+  await submit(screen.getByRole("dialog"), "ChequesDepositDo");
+  expect(commonAr.UnexpectedError).toMatch(/[\u0600-\u06FF]/);
+  expect(toast.error).toHaveBeenCalledWith(commonAr.UnexpectedError);
 });
 
 test("a return refused for its key is sent next with a new one, and one whose answer was lost with the same", async () => {

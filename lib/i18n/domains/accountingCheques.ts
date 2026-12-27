@@ -54,7 +54,8 @@ const accountingChequesMessages = defineBilingualMessages({
 
   // The groups
   ChequesSearch: ["Search by name or cheque number", "دوّر بالاسم أو رقم الشيك"],
-  ChequesShow_all: ["All", "الكل"],
+  ChequesFilter: ["Which cheques", "أي شيكات"],
+  ChequesShow_all:["All", "الكل"],
   ChequesShow_due: ["Today", "اليوم"],
   ChequesShow_back: ["Came back", "رجعت"],
   ChequesShow_bank: ["At the bank", "بالبنك"],

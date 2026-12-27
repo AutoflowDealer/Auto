@@ -47,7 +47,7 @@ export function DepositChequeDialog({ cheque, who, amount, onOpenChange }: Reado
 
   return (
     <Dialog open={!!cheque} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent closeLabel={t("Close")}>
         <DialogHeader>
           <DialogTitle>{t("ChequesDepositTitle")}</DialogTitle>
           <DialogDescription>

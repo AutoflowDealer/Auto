@@ -354,7 +354,7 @@
         {
           "kind": "link",
           "from": "components/accounting/dues/DuesPage.tsx",
-          "note": "payments, payment links, collection reports and requests about debts"
+          "note": "payments, payment links, collection reports, requests about debts and the cheques"
         },
         {
           "kind": "redirect",
