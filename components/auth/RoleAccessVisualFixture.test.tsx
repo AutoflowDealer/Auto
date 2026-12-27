@@ -14,7 +14,8 @@ import LeadsPage from "@/app/(dashboard)/[orgId]/leads/page";
 import LeadWorkspacePage from "@/app/(dashboard)/[orgId]/leads/[leadId]/page";
 import { MarketplaceRequestsClient } from "@/app/(dashboard)/[orgId]/marketplace/requests/client";
 import { QuoteDialog } from "@/components/sales/QuoteDialog";
-import Step1QuoteSetup from "@/components/sales/wizard/steps/Step1QuoteSetup";
+import { toDraft } from "@/components/sales/wizard/saleDraft";
+import { FinanceStep } from "@/components/sales/wizard/steps/PaymentStep";
 
 const state = vi.hoisted(() => ({ role: "SALES", locale: "en", search: "", overridePermissions: undefined as string[] | undefined,
   values: new Map<string, unknown>() }));
@@ -150,7 +151,8 @@ test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
   state.search = "";
 
   state.values.set("approvals:profitApprovalStatus", { status: "NOT_REQUIRED", margin: 1, minimumProfit: 0 });
-  mount(<Step1QuoteSetup paymentType="INSTALLMENT" initialData={{ vehicleId: "", vehiclePrice: 0, desiredProfit: 0, downPayment: 0, termMonths: 60 }} onNext={vi.fn()} />);
+  mount(<FinanceStep draft={toDraft({ vehicleId: "", vehiclePrice: 0, desiredProfit: 0, downPayment: 0, termMonths: 60 })}
+    dispatch={vi.fn()} verdicts={[]} blocker={null} onNext={vi.fn()} onBack={vi.fn()} />);
   expect(screen.getByText("Synthetic eligibility")).toBeTruthy();
   capture("quote-choice");
 

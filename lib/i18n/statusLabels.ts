@@ -48,6 +48,12 @@ export function translateLeadStage(status: string | null | undefined, t: Transla
   return translateKnownStatus(status, LEAD_STAGE_KEYS, t);
 }
 
+export function translateWebsiteCondition(condition: unknown, t: Translate): string {
+  if (condition === "new") return t("WebsiteConditionNew");
+  if (condition === "used") return t("WebsiteConditionUsed");
+  return t("WebsiteConditionUnspecified");
+}
+
 export function translateVehicleStatus(status: string | null | undefined, t: Translate): string {
   return translateKnownStatus(status, VEHICLE_STATUS_KEYS, t);
 }

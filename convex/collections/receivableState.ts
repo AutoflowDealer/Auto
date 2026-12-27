@@ -7,6 +7,14 @@ import { fromMinorUnits } from "../utils/money";
 import { requireOwnedRow } from "../utils/tenancy";
 import { roundMoney } from "./amounts";
 
+// Legacy debt starts at revision zero. Do not use wall-clock time as a
+// version: a reversal may restore the balance within the same millisecond.
+export function nextDebtRevision(row: Doc<"receivables">) {
+  const revision = (row.reviewRevision ?? 0) + 1;
+  if (!Number.isSafeInteger(revision) || revision < 1) throw new ConvexError("Review this receivable again.");
+  return revision;
+}
+
 /**
  * A manual receivable isn't automatically "other income" — it could just as
  * easily be an unearned customer deposit/reservation hold (a liability, not
@@ -49,7 +57,7 @@ export async function assertOpeningReceivableDate(ctx: MutationCtx, orgId: Id<"o
 
 export type ReceivableStatus = Doc<"receivables">["status"];
 
-type ReceivablePatch = Partial<Pick<Doc<"receivables">, "outstandingAmount" | "status" | "lastPaymentAt" | "updatedAt" | "dueDate" | "notes">>;
+type ReceivablePatch = Partial<Pick<Doc<"receivables">, "outstandingAmount" | "reviewRevision" | "status" | "lastPaymentAt" | "updatedAt" | "dueDate" | "notes">>;
 
 export function addMonths(timestamp: number, months: number) {
   const date = new Date(timestamp);
@@ -75,6 +83,7 @@ export async function applyPostedPayment(
     outstandingAmount,
     status: nextStatus(outstandingAmount, receivable.dueDate),
     lastPaymentAt: paymentDate,
+    reviewRevision: nextDebtRevision(receivable),
     updatedAt: Date.now(),
   };
   await ctx.db.patch(receivable._id, patch);
@@ -104,5 +113,5 @@ export async function reopenLegacyReceivableDebt(
         : outstandingAmount >= receivable.originalAmount
           ? "OPEN"
           : "PARTIALLY_PAID";
-  await ctx.db.patch(receivable._id, { outstandingAmount, status, updatedAt: args.now });
+  await ctx.db.patch(receivable._id, { outstandingAmount, status, updatedAt: args.now, reviewRevision: nextDebtRevision(receivable) });
 }

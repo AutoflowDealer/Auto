@@ -1,16 +1,14 @@
 "use client";
 
-import { Badge } from "@/components/ui/badge";
+import { ChevronDown } from "lucide-react";
 import { FinanceCompanyCard } from "./FinanceCompanyCard";
 import { ManualFinanceCard } from "./ManualFinanceCard";
-import { useFinanceComparison } from "../hooks/useFinanceComparison";
+import { useFinanceComparison, type FinanceComparisonResult } from "../hooks/useFinanceComparison";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { OTHER_COMPANY_ID } from "../types";
 
 interface FinancePanelProps {
   vehiclePrice: number;
-  desiredProfit: number;
   downPayment: number;
   termMonths: number;
   vehicleId: string;
@@ -31,9 +29,17 @@ interface FinancePanelProps {
   onChangeManualIncludesCommissionInDebt: (value: boolean) => void;
 }
 
+// The list is for comparison only. Never change the chosen id when the order changes.
+function byInstalment(a: FinanceComparisonResult, b: FinanceComparisonResult) {
+  const available = (item: FinanceComparisonResult) =>
+    item.feesConfigured && !item.exceedsValuation && item.monthlyInstallment !== undefined;
+  if (available(a) !== available(b)) return available(a) ? -1 : 1;
+  if (!available(a)) return 0;
+  return (a.monthlyInstallment ?? 0) - (b.monthlyInstallment ?? 0);
+}
+
 export function FinancePanel({
   vehiclePrice,
-  desiredProfit,
   downPayment,
   termMonths,
   vehicleId,
@@ -52,16 +58,9 @@ export function FinancePanel({
   onChangeManualIncludesCommissionInDebt,
 }: FinancePanelProps) {
   const { t } = useLanguage();
-  const money = useMoneyDisplay();
 
-  const {
-    comparisons,
-    effectivePrice,
-    loading,
-    hasVehicle,
-  } = useFinanceComparison({
+  const { comparisons, loading, hasVehicle } = useFinanceComparison({
     vehiclePrice,
-    desiredProfit,
     downPayment,
     termMonths,
     vehicleId,
@@ -71,42 +70,23 @@ export function FinancePanel({
   if (!hasVehicle) {
     return (
       <div className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-        {t("SelectVehiclePrice" as any)}
+        {t("SelectVehiclePrice")}
       </div>
     );
   }
 
   return (
     <div className="space-y-3">
-      {/* Effective Price Summary */}
-      {desiredProfit > 0 && (
-        <div className="flex items-center justify-between rounded-lg bg-indigo-500/10 border border-indigo-500/30 px-4 py-2.5 text-sm">
-          <span className="text-indigo-300">
-            {t("Base" as any)} {money.format(vehiclePrice)} + {t("DealerProfit" as any)}{" "}
-            {money.format(desiredProfit)}
-          </span>
-
-          <span className="font-bold text-indigo-200">
-            = {money.format(effectivePrice)} {t("Effective" as any)}
-          </span>
-        </div>
-      )}
-
-      {/* Selected Company Indicator */}
-      {selectedCompanyId && (
-        <Badge
-          variant="outline"
-          className="bg-indigo-500/10 text-indigo-400 border-indigo-500/30"
-        >
-          {t("CompanySelected" as any)}
-        </Badge>
-      )}
-
-      {/* Finance Company Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-xl font-extrabold">{t("WizOffers")}</h2>
+        {!loading && comparisons.length > 1 && (
+          <p className="text-sm text-muted-foreground">{t("WizLowestFirst")}</p>
+        )}
+      </div>
+      <div className="min-w-0">
         {loading ? (
           <div className="col-span-full text-sm text-muted-foreground text-center py-4">
-            {t("LoadingFinance" as any)}
+            {t("LoadingFinance")}
           </div>
         ) : customerStatuses.length === 0 ? (
           <div className="col-span-full rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
@@ -114,10 +94,10 @@ export function FinancePanel({
           </div>
         ) : comparisons.length === 0 ? (
           <div className="col-span-full rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-            {t("NoFinanceCompanies" as any)}
+            {t("NoFinanceCompanies")}
           </div>
         ) : (
-          comparisons.map((comparison) => (
+          [...comparisons].sort(byInstalment).map((comparison) => (
             <FinanceCompanyCard
               key={comparison.companyId}
               result={comparison}
@@ -128,30 +108,37 @@ export function FinancePanel({
         )}
 
         {/* Manual "Others" card — always available regardless of company/status matching */}
-        <ManualFinanceCard
-          vehiclePrice={effectivePrice}
-          downPayment={downPayment}
-          termMonths={termMonths}
-          selected={selectedCompanyId === OTHER_COMPANY_ID}
-          profitRate={manualProfitRate}
-          insuranceRate={manualInsuranceRate}
-          onChangeProfitRate={onChangeManualProfitRate}
-          onChangeInsuranceRate={onChangeManualInsuranceRate}
-          executionCommission={manualExecutionCommission}
-          onChangeExecutionCommission={onChangeManualExecutionCommission}
-          executionFees={manualExecutionFees}
-          onChangeExecutionFees={onChangeManualExecutionFees}
-          includesCommissionInDebt={manualIncludesCommissionInDebt}
-          onChangeIncludesCommissionInDebt={onChangeManualIncludesCommissionInDebt}
-          onSelect={() => onSelectCompany(OTHER_COMPANY_ID)}
-        />
+        <details className="group mt-2 border-t" open={selectedCompanyId === OTHER_COMPANY_ID}>
+          <summary className="flex min-h-12 flex-wrap cursor-pointer list-none items-center gap-2 font-bold text-(--show-accent-text)">
+            {selectedCompanyId === OTHER_COMPANY_ID ? t("OtherFinanceOption") : t("WizManualTerms")}
+            {selectedCompanyId === OTHER_COMPANY_ID && <span className="text-sm">{t("CompanySelected")}</span>}
+            <ChevronDown className="size-4 group-open:rotate-180" aria-hidden />
+          </summary>
+          <ManualFinanceCard
+            vehiclePrice={vehiclePrice}
+            downPayment={downPayment}
+            termMonths={termMonths}
+            selected={selectedCompanyId === OTHER_COMPANY_ID}
+            profitRate={manualProfitRate}
+            insuranceRate={manualInsuranceRate}
+            onChangeProfitRate={onChangeManualProfitRate}
+            onChangeInsuranceRate={onChangeManualInsuranceRate}
+            executionCommission={manualExecutionCommission}
+            onChangeExecutionCommission={onChangeManualExecutionCommission}
+            executionFees={manualExecutionFees}
+            onChangeExecutionFees={onChangeManualExecutionFees}
+            includesCommissionInDebt={manualIncludesCommissionInDebt}
+            onChangeIncludesCommissionInDebt={onChangeManualIncludesCommissionInDebt}
+            onSelect={() => onSelectCompany(OTHER_COMPANY_ID)}
+          />
+        </details>
       </div>
 
       {/* Legend */}
-      <div className="text-xs text-muted-foreground">
-        <span className="text-amber-400">*</span> {t("RequiredDocument" as any)}
+      <div className="text-sm text-muted-foreground">
+        <span className="text-(--show-amber-text)">*</span> {t("RequiredDocument")}
         &nbsp;·&nbsp;
-        {t("ClickToSelectFinance" as any)}
+        {t("ClickToSelectFinance")}
       </div>
     </div>
   );

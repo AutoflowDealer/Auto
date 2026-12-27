@@ -9,6 +9,9 @@ export type Waiting = FunctionReturnType<typeof api.approvalFeed.waiting>;
 export type Request = Waiting["items"][number];
 export type Kind = Request["kind"];
 export type Decision = "APPROVED" | "REJECTED";
+/** One page of the answered requests, the newest answer first. Its `olderThan` is the `before` of the next page. */
+export type DecidedPage = FunctionReturnType<typeof api.approvalFeed.decided>;
+export type Decided = DecidedPage["items"][number];
 
 /** A read's answer, or what stands in for it. A failure is never an empty answer. */
 export type Read<T> = { state: "loading" } | { state: "failed"; retry: () => void } | { state: "ready"; data: T };

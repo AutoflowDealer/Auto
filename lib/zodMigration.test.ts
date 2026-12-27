@@ -5,7 +5,6 @@ import { CreateCustomerSchema } from "@/convex/validations/customers";
 import { validateInput } from "@/convex/utils/validation";
 import { getAuthConfigEnv, getValidatedEnv } from "@/convex/utils/env";
 import { taskSchema } from "@/components/tasks/task.schema";
-import { step1Schema } from "@/components/sales/wizard/schemas";
 import { prepaidCorrectionSchema } from "@/components/accounting/prepaidCorrection.schema";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -43,20 +42,6 @@ test("task resolver returns field errors instead of rejecting an invalid submiss
     assignedTo: "synthetic-user", status: "PENDING" }, undefined, { fields: {}, shouldUseNativeValidation: false });
   expect(result.errors.title?.message).toBe("Title is required");
   expect(result.values).toEqual({});
-});
-
-test.each([
-  { vehiclePrice: 5000, desiredProfit: 300, downPayment: 100, termMonths: 12 },
-  { vehiclePrice: "5000", desiredProfit: "300", downPayment: "100", termMonths: "12" },
-])("quote setup resolver keeps parsed numeric values and the vehicle requirement: %j", async (amounts) => {
-  const resolve = zodResolver(step1Schema);
-  const input = { vehicleId: "synthetic-vehicle", ...amounts };
-  const result = await resolve(input, undefined, { fields: {}, shouldUseNativeValidation: false });
-  expect(result.errors).toEqual({});
-  expect(result.values).toEqual({ vehicleId: "synthetic-vehicle", vehiclePrice: 5000, desiredProfit: 300, downPayment: 100, termMonths: 12 });
-  const invalid = await resolve({ ...input, vehicleId: "" }, undefined, { fields: {}, shouldUseNativeValidation: false });
-  expect(invalid.errors.vehicleId).toBeDefined();
-  expect(invalid.values).toEqual({});
 });
 
 test("a prepaid write-off keeps omitted refund defaults and the refund-method requirement", () => {

@@ -8,19 +8,30 @@ import {
   anthropicMessage,
   seedDealership,
   stubNetwork,
-  switchOnAi,
 } from "../test-utils/aiDraftsFixture";
-import type { AiTest, Dealership, Network } from "../test-utils/aiDraftsFixture";
+import type { AiTest, Dealership } from "../test-utils/aiDraftsFixture";
 import {
+  AR_AVAILABLE,
+  AR_INTRO,
+  AR_INVITE,
+  EN_AVAILABLE,
+  EN_INTRO,
+  EN_INVITE,
   FB_SENDER,
   IG_SENDER,
   answer,
   lastMessageNumber,
+  leadReadingRequestBody as requestBody,
+  linkSenders,
   runJobs,
   send,
   sendFacebook,
+  seedLeadAgentDealership,
+  setShadowRow,
+  shadowJobs,
+  shadowReplyRows as rows,
 } from "../test-utils/leadAgentFixture";
-import type { SendOptions } from "../test-utils/leadAgentFixture";
+import type { LeadAgentFixtureOptions, SendOptions } from "../test-utils/leadAgentFixture";
 import schema from "./schema";
 import { rateLimiter } from "./rateLimit";
 
@@ -29,14 +40,6 @@ const ORIGINAL_CLASS = process.env.AUTOFLOW_DEPLOYMENT_CLASS;
 const ORIGINAL_CLOUD_URL = process.env.CONVEX_CLOUD_URL;
 // 22:30 UTC on the 22nd is already the 23rd in Amman.
 const NOW = new Date("2026-12-22T22:30:00Z");
-const EN_INTRO =
-  'Hi, welcome! This is the automated assistant for Acme Motors. Ask me about any car, and if you\'d like to talk to someone from our team, just write "I want a person".';
-const AR_INTRO =
-  'أهلاً وسهلاً فيك! معك المساعد الآلي لـAcme Motors. اسألني عن أي سيارة، وإذا حابب تحكي مع حدا من الموظفين اكتبلي "بدي موظف".';
-const EN_AVAILABLE = "The 2025 BYD Qin L is still with us and ready to view.";
-const AR_AVAILABLE = "BYD Qin L 2025 لسّا موجودة عنا وجاهزة للمعاينة.";
-const EN_INVITE = "Would you like to come and see it and take a test drive? Tell me which day and time suit you.";
-const AR_INVITE = "شو رأيك تيجي تشوفها وتجربها؟ احكيلي أي يوم وأي ساعة بناسبوك.";
 const EN_HANDOVER = "A colleague will answer this one directly and will be in touch shortly.";
 
 let consoleLines: string[] = [];
@@ -78,52 +81,12 @@ function newT(): AiTest {
   return t;
 }
 
-async function linkSenders(t: AiTest, d: Dealership, suffix = ""): Promise<void> {
-  await t.run((ctx) =>
-    ctx.db.patch(d.customerId, { instagramUserId: `${IG_SENDER}${suffix}`, facebookUserId: `${FB_SENDER}${suffix}` })
-  );
+async function ready(parts: LeadAgentFixtureOptions = {}) {
+  return seedLeadAgentDealership(newT(), parts);
 }
-
-async function setShadowRow(t: AiTest, d: Dealership, enabled: boolean): Promise<void> {
-  await t.run(async (ctx) => {
-    await ctx.db.insert("aiOrgSettings", {
-      orgId: d.orgId,
-      draftsEnabled: false,
-      leadAgentShadowEnabled: enabled,
-      updatedAt: Date.now(),
-      updatedBy: d.adminId,
-    });
-  });
-}
-
-interface Parts {
-  master?: boolean;
-  key?: boolean;
-  shadow?: boolean;
-  orgSettings?: Record<string, unknown>;
-  vehicle?: Record<string, unknown>;
-}
-
-async function ready(parts: Parts = {}): Promise<{ t: AiTest; d: Dealership }> {
-  const t = newT();
-  const d = await seedDealership(t, { orgSettings: parts.orgSettings, vehicle: parts.vehicle });
-  await linkSenders(t, d);
-  await switchOnAi(t, d, { org: false, master: parts.master, key: parts.key });
-  await setShadowRow(t, d, parts.shadow ?? true);
-  return { t, d };
-}
-
-const rows = (t: AiTest) => t.run((ctx) => ctx.db.query("leadAgentShadowReplies").take(500));
-const shadowJobs = (t: AiTest) =>
-  t.run(async (ctx) =>
-    (await ctx.db.system.query("_scheduled_functions").take(100)).filter((job) => job.name.includes("leadAgent"))
-  );
-
-const requestBody = (network: Network, index = 0): Record<string, unknown> =>
-  JSON.parse(network.anthropic[index].body) as Record<string, unknown>;
 
 describe("trigger: only a customer's typed private message, only when the switch is on", () => {
-  test.each<[string, Parts, SendOptions]>([
+  test.each<[string, LeadAgentFixtureOptions, SendOptions]>([
     ["switch off", { shadow: false }, {}],
     ["a comment", {}, { kind: "comment" }],
     ["blank text", {}, { senderText: "   \n " }],
@@ -154,6 +117,7 @@ describe("trigger: only a customer's typed private message, only when the switch
     await runJobs(t);
     expect(requestBody(network).messages).toEqual([{ role: "user", content: "a".repeat(1500) }]);
   });
+
 });
 
 describe("the recorded reply", () => {

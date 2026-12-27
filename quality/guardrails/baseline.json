@@ -4,8 +4,6 @@
   "sizeCeilings": {
     "app/(dashboard)/[orgId]/commissions/page.tsx": 1204,
     "app/(dashboard)/[orgId]/reports/page.tsx": 1349,
-    "app/(dashboard)/[orgId]/settings/integrations/client.tsx": 1372,
-    "app/(dashboard)/[orgId]/settings/website/page.tsx": 1099,
     "app/(dashboard)/[orgId]/sourcing/client.tsx": 632,
     "app/(dashboard)/[orgId]/team/page.tsx": 661,
     "app/dealer-site/[[...slug]]/page.tsx": 1227,
@@ -56,8 +54,6 @@
     "components/marketing/home/content.ts": 801,
     "components/sales/QuoteDialog.tsx": 618,
     "components/sales/SaleDialog.tsx": 888,
-    "components/sales/wizard/components/VehiclePicker.tsx": 625,
-    "components/sales/wizard/steps/Step1QuoteSetup.tsx": 811,
     "components/sales/wizard/steps/Step4QuoteSuccess.tsx": 739,
     "components/suppliers/management/SupplierDetailScreen.tsx": 681,
     "components/suppliers/management/SupplierStatementSection.tsx": 614,

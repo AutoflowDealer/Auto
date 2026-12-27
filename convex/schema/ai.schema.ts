@@ -98,11 +98,22 @@ export const aiTables = {
     message: v.string(),
     failureReason: v.optional(aiDraftFailureReasonValidator),
     proposal: v.optional(expenseProposalValidator),
+    requestId: v.optional(v.string()),
+    replayOf: v.optional(v.id("aiAssistantProposals")),
+    requestCurrency: v.optional(v.string()),
+    // Versioned, employee-private review. Historical proposals have no conversation.
+    conversation: v.optional(v.object({
+      state: literals("reading","review","clarify","cancelled","done"),
+      businessDay: v.optional(v.string()),
+      batchKey: v.optional(v.string()), revision: v.optional(v.number()), ar: v.boolean(), fields: v.string(), snapshot: v.string(), result: v.optional(v.string()),
+    })),
     model: v.string(),
     inputTokens: v.optional(v.number()),
     outputTokens: v.optional(v.number()),
     completedAt: v.optional(v.number()),
-  }).index("by_org", ["orgId"]),
+  }).index("by_org", ["orgId"])
+    .index("by_assistant_request", ["orgId", "requestedBy", "requestId"])
+    .index("by_requester_batch", ["orgId", "requestedBy", "model", "requestedAt"]),
 
   // Lead agent shadow mode: what the agent would have replied to one private message. Nothing was
   // sent. Holds no customer message, name or phone number.
@@ -112,6 +123,8 @@ export const aiTables = {
     platform: aiDraftPlatformValidator,
     /** The inbound event's message id. */
     externalId: v.string(),
+    /** Length of the verified sender-text prefix in the event's stored text. */
+    senderTextLength: v.optional(v.number()),
     // The car the reply was about, as text at that moment, for the person rating it.
     // Text and not an id because the financial reset deletes vehicles.
     vehicleLabel: v.optional(v.string()),
@@ -144,6 +157,7 @@ export const aiTables = {
     verdict: v.optional(leadShadowVerdictValidator),
     ratedAt: v.optional(v.number()),
     ratedBy: v.optional(v.id("users")),
+    correctionText: v.optional(v.string()),
   })
     .index("by_org", ["orgId"])
     .index("by_org_customer_platform", ["orgId", "customerId", "platform"])

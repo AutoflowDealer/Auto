@@ -1,10 +1,3 @@
-/**
- * SCRUM-1039: the expense assistant's entry in the top bar (desktop) and the
- * menu drawer (phones). It renders only for a member who may create expenses
- * and whose dealership has the assistant on; it renders nothing at all while
- * either answer is loading, so there is no flash. Without the permission the
- * availability query is never subscribed (it refuses such members).
- */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { dictionaries } from "@/lib/i18n/dictionaries";
@@ -72,14 +65,11 @@ describe("ExpenseAssistantButton visibility", () => {
     expect(CREATE_EXPENSES_PERMISSION).toBe(PERMISSIONS.CREATE_EXPENSES);
   });
 
-  test.each(["en", "ar"] as const)("%s: hidden without create:expenses, and availability is never asked", async (locale) => {
+  test.each(["en", "ar"] as const)("%s: employees without expense creation can use the assistant", async (locale) => {
     renderButton(locale, ["view:expenses", "create:expenses:request"]);
     await act(async () => {});
-    expect(screen.queryByRole("button", { name: copy(locale).ExpenseAssistantOpen ?? "Expense assistant" })).toBeNull();
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
-    const asked = stubs.queryCalls.filter((call) => call.name === "aiAssistant:getAvailability");
-    expect(asked.length).toBeGreaterThan(0);
-    expect(asked.every((call) => call.args === "skip")).toBe(true);
+    expect(screen.getByRole("button", { name: copy(locale).ExpenseAssistantOpen })).toBeTruthy();
+    expect(stubs.queryCalls.some(call => call.name==="aiAssistant:getAvailability" && call.args!=="skip")).toBe(true);
   });
 
   test.each([
@@ -92,10 +82,10 @@ describe("ExpenseAssistantButton visibility", () => {
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 
-  test("permissions still loading (empty list) render nothing", async () => {
+  test("a confirmed active member with an empty custom role can use personal commands", async () => {
     renderButton("en", []);
     await act(async () => {});
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(screen.queryAllByRole("button")).toHaveLength(1);
   });
 
   test.each(["en", "ar"] as const)("%s: shown when allowed and enabled, labelled, and opens the assistant", async (locale) => {

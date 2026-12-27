@@ -176,7 +176,8 @@ export const marketplaceRequestsTables = {
     .index("by_request", ["requestId"])
     .index("by_org", ["orgId"])
     // Weekly proof report (SCRUM-807): range-bounds the read by date BEFORE any row cap.
-    .index("by_org_matchedAt", ["orgId", "matchedAt"]),
+    .index("by_org_matchedAt", ["orgId", "matchedAt"])
+    .index("by_request_org", ["requestId", "orgId"]),
 
   // A matched dealer's reply to a buyer request (Phase 58). Reused across
   // both the dealer-facing inbox and the public buyer-status page.
@@ -231,7 +232,8 @@ export const marketplaceRequestsTables = {
     .index("by_request", ["requestId"])
     .index("by_org", ["orgId"])
     // Weekly proof report (SCRUM-807): range-bounds the read by date BEFORE any row cap.
-    .index("by_org_createdAt", ["orgId", "createdAt"]),
+    .index("by_org_createdAt", ["orgId", "createdAt"])
+    .index("by_request_org", ["requestId", "orgId"]),
 
   // Funnel telemetry (request submitted, offer sent/viewed/accepted, contact
   // unlocked, ...) — powers dealer response-SLA scoring and liquidity

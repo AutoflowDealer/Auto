@@ -243,7 +243,7 @@ A lead that has ever reached the test-drive stage or a later stage, even if it w
 _Avoid_: hot lead, serious lead (in code and tickets)
 
 **Uncontacted ad lead**:
-An ad lead that no person at the dealership has yet contacted. Automatic replies do not count as contact.
+An ad lead with no reply sent by a person at the dealership and no confirmed manual contact. An unanswered call attempt and an automatic reply leave the lead uncontacted.
 
 **Ad credit**:
 The link from a sale to the first ad that brought its customer in. It is made only through the lead the sale is linked to.

@@ -2,10 +2,21 @@ import { useState } from "react";
 import { afterEach, expect, test } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { ClosedRow } from "./ClosedRow";
+import { PageHead } from "./PageFrame";
 import { StatusPanel } from "./StatusPanel";
 import { TodoRow } from "./TodoRow";
 
 afterEach(cleanup);
+
+test.each(["Approvals", "الموافقات"])("a page title without a label reads exactly %s", (title) => {
+  render(<PageHead title={title} />);
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(title);
+});
+
+test("a page label stays separated from its title", () => {
+  render(<PageHead name="Customers" title="Sami" />);
+  expect(screen.getByRole("heading", { name: "Customers: Sami" }).textContent).toBe("Customers: Sami");
+});
 
 test("only the text's own words are coloured, never a [bracketed] name put into it", () => {
   render(

@@ -14,6 +14,13 @@ export const EXPENSE_PROPOSAL_EXPIRY_MS = 120_000;
 
 type ProposalView = Infer<typeof expenseProposalViewValidator>;
 
+// Keep the proposal reader independent of posting code. Mirror the native
+// currency lookup (accounting/workflow/posting.ts) and its missing-row default.
+export async function proposalCurrency(ctx: QueryCtx, orgId: Id<"organizations">): Promise<string> {
+  const settings = await ctx.db.query("orgSettings").withIndex("by_org", q => q.eq("orgId", orgId)).unique();
+  return settings?.currency ?? "JOD";
+}
+
 /** The dealership's calendar day, `YYYY-MM-DD`, in its configured time zone. */
 export async function dealershipToday(ctx: QueryCtx, orgId: Id<"organizations">, at: number): Promise<string> {
   const { year, month, day } = calendarDateInTimeZone(await getOrgTimeZone(ctx, orgId), at);
@@ -47,6 +54,7 @@ export async function requestExpenseProposalForStaff(
   const proposalId = await ctx.db.insert("aiAssistantProposals", {
     orgId: args.orgId,
     requestedBy: userId,
+    requestCurrency: await proposalCurrency(ctx, args.orgId),
     requestedAt: Date.now(),
     status: "pending",
     message,
@@ -66,9 +74,13 @@ export async function readExpenseProposalForStaff(
   userId: Id<"users">
 ): Promise<ProposalView> {
   const row = await ctx.db.get(args.proposalId);
-  if (!row || row.orgId !== args.orgId || row.requestedBy !== userId) return null;
+  if (!row || row.conversation || row.orgId !== args.orgId || row.requestedBy !== userId) return null;
   const view: NonNullable<ProposalView> = { status: row.status };
-  if (row.proposal !== undefined) view.proposal = row.proposal;
+  if (row.proposal !== undefined) {
+    if (!row.requestCurrency || row.requestCurrency !== await proposalCurrency(ctx, args.orgId)) return {status:"not_understood"};
+    view.proposal = row.proposal;
+    view.requestCurrency = row.requestCurrency;
+  }
   return view;
 }
 
@@ -90,7 +102,7 @@ export async function completePendingProposal(
   outcome: StoredExpenseOutcome
 ): Promise<void> {
   const row = await ctx.db.get(proposalId);
-  if (row?.status !== "pending") return;
+  if (row?.status !== "pending" || row.conversation) return;
   const completedAt = Date.now();
   if (outcome.status === "failed") {
     await ctx.db.patch(proposalId, { status: "failed", failureReason: outcome.failureReason, completedAt });
@@ -99,7 +111,7 @@ export async function completePendingProposal(
   const usage = { model: outcome.model, inputTokens: outcome.inputTokens, outputTokens: outcome.outputTokens, completedAt };
   if (outcome.status === "ready") {
     const today = await dealershipToday(ctx, row.orgId, completedAt);
-    if (isValidProposal(outcome.proposal, today)) {
+    if (row.requestCurrency === await proposalCurrency(ctx, row.orgId) && isValidProposal(outcome.proposal, today)) {
       await ctx.db.patch(proposalId, { status: "ready", proposal: outcome.proposal, ...usage });
       return;
     }

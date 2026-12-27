@@ -8,11 +8,15 @@ import { leadsEn, leadsAr } from "./domains/leads";
 import { salesEn, salesAr } from "./domains/sales";
 import { financeCockpitErrors } from "./domains/financeCockpitErrors";
 import { settingsEn, settingsAr } from "./domains/settings";
+import { settingsAdsEn, settingsAdsAr } from "./domains/settingsAds";
 import { settingsListsEn, settingsListsAr } from "./domains/settingsLists";
 import { settingsAccountEn, settingsAccountAr } from "./domains/settingsAccount";
 import { settingsRecordsEn, settingsRecordsAr } from "./domains/settingsRecords";
 import { financeCompaniesEn, financeCompaniesAr } from "./domains/financeCompanies";
 import { settingsRulesEn, settingsRulesAr } from "./domains/settingsRules";
+import { settingsNetworkEn, settingsNetworkAr } from "./domains/settingsNetwork";
+import { settingsWebsiteEn, settingsWebsiteAr } from "./domains/settingsWebsite";
+import { settingsSocialEn, settingsSocialAr } from "./domains/settingsSocial";
 import { expensesEn, expensesAr } from "./domains/expenses";
 import { reportsEn, reportsAr } from "./domains/reports";
 import { chatEn, chatAr } from "./domains/chat";
@@ -74,11 +78,15 @@ const en = {
   ...salesEn,
   ...financeCockpitErrors.en,
   ...settingsEn,
+  ...settingsAdsEn,
   ...settingsListsEn,
   ...settingsAccountEn,
   ...settingsRecordsEn,
   ...financeCompaniesEn,
   ...settingsRulesEn,
+  ...settingsNetworkEn,
+  ...settingsWebsiteEn,
+  ...settingsSocialEn,
   ...expensesEn,
   ...reportsEn,
   ...chatEn,
@@ -159,11 +167,15 @@ const ar: Record<keyof typeof en, string> = {
   ...salesAr,
   ...financeCockpitErrors.ar,
   ...settingsAr,
+  ...settingsAdsAr,
   ...settingsListsAr,
   ...settingsAccountAr,
   ...settingsRecordsAr,
   ...financeCompaniesAr,
   ...settingsRulesAr,
+  ...settingsNetworkAr,
+  ...settingsWebsiteAr,
+  ...settingsSocialAr,
   ...expensesAr,
   ...reportsAr,
   ...chatAr,

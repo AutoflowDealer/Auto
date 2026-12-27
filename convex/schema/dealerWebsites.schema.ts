@@ -12,6 +12,16 @@ export const dealerWebsitesTables = {
       v.literal("suspended")
     ),
     defaultSubdomain: v.optional(v.string()),
+    ownedDomain: v.optional(v.object({
+      hostname: v.string(),
+      token: v.string(),
+      attempt: v.optional(v.string()),
+      validUntil: v.optional(v.number()),
+      state: v.union(
+        v.literal("proof"), v.literal("full"), v.literal("dns"), v.literal("tls"),
+        v.literal("active"), v.literal("removing"), v.literal("support"),
+      ),
+    })),
     activeDomainId: v.optional(v.id("websiteDomains")),
     templateId: v.string(),
     defaultLanguage: v.union(v.literal("en"), v.literal("ar")),
@@ -55,6 +65,8 @@ export const dealerWebsitesTables = {
     ),
     isPrimary: v.boolean(),
     registrarProvider: v.optional(v.string()),
+    providerZoneBinding: v.optional(v.string()),
+    aliasExpiresAt: v.optional(v.number()),
     registrarDomainId: v.optional(v.string()),
     dnsStatus: v.union(v.literal("pending"), v.literal("configured"), v.literal("failed")),
     sslStatus: v.union(v.literal("pending"), v.literal("active"), v.literal("failed")),
@@ -66,6 +78,7 @@ export const dealerWebsitesTables = {
   })
     .index("by_org", ["orgId"])
     .index("by_domain", ["domain"])
+    .index("by_type", ["type"])
     .index("by_org_primary", ["orgId", "isPrimary"]),
 
   websitePublishedSections: defineTable({

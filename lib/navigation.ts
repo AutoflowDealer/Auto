@@ -24,6 +24,7 @@ import {
   Building2,
   MessageSquarePlus,
   MessageCircle,
+  Megaphone,
   Bell,
   Globe2,
   CreditCard,
@@ -119,6 +120,7 @@ export const mainNavigation: NavItem[] = [
   },
   { name: "Notifications", href: "/notifications", icon: Bell, group: "overview", placement: "header" },
   { name: "Leads", label: "NavLeads", href: "/leads", icon: Target, group: "customersSales", permission: "view:leads" },
+  { name: "AdsPage", href: "/ads", icon: Megaphone, group: "customersSales", permission: "view:ads_performance" },
   { name: "SocialInbox", label: "NavSocialInbox", href: "/social-inbox", icon: MessageCircle, group: "customersSales", permission: "view:leads" },
   { name: "Customers", href: "/customers", icon: Users, group: "customersSales", permission: "view:customers" },
   // The Deals list is the one entry into every deal, cash or financed; the

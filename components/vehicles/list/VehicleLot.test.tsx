@@ -429,6 +429,13 @@ const colourAndPrice = {
   payload: { sellingPrice: 9_000, color: "Blue", purchasePrice: 6_500 },
 };
 
+test("website condition is explicit in a waiting change", () => {
+  state.answers["vehicleEdits:listPending"] = [{ ...colourAndPrice, payload: { websiteCondition: "used" } }];
+  render(<VehiclesPage />);
+  press("Review the requests");
+  expect(screen.getByRole("dialog").textContent).toContain("website condition from Unspecified to Used");
+});
+
 test("requests that stop being readable while they are being answered are not called answered", () => {
   state.answers["vehicleEdits:listPending"] = [colourAndPrice];
   const view = render(<VehiclesPage />);
@@ -500,6 +507,26 @@ test("a search survives a list that failed and was asked for again", () => {
   press("Try again");
   expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("Old");
   expect(row("Young")).toBeNull();
+});
+
+test("the dashboard age link uses stock days and keeps unknown ages out of exact counts", () => {
+  params = new URLSearchParams("status=AVAILABLE&sort=oldest&minAge=39");
+  state.answers["vehicles:list"] = [car("Young", 75), car("Old", 38)];
+  state.answers["vehicleStock:rows"] = undefined;
+  const view = render(<VehiclesPage />);
+  expect(screen.getByText("Loading inventory...", { selector: "[role=status]" })).toBeTruthy();
+  expect(screen.queryByText(/^No car matches/)).toBeNull();
+  state.answers["vehicleStock:rows"] = rows([facts("Young", 3), facts("Old", 39)]);
+  view.rerender(<VehiclesPage />);
+  expect(row("Young")).toBeNull();
+  expect(row("Old")).toBeTruthy();
+  state.locale = "ar";
+  view.rerender(<VehiclesPage />);
+  expect(text()).toContain("بالمعرض من 39 يوم أو أكثر");
+  state.locale = "en";
+  state.answers["vehicleStock:rows"] = rows([facts("Old", 39)], { notRead: ["Young"] });
+  view.rerender(<VehiclesPage />);
+  expect(screen.getByText("1 car so far")).toBeTruthy();
 });
 
 test("a link followed on the open page is obeyed, and one that asks for every car shows the sold ones too", () => {

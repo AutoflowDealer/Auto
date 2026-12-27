@@ -423,7 +423,7 @@ describe("SCRUM-377 every preview-creating workflow retires its preview", () => 
   it("SCRUM-892: trusted main E2E owns no Preview: it creates, pins and deletes none", () => {
     const mainText = readFileSync(path.join(dir, "trusted-main-e2e.yml"), "utf8");
     const mainJobs = workflowSchema.parse(parse(mainText)).jobs;
-    expect(Object.keys(mainJobs)).toEqual(["playwright"]);
+    expect(Object.keys(mainJobs)).toEqual(["visual-gate", "full-suite", "playwright"]);
     for (const [id, job] of Object.entries(mainJobs)) {
       for (const entry of job.steps ?? []) {
         for (const kind of ["create", "pin", "delete"] as const) {

@@ -47,6 +47,7 @@ export {
   setOrgSwitch,
   setOrgLeadAgentShadow,
   isAiDraftEnabledForOrg,
+  isBeingDeleted,
 } from "./settings";
 export { scheduleLeadShadow } from "./leadAgent/shadowTrigger";
 export {
@@ -62,9 +63,10 @@ export {
   readLeadShadowReplies,
   rateLeadShadowReply,
   leadShadowFilterValidator,
+  canReadReviewMessages,
   leadShadowReplyViewValidator,
 } from "./leadAgent/shadowRating";
-export { runGenerateDraft, testProviderConnection } from "./draftLifecycle";
+export { runGenerateDraft, testProviderConnection, writeDailyAdvice } from "./draftLifecycle";
 export {
   DRAFT_EXPIRY_MS,
   completePendingDraft,
@@ -86,6 +88,7 @@ export {
   completePendingProposal,
   expirePendingProposal,
   readExpenseProposalForStaff,
+  proposalCurrency,
   requestExpenseProposalForStaff,
 } from "./expenseProposalRequest";
 export { loadExpenseJobData, runGenerateExpenseProposal } from "./expenseProposalJob";
@@ -94,3 +97,26 @@ export {
   expenseOutcomeValidator,
   expenseProposalViewValidator,
 } from "./expenseProposalValidators";
+
+export { openSealedKey } from "./draftLifecycle";
+export { clauses } from "./dealerBatchInput";
+export { batchPlan, BATCH_MODEL, presentBatch } from "./dealerBatch";
+export { activeEmployee, assistantIntent, cancelsReview, currencyMatches, permitsPaidExtraction, words, type AssistantIntent } from "./assistantScope";
+export { capabilities, extract, parseFields, validCorrection, type Field } from "./dealerFields";
+export { localFields } from "./dealerLocal";
+export { readRecords } from "./dealerReads";
+export { prepare } from "./dealerReview";
+export { type ExpenseJob } from "./expenseProposalJob";
+export { createClient, ANTHROPIC_DRAFT_MODEL, ANTHROPIC_LEAD_READING_MODEL } from "./anthropicAdapter";
+export { isTranscriberConfigured } from "./voiceTranscriptHttpAdapter";
+export { authorizeVoiceNoteForStaff } from "./voiceTranscriptRequest";
+export { runTranscribeVoiceNote } from "./voiceTranscriptRun";
+export { voiceNoteResultValidator } from "./voiceTranscriptProvider";
+export { beginReview, replayReview, privateRow, present, expired, reviewWindow, receipts, blocked, unavailable, type Start, type Reply, type Proposal } from "./dealerIntake";
+export {
+  beginPlaygroundTurn,
+  listPlaygroundCars,
+  playgroundTurnContext,
+  playgroundTurnResult,
+  runPlaygroundTurn,
+} from "./leadAgent/playground";

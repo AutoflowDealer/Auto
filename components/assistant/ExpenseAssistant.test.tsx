@@ -18,6 +18,7 @@ type ProposalView =
   | null
   | {
       status: "pending" | "ready" | "not_expense" | "not_understood" | "failed";
+      requestCurrency?: string;
       proposal?: {
         amount: number;
         taxAmount?: number;
@@ -37,6 +38,7 @@ const stubs = vi.hoisted(() => ({
   queryCalls: [] as Array<{ name: string; args: unknown }>,
 }));
 
+vi.mock("@/hooks/use-permissions", () => ({ usePermissions: () => ({ hasPermission: (permission:string) => permission === "create:expenses" }) }));
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org_c1039" }) }));
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
@@ -62,7 +64,7 @@ vi.mock("convex/react", async () => {
 });
 
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
-import { ExpenseAssistant } from "./ExpenseAssistant";
+import { ExpenseFormAssistant as ExpenseAssistant } from "./ExpenseAssistant";
 import { closeExpenseAssistant, openExpenseAssistant } from "./expenseAssistantStore";
 
 type Locale = "en" | "ar";
@@ -252,6 +254,15 @@ describe("ExpenseAssistant panel", () => {
     fireEvent.click(submitButton(locale));
     fireEvent.keyDown(box, { key: "Enter" });
     expect(stubs.request).not.toHaveBeenCalled();
+  });
+
+  test("a denomination changed after handoff prevents opening the original form", async () => {
+    const {rerender} = await openPanel("en");
+    await ask("en", "paid 120 rent", {status:"ready", requestCurrency:"USD",
+      proposal:{amount:120, category:"RENT", date:"2026-11-28", title:"Office rent"}}, rerender);
+    await screen.findByText(/Currency changed/);
+    expect(screen.queryByRole("button", {name:copy("en").RecordExpense})).toBeNull();
+    expect(stubs.create).not.toHaveBeenCalled();
   });
 
   test.each(["en", "ar"] as const)("%s: ready closes the panel and opens the real expense form pre-filled; only the user's click saves", async (locale) => {

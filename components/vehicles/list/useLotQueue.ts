@@ -14,6 +14,7 @@ import {
   isOver,
   lotList,
   needsMore,
+  usesAvailableStockAge,
   NO_FILTERS,
   type LotCar,
 } from "./lotView";
@@ -62,13 +63,16 @@ export function useLotQueue(page: LotPage, { filters, linkedTo, saved, change }:
   const seen = useMemo(() => ({ factOf, now: said.now, longDays }), [factOf, said.now, longDays]);
   const shown = useMemo(() => lotList(cars, filters, seen), [cars, filters, seen]);
   // Which cars are old is the server's answer, so that choice waits for it.
-  const agesComing = filters.status === "LONG" && cars.some((car) => !isOver(car) && factOf(car).state === "loading");
+  const needsAge = (car: LotCar) =>
+    (filters.status === "LONG" && !isOver(car)) ||
+    (usesAvailableStockAge(filters) && car.status === "AVAILABLE" && isHere(car));
+  const agesComing = cars.some((car) => needsAge(car) && factOf(car).state === "loading");
 
   // Pages or ages are still on their way, and the list cannot be believed before they are in.
   const finding = walking || agesComing || counting;
   const listed = !finding && status !== "LoadingFirstPage";
   // A car whose age could not be read may be an old one, so a list of the old ones may then miss it.
-  const agesRead = filters.status !== "LONG" || cars.every((car) => !isHere(car) || daysHere(factOf(car)) !== null);
+  const agesRead = cars.every((car) => !needsAge(car) || !isHere(car) || daysHere(factOf(car)) !== null);
 
   const [view, setView] = useStoredViewPreference(`autoflow:${orgId}:vehicle-view`, "table", VEHICLE_VIEW_OPTIONS);
   const [picking, setPicking] = useState(false);

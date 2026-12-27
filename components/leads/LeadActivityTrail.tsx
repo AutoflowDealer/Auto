@@ -17,6 +17,7 @@ const FIELDS: Record<string, string> = {
   source: "ProspectSource",
   notes: "ProspectNote",
   lostReason: "ProspectWhy",
+  adFollowUp: "AdsFollowUp",
 };
 const DONE: Record<Entry["action"], string> = {
   CREATED: "ProspectDidCreate",
@@ -33,6 +34,10 @@ const DONE: Record<Entry["action"], string> = {
 function valueText(said: LeadSaid, field: string | undefined, value: string): string {
   if (field === "stage") return said.stageName(value as LeadStage);
   if (field === "source") return leadSource(value, said.locale);
+  if (field === "adFollowUp") {
+    if (value === "contacted") return said.t("AdsOutcomeContacted");
+    if (value === "no_answer") return said.t("AdsOutcomeNoAnswer");
+  }
   return isLostReason(value) ? said.t(`ProspectLost_${value}`) : value;
 }
 
