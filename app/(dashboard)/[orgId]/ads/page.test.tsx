@@ -205,6 +205,7 @@ test("AI off, a failed sync and a rules-only review stay distinct", () => {
   dailyReport([daily], true);
   rerender(<AdsPage />);
   expect(screen.getByText(en.AdsSuggestionsUnavailable)).not.toBeNull();
+  expect(screen.queryByText("Nano Box")).toBeNull();
   dailyReport([{ ...daily, kind: "qualification", copy: undefined, value: 150, average: 400 }]);
   rerender(<AdsPage />);
   expect(screen.getByText("15%")).not.toBeNull();

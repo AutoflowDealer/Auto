@@ -39,7 +39,7 @@ function Trial({ item, words, ar }: Readonly<{ item: Advice; words: Words; ar: b
       <p className="font-medium">{words.caution}</p>
       <p className="text-muted-foreground">{model ? words.nissan : words.kia}{" "}
         <a className="underline underline-offset-4" target="_blank" rel="noopener noreferrer"
-          href={"https://www.facebook.com/business/success/" + example}>{words.example}</a>
+          href={"https://business.facebook.com/business/success/" + example}>{words.example}</a>
       </p>
     </section>
   );

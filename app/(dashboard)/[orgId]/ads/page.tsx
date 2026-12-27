@@ -211,7 +211,7 @@ function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
       <section className="space-y-2 border-t pt-5">
         <h2 className="text-lg font-extrabold">{t("AdsCampaigns")}</h2>
         {published.length === 0 && <p className="text-muted-foreground">{t("AdsCampaignsPending")}</p>}
-        {published.map(({ accountId, name, currency, report }) => (
+        {published.map(({ accountId, name, currency, report, syncFailed }) => (
           <div key={accountId} className="space-y-2">
             {accounts.length > 1 && <h3 className="break-words font-semibold"><bdi>{name}</bdi></h3>}
             {!report.campaigns?.length ? <p className="text-muted-foreground">{t("AdsCampaignsEmpty")}</p> : (
@@ -253,7 +253,7 @@ function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
                         <Metric label={t("AdsLinkedSales")} value={attribution?.sales ?? (attribution ? t("AdsMetricUnavailable") : dash)} />
                         <Metric label={t("AdsCostPerSale")} value={cost(attribution?.costPerSaleMinor, currency)} />
                       </dl>
-                      <MetaDetails ads={connected ? ads : undefined} currency={currency} fetchedAt={report.fetchedAt}
+                      <MetaDetails ads={connected && !syncFailed ? ads : undefined} currency={currency} fetchedAt={report.fetchedAt}
                         money={minor => displayed(minor, currency)}
                         advice={suggestions.find(s => s.item.campaignId === id)?.item} />
                       {connected && canReadLeads && (
