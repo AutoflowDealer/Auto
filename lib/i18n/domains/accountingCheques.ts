@@ -109,7 +109,7 @@ const accountingChequesMessages = defineBilingualMessages({
   ChequesDebts: ["See who owes us", "شوف مين عليه إلنا"],
 
   // The window of a deposit
-  ChequesDepositTitle: ["Did you take this cheque to the bank?", "حطيت هالشيك بالبنك؟"],
+  ChequesDepositTitle: ["Did you deposit this cheque?", "حطيت هالشيك بالبنك؟"],
   ChequesDepositWhat: [
     "Our balance does not go up now, and the amount is still owed to us, until the bank clears the cheque.",
     "رصيدنا ما بيزيد هلأ، والمبلغ بيضل دين إلنا، لحد ما البنك يصرف الشيك.",
@@ -120,6 +120,12 @@ const accountingChequesMessages = defineBilingualMessages({
   ChequesOther: ["Other cheques", "شيكات ثانية"],
   ChequesOtherHint: ["By status, with the cleared, replaced and cancelled ones", "حسب حالتها، ومعها المصروفة والمبدّلة والملغية"],
   ChequesStatus: ["Status of the cheque", "حالة الشيك"],
+  ChequesStatus_CLEARED: ["Cleared", "انصرفت"],
+  ChequesStatus_REPLACED: ["Replaced", "تبدّلت"],
+  ChequesStatus_CANCELLED: ["Cancelled", "ملغية"],
+  ChequesStatus_HELD: ["In hand", "معنا"],
+  ChequesStatus_DEPOSITED: ["At the bank", "بالبنك"],
+  ChequesStatus_RETURNED: ["Came back", "رجعت"],
   ChequesOtherReading: ["Reading the cheques", "عم نقرأ الشيكات"],
   ChequesOtherNone: ["No cheque has this status.", "ما في شيك بهالحالة."],
   ChequesOtherFailed: ["We could not read these cheques.", "ما قدرنا نقرأ هالشيكات."],

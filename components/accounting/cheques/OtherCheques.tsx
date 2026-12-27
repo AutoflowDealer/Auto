@@ -4,7 +4,6 @@ import { outlineButton, skeletonBar } from "@/components/page-kit/styles";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isClearedChequeReturnDisabled } from "@/lib/clearedChequeReturn";
 import { cn } from "@/lib/utils";
-import { collectionLabel } from "../collections/collectionLabels";
 import { ChequeRow, type ChequeShared } from "./ChequeRow";
 import type { Status } from "./chequesView";
 import { useChequePages } from "./useChequeLists";
@@ -29,7 +28,7 @@ export function OtherCheques(shared: ChequeShared) {
         <SelectContent>
           {STATUSES.map((one) => (
             <SelectItem key={one} value={one}>
-              {collectionLabel(t, one)}
+              {t(`ChequesStatus_${one}`)}
             </SelectItem>
           ))}
         </SelectContent>

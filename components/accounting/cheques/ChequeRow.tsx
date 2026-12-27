@@ -36,17 +36,20 @@ const saleNote = ({ status, invoiceSaleStatus }: Cheque) => {
   return status === "DEPOSITED" ? "RetainedCreditChequeBecomesCredit" : null;
 };
 
+/** What the closed row does not already say. */
 function Facts({ cheque, said }: Readonly<{ cheque: Cheque; said: Said }>) {
   const { t, today } = said;
+  const { status, isFinanceCompanyCheque, drawerName } = cheque;
   const day = (at: number | undefined) => (at === undefined ? undefined : dayText(said, dueDayKey(at, today.timeZone)));
   const facts: [string, string | undefined][] = [
     ["bank", cheque.bank],
     ["number", cheque.chequeNumber],
     ["date", day(cheque.chequeDate)],
-    ["deposited", day(cheque.depositedDate)],
-    ["returned", day(cheque.returnedAt)],
+    ["deposited", status === "DEPOSITED" ? undefined : day(cheque.depositedDate)],
+    ["returned", status === "RETURNED" ? undefined : day(cheque.returnedAt)],
     ["reason", cheque.returnReason],
-    ["drawer", cheque.isFinanceCompanyCheque ? cheque.drawerName || t("ChequesField_noDrawer") : undefined],
+    // A drawer that is known is the title of the row.
+    ["drawer", isFinanceCompanyCheque && !drawerName?.trim() ? t("ChequesField_noDrawer") : undefined],
     // The figure someone once wrote down. It is not what the cheque is known to say, so it stands only here.
     ["recorded", amountOf(cheque, said.currency) ? undefined : formatMoneyAmount(cheque.amount, "", 3)],
     ["notes", cheque.notes],
@@ -118,7 +121,7 @@ export function ChequeRow({ cheque, ...shared }: ChequeShared & Readonly<{ chequ
       <ClosedRow
         title={whoseCheque(said, cheque)}
         summary={
-          <span className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 @min-[760px]:grid @min-[760px]:grid-cols-[minmax(0,1fr)_13rem_9.5rem]">
+          <span className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 @min-[760px]:grid @min-[760px]:grid-cols-[minmax(0,1fr)_15rem_9.5rem]">
             <span className="w-full min-w-0 @min-[760px]:w-auto">
               {about.length > 0 && <bdi className="block">{about.join(" · ")}</bdi>}
               {note && <span className="block font-semibold text-(--show-amber-text)">{t(note)}</span>}

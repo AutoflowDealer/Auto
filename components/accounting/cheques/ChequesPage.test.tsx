@@ -77,6 +77,10 @@ describe("a usual day", () => {
     const said = words(openRow("Aida Nassar"));
     for (const fact of ["BankFirst Example Bank", "Cheque number000114", "Date on the cheque10 December", "Why it came backNo money in the account"])
       expect(said).toContain(fact);
+    // What the closed line already says is not said again under it.
+    expect(said.split("14 December").length).toBe(2);
+    expect(words(openRow("Sami Zaid")).split("22 December").length).toBe(2);
+    expect(words(openRow("First Example Finance"))).not.toContain("Written by");
   });
 
   test("the usual page asks for the three lists only, and for the others once they are opened", async () => {
