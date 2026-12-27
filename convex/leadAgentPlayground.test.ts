@@ -108,8 +108,8 @@ describe("staff playground", () => {
     const other = await seedDealership(t, { subject: "other-playground-role" });
     await t.run(async (ctx) => {
       const membership = await ctx.db.query("memberships")
-        .withIndex("by_org_user", (q) => q.eq("orgId", d.orgId).eq("userId", d.userId)).unique();
-      const otherRole = await ctx.db.query("roles").withIndex("by_org", (q) => q.eq("orgId", other.orgId)).first();
+        .filter((q) => q.and(q.eq(q.field("orgId"), d.orgId), q.eq(q.field("userId"), d.userId))).unique();
+      const otherRole = await ctx.db.query("roles").filter((q) => q.eq(q.field("orgId"), other.orgId)).first();
       if (!membership || !otherRole) throw new Error("Missing test membership or role");
       if (change === "foreign") {
         await ctx.db.patch(membership._id, { roleId: otherRole._id });
