@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import { PERMISSIONS } from "./utils/permissions";
+import { zoneBinding } from "./utils/websites/ownedHost";
 import { HOST, publishedDealer, seedWebsiteCell, setPlan } from "../test-utils/websiteDoorFixture";
 
 vi.mock("./rateLimit", () => ({
@@ -84,6 +85,55 @@ test("proof precedes allocation, pending hostnames count and missing usage fails
   await manage(proof);
   expect(provider.mock.calls.filter(([url]) => url.endsWith("/quota"))).toHaveLength(3);
   expect(provider.mock.calls.some(([, init]) => init.method === "POST")).toBe(false);
+});
+
+test.each([
+  { scenario: "in-flight create", status: "pending", used: 0, count: 1 },
+  { scenario: "lost create response", status: "pending", used: 0, count: 1, old: true },
+  { scenario: "lost delete response", status: "suspended", used: 0, count: 1, identified: true },
+  { scenario: "prior zone", status: "active", used: 0, count: 1, identified: true, priorZone: true },
+  { scenario: "pending certificate", status: "pending", used: 1, count: 1, identified: true },
+  { scenario: "last available slot", status: "pending", used: 0, count: 99 },
+  { scenario: "local ceiling", status: "pending", used: 0, count: 100 },
+  { scenario: "provider ceiling", status: "suspended", used: 100, count: 1, identified: true },
+] as const)("keeps a second dealership's quota independent of $scenario", async row => {
+  const { t, rivalOrgId, rivalSettingsId, start, read, manage } = await fixture();
+  const zone = "priorZone" in row ? "other-zone" : await zoneBinding();
+  const createdAt = Date.now() - ("old" in row ? 360_000 : 0);
+  const rivalIds = await t.run(async ctx => {
+    const ids = [];
+    for (let i = 0; i < row.count; i++) {
+      ids.push(await ctx.db.insert("websiteDomains", {
+        orgId: rivalOrgId, websiteSettingsId: rivalSettingsId, domain: "rival" + i + ".dealer.example",
+        type: "external_custom_domain", isPrimary: false, registrarProvider: "cloudflare-saas",
+        providerZoneBinding: zone, registrarDomainId: "identified" in row ? "8".repeat(32) : undefined,
+        status: row.status, dnsStatus: "pending", sslStatus: "pending", autoRenew: false,
+        createdAt, updatedAt: createdAt,
+      }));
+    }
+    return ids;
+  });
+  const rivals = () => t.run(ctx => Promise.all(rivalIds.map(id => ctx.db.get(id))));
+  const before = await rivals();
+  usage = row.used;
+  await start(host);
+  proof = (await read())?.token ?? "";
+  await manage(proof);
+  const blocked = row.count === 100 || row.used === 100;
+  expect((await read())?.state).toBe(blocked ? "full" : "active");
+  expect(provider.mock.calls.filter(([, init]) => init.method === "POST")).toHaveLength(blocked ? 0 : 1);
+  expect(await rivals()).toEqual(before);
+});
+
+test("turning enrollment off still permits verified removal without creating another record", async () => {
+  const { manage, read, start } = await activated();
+  vi.stubEnv("DEALER_DOMAIN_ROUTING_READY", "false");
+  provider.mockClear();
+  await expect(manage(proof)).rejects.toThrow();
+  await manage(proof, true);
+  expect(await read()).toBeUndefined();
+  await expect(start(host)).rejects.toThrow();
+  expect(provider.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "DELETE"]);
 });
 
 test("exact verified alias follows publication, requires TLS and DNS, and can be removed independently", async () => {

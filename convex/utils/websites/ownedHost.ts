@@ -30,9 +30,12 @@ export async function zoneBinding() {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function providerConfigured() {
+  return /^[a-f0-9]{32}$/i.test(process.env.CF_SAAS_ZONE_ID ?? "") && Boolean(process.env.CF_SAAS_API_TOKEN?.trim());
+}
+
 export function configured() {
-  return process.env.DEALER_DOMAIN_ROUTING_READY === "true" &&
-    /^[a-f0-9]{32}$/i.test(process.env.CF_SAAS_ZONE_ID ?? "") && Boolean(process.env.CF_SAAS_API_TOKEN?.trim());
+  return process.env.DEALER_DOMAIN_ROUTING_READY === "true" && providerConfigured();
 }
 
 async function read(url: string, init: RequestInit): Promise<unknown> {
@@ -47,8 +50,9 @@ async function read(url: string, init: RequestInit): Promise<unknown> {
   }
 }
 
-async function cloud(path: string, method = "GET", body?: object) {
-  if (!configured()) throw new Error("Provider unavailable");
+async function cloud(path: string, method: "GET" | "POST" | "DELETE" = "GET", body?: object) {
+  // The enrollment switch must not strand an existing, zone-bound removal.
+  if (method === "POST" ? !configured() : !providerConfigured()) throw new Error("Provider unavailable");
   const base = "https://api.cloudflare.com/client/v4/zones/" + process.env.CF_SAAS_ZONE_ID + "/custom_hostnames";
   const response = await read(base + path, {
     method, headers: { Authorization: "Bearer " + process.env.CF_SAAS_API_TOKEN, "Content-Type": "application/json" },
@@ -81,11 +85,14 @@ async function dns(name: string, type: "CNAME" | "TXT", value: string) {
 
 export const owns = (host: string, token: string) => dns("_autoflow." + host, "TXT", token);
 
-export async function hasFreeSlot(minimumUsed: number) {
+export async function hasFreeSlot() {
+  if (!configured()) return false;
   const usage = quota.parse(await cloud("/quota"));
+  // Local reservations can precede creation or survive removal. Only the
+  // provider can report current usage for this quota scope.
   // The allocation is a billing threshold, not an enforced limit. Require a
   // non-Enterprise zone capped inside the allowance, even with another writer.
-  return usage.hard_cap <= Math.min(INCLUDED, usage.allocated) && !usage.exceeded && usage.used >= minimumUsed &&
+  return usage.hard_cap <= Math.min(INCLUDED, usage.allocated) && !usage.exceeded &&
     usage.used < Math.min(INCLUDED, usage.allocated, usage.hard_cap);
 }
 
@@ -98,6 +105,7 @@ export async function provision(hostname: string) {
 }
 
 export async function inspect(host: string, identifier: string) {
+  if (!configured()) throw new Error("Provider unavailable");
   const data = record.parse(await cloud("/" + id.parse(identifier)));
   if (data.id !== identifier || data.hostname !== host) throw new Error("Unexpected record");
   if (!await dns(host, "CNAME", WEBSITE_DOMAIN_TARGET)) return "dns";

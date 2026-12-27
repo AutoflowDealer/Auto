@@ -18,4 +18,8 @@ An active connection requires the exact CNAME, ongoing ownership proof, and both
 
 ## Verification and rollout
 
+Count all local reservations, including requests that have yet to reach Cloudflare and removals awaiting confirmation. Check the provider's current usage independently. A request in one zone cannot establish usage in another. An uncertain response can leave a local reservation after the remote record is gone.
+
+To pause enrollment, turn off `DEALER_DOMAIN_ROUTING_READY`. Retain the same zone and scoped credentials while owners disconnect existing addresses. Removal still checks the organization, claim, zone and provider record. A missing credential or a changed zone leaves the reservation suspended until an operator restores the original binding and the owner retries. Scheduled refreshes stop while enrollment is disabled. Existing aliases can remain live until suspension or expiry.
+
 See convex/ownedDomains.test.ts, components/settings/website/OwnedAddress.test.tsx and the website door census. Simulated provider responses do not certify the deployed platform, its concurrency behavior, or a real TLS certificate. Before enabling, verify scoped backend credentials, the effective non-Enterprise cap, custom hostname routing through the dealer Worker, service route exclusions and an authorized test hostname end to end. Keep routing disabled if any of these remain uncertain.

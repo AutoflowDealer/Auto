@@ -21,12 +21,6 @@ function unavailable(): never {
   throw new ConvexError("Unable to update this address. Refresh and try again.");
 }
 
-async function authorize(ctx: MutationCtx, orgId: Org) {
-  const { user } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.WEBSITE_DOMAIN_MANAGE]);
-  await requirePlanFeature(ctx, orgId, "websiteBuilder");
-  return user;
-}
-
 async function current(ctx: MutationCtx, orgId: Org, token: string, attempt?: string) {
   const settings = await getSettingsByOrg(ctx, orgId);
   const claim = settings?.ownedDomain;
@@ -41,7 +35,8 @@ export const start = mutation({
   returns: v.null(),
   args: { orgId: v.id("organizations"), hostname: v.string() },
   handler: async (ctx, { orgId, hostname }) => {
-    const user = await authorize(ctx, orgId);
+    const { user } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.WEBSITE_DOMAIN_MANAGE]);
+    await requirePlanFeature(ctx, orgId, "websiteBuilder");
     const host = ownedHost(hostname);
     if (!host) throw new ConvexError("Enter a hostname such as www.example.com.");
     if (!configured()) throw new ConvexError("Domain connections are not available yet.");
@@ -86,7 +81,7 @@ export const removalInfo = query({
 });
 
 export const open = internalMutation({
-  args: command,
+  args: { orgId: v.id("organizations"), token: v.string(), remove: v.boolean() },
   handler: async (ctx, { orgId, token, remove }) => {
     const { user } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.WEBSITE_DOMAIN_MANAGE]);
     if (!remove) await requirePlanFeature(ctx, orgId, "websiteBuilder");
@@ -115,9 +110,10 @@ export const open = internalMutation({
 // Reservations include pending and uncertain requests in the local ceiling.
 // The provider hard cap independently bounds outside and simultaneous writers.
 export const reserve = internalMutation({
-  args: receipt,
+  args: { orgId: v.id("organizations"), token: v.string(), attempt: v.string() },
   handler: async (ctx, { orgId, token, attempt }) => {
-    await authorize(ctx, orgId);
+    await requireTenantAuth(ctx, orgId, [PERMISSIONS.WEBSITE_DOMAIN_MANAGE]);
+    await requirePlanFeature(ctx, orgId, "websiteBuilder");
     const { claim, settings, occupied } = await current(ctx, orgId, token, attempt);
     if (occupied || claim.state === "removing" || !configured()) return unavailable();
     const rows = await ctx.db.query("websiteDomains").withIndex("by_type", q => q.eq("type", "external_custom_domain")).take(INCLUDED);
@@ -134,7 +130,7 @@ export const reserve = internalMutation({
       dnsStatus: "pending", sslStatus: "pending", autoRenew: false, createdAt: Date.now(), updatedAt: Date.now(),
     });
     await ctx.db.patch(settings._id, { ownedDomain: { ...claim, state: "support" } });
-    return { zone, prior: rows.filter(row => row.registrarProvider === "cloudflare-saas").length };
+    return zone;
   },
 });
 
@@ -146,7 +142,7 @@ async function schedule(ctx: MutationCtx, work: Receipt, retry: number, delay: n
 // A scheduled mutation arms the next retry before it dispatches a single-shot
 // action. New observations rotate the attempt and retire obsolete retry jobs.
 export const refresh = internalMutation({
-  args: { ...receipt, retry: v.number() },
+  args: { orgId: v.id("organizations"), token: v.string(), attempt: v.string(), retry: v.number() },
   handler: async (ctx, { retry, ...work }) => {
     const settings = await getSettingsByOrg(ctx, work.orgId);
     const claim = settings?.ownedDomain;
@@ -163,7 +159,7 @@ export const refresh = internalMutation({
 // Expire the displayed state even if every scheduled provider call was lost.
 // Public reads also compare aliasExpiresAt directly at request time.
 export const expire = internalMutation({
-  args: { ...key, validUntil: v.number() },
+  args: { orgId: v.id("organizations"), token: v.string(), validUntil: v.number() },
   handler: async (ctx, { orgId, token, validUntil }) => {
     const settings = await getSettingsByOrg(ctx, orgId);
     const claim = settings?.ownedDomain;
@@ -176,7 +172,8 @@ export const expire = internalMutation({
 });
 
 export const finish = internalMutation({
-  args: { ...receipt, retry: v.optional(v.number()), providerId: v.optional(v.string()), state: v.union(
+  args: { orgId: v.id("organizations"), token: v.string(), attempt: v.string(),
+    retry: v.optional(v.number()), providerId: v.optional(v.string()), state: v.union(
     v.literal("proof"), v.literal("full"), v.literal("dns"), v.literal("tls"), v.literal("active"), v.literal("removed"),
   ) },
   handler: async (ctx, args) => {
@@ -245,12 +242,12 @@ export const manage = action({
         return null;
       }
       if (!providerId) {
-        const allocation: { zone: string; prior: number } | null = await ctx.runMutation(ref.reserve, work);
-        if (!allocation) return null;
-        if (allocation.zone !== await zoneBinding()) return unavailable();
+        const reservedZone: string | null = await ctx.runMutation(ref.reserve, work);
+        if (!reservedZone) return null;
+        if (reservedZone !== await zoneBinding()) return unavailable();
         let allowed = false;
         try {
-          allowed = await hasFreeSlot(allocation.prior);
+          allowed = await hasFreeSlot();
         } catch {
           console.error("Domain quota unavailable");
         }
@@ -281,7 +278,7 @@ export const manage = action({
 export const recheck = internalAction({
   args: { ...receipt, zone: v.string(), host: v.string(), providerId: v.string(), retry: v.number() },
   handler: async (ctx, { host, zone, ...work }): Promise<void> => {
-    if (zone !== await zoneBinding()) return;
+    if (!configured() || zone !== await zoneBinding()) return;
     let state: Claim["state"] = "proof";
     try {
       if (await owns(host, work.token)) state = await inspect(host, work.providerId);

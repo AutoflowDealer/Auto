@@ -23,6 +23,7 @@ const ORG_READ = "UNRULED: org-wide read open to any active member (no permissio
 
 /** guard === "none": nothing in the function's own handler looks like an auth guard. */
 export const NO_GUARD_ALLOWLIST: AllowEntry[] = [
+  { id: "convex/ownedDomains.ts:manage", reason: "The action first calls internal.ownedDomains.open under the caller identity. It requires WEBSITE_DOMAIN_MANAGE for the organization, checks the claim token and enforces the website plan except for removal. No provider request precedes that check. Covered by convex/ownedDomains.test.ts." },
   ...entries(STUB, [
     "convex/accountingMigration.ts:migrateUnpostedTransactions",
     "convex/transactions.ts:add",
