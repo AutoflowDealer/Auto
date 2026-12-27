@@ -180,7 +180,7 @@ const EXECUTION_INPUTS: readonly { file: string; hash: string }[] = [
   },
   {
     "file": "pnpm-workspace.yaml",
-    "hash": "d0bb927b55b48dfe1770d45f93ffe53269a025ee9c9b62e2339c7186ba0f8893"
+    "hash": "5b4653e0e227f49f42708b6189ea797428b880367395f1c38b3a3509222b7c92"
   },
   {
     "file": "tsconfig.json",
