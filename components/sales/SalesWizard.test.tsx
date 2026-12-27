@@ -86,6 +86,25 @@ afterEach(() => {
 });
 
 describe("the four steps", () => {
+  test("a resumed two-car cash sale keeps the decision on each car and can withdraw one", async () => {
+    stubs.cash = true;
+    const vehicleItems = [{ vehicleId: "car_2", unitPrice: 20000 }, { vehicleId: "car_1", unitPrice: 15000 }];
+    const cashLines = [{ vehicleId: "car_1", lineKey: "one" }, { vehicleId: "car_2", lineKey: "two" }];
+    saleServer.mutations["approvals:cancelMyApproval"] = async () => undefined;
+    saleServer.answers["approvals:profitApprovalStatus"] = ({ vehicleId, cashIntent }) => {
+      if (!cashIntent) return verdict("NOT_REQUIRED");
+      const line = cashLines.find(row => row.vehicleId === vehicleId);
+      if (!line || (cashIntent as { lineKey: string }).lineKey !== line.lineKey) return { status: "REQUIRED" };
+      return { status: line.lineKey === "one" ? "APPROVED" : "PENDING", requestId: line.lineKey };
+    };
+    open({ resumeDraft: stored({ ...CAR, vehicleId: "car_2", vehicleItems, cashLines }, { paymentType: "CASH" }) });
+    press(/^Cash/);
+    expect(goOn().disabled).toBe(true);
+    expect(screen.getByText(words("WizardProfitApprovedTitle"))).toBeTruthy();
+    await act(async () => press(words("QuoWithdraw")));
+    expect(saleServer.to("approvals:cancelMyApproval")).toEqual([{ orgId: "org_1", requestId: "two" }]);
+  });
+
   test.each(["en", "ar"] as const)("cash approval in %s stays with its buyer and is included on issue", async locale => {
     stubs.locale = locale;
     stubs.cash = true;

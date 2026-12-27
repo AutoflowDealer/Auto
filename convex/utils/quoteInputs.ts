@@ -1,10 +1,12 @@
 import { ConvexError } from "convex/values";
-import type { Id } from "../_generated/dataModel";
+import { assertMajorAmountRepresentable } from "./money";
+import { assertQuotableVehicle } from "./vehicleLiveness";
+import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { requireOwnedRow } from "./tenancy";
 import { getOrgCurrency } from "./orgCurrency";
 
-export function assertFiniteNumber(val: unknown, name: string): void {
+function assertFiniteNumber(val: unknown, name: string): void {
   if (val !== undefined && (typeof val !== "number" || !Number.isFinite(val))) {
     throw new ConvexError(`${name} must be a finite number.`);
   }
@@ -48,4 +50,53 @@ export async function validateQuoteInputs(ctx: MutationCtx, args: {
 
   await requireOwnedRow(ctx, args.orgId, "customers", args.customerId, "Customer not found in this organization.");
   return await getOrgCurrency(ctx, args.orgId);
+}
+
+export async function readPricedLines(ctx: MutationCtx, args: {
+  orgId: Id<"organizations">; mode?: string; vehicleId: Id<"vehicles">; vehiclePrice: number;
+  vehicleItems?: { vehicleId: Id<"vehicles">; unitPrice: number }[];
+}, orgCurrency: string) {
+  const isFinancedQuote =
+    args.mode === "CONFIGURED_FINANCE_COMPANY" ||
+    args.mode === "MANUAL_FINANCE_COMPANY";
+  if (isFinancedQuote && args.vehicleItems && args.vehicleItems.length > 0) {
+    throw new ConvexError("Financed quotations support exactly one vehicle.");
+  }
+
+  let vehicleId = args.vehicleId;
+  let vehiclePrice = args.vehiclePrice;
+  // Each vehicle at the price it is quoted at, for the minimum-profit check.
+  const pricedLines: { vehicle: Doc<"vehicles">; price: number }[] = [];
+
+  if (args.vehicleItems && args.vehicleItems.length > 0) {
+    const seen = new Set<string>();
+    for (const item of args.vehicleItems) {
+      assertFiniteNumber(item.unitPrice, "Vehicle item unit price");
+      if (item.unitPrice <= 0) {
+        throw new ConvexError("Each vehicle in the quote must have a positive price.");
+      }
+      assertMajorAmountRepresentable(item.unitPrice, orgCurrency, "Vehicle line item price");
+      if (seen.has(item.vehicleId)) {
+        throw new ConvexError("The same vehicle cannot be added twice to a quote.");
+      }
+      seen.add(item.vehicleId);
+      const lineVehicle = await requireOwnedRow(ctx, args.orgId, "vehicles", item.vehicleId, "Vehicle not found in this organization.");
+      assertQuotableVehicle(lineVehicle);
+      pricedLines.push({ vehicle: lineVehicle, price: item.unitPrice });
+    }
+    vehicleId = args.vehicleItems[0].vehicleId;
+    vehiclePrice = args.vehicleItems.reduce((sum, item) => sum + item.unitPrice, 0);
+  } else {
+    const vehicle = await requireOwnedRow(ctx, args.orgId, "vehicles", args.vehicleId, "Vehicle not found in this organization.");
+    assertQuotableVehicle(vehicle);
+    pricedLines.push({ vehicle, price: vehiclePrice });
+  }
+
+  assertMajorAmountRepresentable(vehiclePrice, orgCurrency, "Vehicle price");
+
+  if (vehiclePrice <= 0) {
+    throw new ConvexError("Vehicle price must be positive.");
+  }
+
+  return { vehicleId, vehiclePrice, pricedLines };
 }
