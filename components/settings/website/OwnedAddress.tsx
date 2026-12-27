@@ -127,12 +127,15 @@ export function RemoveAfterDowngrade({ orgId }: Readonly<{ orgId: Id<"organizati
   const [failed, setFailed] = useState(false);
   if (!info) return null;
   const { token, hostname } = info;
-  async function remove() {
-    if (confirmed !== token) return setConfirmed(token);
+  if (typeof token !== "string" || !token.trim() || typeof hostname !== "string" || !hostname.trim()) {
+    return <p role="alert">{t("SiteOwnFailed")}</p>;
+  }
+  async function remove(confirmedToken: string) {
+    if (confirmed !== confirmedToken) return setConfirmed(confirmedToken);
     setBusy(true);
     setFailed(false);
     try {
-      await manage({ orgId, token, remove: true });
+      await manage({ orgId, token: confirmedToken, remove: true });
     } catch {
       setFailed(true);
     } finally {
@@ -149,7 +152,7 @@ export function RemoveAfterDowngrade({ orgId }: Readonly<{ orgId: Id<"organizati
           <button className={outlineButton} disabled={busy} onClick={() => setConfirmed("")}>{t("SiteOwnKeep")}</button>
         </>
       )}
-      <button className={outlineButton} disabled={busy} onClick={() => void remove()}>{t("SiteOwnRemove")}</button>
+      <button className={outlineButton} disabled={busy} onClick={() => void remove(token)}>{t("SiteOwnRemove")}</button>
       {failed && <p role="alert">{t("SiteOwnFailed")}</p>}
     </section>
   );
