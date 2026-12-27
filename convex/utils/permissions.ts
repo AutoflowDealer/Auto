@@ -1,10 +1,4 @@
-/**
- * AutoFlow Permission System
- *
- * Permissions are fine-grained strings following the pattern "action:resource".
- * Roles are database records containing an array of these permission strings.
- * This decoupling means roles can be customized per-organization without code changes.
- */
+/** Dealership roles store independent action:resource permissions. */
 
 import { isForwardPlanVersion } from "./financedSalePostingPlan";
 import { AppErrorCode, throwAppError } from "./errors";

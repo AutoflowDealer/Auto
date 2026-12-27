@@ -147,6 +147,74 @@ describe("SCRUM-1218 test drive authority", () => {
   });
 });
 
+describe("drive decisions recheck recipients and role standing", () => {
+  test.each(["disabled", "temporary", "expired", "deleted role", "foreign role"])("a %s salesperson cannot receive new work", async kind => {
+    const { t, asUser, orgId, userId, customerId, vehicleId } = await setup();
+    const { salespersonId, testDriveId } = await t.run(async ctx => {
+      const salespersonId = await ctx.db.insert("users", {
+        clerkId: "other", email: "staff@test.com", disabled: kind === "disabled",
+      });
+      const other = await ctx.db.insert("organizations", { name: "Other", createdAt: 1 });
+      const roleId = await ctx.db.insert("roles", {
+        orgId: kind === "foreign role" ? other : orgId, isDeleted: kind === "deleted role", name: "Staff", permissions: [],
+      });
+      const membershipId = await ctx.db.insert("memberships", { orgId, userId: salespersonId, roleId });
+      if (kind === "temporary" || kind === "expired") {
+        const impersonationGrantId = await ctx.db.insert("impersonationGrants", {
+          actorUserId: salespersonId, targetUserId: userId, orgId, membershipId, reason: "Support",
+          grantedAt: 1, expiresAt: kind === "expired" ? 2 : Date.now() + 60_000,
+        });
+        await ctx.db.patch(membershipId, { impersonationGrantId });
+      }
+      const testDriveId = await ctx.db.insert("test_drives", { orgId, vehicleId, customerId, salespersonId, startTime: 1 });
+      return { salespersonId, testDriveId };
+    });
+    await expect(asUser.mutation(api.test_drives.create, {
+      orgId, customerId, vehicleId, salespersonId, startTime: 50,
+    })).rejects.toThrow(/not a member/i);
+    const list = await asUser.query(api.memberships.list, {
+      orgId, forTestDrive: true, paginationOpts: { cursor: null, numItems: 10 },
+    });
+    expect(list.page.map(row => row.userId)).toEqual([userId]);
+    await asUser.mutation(api.test_drives.complete, { orgId, testDriveId, endTime: 51 });
+    expect((await t.run(ctx => ctx.db.get(testDriveId)))?.endTime).toBe(51);
+    expect(await t.run(ctx => ctx.db.query("notifications").collect())).toHaveLength(0);
+  });
+
+  test.each(["foreign", "deleted"])("a %s role cannot read, change or remove local drive history", async kind => {
+    const { t, asUser, orgId, userId, roleId, customerId, vehicleId } = await setup();
+    const testDriveId = await t.run(async ctx => {
+      const other = await ctx.db.insert("organizations", { name: "Other", createdAt: 1 });
+      await ctx.db.patch(roleId, {
+        orgId: kind === "foreign" ? other : orgId, isSystemOwnerRole: true, isDeleted: kind === "deleted",
+        permissions: [...PERMISSIONS, "delete:sales"],
+      });
+      return ctx.db.insert("test_drives", { orgId, vehicleId, customerId, salespersonId: userId, startTime: 1 });
+    });
+    await expect(asUser.query(api.memberships.getMyMembership, { orgId })).rejects.toThrow(/not allowed/i);
+    await expect(asUser.query(api.test_drives.list, { orgId })).rejects.toThrow();
+    await expect(asUser.query(api.vehicles.getRelations, { orgId, vehicleId })).rejects.toThrow();
+    await expect(asUser.mutation(api.test_drives.remove, { orgId, testDriveId })).rejects.toThrow();
+    await expect(asUser.mutation(api.roles.update, { orgId, roleId, name: "OWNER" })).rejects.toThrow(/forbidden|not allowed/i);
+    expect((await t.run(ctx => ctx.db.get(testDriveId)))?.isDeleted).not.toBe(true);
+  });
+
+  test("both live reads exclude removed drives and preserve the others", async () => {
+    const { t, asUser, orgId, userId, roleId, customerId, vehicleId } = await setup();
+    const args = { orgId, vehicleId, customerId, salespersonId: userId, startTime: 1 };
+    const [testDriveId, kept] = await t.run(async ctx => {
+      await ctx.db.patch(roleId, { permissions: [...PERMISSIONS, "delete:sales"] });
+      return [await ctx.db.insert("test_drives", args), await ctx.db.insert("test_drives", { ...args, startTime: 2 })];
+    });
+    await asUser.mutation(api.test_drives.remove, { orgId, testDriveId });
+    const list = await asUser.query(api.test_drives.list, { orgId, vehicleId });
+    const related = await asUser.query(api.vehicles.getRelations, { orgId, vehicleId });
+    expect(list.map(row => row._id)).toEqual([kept]);
+    expect(related.testDrives.map(row => row._id)).toEqual([kept]);
+    expect((await t.run(ctx => ctx.db.get(testDriveId)))?.isDeleted).toBe(true);
+  });
+});
+
 describe("test_drives.create salesperson tenancy", () => {
   test("refuses a salespersonId that is not a member of the org", async () => {
     const { t, orgId, customerId, vehicleId, asUser } = await setup();

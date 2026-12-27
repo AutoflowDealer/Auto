@@ -91,4 +91,11 @@ test("owner edits before the first page win even if the final set matches an old
   await owner.mutation(api.roles.update, { orgId, roleId, permissions: previous("SALES") });
   expect(await t.mutation(runPage, { cursor: null })).toMatchObject({ granted: 0, checked: 2 });
   expect((await t.run(ctx => ctx.db.get(roleId)))?.permissions).toEqual(previous("SALES"));
+
+  const deleted = await t.run(ctx => ctx.db.insert("roles", {
+    orgId, name: "RECEPTION", isDeleted: true, permissions: [], isSystemOwnerRole: false,
+  }));
+  await owner.mutation(api.memberships.syncRolePermissionsToTemplate, { orgId });
+  expect((await t.run(ctx => ctx.db.get(deleted)))?.permissions).toEqual([]);
+  expect((await t.run(ctx => ctx.db.get(roleId)))?.permissions).toContain(grant);
 });

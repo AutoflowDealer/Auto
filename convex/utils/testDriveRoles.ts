@@ -1,4 +1,21 @@
-import type { Doc } from "../_generated/dataModel";
+import { ConvexError } from "convex/values";
+import type { Doc, Id } from "../_generated/dataModel";
+import type { QueryCtx } from "../_generated/server";
+
+export function assertActiveRole(role: Doc<"roles">, orgId: Id<"organizations">) {
+  if (role.orgId !== orgId || role.isDeleted) throw new ConvexError("This action is not allowed.");
+}
+
+export function eligibleDriveStaff(member: Doc<"memberships">, user: Doc<"users"> | null, role: Doc<"roles"> | null) {
+  return !member.offboardingStatus && !member.impersonationGrantId && !!user && !user.disabled &&
+    !!role && role.orgId === member.orgId && !role.isDeleted;
+}
+
+export async function canAssignDrive(ctx: QueryCtx, member: Doc<"memberships"> | null) {
+  if (!member) return false;
+  const [user, role] = await Promise.all([ctx.db.get(member.userId), ctx.db.get(member.roleId)]);
+  return eligibleDriveStaff(member, user, role);
+}
 
 export const TEST_DRIVE_MIGRATION = "test-drive-permission-2026-12-27";
 

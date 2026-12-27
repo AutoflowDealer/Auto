@@ -13,11 +13,13 @@ A custom role needs an explicit grant. A role bearing the same name does not aut
 The backend checks live membership and the active dealership role on each write. Validate customer,
 car and salesperson when creating, and the saved drive when completing. A second completion must
 not overwrite history or send another notification. A stored foreign car cannot supply notification
-details. Keep the existing refusal to notify departed or foreign salespeople. Lead progression on
+details. Exclude disabled users, temporary support seats, offboarding and invalid roles at assignment
+and notification scheduling. Completed history remains available after a colleague leaves. The
+notification system cannot recall an email already scheduled. Lead progression on
 creation remains unchanged.
 
 The vehicle page uses the existing car relations read. Logging there also requires access to customer
-and staff pickers. Completion uses stored references. The separate list and removal endpoints retain
+and staff pickers. The staff query has an optional test-drive filter. Completion uses stored references. The separate list and removal endpoints retain
 their sales read and delete rules. No new sales access, appointment messaging or native app work.
 
 ## Existing dealerships

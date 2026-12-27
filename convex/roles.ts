@@ -1,4 +1,4 @@
-import { isDriveTemplateName, markDriveRoleReviewed } from "./utils/testDriveRoles";
+import { assertActiveRole, isDriveTemplateName, markDriveRoleReviewed } from "./utils/testDriveRoles";
 import { v, ConvexError } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
@@ -37,7 +37,8 @@ export const list = query({
     orgId: v.id("organizations"),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_USERS]);
+    const auth = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_USERS]);
+    assertActiveRole(auth.role, args.orgId);
 
     const roles = await ctx.db
       .query("roles")
@@ -56,7 +57,8 @@ export const get = query({
     roleId: v.id("roles"),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_USERS]);
+    const auth = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_USERS]);
+    assertActiveRole(auth.role, args.orgId);
 
     const role = await requireOwnedRow(ctx, args.orgId, "roles", args.roleId, "Role not found in this organization.");
     if (role.isDeleted) {
@@ -80,7 +82,8 @@ export const create = mutation({
     permissions: v.array(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.orgId);
+    const auth = await requireOwner(ctx, args.orgId);
+    assertActiveRole(auth.role, args.orgId);
     await requireFeature(ctx, args.orgId, "customRoles");
 
     const roleName = args.name.trim();
@@ -144,7 +147,8 @@ export const update = mutation({
     permissions: v.optional(v.array(v.string())),
   },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.orgId);
+    const auth = await requireOwner(ctx, args.orgId);
+    assertActiveRole(auth.role, args.orgId);
     await requireFeature(ctx, args.orgId, "customRoles");
 
     const role = await requireOwnedRow(ctx, args.orgId, "roles", args.roleId, "Role not found in this organization.");
@@ -242,7 +246,8 @@ export const remove = mutation({
     roleId: v.id("roles"),
   },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.orgId);
+    const auth = await requireOwner(ctx, args.orgId);
+    assertActiveRole(auth.role, args.orgId);
     await requireFeature(ctx, args.orgId, "customRoles");
 
     const role = await requireOwnedRow(ctx, args.orgId, "roles", args.roleId, "Role not found in this organization.");

@@ -4,14 +4,13 @@ import { mutation, internalMutation } from "./functions";
 import { paginationOptsValidator } from "convex/server";
 import { internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
-import { requireAuth, requireTenantAuth, requireOwner } from "./utils/tenancy";
+import { assertActiveRole } from "./utils/testDriveRoles";
+import { currentMembership, templateChange } from "./utils/membershipRoles";
+import { memberListRow } from "./utils/memberListRow";
+import { requireAuth, requireOwnedRow, requireTenantAuth, requireOwner } from "./utils/tenancy";
 import {
   PERMISSIONS,
-  ALL_PERMISSIONS,
-  DEFAULT_ROLE_TEMPLATES,
   isSystemOwnerRole,
-  isUnqualifiedOwnerNamed,
-  needsOwnerFlagStamp,
 } from "./utils/permissions";
 import { writeAuditLog } from "./utils/auditLog";
 import { notifyUser, notifyManagers } from "./utils/notifications";
@@ -62,6 +61,7 @@ async function countOwners(ctx: MutationCtx, orgId: Id<"organizations">): Promis
 
 async function requireRealOwner(ctx: MutationCtx, orgId: Id<"organizations">) {
   const auth = await requireOwner(ctx, orgId);
+  assertActiveRole(auth.role, orgId);
   if (auth.membership.impersonationGrantId) {
     throw new ConvexError("Impersonation sessions cannot change organization ownership.");
   }
@@ -87,8 +87,8 @@ function assertCanGrantRole(callingRole: Doc<"roles">, newRole: Doc<"roles">) {
 }
 
 async function requireOwnerForOwnerRole(ctx: MutationCtx, orgId: Id<"organizations">, roleId: Id<"roles">) {
-  const role = await ctx.db.get(roleId);
-  if (!role || role.orgId !== orgId || role.isDeleted) {
+  const role = await requireOwnedRow(ctx, orgId, "roles", roleId, "The specified role does not belong to this organization.");
+  if (role.isDeleted) {
     throw new ConvexError("The specified role does not belong to this organization.");
   }
   if (isSystemOwnerRole(role)) {
@@ -280,40 +280,19 @@ export const list = query({
   args: {
     orgId: v.id("organizations"),
     paginationOpts: paginationOptsValidator,
+    forTestDrive: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_USERS]);
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_USERS]);
+    assertActiveRole(role, args.orgId);
 
     const pageResult = await ctx.db
       .query("memberships")
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
       .paginate(args.paginationOpts);
 
-    const activePage = pageResult.page.filter((m) => !m.offboardingStatus);
-
-    const page = await Promise.all(
-      activePage.map(async (m) => {
-        const user = await ctx.db.get(m.userId);
-        const role = await ctx.db.get(m.roleId);
-        const activeRole = role?.orgId === args.orgId && !role.isDeleted ? role : null;
-        return {
-          _id: m._id,
-          orgId: m.orgId,
-          userId: m.userId,
-          roleId: m.roleId,
-          userName: user?.name ?? user?.email ?? "Unknown",
-          userEmail: user?.email ?? "",
-          userImage: user?.imageUrl,
-          roleName: activeRole?.name ?? "UNKNOWN",
-          isSystemOwnerRole: activeRole ? isSystemOwnerRole(activeRole) : false,
-          commissionRate: m.commissionRate ?? 0,
-          lastSeenAt: m.lastSeenAt,
-          offboardingStatus: m.offboardingStatus,
-          excludeFromLeadAutoAssignment: m.excludeFromLeadAutoAssignment === true,
-        };
-      })
-    );
-    
+    const rows = await Promise.all(pageResult.page.map(m => memberListRow(ctx, m, args.forTestDrive)));
+    const page = rows.filter(row => row !== null);
     return { ...pageResult, page };
   },
 });
@@ -332,20 +311,9 @@ export const getMyMembership = query({
     roleName: v.string(), permissions: v.array(v.string()), isSystemOwnerRole: v.boolean(),
   }),
   handler: async (ctx, args) => {
-    const { user, membership, role } = await requireTenantAuth(ctx, args.orgId);
-    // Qualified owners get newly added permissions even when their stored set is stale.
-    const qualifiedOwner = isSystemOwnerRole(role);
-    const permissions: string[] = qualifiedOwner
-      ? [...ALL_PERMISSIONS]
-      : role.permissions;
-    return {
-      _id: membership._id,
-      userId: user._id,
-      roleId: role._id,
-      roleName: role.name,
-      permissions,
-      isSystemOwnerRole: qualifiedOwner,
-    };
+    const { membership, role } = await requireTenantAuth(ctx, args.orgId);
+    assertActiveRole(role, args.orgId);
+    return currentMembership(membership, role);
   },
 });
 
@@ -368,6 +336,7 @@ export const add = mutation({
     ]);
 
     // Verify the role belongs to this org
+    assertActiveRole(callingRole, args.orgId);
     const role = await requireOwnerForOwnerRole(ctx, args.orgId, args.roleId);
     assertCanGrantRole(callingRole, role);
 
@@ -467,11 +436,9 @@ export const updateRole = mutation({
       membership: callingMembership,
       role: callingRole,
     } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_USERS]);
+    assertActiveRole(callingRole, args.orgId);
 
-    const membership = await ctx.db.get(args.membershipId);
-    if (!membership || membership.orgId !== args.orgId) {
-      throw new ConvexError("Membership not found in this organization.");
-    }
+    const membership = await requireOwnedRow(ctx, args.orgId, "memberships", args.membershipId, "Membership not found in this organization.");
     if (membership.offboardingStatus) {
       throw new ConvexError("Membership removal is already in progress.");
     }
@@ -483,8 +450,8 @@ export const updateRole = mutation({
     }
 
     // Verify the new role belongs to this org
-    const newRole = await ctx.db.get(args.newRoleId);
-    if (!newRole || newRole.orgId !== args.orgId || newRole.isDeleted) {
+    const newRole = await requireOwnedRow(ctx, args.orgId, "roles", args.newRoleId, "The specified role does not belong to this organization.");
+    if (newRole.isDeleted) {
       throw new ConvexError("The specified role does not belong to this organization.");
     }
 
@@ -543,10 +510,7 @@ export const transferOwnership = mutation({
   handler: async (ctx, args) => {
     const { user, membership: currentOwnerMembership, role: ownerRole } = await requireRealOwner(ctx, args.orgId);
 
-    const targetMembership = await ctx.db.get(args.targetMembershipId);
-    if (!targetMembership || targetMembership.orgId !== args.orgId) {
-      throw new ConvexError("Target membership not found in this organization.");
-    }
+    const targetMembership = await requireOwnedRow(ctx, args.orgId, "memberships", args.targetMembershipId, "Target membership not found in this organization.");
     if (targetMembership.offboardingStatus) {
       throw new ConvexError("Membership removal is already in progress.");
     }
@@ -554,8 +518,8 @@ export const transferOwnership = mutation({
       throw new ConvexError("Choose another member to transfer ownership to.");
     }
 
-    const currentOwnerNewRole = await ctx.db.get(args.currentOwnerNewRoleId);
-    if (!currentOwnerNewRole || currentOwnerNewRole.orgId !== args.orgId || currentOwnerNewRole.isDeleted) {
+    const currentOwnerNewRole = await requireOwnedRow(ctx, args.orgId, "roles", args.currentOwnerNewRoleId, "The replacement role does not belong to this organization.");
+    if (currentOwnerNewRole.isDeleted) {
       throw new ConvexError("The replacement role does not belong to this organization.");
     }
     if (isSystemOwnerRole(currentOwnerNewRole)) {
@@ -966,6 +930,7 @@ export const prepareDirectAccount = internalMutation({
       PERMISSIONS.MANAGE_USERS,
     ]);
 
+    assertActiveRole(callingRole, args.orgId);
     const role = await requireOwnerForOwnerRole(ctx, args.orgId, args.roleId);
     assertCanGrantRole(callingRole, role);
 
@@ -1427,7 +1392,8 @@ export const acceptInvitation = mutation({
 export const syncRolePermissionsToTemplate = mutation({
   args: { orgId: v.id("organizations") },
   handler: async (ctx, args) => {
-    const { user } = await requireOwner(ctx, args.orgId);
+    const { user, role: actorRole } = await requireOwner(ctx, args.orgId);
+    assertActiveRole(actorRole, args.orgId);
     const roles = await ctx.db
       .query("roles")
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
@@ -1435,18 +1401,9 @@ export const syncRolePermissionsToTemplate = mutation({
 
     const changes: Array<{ roleId: Id<"roles">; name: string; added: string[]; removed: string[] }> = [];
     for (const role of roles) {
-      const template = DEFAULT_ROLE_TEMPLATES.find(t => t.name === role.name);
-      if (!template) continue;
-      // S413B-4: see isUnqualifiedOwnerNamed
-      if (isUnqualifiedOwnerNamed(role)) continue;
-      const synced: string[] = [...template.permissions];
-      const before = new Set(role.permissions);
-      const after = new Set(synced);
-      const added = synced.filter((p) => !before.has(p));
-      const removed = role.permissions.filter((p) => !after.has(p));
-      // SCRUM-413 S413B-1: overwriting the permissions would de-own an unflagged owner; see needsOwnerFlagStamp.
-      const stampOwnerFlag = needsOwnerFlagStamp(role);
-      if (added.length === 0 && removed.length === 0 && !stampOwnerFlag) continue;
+      const change = templateChange(role);
+      if (!change) continue;
+      const { stampOwnerFlag, synced, added, removed } = change;
       await ctx.db.patch(role._id, {
         permissions: synced,
         ...(stampOwnerFlag ? { isSystemOwnerRole: true } : {}),

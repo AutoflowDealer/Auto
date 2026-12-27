@@ -52,6 +52,22 @@ describe("adminUsers", () => {
     await expect(asMember.query(api.organizations.get, { orgId })).rejects.toThrow();
   });
 
+  test("changeUserRole refuses a deleted or foreign assignment without changing the member", async () => {
+    const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
+    const { orgId, memberId, asAdmin, roleId } = await seedAdminAndMember(t);
+    const other = await t.run(ctx => ctx.db.insert("organizations", { name: "Other", createdAt: 1 }));
+    for (const tenant of [orgId, other]) {
+      const target = await t.run(ctx => ctx.db.insert("roles", {
+        orgId: tenant, name: "SALES", isDeleted: tenant === orgId, permissions: ["manage:test_drives"],
+      }));
+      await expect(asAdmin.mutation(api.adminUsers.changeUserRole, { orgId, userId: memberId, roleId: target }))
+        .rejects.toThrow(/role does not belong/i);
+    }
+    const member = await t.run(ctx => ctx.db.query("memberships")
+      .withIndex("by_org_user", q => q.eq("orgId", orgId).eq("userId", memberId)).unique());
+    expect(member?.roleId).toBe(roleId);
+  });
+
   test("changeUserRole moves a member to a new role within their org", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
     const { orgId, memberId, asAdmin } = await seedAdminAndMember(t);

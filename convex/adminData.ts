@@ -305,13 +305,10 @@ export const adminUpdateRecord = mutation({
     }
 
     // Owner restrictions saved while the deployment walk is running take precedence.
-    if (table === "roles" && "isSystemOwnerRole" in before && before.isSystemOwnerRole === false &&
-        isDriveTemplateName(args.patch?.name ?? before.name)) {
-      const markers = "appliedRoleMigrations" in before ? before.appliedRoleMigrations : undefined;
-      await ctx.db.patch(id, { ...args.patch, appliedRoleMigrations: markDriveRoleReviewed(markers) });
-    } else {
-      await ctx.db.patch(id, args.patch);
-    }
+    const edit = { ...before, ...args.patch };
+    const mark = table === "roles" && edit.isSystemOwnerRole === false && isDriveTemplateName(edit.name);
+    const patch = mark ? { ...args.patch, appliedRoleMigrations: markDriveRoleReviewed(edit.appliedRoleMigrations) } : args.patch;
+    await ctx.db.patch(id, patch);
     const after = await ctx.db.get(id);
 
     await logAdminAction(ctx, admin, {

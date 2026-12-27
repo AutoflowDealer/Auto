@@ -1,6 +1,7 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { createOrgUserReader, sameOrgOrNull } from "./tenancy";
+import { assertActiveRole } from "./testDriveRoles";
+import { createOrgUserReader, requireOwnedRow, sameOrgOrNull } from "./tenancy";
 import { projectSaleRow } from "./saleRowProjection";
 import { ConvexError } from "convex/values";
 import { canReadExpenseMoney, canReadVehicleCost, keepOpenFields } from "./vehicleCostVisibility";
@@ -64,6 +65,8 @@ export async function readVehicleRelations(
   args: { orgId: Id<"organizations">; vehicleId: Id<"vehicles"> },
   role: Doc<"roles">,
 ) {
+  assertActiveRole(role, args.orgId);
+  await requireOwnedRow(ctx, args.orgId, "vehicles", args.vehicleId);
   // 1. Fetch Sales (a vehicle has at most a handful of sales)
   // Soft-deleted rows are excluded from all three lists below: this is the
   // vehicle's live relations panel, and a deleted sale, lead or expense
@@ -156,7 +159,7 @@ export async function readVehicleRelations(
 
   const readDriveUser = createOrgUserReader(ctx, args.orgId);
   const enrichedTestDrives = await Promise.all(
-    testDrives.map(async (td) => {
+    testDrives.filter(td => !td.isDeleted).map(async (td) => {
       const customer = sameOrgOrNull(await ctx.db.get(td.customerId), args.orgId);
       const salesperson = await readDriveUser(td.salespersonId);
       return {

@@ -2429,6 +2429,8 @@ Harness evidence only (convex-test): no production or browser certification.
 | Six defaults plus custom | OWNER, MANAGER, SALES, RECEPTION and explicit grant only | convex/vehiclePageRoleReads.test.ts and convex/testDriveRoleBackfill.test.ts |
 | Revocation or invalid role | Refuse both writes, no notification | convex/test_drives.test.ts · refuses a %s role at both writes |
 | Completed drive | Exact repeat is inert, conflicting outcome refused | convex/test_drives.test.ts · completion preserves the first outcome, and test drive authority cannot delete it |
+| Assigned staff | No new assignment or notification for a disabled, temporary or inactive recipient | convex/test_drives.test.ts · a %s salesperson cannot receive new work |
+| Live history | Both reads exclude removed records, the soft-deleted record remains available for recovery | convex/test_drives.test.ts · both live reads exclude removed drives and preserve the others |
 | Existing templates | Exact seeded cohort once, owner edits preserved during restart | convex/testDriveRoleBackfill.test.ts and convex/adminData.test.ts |
 | Rollout | Stop on invalid page or deadline | scripts/releaseTestDriveRoles.test.ts |
 

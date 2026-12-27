@@ -2,6 +2,7 @@ import { v, ConvexError } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { createOrgUserReader, requireOwnedRow, requireTenantAuth, requireOrgMember, sameOrgOrNull } from "./utils/tenancy";
+import { assertActiveRole, canAssignDrive } from "./utils/testDriveRoles";
 import { PERMISSIONS } from "./utils/permissions";
 import { advanceLeadStageForCustomerVehicle } from "./utils/leadStageHelpers";
 import { notifyUser, getActorName } from "./utils/notifications";
@@ -13,7 +14,8 @@ export const list = query({
     customerId: v.optional(v.id("customers")),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
+    assertActiveRole(role, args.orgId);
 
     if (args.vehicleId) await requireOwnedRow(ctx, args.orgId, "vehicles", args.vehicleId);
     if (args.customerId) await requireOwnedRow(ctx, args.orgId, "customers", args.customerId);
@@ -66,7 +68,7 @@ export const create = mutation({
   },
   handler: async (ctx, args) => {
     const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_TEST_DRIVES]);
-    if (role.orgId !== args.orgId || role.isDeleted) throw new ConvexError("This action is not allowed.");
+    assertActiveRole(role, args.orgId);
     
     if (!Number.isFinite(args.startTime)) throw new ConvexError("Choose a valid start time.");
     const vehicle = await requireOwnedRow(ctx, args.orgId, "vehicles", args.vehicleId);
@@ -76,7 +78,8 @@ export const create = mutation({
     if (customer.isDeleted) throw new ConvexError("Customer not found");
 
     // Notifications may only go to an active colleague in this dealership.
-    await requireOrgMember(ctx, args.orgId, args.salespersonId);
+    const seller = await requireOrgMember(ctx, args.orgId, args.salespersonId);
+    if (!await canAssignDrive(ctx, seller)) throw new ConvexError("Salesperson is not a member of this organization.");
 
     const testDriveId = await ctx.db.insert("test_drives", {
       orgId: args.orgId,
@@ -118,7 +121,7 @@ export const complete = mutation({
   },
   handler: async (ctx, args) => {
     const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_TEST_DRIVES]);
-    if (role.orgId !== args.orgId || role.isDeleted) throw new ConvexError("This action is not allowed.");
+    assertActiveRole(role, args.orgId);
     
     const td = await requireOwnedRow(ctx, args.orgId, "test_drives", args.testDriveId);
     if (td.isDeleted) throw new ConvexError("Test drive not found");
@@ -144,8 +147,7 @@ export const complete = mutation({
       .query("memberships")
       .withIndex("by_org_user", (q) => q.eq("orgId", args.orgId).eq("userId", td.salespersonId))
       .unique();
-    // Offboarded counts as gone, matching requireOrgMember on the write path.
-    if (!vehicle || vehicle.isDeleted || !salespersonMembership || salespersonMembership.offboardingStatus) return;
+    if (!vehicle || vehicle.isDeleted || !await canAssignDrive(ctx, salespersonMembership)) return;
     await notifyUser(
       ctx,
       args.orgId,
@@ -164,7 +166,8 @@ export const remove = mutation({
     testDriveId: v.id("test_drives"),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.DELETE_SALES]);
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.DELETE_SALES]);
+    assertActiveRole(role, args.orgId);
     
     const td = await requireOwnedRow(ctx, args.orgId, "test_drives", args.testDriveId);
     if (td.isDeleted) throw new ConvexError("Test drive not found");

@@ -41,10 +41,12 @@ test("SCRUM-1218: a raw edit to a seeded role records the explicit decision", as
   const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
   const { orgId, asAdmin } = await seedOrgWithVehicle(t);
   const roleId = await t.run(ctx => ctx.db.insert("roles", {
-    orgId, name: "RECEPTION", permissions: ["manage:test_drives"], isSystemOwnerRole: false,
+    orgId, name: "Legacy", permissions: ["manage:test_drives"],
     appliedRoleMigrations: ["older"],
   }));
-  await asAdmin.mutation(api.adminData.adminUpdateRecord, { table: "roles", id: roleId, patch: { permissions: [] } });
+  await asAdmin.mutation(api.adminData.adminUpdateRecord, {
+    table: "roles", id: roleId, patch: { name: "RECEPTION", isSystemOwnerRole: false, permissions: [] },
+  });
   expect(await t.run(ctx => ctx.db.get(roleId))).toMatchObject({
     permissions: [], appliedRoleMigrations: ["older", "test-drive-permission-2026-12-27"],
   });
