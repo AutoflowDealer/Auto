@@ -483,3 +483,11 @@ test("currency drift while waiting prevents a provider call", async () => {
   expect(net.anthropic).toHaveLength(0);
   expect((await read(t,d,proposalId))?.status).toBe("failed");
 });
+
+test("the native handoff rejects a date component as its amount", async () => {
+  const { t, d } = await ready();
+  stubNetwork(() => expenseAnswer({ amount: 27, date:"2026-11-27" }));
+  const { proposalId } = await ask(t,d,"دفعت ٣٥ بنزين ٢٠٢٦-١١-٢٧");
+  await drain(t);
+  expect((await read(t,d,proposalId))?.status).toBe("not_understood");
+});

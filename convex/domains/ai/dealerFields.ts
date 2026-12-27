@@ -4,7 +4,7 @@ import { sinkEgress } from "../../utils/egressSink";
 import { getValidatedEnv } from "../../utils/env";
 import { openSealedKey } from "./draftLifecycle";
 import { extractAssistantFields } from "./anthropicAdapter";
-import { type AssistantIntent, permitsPaidExtraction, words } from "./assistantScope";
+import { type AssistantIntent, billAmount, words } from "./assistantScope";
 import { ASSISTANT_EXPENSE_CATEGORIES } from "./expenseProposal";
 import type { ExpenseJob } from "./expenseProposalJob";
 
@@ -106,7 +106,8 @@ function sourcedNumbers(fields: Fields, message: string) {
   if (fields.deposit != null && (deposits.length !== 1 || deposits[0] !== fields.deposit)) fields.deposit = null;
 }
 export async function extract(job: Extract<ExpenseJob, { ok: true }>, intent: AssistantIntent) {
-  if (intent!=="expense"||!permitsPaidExtraction(job.message))return null;
+  const amount = billAmount(job.message);
+  if (intent !== "expense" || amount === null) return null;
   if (sinkEgress("ai", "dealerAssistant.send")) return null;
   const keys = capabilities[intent].fields;
   const properties = Object.fromEntries(
@@ -134,6 +135,7 @@ export async function extract(job: Extract<ExpenseJob, { ok: true }>, intent: As
   );
   if (!result.ok) return null;
   const fields = parseFields(intent, result.text);
+  if (fields.amount != null && fields.amount !== amount) return null;
   const message = words(job.message);
   for (const [key, value] of Object.entries(fields)) {
     if (

@@ -257,6 +257,11 @@ function surfaceSnapshot(boundary: HTMLElement): string | null {
       const text = node.textContent?.trim();
       if (text) parts.push(text);
     } else if (node instanceof HTMLElement) {
+      // A table can reuse its cells and controls for a different record.
+      // Include identity on plain rows and wrappers, even outside a form.
+      const identity = Array.from(node.attributes).filter(({name}) =>
+        /^(?:id|data-(?:(?:[\w-]+-)?(?:id|key|record|binding|reference)))$/u.test(name));
+      if (identity.length) parts.push([count, node.tagName, identity.map(({name,value}) => [name,value])]);
       if (native(node)) {
         if (protectedField(node)) return null;
         parts.push([

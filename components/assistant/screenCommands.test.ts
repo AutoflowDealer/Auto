@@ -273,3 +273,18 @@ test.each(["replaced field", "new record", "new form", "ambiguous", "unchanged"]
   if (change !== "unchanged") expect(screenCommand("use 1", access, false, listing).review).toBeUndefined();
   expect(applyScreenReview(review, access)).toBe(change === "unchanged");
 });
+
+test.each(["data-id","data-record-id","data-customer-id"])("a reused row must retain its identity in %s", attr => {
+  const main = document.querySelector("main")!;
+  main.innerHTML = '<table><tbody><tr><td><div><button>Save</button></div></td></tr></tbody></table>';
+  const row = main.querySelector("tr")!;
+  row.setAttribute(attr,"old");
+  const click = vi.fn();
+  main.querySelector("button")!.addEventListener("click",click);
+  const list = screenCommand("controls", access, false);
+  const review = screenCommand("use 1", access, false, list.listing).review;
+  if (!review) throw Error("Missing preview");
+  row.setAttribute(attr,"new");
+  expect(applyScreenReview(review,access)).toBe(false);
+  expect(click).not.toHaveBeenCalled();
+});

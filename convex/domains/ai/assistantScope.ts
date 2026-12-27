@@ -80,10 +80,13 @@ export type AssistantIntent = NonNullable<ReturnType<typeof assistantIntent>>;
  * Local free-text fields never use this path. */
 const bill =
   /^(?:(?:paid|spent|expense|record an expense|pending expense|unpaid expense|دفعت|دفعنا|صرفت|صرفنا|مصروف(?: معلق| غير مدفوع)?|سجل مصروف|اضف مصروف|فاتور[ةه]) )?(\d{1,9}(?:\.\d{1,3})?)(?: (?:jod|dinars?|دينار|دنانير|لير[ةه]))? (?:for |على |ل)?(?:fuel|petrol|gasoline|parking|(?:office |showroom )?rent|electricity|water|advertising|marketing|cleaning|transport|maintenance|repairs?|spare parts|insurance|registration|licensing|detailing|internet|phone bill|office supplies|salaries|fees|utilities|بنزين|ديزل|موقف|مواقف|اصطفاف|ايجار(?: المكتب| المعرض)?|كهرباء|كهربا|ماء|مي|اعلان|اعلانات|تسويق|تنظيف|مواصلات|نقل|صيان[ةه]|تصليح|قطع غيار|تامين|تسجيل|ترخيص|غسيل|انترنت|هاتف|قرطاسي[ةه]|رواتب|رسوم)(?: (?:today|yesterday|tomorrow|اليوم|امس|مبارح|اول امبارح|\d{4}-\d{2}-\d{2}))?(?:[،,]? (?:cash|card|cheque|bank transfer|نقدا|كاش|بطاق[ةه]|شيك|حوال[ةه]))?\.?$/u;
-export function permitsPaidExtraction(message: string): boolean {
-  if (message.length > 200 || /[\p{C}]/u.test(message)) return false;
+export function billAmount(message: string): number | null {
+  if (message.length > 200 || /[\p{C}]/u.test(message)) return null;
   const match = bill.exec(words(message));
-  return !!match && Number(match[1]) > 0 && assistantIntent(message) === "expense";
+  return match && Number(match[1]) > 0 && assistantIntent(message) === "expense" ? Number(match[1]) : null;
+}
+export function permitsPaidExtraction(message: string): boolean {
+  return billAmount(message) !== null;
 }
 
 /** Refuse ambiguous symbols and denominations that differ from the shop.

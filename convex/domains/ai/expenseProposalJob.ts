@@ -1,6 +1,6 @@
 import { isSystemOwnerRole, PERMISSIONS } from "../../utils/permissions";
 import { getOrgCurrency } from "../../accounting/workflowHooks";
-import { activeEmployee, currencyMatches, permitsPaidExtraction } from "./assistantScope";
+import { activeEmployee, billAmount, currencyMatches, permitsPaidExtraction } from "./assistantScope";
 import type { Infer } from "convex/values";
 import type { Id } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
@@ -78,7 +78,10 @@ export async function runExpenseProposalJob(args: {
     if (!result.ok) return { status: "failed", failureReason: result.reason };
     const usage = { model: result.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens };
     const decision = decideExpenseProposal(result.text, args.job.today);
-    if (decision.kind === "proposal") return { status: "ready", proposal: decision.proposal, ...usage };
+    if (decision.kind === "proposal") {
+      if (decision.proposal.amount !== billAmount(args.job.message)) return { status: "not_understood", ...usage };
+      return { status: "ready", proposal: decision.proposal, ...usage };
+    }
     return { status: decision.kind, ...usage };
   } catch (error) {
     logErrorClass("AI assistant run failed", error);

@@ -77,10 +77,13 @@ async function build(ctx: MutationCtx, orgId: Org, items: Item[], ar: boolean, c
       method === "CARD" ? l("Card", "بطاقة") : l("Bank transfer", "حوالة");
     const details = [amount + " " + currency, date, payment, name].filter(Boolean);
     if (type === "receipt") {
-      const found = debts.filter(r => !r.isDeleted && !r.saleId && collectible(r.status)
+      // Determine uniqueness before eligibility. A sale-linked namesake
+      // must never redirect a receipt to a different debt.
+      const found = debts.filter(r => !r.isDeleted && collectible(r.status)
         && titleOf(r.title) === title);
       if (!method || debts.length > 200 || found.length !== 1) return i+1;
       const debt = found[0];
+      if (debt.saleId) return i+1;
       if (debts.some(d => d._id !== debt._id && !d.isDeleted &&
           collectible(d.status) &&
           titleOf(d.title).startsWith(title + " ") &&

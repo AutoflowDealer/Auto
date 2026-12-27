@@ -80,3 +80,15 @@ test("an interrupted finish retains the extraction identity after access returns
   expect((await caller.action(api.dealerAssistant.send,{...args, requestId:crypto.randomUUID()})).kind).toBe("review");
   expect(net.anthropic).toHaveLength(2);
 });
+
+test("the provider cannot turn a date component into the expense amount", async () => {
+  const {caller,orgId,t} = await setup({},["create:expenses"]);
+  const args = {orgId,ar:false,message:"pending expense 35 fuel 2026-12-27",requestId:crypto.randomUUID()};
+  const net=stubNetwork(async () => anthropicMessage(JSON.stringify({
+    title:"fuel",amount:12,date:"2026-12-27",category:"TRANSPORT",payment:"PENDING",
+  })));
+  expect((await caller.action(api.dealerAssistant.send,args)).kind).toBe("blocked");
+  expect((await caller.action(api.dealerAssistant.send,args)).kind).toBe("blocked");
+  expect(net.anthropic).toHaveLength(1);
+  expect(await t.run(ctx=>ctx.db.query("expenses").take(1))).toHaveLength(0);
+});

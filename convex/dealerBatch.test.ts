@@ -255,3 +255,44 @@ test("a payment and restoration invalidate earlier reviews even on the same cloc
   expect((await confirm()).kind).toBe("blocked");
   expect(await expenses()).toHaveLength(0);
 });
+
+test.each(["receive 25 for Installment 7 cash; paid 5 fuel cash","قبض ٢٥ على Installment 7 نقدا ثم صرف ٥ بنزين نقدا"])(
+  "collectible sale-linked names cannot be silently discarded: %s", async message => {
+    const { debt, d, review, send, expenses, t } = await setup();
+    const first = await debt();
+    const { confirm } = await review(message);
+    const other = await debt();
+    await t.run(async ctx => {
+      const saleId = await ctx.db.insert("sales", {
+        orgId:d.orgId, customerId:d.customerId, vehicleId:d.vehicleId, salespersonId:d.userId,
+        salePrice:100, saleDate:Date.now(), status:"COMPLETED", commissionAmount:0,
+      });
+      await ctx.db.patch(other, {saleId});
+    });
+    expect((await confirm()).kind).toBe("blocked");
+    expect((await send(message)).kind).toBe("blocked");
+    expect((await t.run(ctx=>ctx.db.get(first)))?.outstandingAmount).toBe(100);
+    expect(await expenses()).toHaveLength(0);
+    expect(await t.run(ctx=>ctx.db.query("collectionPayments").take(1))).toHaveLength(0);
+    await t.run(ctx=>ctx.db.patch(other, {title:"Different debt"}));
+    expect((await send(message)).kind).toBe("review");
+  });
+
+test("a New York receipt keeps its calendar day across the November DST change", async () => {
+  const {debt,review,t,d} = await setup();
+  await t.run(async ctx => {
+    const settings = (await ctx.db.query("orgSettings").first())!;
+    await ctx.db.patch(settings._id,{timezone:"America/New_York"});
+  });
+  await debt();
+  const {confirm} = await review("receive 2026-11-01 25 for Installment 7 cash; paid 5 fuel cash");
+  expect((await confirm()).kind).toBe("done");
+  const employee = t.withIdentity({subject:d.subject});
+  const day = (businessDate:number) => employee.query(api.collections.dailyCollectionList, {orgId:d.orgId,businessDate});
+  const date = Date.UTC(2026,10,1);
+  expect(await t.run(ctx=>ctx.db.query("collectionPayments").first())).toMatchObject({
+    paymentDate:date, paymentDateKind:"calendarKey",
+  });
+  expect((await day(date)).total).toBe(25);
+  expect((await day(date-86_400_000)).total).toBe(0);
+});
