@@ -289,8 +289,9 @@ test("late native discovery keeps the selected server label through Stop and bot
     abort() {}
   });
   stubRecorder(vi.fn());
-  mounted.rerender(<LanguageProvider><DealerChat orgId={"org2" as Id<"organizations">}
-    permissions={["view:tasks"]} voice owner={false} onExpenseForm={api.openExpense} /></LanguageProvider>);
+  const configure = (voice: boolean) => mounted.rerender(<LanguageProvider><DealerChat orgId={"org2" as Id<"organizations">}
+    permissions={["view:tasks"]} voice={voice} owner={false} onExpenseForm={api.openExpense} /></LanguageProvider>);
+  configure(true);
   api.send.mockResolvedValueOnce({status: "ready", text: "Tasks."});
   const language = screen.getByRole("combobox", {name: "Spoken language"});
   fireEvent.change(language, {target: {value: "service"}});
@@ -304,10 +305,11 @@ test("late native discovery keeps the selected server label through Stop and bot
   expect(api.send).toHaveBeenCalledOnce();
   expect(api.send.mock.calls[0][0].mimeType).toBe("audio/webm");
   expect(screen.getByDisplayValue("Server transcription")).toBe(language);
-  fireEvent.change(language, {target: {value: "en"}});
+  configure(false);
   fireEvent.change(draft, {target: {value: ""}});
   for (const attempt of [1, 2]) {
     fireEvent.click(screen.getByRole("button", {name: "Record"}));
+    if (attempt === 1) configure(true);
     expect(screen.getByDisplayValue("English")).toBe(language);
     fireEvent.click(await screen.findByRole("button", {name: "Stop"}));
     if (attempt === 1) await screen.findByText(/Couldn’t transcribe/);
@@ -323,4 +325,32 @@ test("late native discovery keeps the selected server label through Stop and bot
   await screen.findByDisplayValue("My tasks Tasks.");
   expect(api.send).toHaveBeenCalledTimes(2);
   expect(api.confirm).not.toHaveBeenCalled();
+});
+
+test("withdrawal during conversion discards audio and never restores server consent", async () => {
+  stubRecorder(vi.fn());
+  let finish!: (audio: ArrayBuffer) => void;
+  const pending = new Promise<ArrayBuffer>((resolve) => { finish = resolve; });
+  const convert = vi.spyOn(Blob.prototype, "arrayBuffer").mockReturnValueOnce(pending);
+  const renderVoice = (voice: boolean) => mounted.rerender(<LanguageProvider>
+    <DealerChat orgId={"org1" as Id<"organizations">} voice={voice} owner={false}
+      permissions={["create:tasks", "view:tasks", "create:expenses"]} onExpenseForm={api.openExpense} />
+  </LanguageProvider>);
+  try {
+    renderVoice(true);
+    fireEvent.change(screen.getByRole("textbox"), {target: {value: "draft"}});
+    fireEvent.change(screen.getByRole("combobox"), {target: {value: "service"}});
+    fireEvent.click(screen.getByRole("button", {name: "Record"}));
+    fireEvent.click(await screen.findByRole("button", {name: "Stop"}));
+    expect(convert).toHaveBeenCalledOnce();
+    renderVoice(false);
+    expect(screen.queryByText("Server transcription")).toBeNull();
+    renderVoice(true);
+    expect(screen.getByDisplayValue("English")).toBeTruthy();
+    await act(async () => { finish(new ArrayBuffer(10)); });
+    expect(screen.getByDisplayValue("draft").hasAttribute("readonly")).toBe(false);
+    expect(api.send).not.toHaveBeenCalled();
+  } finally {
+    convert.mockRestore();
+  }
 });

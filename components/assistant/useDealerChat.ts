@@ -129,21 +129,21 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
     "Couldn’t transcribe. Try keyboard dictation or type instead.",
     "تعذّر تحويل الصوت. جرّب إملاء لوحة المفاتيح أو اكتب الرسالة.",
   );
-  async function receive({ blob, mimeType }: RecordedVoiceNote) {
+  async function receive({ blob, mimeType, isCurrent }: RecordedVoiceNote) {
     if (!alive.current || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     try {
       if (!voice || !blob.size || blob.size > MAX_VOICE_NOTE_BYTES) throw Error();
       const audio = await blob.arrayBuffer();
-      if (!alive.current) return;
+      if (!alive.current || !isCurrent()) return;
       const response = await transcribe({ orgId, audio, mimeType });
-      if (!alive.current) return;
+      if (!alive.current || !isCurrent()) return;
       if (response?.status !== "ready" || !response.text.trim()) throw Error();
       setText((old) => appendDictation(old, response.text, !pending && !screen && !review));
       setNote(l("Check the transcript before sending.", "راجع النص قبل الإرسال."));
     } catch {
-      if (alive.current) setNote(voiceError);
+      if (alive.current && isCurrent()) setNote(voiceError);
     } finally {
       inFlight.current = false;
       if (alive.current) setBusy(false);

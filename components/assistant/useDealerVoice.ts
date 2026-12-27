@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { useDealerChat } from "./useDealerChat";
 import { appendDictation } from "./deviceSpeech";
 import { useVoiceNoteRecorder, type RecordedVoiceNote } from "./useVoiceNoteRecorder";
@@ -14,8 +14,13 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
   const uiLanguage = ar ? "ar" : "en";
   const [chosen, setSpeechLanguage] = useState<"ar" | "en" | "service">();
   // Browser language discovery must never change an explicit server choice, or vice versa.
-  const allowService = voice || chat.recorder.state !== "idle";
-  const speechLanguage = chosen === "service" && !allowService ? uiLanguage : chosen ?? uiLanguage;
+  const allowService = voice;
+  if (!allowService && chosen === "service") setSpeechLanguage(undefined);
+  const cancelService = chat.recorder.cancel;
+  useLayoutEffect(() => {
+    if (!voice) cancelService();
+  }, [voice, cancelService]);
+  const speechLanguage = chosen ?? uiLanguage;
   const captureLanguage = useRef<"ar" | "en">(uiLanguage);
   const [transcribing, setTranscribing] = useState(false);
   const [note, setNote] = useState("");
