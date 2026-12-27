@@ -72,12 +72,35 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive, kept
     open && activeOrgId && canReadStaff ? { orgId: activeOrgId, forTestDrive: true } : "skip",
     { initialNumItems: 100 }
   );
-  // A skipped query reports the same status, so it only means "loading" for a list we read.
-  const customersLoading = permissionsLoading || (canReadCustomers && customersStatus === "LoadingFirstPage");
-  const staffLoading = permissionsLoading || (canReadStaff && staffStatus === "LoadingFirstPage");
-  // A picker without its list says why, never that there is nothing to choose.
-  const customersRefused = canReadCustomers ? undefined : t("NoAccess");
-  const staffRefused = canReadStaff ? undefined : t("NoAccess");
+  function pickerPage(
+    readable: boolean,
+    status: typeof staffStatus,
+    loadMore: (count: number) => void,
+    moreLabel: string,
+  ) {
+    const partial = status === "CanLoadMore" || status === "LoadingMore";
+    const loading = permissionsLoading || (readable && (status === "LoadingFirstPage" || status === "LoadingMore"));
+    const hint = partial ? t("DrivePickerPartial") : undefined;
+    return {
+      loading,
+      loadingLabel: t("Loading"),
+      searchPlaceholder: t("Search"),
+      emptyLabel: readable ? hint ?? t("DrivePickerEmpty") : t("NoAccess"),
+      noResultsLabel: readable ? hint ?? t("DrivePickerNoMatches") : t("NoAccess"),
+      renderFooter: () => !testDrive && allowed && readable && partial ? (
+        <div className="border-t p-2">
+          <button
+            type="button"
+            className={`${outlineButton} w-full text-sm disabled:opacity-50`}
+            disabled={loading}
+            onClick={() => loadMore(100)}
+          >
+            {moreLabel}
+          </button>
+        </div>
+      ) : null,
+    };
+  }
 
   const createTestDrive = useMutation(api.test_drives.create);
   const completeTestDrive = useMutation(api.test_drives.complete);
@@ -185,24 +208,12 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive, kept
                         label: `${c.firstName} ${c.lastName}`,
                         subLabel: c.phone || undefined,
                       })) ?? []}
-                      loading={customersLoading}
-                      loadingLabel={t("Loading")}
-                      emptyLabel={customersRefused}
-                      noResultsLabel={customersRefused}
+                      ariaLabel={t("Customer")}
+                      {...pickerPage(canReadCustomers, customersStatus, moreCustomers, t("LoadMoreCustomers"))}
                       // A saved drive names its own customer while the list cannot.
                       selectedFallbackLabel={testDrive?.customerName}
                     />
                   </FormControl>
-                  {!testDrive && allowed && (customersStatus === "CanLoadMore" || customersStatus === "LoadingMore") && (
-                    <button
-                      type="button"
-                      className={`${outlineButton} text-sm disabled:opacity-50`}
-                      disabled={customersStatus !== "CanLoadMore"}
-                      onClick={() => moreCustomers(100)}
-                    >
-                      {t("LoadMoreCustomers")}
-                    </button>
-                  )}
                   <FormMessage />
                 </FormItem>
               )}
@@ -225,23 +236,11 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive, kept
                         label: m.userName || m.userEmail,
                         subLabel: m.roleName || undefined,
                       })) ?? []}
-                      loading={staffLoading}
-                      loadingLabel={t("Loading")}
-                      emptyLabel={staffRefused}
-                      noResultsLabel={staffRefused}
+                      ariaLabel={t("Salesperson")}
+                      {...pickerPage(canReadStaff, staffStatus, moreStaff, t("LoadMoreStaff"))}
                       selectedFallbackLabel={testDrive?.salespersonName}
                     />
                   </FormControl>
-                  {!testDrive && allowed && (staffStatus === "CanLoadMore" || staffStatus === "LoadingMore") && (
-                    <button
-                      type="button"
-                      className={`${outlineButton} text-sm disabled:opacity-50`}
-                      disabled={staffStatus !== "CanLoadMore"}
-                      onClick={() => moreStaff(100)}
-                    >
-                      {t("LoadMoreStaff")}
-                    </button>
-                  )}
                   <FormMessage />
                 </FormItem>
               )}

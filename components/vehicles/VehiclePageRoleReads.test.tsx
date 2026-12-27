@@ -239,12 +239,16 @@ describe("test drive rights withdrawn while the dialog is open", { timeout: 30_0
     ["view:users", 1],
   ] as const)("without %s the open picker says no access, not that it is empty", async (permission, index) => {
     const update = await open("LogTestDrive");
+    state.moreStatus = "CanLoadMore";
+    update();
     fireEvent.click(pickers("LogTestDriveDesc")[index]);
+    expect(screen.getByText(index === 0 ? "LoadMoreCustomers" : "LoadMoreStaff")).toBeTruthy();
     state.permissions = without(permission);
     update();
     expect(screen.queryByText("No options available.")).toBeNull();
     expect(screen.getByText("NoAccess")).toBeTruthy();
-    fireEvent.change(screen.getByPlaceholderText("Search…"), { target: { value: "zz" } });
+    expect(screen.queryByText(index === 0 ? "LoadMoreCustomers" : "LoadMoreStaff")).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText("Search"), { target: { value: "zz" } });
     expect(screen.queryByText("No results found.")).toBeNull();
     expect(screen.getByText("NoAccess")).toBeTruthy();
     expect(submit("StartDrive").disabled).toBe(true);
@@ -348,21 +352,33 @@ describe("test drives on a vehicle", { timeout: 30_000 }, () => {
     await click("LogTestDrive");
     expect(screen.getByRole("dialog").classList.contains("warm-shell")).toBe(true);
     expect(screen.getByRole("dialog").classList.contains("showroom")).toBe(true);
+    expect(screen.queryByText("LoadMoreStaff")).toBeNull();
+    const salesperson = screen.getByRole("combobox", { name: "Salesperson" });
+    fireEvent.click(salesperson);
+    expect(screen.getByText("DrivePickerPartial")).toBeTruthy();
+    expect(screen.getByPlaceholderText("Search")).toBeTruthy();
     await click("LoadMoreStaff");
     expect(state.nextStaff).toHaveBeenCalledWith(100);
     expect(state.nextCustomers).not.toHaveBeenCalled();
+    fireEvent.click(salesperson);
+    const customer = screen.getByRole("combobox", { name: "Customer" });
+    fireEvent.click(customer);
     await click("LoadMoreCustomers");
+    fireEvent.click(customer);
+    fireEvent.click(salesperson);
     expect(state.nextCustomers).toHaveBeenCalledWith(100);
     state.moreStatus = "LoadingMore";
     view.rerender(<Drives />);
+    expect(screen.getByRole("status").textContent).toBe("Loading");
     fireEvent.click(screen.getByRole("button", { name: "LoadMoreStaff" }));
     expect(state.nextStaff).toHaveBeenCalledTimes(1);
     state.moreStatus = "Exhausted";
     state.staff = [{ userId: "user_2", userName: "Lina Lead" }];
     view.rerender(<Drives />);
     expect(screen.queryByRole("button", { name: "LoadMoreStaff" })).toBeNull();
-    fireEvent.click(pickers("LogTestDriveDesc")[1]);
     expect(screen.getByRole("option", { name: "Lina Lead" })).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText("Search"), { target: { value: "Missing" } });
+    expect(screen.getByText("DrivePickerNoMatches")).toBeTruthy();
   });
 
   test("a new drive says the lists are loading, not that they are empty", async () => {

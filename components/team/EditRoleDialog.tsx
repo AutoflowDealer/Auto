@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
 import { useMutation } from "convex/react";
+import type { Doc } from "@/convex/_generated/dataModel";
+import { isSystemOwnerRole, isUnqualifiedOwnerNamed } from "@/convex/utils/permissions";
 import { api } from "@/convex/_generated/api";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
@@ -23,7 +25,7 @@ export function EditRoleDialog({
   open,
   onOpenChange,
 }: {
-  role: any;
+  role: Pick<Doc<"roles">, "_id" | "name" | "permissions" | "isSystemOwnerRole" | "isDeleted">;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -40,18 +42,25 @@ export function EditRoleDialog({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
-    if (role) {
-      const shownName = t(role.name as any) || role.name;
+    if (role?.name && Array.isArray(role.permissions)) {
+      const shownName = t(role.name) || role.name;
       setName(shownName);
       setInitialName(shownName);
       setPermissions(role.permissions || []);
     }
   }, [role]);
 
-  const isOwnerRole = role?.name === "OWNER";
+  if (!role?.name || !Array.isArray(role.permissions) || role.isDeleted) return null;
+
+  const isOwnerRole = isSystemOwnerRole(role);
+  const ownerNameLocked = isUnqualifiedOwnerNamed(role);
+  const permissionsLocked = isOwnerRole || ownerNameLocked;
+  const cannotSave = isSubmitting || isOwnerRole || (ownerNameLocked && name === initialName);
+  const permissionsChanged = permissions.length !== role.permissions.length ||
+    permissions.some((p, index) => role.permissions[index] !== p);
 
   const handleSave = async () => {
-    if (!activeOrgId || !role || isOwnerRole) return;
+    if (!activeOrgId || !role || cannotSave) return;
 
     setIsSubmitting(true);
     try {
@@ -59,7 +68,8 @@ export function EditRoleDialog({
         orgId: activeOrgId,
         roleId: role._id,
         name: name === initialName ? undefined : name,
-        permissions,
+        expectedRole: { name: role.name, permissions: role.permissions },
+        ...(!permissionsLocked && permissionsChanged ? { permissions } : {}),
       });
       toast.success(t("RoleUpdated" as any));
       onOpenChange(false);
@@ -79,7 +89,7 @@ export function EditRoleDialog({
         className={`${pageColours} flex h-[85dvh] max-w-2xl flex-col gap-0 overflow-hidden rounded-[18px] bg-(--show-page) p-0 sm:rounded-[22px]`}
       >
         <DialogHeader className="px-6 py-4 border-b">
-          <DialogTitle>{t("EditRole" as any)} - {t(role?.name as any) || role?.name}</DialogTitle>
+          <DialogTitle>{t("EditRole" as any)} - {t(role.name) || role?.name}</DialogTitle>
         </DialogHeader>
         
         <ScrollArea className="flex-1 px-6 py-4">
@@ -102,11 +112,14 @@ export function EditRoleDialog({
               {isOwnerRole && (
                 <p className="text-xs text-muted-foreground">{t("OwnerRolePermissionsLocked" as any)}</p>
               )}
+              {ownerNameLocked && (
+                <p className="text-xs text-muted-foreground">{t("ServerError_OWNER_NAMED_ROLE_LOCKED")}</p>
+              )}
               <RolePermissionsEditor
                 selectedPermissions={permissions}
                 onChange={setPermissions}
                 isOwnerRole={isOwnerRole}
-                disabled={isOwnerRole}
+                disabled={permissionsLocked}
               />
             </div>
           </div>
@@ -116,7 +129,7 @@ export function EditRoleDialog({
           <button type="button" className={`${outlineButton} disabled:opacity-50`} onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {t("Cancel" as any)}
           </button>
-          <button type="button" className={`${mainButton} disabled:opacity-50`} onClick={handleSave} disabled={isSubmitting || isOwnerRole}>
+          <button type="button" className={`${mainButton} disabled:opacity-50`} onClick={handleSave} disabled={cannotSave}>
             {isSubmitting ? t("Saving" as any) : t("Save" as any)}
           </button>
         </DialogFooter>

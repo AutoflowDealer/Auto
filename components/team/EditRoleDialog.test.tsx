@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { Id } from "@/convex/_generated/dataModel";
 import { ConvexError } from "convex/values";
 import { toast } from "@/components/ui/sonner";
 import { EditRoleDialog } from "./EditRoleDialog";
@@ -22,12 +23,12 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
 }));
 vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/components/team/RolePermissionsEditor", () => ({
-  RolePermissionsEditor: ({ selectedPermissions, onChange }: { selectedPermissions: string[]; onChange: (p: string[]) => void }) => (
-    <button type="button" onClick={() => onChange([...selectedPermissions, "view:finance"])}>toggle-permission</button>
+  RolePermissionsEditor: ({ selectedPermissions, onChange, isOwnerRole, disabled }: { selectedPermissions: string[]; onChange: (p: string[]) => void; isOwnerRole: boolean; disabled: boolean }) => (
+    <button type="button" data-owner={isOwnerRole} disabled={disabled} onClick={() => onChange([...selectedPermissions, "view:finance"])}>toggle-permission</button>
   ),
 }));
 
-const managerRole = { _id: "role_mgr", name: "MANAGER", permissions: ["finalize:financed_deal"] };
+const managerRole = { _id: "role_mgr" as Id<"roles">, name: "MANAGER", permissions: ["finalize:financed_deal"] };
 
 afterEach(() => {
   cleanup();
@@ -52,9 +53,22 @@ describe("EditRoleDialog", () => {
     expect(updateRole.mock.calls[0][0]).toEqual({
       orgId: "org_1",
       roleId: "role_mgr",
+      expectedRole: { name: "MANAGER", permissions: managerRole.permissions },
       name: undefined,
       permissions: ["finalize:financed_deal", "view:finance"],
     });
+  });
+
+  test.each([
+    { name: "OWNER", isSystemOwnerRole: false },
+    { name: "Former name", isSystemOwnerRole: true },
+  ])("qualified owner state and edit lock are distinct for $name", role => {
+    render(<EditRoleDialog role={{ ...managerRole, ...role }} open onOpenChange={() => {}} />);
+    const toggle = screen.getByText("toggle-permission");
+    expect(toggle).toHaveProperty("disabled", true);
+    expect(toggle.getAttribute("data-owner")).toEqual(String(role.isSystemOwnerRole));
+    fireEvent.click(screen.getByText("Save"));
+    expect(updateRole).not.toHaveBeenCalled();
   });
 
   test("an explicit rename is still sent", async () => {
@@ -64,7 +78,8 @@ describe("EditRoleDialog", () => {
     fireEvent.click(screen.getByText("Save"));
 
     await waitFor(() => expect(updateRole).toHaveBeenCalledTimes(1));
-    expect(updateRole.mock.calls[0][0]).toMatchObject({ name: "Deal Desk" });
+    expect(updateRole.mock.calls[0][0]).toMatchObject({ name: "Deal Desk", expectedRole: { name: "MANAGER" } });
+    expect(updateRole.mock.calls[0][0]).not.toHaveProperty("permissions");
   });
 
   // SCRUM-413 PR-B: a retired-permission refusal reaches the user as the
