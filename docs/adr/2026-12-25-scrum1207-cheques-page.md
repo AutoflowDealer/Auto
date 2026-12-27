@@ -54,7 +54,8 @@ each debt has that button.
    "counts and sums say at least, and a day that was not reached is not known".
 2. A sum adds two currencies, or counts a face that nobody confirmed: "two currencies are never added", "a face that nobody
    confirmed is not an amount, and is not counted as one".
-3. A cheque of today is put on the wrong day near midnight: "just after midnight", "just before midnight".
+3. A cheque of today is put on the wrong day near midnight: "just after midnight", "just before midnight",
+   "a date that was stored as a moment is the day it was here".
 4. A command goes out for another cheque, with another state than the person saw, or twice after a lost answer: "each action
    is sent for the cheque it was opened from", "the state that was seen is sent", "a clearing whose answer was lost is sent
    again as the same command".

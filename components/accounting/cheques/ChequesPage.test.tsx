@@ -232,6 +232,17 @@ describe("the dealership's own day", () => {
       expect(words(rowOf("Day 25"))).toContain("Dated 25 December");
     },
   );
+
+  test("a date that was stored as a moment is the day it was here", async () => {
+    // Midnight in Amman, which begins the 24th and the 25th, is still the day before in UTC.
+    const midnight = (day: number) => cheque(`at-${day}`, `Day ${day}`, { chequeDate: Date.UTC(2026, 11, day - 1, 21) });
+    lists({ ...none, HELD: page([midnight(24), midnight(25)]) });
+    await open();
+    expect(idsIn("Today and earlier")).toEqual(["at-24"]);
+    expect(idsIn("Coming up")).toEqual(["at-25"]);
+    expect(words(rowOf("Day 24"))).toContain("Dated today");
+    expect(words(rowOf("Day 25"))).toContain("Dated 25 December");
+  });
 });
 
 describe("nothing for the bank", () => {
