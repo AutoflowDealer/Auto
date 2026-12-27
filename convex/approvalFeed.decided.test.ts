@@ -435,6 +435,15 @@ describe("pages", () => {
     expect(again.unreadKinds).toEqual([]);
   });
 
+  test("a requester's past refusal keeps no live price controls", async () => {
+    const w = await seed();
+    await decide(w, "PROFIT", { askedBy: w.owner.userId, refused: true });
+    const { items } = await decided(w);
+    expect(items).toMatchObject([{ kind: "PROFIT" }]);
+    expect(items[0]).not.toHaveProperty("approvalBlocked");
+    expect(items[0]).not.toHaveProperty("ownPriceRequest");
+  });
+
   test("nothing on any decided row says it can still be decided", async () => {
     const w = await seed();
     for (const kind of KINDS) await decide(w, kind);

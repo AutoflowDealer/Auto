@@ -289,6 +289,7 @@ describe("the person's own request", () => {
     expect(own).toMatchObject({ approvalBlocked: true, ownPriceRequest: true });
     expect(own?.waitsForOther).toBeFalsy();
     const independent = (await waiting(w, w.owner)).items.find(item => item.kind === "PROFIT");
+    expect(independent).toMatchObject({ id: own?.id, waitsForOther: false });
     expect(independent?.approvalBlocked).toBeFalsy();
     expect((await count(w, decider)).count).toBe(4);
   });
