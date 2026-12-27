@@ -58,6 +58,9 @@ const byGuard: Record<string, string[]> = {
   "view:expenses": ["expenses"],
   "marketplace:respond": ["marketplace/requests"],
 };
+// Staff enter the simulation from the inbox. The dealer assistant must not
+// navigate to it or interact with its test conversation.
+const manualOnlyRoutes = ["social-inbox/test-assistant"];
 const roles = [
   ...DEFAULT_ROLE_TEMPLATES,
   { name: "Finance viewer", permissions: ["view:finance"] },
@@ -75,7 +78,7 @@ test("every organization page on disk is classified independently of the assista
     .filter((p) => p.endsWith("/page.tsx"))
     .map((p) => p.slice(0, -9));
   expect(files.length).toBeGreaterThan(0);
-  expect(files.sort()).toEqual(Object.values(byGuard).flat().sort());
+  expect(files.sort()).toEqual([...Object.values(byGuard).flat(), ...manualOnlyRoutes].sort());
   expect(roles.map(role => role.name).sort()).toEqual([
     "OWNER", "MANAGER", "SALES", "RECEPTION", "ACCOUNTANT", "SENIOR_ACCOUNTANT",
     "Finance viewer", "Empty custom", "All permissions custom", "Ads only", "User viewer",
@@ -111,6 +114,11 @@ test.each(roles)("$name matches the page guards for every destination and both l
     }
   }
   expect(access.pages.map((p) => p.href).sort()).toEqual(direct.sort());
+  for (const route of manualOnlyRoutes) {
+    const href = "/" + route;
+    expect(access.allowsPath("/shop" + href)).toBe(false);
+    expect(resolvePage(access, href)).toBeUndefined();
+  }
   const all = assistantNavigation("shop", ALL_PERMISSIONS, true);
   for (const page of all.pages) {
     for (const lang of ["en", "ar"] as const) {
