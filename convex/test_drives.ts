@@ -2,7 +2,7 @@ import { v, ConvexError } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { createOrgUserReader, requireOwnedRow, requireTenantAuth, requireOrgMember, sameOrgOrNull } from "./utils/tenancy";
-import { requireDriveAvailability, requireUnlinkedDrive } from "./utils/testDriveAvailability";
+import { actualReturn, requireDriveAvailability, requireUnlinkedDrive } from "./utils/testDriveAvailability";
 import { assertActiveRole, canAssignDrive } from "./utils/testDriveRoles";
 import { PERMISSIONS } from "./utils/permissions";
 import { advanceLeadStageForCustomerVehicle } from "./utils/leadStageHelpers";
@@ -48,6 +48,7 @@ export const list = query({
         
         return {
           ...td,
+          endTime: actualReturn(td.endTime),
           vehicleSummary: vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : "Unknown",
           customerName: customer ? `${customer.firstName} ${customer.lastName}` : "Unknown",
           salespersonName: salesperson?.name ?? salesperson?.email ?? "Unknown",
@@ -63,7 +64,7 @@ export const create = mutation({
     vehicleId: v.id("vehicles"),
     customerId: v.id("customers"),
     salespersonId: v.id("users"),
-    startTime: v.number(),
+    startTime: v.optional(v.number()),
     demoPlateNumber: v.optional(v.string()),
     notes: v.optional(v.string()),
   },
@@ -71,7 +72,8 @@ export const create = mutation({
     const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_TEST_DRIVES]);
     assertActiveRole(role, args.orgId);
     
-    if (!Number.isFinite(args.startTime) || args.startTime > Date.now()) throw new ConvexError("Choose a valid start time.");
+    const startTime = args.startTime ?? Date.now();
+    if (!Number.isFinite(startTime) || startTime > Date.now()) throw new ConvexError("Choose a valid start time.");
     const vehicle = await requireOwnedRow(ctx, args.orgId, "vehicles", args.vehicleId);
     if (vehicle.isDeleted) throw new ConvexError("Vehicle not found");
     
@@ -88,7 +90,7 @@ export const create = mutation({
       vehicleId: args.vehicleId,
       customerId: args.customerId,
       salespersonId: args.salespersonId,
-      startTime: args.startTime,
+      startTime,
       demoPlateNumber: args.demoPlateNumber,
       notes: args.notes,
     });
@@ -118,7 +120,7 @@ export const complete = mutation({
   args: {
     orgId: v.id("organizations"),
     testDriveId: v.id("test_drives"),
-    endTime: v.number(),
+    endTime: v.optional(v.number()),
     notes: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
@@ -129,15 +131,16 @@ export const complete = mutation({
     if (td.isDeleted) throw new ConvexError("Test drive not found");
 
     // A legacy future timestamp is not a return. Permit recording the actual return once.
-    if (td.endTime !== undefined && td.endTime <= Date.now()) {
-      if (td.endTime === args.endTime && (args.notes === undefined || args.notes === td.notes)) return;
+    if (actualReturn(td.endTime) !== undefined) {
+      if ((args.endTime === undefined || args.endTime === td.endTime) && (args.notes === undefined || args.notes === td.notes)) return;
       throw new ConvexError("This test drive has already been completed.");
     }
-    if (!Number.isFinite(args.endTime) || args.endTime < td.startTime || args.endTime > Date.now()) {
+    const endTime = args.endTime ?? Date.now();
+    if (!Number.isFinite(endTime) || endTime < td.startTime || endTime > Date.now()) {
       throw new ConvexError("Choose a valid return time.");
     }
     await ctx.db.patch(args.testDriveId, {
-      endTime: args.endTime,
+      endTime,
       notes: args.notes !== undefined ? args.notes : td.notes,
     });
 

@@ -199,6 +199,22 @@ describe("drive decisions recheck recipients and role standing", () => {
     expect((await t.run(ctx => ctx.db.get(testDriveId)))?.isDeleted).not.toBe(true);
   });
 
+  test("both live reads leave a future return open for correction", async () => {
+    const { t, asUser, orgId, userId, customerId, vehicleId } = await setup();
+    const testDriveId = await t.run(ctx => ctx.db.insert("test_drives", {
+      orgId, customerId, vehicleId, salespersonId: userId, startTime: 100, endTime: Date.now() + 600_000,
+    }));
+    const list = await asUser.query(api.test_drives.list, { orgId, vehicleId });
+    const related = await asUser.query(api.vehicles.getRelations, { orgId, vehicleId });
+    expect(list[0]._id).toBe(testDriveId);
+    expect(list[0].endTime).toBeUndefined();
+    expect(related.testDrives[0]._id).toBe(testDriveId);
+    expect(related.testDrives[0].endTime).toBeUndefined();
+    await asUser.mutation(api.test_drives.complete, { orgId, testDriveId });
+    const corrected = await asUser.query(api.vehicles.getRelations, { orgId, vehicleId });
+    expect(corrected.testDrives[0].endTime).toBeLessThanOrEqual(Date.now());
+  });
+
   test("both live reads exclude removed drives and preserve the others", async () => {
     const { t, asUser, orgId, userId, roleId, customerId, vehicleId } = await setup();
     const args = { orgId, vehicleId, customerId, salespersonId: userId, startTime: 1 };

@@ -269,7 +269,7 @@ test("a second employee cannot issue the same car through either route until its
   await second.mutation(visits.arrive, next);
   const direct = { orgId, customerId: slot.customerId, vehicleId: slot.vehicleId, salespersonId: colleague, startTime: slot.endAt };
   await expect(second.mutation(visits.startDrive, next)).rejects.toThrow(/outstanding/i);
-  await expect(second.mutation(api.test_drives.create, direct)).rejects.toThrow(/outstanding/i);
+  await expect(second.mutation(api.test_drives.create, direct)).rejects.toThrow(/reserved/i);
   await expect(actor.mutation(api.test_drives.create, {
     ...direct, salespersonId: slot.salespersonId, vehicleId: otherCar,
   })).rejects.toThrow(/outstanding/i);
@@ -307,6 +307,57 @@ test("a suspended reset can split rebooked rows without losing their car early o
   expect(await t.run(ctx => ctx.db.query("notifications").collect())).toHaveLength(0);
   expect(await t.run(ctx => ctx.db.get(slot.vehicleId))).toBeNull();
   expect(await t.run(ctx => ctx.db.get(slot.customerId))).not.toBeNull();
+});
+
+test("standalone creation and restore respect the current slot, and cancellation releases it", async () => {
+  const { actor, slot, orgId, t, colleague, otherCar } = await setup();
+  const other = t.withIdentity({ subject: "two" });
+  const visitId = await actor.mutation(visits.book, slot);
+  vi.setSystemTime(slot.startAt);
+  const direct = { orgId, vehicleId: slot.vehicleId, salespersonId: colleague, customerId: slot.customerId, startTime: slot.startAt };
+  await expect(other.mutation(api.test_drives.create, direct)).rejects.toThrow(/reserved/i);
+  await expect(other.mutation(api.test_drives.create, {
+    ...direct, vehicleId: otherCar, salespersonId: slot.salespersonId,
+  })).rejects.toThrow(/reserved/i);
+  const id = await t.run(async ctx => {
+    await ctx.db.insert("users", { clerkId: "admin", email: "admin@autoflow.dev" });
+    return ctx.db.insert("test_drives", { ...direct, isDeleted: true });
+  });
+  vi.stubEnv("SUPER_ADMIN_EMAILS", "admin@autoflow.dev");
+  try {
+    await expect(t.withIdentity({ subject: "admin" }).mutation(api.adminData.adminRestoreRecords, {
+      table: "test_drives", ids: [id],
+    })).rejects.toThrow(/reserved/i);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  await actor.mutation(visits.cancel, { orgId, visitId });
+  await other.mutation(api.test_drives.create, direct);
+});
+
+test("an early arrival reserves the gap and only its own drive can start there", async () => {
+  const { actor, slot, orgId } = await setup();
+  const visitId = await actor.mutation(visits.book, slot);
+  await expect(actor.mutation(visits.arrive, { orgId, visitId })).rejects.toThrow(/booking day/i);
+  vi.setSystemTime(slot.startAt - minute);
+  await actor.mutation(visits.arrive, { orgId, visitId });
+  await expect(actor.mutation(api.test_drives.create, {
+    orgId, vehicleId: slot.vehicleId, salespersonId: slot.salespersonId, customerId: slot.customerId, startTime: now,
+  })).rejects.toThrow(/reserved/i);
+  await actor.mutation(visits.startDrive, { orgId, visitId });
+});
+
+test("an expired reservation still leaves its car out until returned, even for a different staff member", async () => {
+  const { actor, slot, orgId, colleague } = await setup();
+  const visitId = await actor.mutation(visits.book, slot);
+  vi.setSystemTime(slot.startAt);
+  await actor.mutation(visits.arrive, { orgId, visitId });
+  const testDriveId = await actor.mutation(visits.startDrive, { orgId, visitId });
+  vi.setSystemTime(slot.endAt);
+  const direct = { orgId, customerId: slot.customerId, vehicleId: slot.vehicleId, salespersonId: colleague };
+  await expect(actor.mutation(api.test_drives.create, direct)).rejects.toThrow(/outstanding/i);
+  await actor.mutation(api.test_drives.complete, { orgId, testDriveId });
+  await actor.mutation(api.test_drives.create, direct);
 });
 
 test("a legacy future end time stays reserved until an actual return and cannot be edited afterwards", async () => {

@@ -1,6 +1,7 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { assertActiveRole } from "./testDriveRoles";
+import { actualReturn } from "./testDriveAvailability";
 import { createOrgUserReader, requireOwnedRow, sameOrgOrNull } from "./tenancy";
 import { projectSaleRow } from "./saleRowProjection";
 import { ConvexError } from "convex/values";
@@ -164,6 +165,7 @@ export async function readVehicleRelations(
       const salesperson = await readDriveUser(td.salespersonId);
       return {
         ...td,
+        endTime: actualReturn(td.endTime),
         customerName: customer ? `${customer.firstName} ${customer.lastName}` : "Unknown",
         salespersonName: salesperson && "name" in salesperson ? salesperson.name : "Unknown",
       };

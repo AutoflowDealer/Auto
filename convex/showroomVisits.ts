@@ -9,7 +9,7 @@ import { getOrgTimeZone } from "./utils/orgBusinessDay";
 import { advanceLeadStage } from "./utils/leadStageHelpers";
 import { dayStarts } from "./utils/taskRows";
 import { isSystemOwnerRole, type Permission, PERMISSIONS } from "./utils/permissions";
-import { requireDriveAvailability } from "./utils/testDriveAvailability";
+import { checkSlot, requireDriveAvailability, validateTime } from "./utils/testDriveAvailability";
 import { assertActiveRole, canAssignDrive } from "./utils/testDriveRoles";
 import { requireOrgMember, requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 
@@ -53,28 +53,6 @@ async function checkReferences(ctx: QueryCtx, { orgId, customerId, vehicleId, le
     if (lead.isDeleted || lead.customerId !== customerId || (lead.vehicleId && lead.vehicleId !== vehicleId)) {
       throw new ConvexError("Choose a matching lead.");
     }
-  }
-}
-
-// Each write maintains disjoint half-open intervals on BOTH timelines. Only the last
-// start before the requested end can overlap. Read two to skip the slot being moved.
-async function checkSlot(ctx: QueryCtx, args: Booking, start: number) {
-  const { orgId, vehicleId, salespersonId, previousId, endAt } = args;
-  const [car, staff] = await Promise.all([
-    ctx.db.query("showroomVisits").withIndex("by_org_car_slot", q => q.eq("orgId", orgId)
-      .eq("vehicleId", vehicleId).gte("reservedFrom", 0).lt("reservedFrom", endAt)).order("desc").take(2),
-    ctx.db.query("showroomVisits").withIndex("by_org_staff_slot", q => q.eq("orgId", orgId)
-      .eq("salespersonId", salespersonId).gte("reservedFrom", 0).lt("reservedFrom", endAt)).order("desc").take(2),
-  ]);
-  if ([...car, ...staff].some(row => row._id !== previousId && row.endAt > start)) {
-    throw new ConvexError("The car or staff member is already reserved at that time.");
-  }
-}
-
-function validateTime(start: number, end: number) {
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < Date.now() ||
-      end <= start || !Number.isFinite(new Date(end).getTime())) {
-    throw new ConvexError("Choose a valid time range.");
   }
 }
 
@@ -195,7 +173,11 @@ export const arrive = mutation({
     if (row.status === "ARRIVED") return null;
     if (row.status !== "BOOKED" || Date.now() >= row.endAt) throw new ConvexError("Choose a current booking.");
     await checkPeopleAndCar(ctx, { ...row, reminderAt: undefined });
-    if (Date.now() < row.startAt) await checkSlot(ctx, { ...row, previousId: visitId }, Date.now());
+    if (Date.now() < row.startAt) {
+      const bookingDay = dayStarts(await getOrgTimeZone(ctx, orgId), row.startAt);
+      if (Date.now() < bookingDay(0)) throw new ConvexError("Wait until the booking day or reschedule the visit.");
+      await checkSlot(ctx, { ...row, previousId: visitId }, Date.now());
+    }
     await stopReminder(ctx, row);
     await ctx.db.patch(visitId, {
       status: "ARRIVED", arrivedAt: Date.now(), arrivedBy: user._id, reservedFrom: Math.min(row.startAt, Date.now()),
@@ -265,7 +247,7 @@ export const startDrive = mutation({
     if (Date.now() >= row.endAt) throw new ConvexError("The reserved time has ended.");
     await checkPeopleAndCar(ctx, { ...row, reminderAt: undefined });
     const { customerId, vehicleId, salespersonId, leadId } = row;
-    await requireDriveAvailability(ctx, row);
+    await requireDriveAvailability(ctx, row, visitId);
     const testDriveId = await ctx.db.insert("test_drives", {
       orgId, customerId, vehicleId, salespersonId, startTime: Date.now(),
     });
