@@ -235,6 +235,7 @@ import type * as domains_ai_keyStore from "../domains/ai/keyStore.js";
 import type * as domains_ai_leadAgent_decideLeadReply from "../domains/ai/leadAgent/decideLeadReply.js";
 import type * as domains_ai_leadAgent_leadReading from "../domains/ai/leadAgent/leadReading.js";
 import type * as domains_ai_leadAgent_leadReadingPrompt from "../domains/ai/leadAgent/leadReadingPrompt.js";
+import type * as domains_ai_leadAgent_playground from "../domains/ai/leadAgent/playground.js";
 import type * as domains_ai_leadAgent_replySentences from "../domains/ai/leadAgent/replySentences.js";
 import type * as domains_ai_leadAgent_shadowJob from "../domains/ai/leadAgent/shadowJob.js";
 import type * as domains_ai_leadAgent_shadowRating from "../domains/ai/leadAgent/shadowRating.js";
@@ -566,6 +567,7 @@ import type * as utils_handoverDirectProof from "../utils/handoverDirectProof.js
 import type * as utils_handoverFeeProjection from "../utils/handoverFeeProjection.js";
 import type * as utils_idempotency from "../utils/idempotency.js";
 import type * as utils_identityCorrectionShowroomRefund from "../utils/identityCorrectionShowroomRefund.js";
+import type * as utils_impersonationEligibility from "../utils/impersonationEligibility.js";
 import type * as utils_importLimits from "../utils/importLimits.js";
 import type * as utils_instagramApi from "../utils/instagramApi.js";
 import type * as utils_journalReportEligibility from "../utils/journalReportEligibility.js";
@@ -1079,6 +1081,7 @@ declare const fullApi: ApiFromModules<{
   "domains/ai/leadAgent/decideLeadReply": typeof domains_ai_leadAgent_decideLeadReply;
   "domains/ai/leadAgent/leadReading": typeof domains_ai_leadAgent_leadReading;
   "domains/ai/leadAgent/leadReadingPrompt": typeof domains_ai_leadAgent_leadReadingPrompt;
+  "domains/ai/leadAgent/playground": typeof domains_ai_leadAgent_playground;
   "domains/ai/leadAgent/replySentences": typeof domains_ai_leadAgent_replySentences;
   "domains/ai/leadAgent/shadowJob": typeof domains_ai_leadAgent_shadowJob;
   "domains/ai/leadAgent/shadowRating": typeof domains_ai_leadAgent_shadowRating;
@@ -1410,6 +1413,7 @@ declare const fullApi: ApiFromModules<{
   "utils/handoverFeeProjection": typeof utils_handoverFeeProjection;
   "utils/idempotency": typeof utils_idempotency;
   "utils/identityCorrectionShowroomRefund": typeof utils_identityCorrectionShowroomRefund;
+  "utils/impersonationEligibility": typeof utils_impersonationEligibility;
   "utils/importLimits": typeof utils_importLimits;
   "utils/instagramApi": typeof utils_instagramApi;
   "utils/journalReportEligibility": typeof utils_journalReportEligibility;

@@ -30,8 +30,8 @@ const EARLIER_REPLY_LIMIT = 50;
 type StoredFactKey = Exclude<keyof LeadVehicleFacts, "make" | "model" | "year"> | "vin";
 
 export const leadShadowEventValidator = v.union(
-  v.object({ platform: v.literal("instagram"), eventId: v.id("instagramEvents") }),
-  v.object({ platform: v.literal("facebook"), eventId: v.id("facebookEvents") })
+  v.object({ platform: v.literal("instagram"), eventId: v.id("instagramEvents"), senderTextLength: v.optional(v.number()) }),
+  v.object({ platform: v.literal("facebook"), eventId: v.id("facebookEvents"), senderTextLength: v.optional(v.number()) })
 );
 export type LeadShadowEvent = Infer<typeof leadShadowEventValidator>;
 
@@ -96,10 +96,10 @@ function logErrorClass(label: string, error: unknown): void {
 }
 
 /** Opens the sealed key and makes the one provider call. Never throws. */
-async function readCustomerMessage(args: {
+export async function readCustomerMessage(args: {
   job: Extract<LeadShadowJob, { ok: true }>;
   text: string;
-  provider: LeadReadingProvider;
+    provider?: LeadReadingProvider;
 }): Promise<LeadShadowOutcome> {
   // The sink is checked first: a sunk deployment never opens the stored key.
   if (sinkEgress("ai", "leadAgent.runShadowReply")) return { status: "failed", failureReason: "egress_sunk" };
@@ -111,7 +111,7 @@ async function readCustomerMessage(args: {
     return { status: "failed", failureReason: "key_unavailable" };
   }
   try {
-    const result = await args.provider({
+    const result = await (args.provider ?? anthropicLeadReadingProvider)({
       apiKey,
       system: buildLeadReadingSystemPrompt(args.job.today),
       // Untrusted text goes in the user turn only.
@@ -163,7 +163,7 @@ async function conversationVehicle(
   return vehicle && vehicle.orgId === orgId && !vehicle.isDeleted ? vehicle : null;
 }
 
-function vehicleFacts(vehicle: Doc<"vehicles">): LeadVehicleFacts {
+export function vehicleFacts(vehicle: Doc<"vehicles">): LeadVehicleFacts {
   const { make, model, year, status, mileage, color, transmission, inspectionStatus } = vehicle;
   // A self-reported inspection is the seller's own claim, never repeated as a pass.
   return { make, model, year, status, mileage, color, transmission, inspectionPassed: inspectionStatus === "PARTNER_VERIFIED" };
@@ -182,7 +182,7 @@ export async function recordLeadShadowReply(
 
   const { orgId, customerId, externalId } = message;
   const { platform } = event;
-  const base = { orgId, customerId, platform, externalId };
+  const base = { orgId, customerId, platform, externalId, senderTextLength: event.senderTextLength };
   if (outcome.status === "failed") {
     await ctx.db.insert("leadAgentShadowReplies", {
       ...base,

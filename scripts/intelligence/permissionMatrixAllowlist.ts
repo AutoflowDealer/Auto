@@ -87,6 +87,8 @@ export const NO_GUARD_ALLOWLIST: AllowEntry[] = [
   ]),
   { id: "convex/prepaidExpenses.ts:runAmortizationNow", reason: "action delegating to listActiveForManualRun, which requires MANAGE_FINANCE (read by the PR #512 reviewer, prepaidExpenses.ts:556)" },
   { id: "convex/subscriptions.ts:requestUpgrade", reason: "action delegating to _requireMemberOrg, which is member-only (requireTenantAuth with no permission; read by the PR #512 reviewer, subscriptions.ts:731)" },
+  { id: "convex/leadAgent.ts:playCustomerMessage", reason: "SCRUM-1181: delegates authorization before provider use to the internal beginPlayground mutation. Staff need EDIT_LEADS and the Social Inbox plan; selecting a vehicle also requires VIEW_VEHICLES and proof of vehicle ownership. Super admins still need an active dealership. Exercised by leadAgentPlayground.test.ts." },
+  { id: "convex/leadAgent.ts:playgroundCars", reason: "SCRUM-1181: delegates to listPlaygroundCars. The server checks the active dealership and either super-admin status or staff EDIT_LEADS and Social Inbox entitlement. Staff without VIEW_VEHICLES receive no cars. Exercised by leadAgentPlayground.test.ts." },
   { id: "convex/organizations.ts:listMine", reason: SELF },
   ...entries(
     "SCRUM-868 S1 supplier reads: delegate to requireSupplierReadAccess in convex/suppliers.ts, which calls requireTenantAuth and then requires VIEW_VEHICLES or VIEW_FINANCE (either one; the full record needs VIEW_FINANCE). An either-or rule cannot be written as a requireTenantAuth permission list, which means all of them. Pinned by the role matrix in convex/suppliers.test.ts (read)",

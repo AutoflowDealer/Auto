@@ -63,6 +63,7 @@ export {
   readLeadShadowReplies,
   rateLeadShadowReply,
   leadShadowFilterValidator,
+  canReadReviewMessages,
   leadShadowReplyViewValidator,
 } from "./leadAgent/shadowRating";
 export { runGenerateDraft, testProviderConnection, writeDailyAdvice } from "./draftLifecycle";
@@ -98,3 +99,10 @@ export {
 
 export { openSealedKey } from "./draftLifecycle";
 export { createClient, ANTHROPIC_LEAD_READING_MODEL } from "./anthropicAdapter";
+export {
+  beginPlaygroundTurn,
+  listPlaygroundCars,
+  playgroundTurnContext,
+  playgroundTurnResult,
+  runPlaygroundTurn,
+} from "./leadAgent/playground";
