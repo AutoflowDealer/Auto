@@ -30,8 +30,8 @@ const EARLIER_REPLY_LIMIT = 50;
 type StoredFactKey = Exclude<keyof LeadVehicleFacts, "make" | "model" | "year"> | "vin";
 
 export const leadShadowEventValidator = v.union(
-  v.object({ platform: v.literal("instagram"), eventId: v.id("instagramEvents") }),
-  v.object({ platform: v.literal("facebook"), eventId: v.id("facebookEvents") })
+  v.object({ platform: v.literal("instagram"), eventId: v.id("instagramEvents"), senderTextLength: v.optional(v.number()) }),
+  v.object({ platform: v.literal("facebook"), eventId: v.id("facebookEvents"), senderTextLength: v.optional(v.number()) })
 );
 export type LeadShadowEvent = Infer<typeof leadShadowEventValidator>;
 
@@ -182,7 +182,7 @@ export async function recordLeadShadowReply(
 
   const { orgId, customerId, externalId } = message;
   const { platform } = event;
-  const base = { orgId, customerId, platform, externalId };
+  const base = { orgId, customerId, platform, externalId, senderTextLength: event.senderTextLength };
   if (outcome.status === "failed") {
     await ctx.db.insert("leadAgentShadowReplies", {
       ...base,

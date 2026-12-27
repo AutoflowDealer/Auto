@@ -13,9 +13,10 @@ import { supplierVehicleLabel } from "../../../utils/supplierNavigation";
 import { dealershipToday } from "../expenseProposalRequest";
 import { readSealedProviderKey } from "../keyStore";
 import { decideLeadReply } from "./decideLeadReply";
+import { normalizeLeadMessage } from "./leadReading";
 import { leadShadowJobValidator, readCustomerMessage, vehicleFacts } from "./shadowJob";
 
-const MAX_MESSAGE_LENGTH = 2000;
+const MAX_TEST_INPUT_LENGTH = 4000;
 const failure = v.union(v.literal("unavailable"), v.literal("limit"), v.literal("failed"), v.literal("invalid"));
 const refused = v.object({ ok: v.literal(false), reason: failure });
 
@@ -89,8 +90,9 @@ export async function runPlaygroundTurn({ text, isFirstReply, begin }: {
   isFirstReply: boolean;
   begin: () => Promise<Infer<typeof playgroundTurnContext>>;
 }): Promise<Infer<typeof playgroundTurnResult>> {
-  const message = text.trim();
-  if (!message || message.length > MAX_MESSAGE_LENGTH) return { ok: false, reason: "invalid" };
+  if (text.length > MAX_TEST_INPUT_LENGTH) return { ok: false, reason: "invalid" };
+  const message = normalizeLeadMessage(text);
+  if (!message) return { ok: false, reason: "invalid" };
   try {
     const context = await begin();
     if (!context.ok) return context;

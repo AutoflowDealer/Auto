@@ -63,6 +63,7 @@ export {
   readLeadShadowReplies,
   rateLeadShadowReply,
   leadShadowFilterValidator,
+  canReadReviewMessages,
   leadShadowReplyViewValidator,
 } from "./leadAgent/shadowRating";
 export { runGenerateDraft, testProviderConnection, writeDailyAdvice } from "./draftLifecycle";

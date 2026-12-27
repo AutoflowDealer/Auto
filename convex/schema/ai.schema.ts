@@ -112,6 +112,8 @@ export const aiTables = {
     platform: aiDraftPlatformValidator,
     /** The inbound event's message id. */
     externalId: v.string(),
+    /** Length of the verified sender-text prefix in the event's stored text. */
+    senderTextLength: v.optional(v.number()),
     // The car the reply was about, as text at that moment, for the person rating it.
     // Text and not an id because the financial reset deletes vehicles.
     vehicleLabel: v.optional(v.string()),

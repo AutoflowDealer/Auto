@@ -126,7 +126,7 @@ const requestBody = (network: Network, index = 0): Record<string, unknown> =>
 describe("staff playground", () => {
   async function grantVehicleAccess(t: AiTest, d: Dealership) {
     await t.run(async (ctx) => {
-      const role = await ctx.db.query("roles").withIndex("by_org", (q) => q.eq("orgId", d.orgId)).first();
+      const role = await ctx.db.query("roles").filter((q) => q.eq(q.field("orgId"), d.orgId)).first();
       if (!role) throw new Error("Missing staff role");
       await ctx.db.patch(role._id, { permissions: [...role.permissions, "view:vehicles"] });
     });
@@ -183,6 +183,74 @@ describe("staff playground", () => {
     })).toEqual({ ok: false, reason: "unavailable" });
     expect(network.anthropic).toHaveLength(0);
   });
+
+  test("test chat and an incoming DM send the same complete characters at the provider cutoff", async () => {
+    const { t, d } = await ready();
+    const staff = t.withIdentity({ subject: d.subject });
+    const network = stubNetwork(() => answer());
+    const cutoff = `${"a".repeat(1499)}🚗`;
+    const text = `${cutoff} I want a person.`;
+    await send(t, d, text);
+    await runJobs(t);
+    expect(await staff.action(api.leadAgent.playCustomerMessage, { orgId: d.orgId, text, isFirstReply: true }))
+      .toMatchObject({ ok: true });
+    expect(network.anthropic).toHaveLength(2);
+    for (const index of [0, 1]) {
+      expect(requestBody(network, index).messages).toEqual([{ role: "user", content: cutoff }]);
+    }
+  });
+
+  test.each(["non-member", "read-only member", "no Social Inbox entitlement"] as const)(
+    "refuses both staff test entry points for a %s without provider egress",
+    async (restriction) => {
+      const { t, d } = await ready();
+      await grantVehicleAccess(t, d);
+      const eligible = t.withIdentity({ subject: d.subject });
+      const network = stubNetwork(() => answer());
+      const scope = { orgId: d.orgId };
+      const turn = { ...scope, text: "Is there a car available?", isFirstReply: true };
+      expect(await eligible.query(api.leadAgent.playgroundCars, scope)).toEqual([{ id: d.vehicleId, label: "2025 BYD Qin L" }]);
+      expect(await eligible.action(api.leadAgent.playCustomerMessage, turn)).toMatchObject({ ok: true });
+      const other = await seedDealership(t, { subject: "outside" });
+      if (restriction === "read-only member") {
+        await t.run(async (ctx) => {
+          const role = await ctx.db.query("roles").filter((q) => q.eq(q.field("orgId"), d.orgId)).first();
+          if (!role) throw new Error("Missing staff role");
+          await ctx.db.patch(role._id, { permissions: ["view:leads", "view:vehicles"] });
+        });
+      }
+      if (restriction === "no Social Inbox entitlement") {
+        await t.run(async (ctx) => {
+          const subscription = await ctx.db.query("subscriptions").filter((q) => q.eq(q.field("orgId"), d.orgId)).first();
+          if (!subscription) throw new Error("Missing subscription");
+          await ctx.db.patch(subscription._id, { plan: "free" });
+        });
+      }
+      const caller = restriction === "non-member" ? t.withIdentity({ subject: other.subject }) : eligible;
+      await expect(caller.query(api.leadAgent.playgroundCars, scope)).rejects.toThrow();
+      expect(await caller.action(api.leadAgent.playCustomerMessage, turn)).toMatchObject({ ok: false });
+      expect(network.anthropic).toHaveLength(1);
+      expect(network.meta).toHaveLength(0);
+    },
+  );
+
+  test("test quota exhaustion stops egress without using the shadow quota or another dealership's test quota", async () => {
+    const { t, d } = await ready();
+    const other = await seedDealership(t, { subject: "other-dealership" });
+    const staff = t.withIdentity({ subject: d.subject });
+    const otherStaff = t.withIdentity({ subject: other.subject });
+    const network = stubNetwork(() => answer());
+    await t.run((ctx) => rateLimiter.limit(ctx, "leadAgentPlaygroundDaily", { key: d.orgId, count: 99 }));
+    const turn = { orgId: d.orgId, text: "Is a car available?", isFirstReply: true };
+    expect(await staff.action(api.leadAgent.playCustomerMessage, turn)).toMatchObject({ ok: true });
+    expect(await staff.action(api.leadAgent.playCustomerMessage, turn)).toEqual({ ok: false, reason: "limit" });
+    expect(await otherStaff.action(api.leadAgent.playCustomerMessage, { ...turn, orgId: other.orgId }))
+      .toMatchObject({ ok: true });
+    const shadow = await t.run((ctx) => rateLimiter.check(ctx, "leadAgentShadowDaily", { key: d.orgId, count: 200 }));
+    expect(shadow.ok).toBe(true);
+    expect(network.anthropic).toHaveLength(2);
+    expect(network.meta).toHaveLength(0);
+  });
 });
 
 describe("trigger: only a customer's typed private message, only when the switch is on", () => {
@@ -216,6 +284,24 @@ describe("trigger: only a customer's typed private message, only when the switch
     await send(t, d, "a".repeat(1600));
     await runJobs(t);
     expect(requestBody(network).messages).toEqual([{ role: "user", content: "a".repeat(1500) }]);
+  });
+
+  test("records the complete typed prefix boundary apart from the inbound event's ad context", async () => {
+    const { t, d } = await ready();
+    const network = stubNetwork(() => answer());
+    const typed = `${"a".repeat(1500)}🚗 Is it available?`;
+    const storedText = `${typed} Previous message ad campaign`;
+    await send(t, d, storedText, { senderText: `  ${typed}  ` });
+    await sendFacebook(t, d, storedText, { senderText: typed });
+    await runJobs(t);
+    expect((await rows(t)).map((row) => [row.platform, row.senderTextLength]).sort()).toEqual([
+      ["facebook", typed.length],
+      ["instagram", typed.length],
+    ]);
+    expect(network.anthropic).toHaveLength(2);
+    for (const index of [0, 1]) {
+      expect(requestBody(network, index).messages).toEqual([{ role: "user", content: "a".repeat(1500) }]);
+    }
   });
 });
 

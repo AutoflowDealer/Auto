@@ -5,13 +5,11 @@ import { action, internalQuery, query } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import { leadShadowVerdictValidator } from "./schema/ai.schema";
-import { requireSuperAdmin, requireTenantAuth } from "./utils/tenancy";
+import { requireSuperAdmin } from "./utils/tenancy";
 import { isSystemOwnerRole, PERMISSIONS } from "./utils/permissions";
-import { requirePlanFeature } from "./utils/subscriptionFeatures";
 import { boundedCount } from "./utils/paginationBounds";
-import type { Id } from "./_generated/dataModel";
-import type { QueryCtx } from "./_generated/server";
 import {
+  canReadReviewMessages,
   connectionTestResultValidator,
   leadShadowFilterValidator,
   leadShadowReplyViewValidator,
@@ -95,17 +93,6 @@ export const setOrgLeadAgentShadow = mutation({
     return null;
   },
 });
-
-async function canReadReviewMessages(ctx: QueryCtx, orgId: Id<"organizations">): Promise<boolean> {
-  try {
-    const { membership } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.VIEW_LEADS]);
-    if (!membership.impersonationGrantId) return false;
-    await requirePlanFeature(ctx, orgId, "socialInbox");
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export const listLeadReviewMembers = query({
   args: { orgId: v.id("organizations"), paginationOpts: paginationOptsValidator },
