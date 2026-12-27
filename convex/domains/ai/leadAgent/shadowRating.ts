@@ -143,8 +143,9 @@ export async function rateLeadShadowReply(
   if (!row) throwAppError(AppErrorCode.VALIDATION_FAILED, "Shadow reply not found.");
   if (row.status !== "recorded") throwAppError(AppErrorCode.VALIDATION_FAILED, "Only a recorded reply can be rated.");
   await assertOrgAcceptsAiWrites(ctx, row.orgId);
-  if (correctionText !== undefined && !await canReadReviewMessages(ctx, row.orgId)) {
-    throwAppError(AppErrorCode.FORBIDDEN, "Start a review session to save a correction.");
+  const removesCorrection = row.correctionText !== undefined && verdict !== "wrong_reply";
+  if ((correctionText !== undefined || removesCorrection) && !await canReadReviewMessages(ctx, row.orgId)) {
+    throwAppError(AppErrorCode.FORBIDDEN, "Start a review session to change a correction.");
   }
   const correction = correctionText?.trim();
   if (correctionText !== undefined && (verdict !== "wrong_reply" || !correction || correction.length > 2000)) {

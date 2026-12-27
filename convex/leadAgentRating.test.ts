@@ -365,7 +365,7 @@ describe("rating", () => {
     const correct = (correctionText: string) => c.asAdmin.mutation(api.aiAdmin.rateLeadAgentShadowReply, {
       replyId, verdict: "wrong_reply", correctionText,
     });
-    await expectAppError(correct("A private correction."), "FORBIDDEN", "Start a review session to save a correction.");
+    await expectAppError(correct("A private correction."), "FORBIDDEN", "Start a review session to change a correction.");
     await c.asAdmin.mutation(api.adminImpersonation.startImpersonation, {
       orgId: c.d.orgId, targetUserId: c.d.userId, reason: "Correct the proposed reply",
     });
@@ -380,12 +380,16 @@ describe("rating", () => {
     await expectAppError(correct("   "), "VALIDATION_FAILED", "Enter a corrected reply of up to 2000 characters.");
     await c.asAdmin.mutation(api.adminImpersonation.endImpersonation, {});
     expect((await listWithAccess()).page[0].correctionText).toBeUndefined();
-    await expectAppError(correct("A new correction."), "FORBIDDEN", "Start a review session to save a correction.");
+    await expectAppError(correct("A new correction."), "FORBIDDEN", "Start a review session to change a correction.");
+    await expectAppError(rate(c, replyId, "correct"), "FORBIDDEN", "Start a review session to change a correction.");
     expect((await stored(c.t, replyId))?.correctionText).toBe("Here's the corrected response.");
     expect((await ratingAudits(c.t)).map((row) => row.after)).toEqual([
       { verdict: "wrong_reply", correctionChange: "added" },
       { verdict: "wrong_reply", correctionChange: "updated" },
     ]);
+    await c.asAdmin.mutation(api.adminImpersonation.startImpersonation, {
+      orgId: c.d.orgId, targetUserId: c.d.userId, reason: "Review the verdict",
+    });
     await rate(c, replyId, "correct");
     expect((await stored(c.t, replyId))?.correctionText).toBeUndefined();
     expect((await ratingAudits(c.t)).at(-1)?.after).toEqual({ verdict: "correct", correctionChange: "removed" });
