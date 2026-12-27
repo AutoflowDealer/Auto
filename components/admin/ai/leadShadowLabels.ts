@@ -1,10 +1,12 @@
-import type { FunctionArgs, FunctionReturnType } from "convex/server";
+import type { FunctionReturnType } from "convex/server";
+import type { Infer } from "convex/values";
 import type { api } from "@/convex/_generated/api";
+import type { leadShadowVerdictValidator } from "@/convex/schema/ai.schema";
 import type { Translate, TranslationKey } from "@/lib/i18n/dictionaries";
 
 /** One shadow reply exactly as the server lists it. */
 export type ShadowReply = FunctionReturnType<typeof api.aiAdmin.listLeadAgentShadowReplies>["page"][number];
-export type ShadowVerdict = FunctionArgs<typeof api.aiAdmin.rateLeadAgentShadowReply>["verdict"];
+export type ShadowVerdict = Infer<typeof leadShadowVerdictValidator>;
 
 /** `satisfies` makes a verdict the server adds a compile error here. */
 export const VERDICTS = {
