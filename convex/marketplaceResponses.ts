@@ -193,22 +193,22 @@ export const respond = mutation({
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MARKETPLACE_RESPOND]);
 
+    // A dealer may only respond to requests actually routed to them — never
+    // the full request pool. See master plan A9.
+    const match = await ctx.db
+      .query("marketplaceRequestMatches")
+      .withIndex("by_request_org", q => q.eq("requestId", args.requestId).eq("orgId", args.orgId))
+      .unique();
+    const notRouted = "This request was not routed to your dealership.";
+    if (!match) throw new ConvexError(notRouted);
+
     const request = await ctx.db.get(args.requestId);
-    if (!request) throw new ConvexError("Request not found.");
+    if (!request) throw new ConvexError(notRouted);
     const now = Date.now();
     const status = statusAt(request, now);
     if (status === "SPAM" || status === "EXPIRED" || status === "ACCEPTED" || status === "COMPLETED") {
       throw new ConvexError("This request is no longer open.");
     }
-
-    // A dealer may only respond to requests actually routed to them — never
-    // the full request pool. See master plan A9.
-    const match = await ctx.db
-      .query("marketplaceRequestMatches")
-      .withIndex("by_request", (q) => q.eq("requestId", args.requestId))
-      .filter((q) => q.eq(q.field("orgId"), args.orgId))
-      .unique();
-    if (!match) throw new ConvexError("This request was not routed to your dealership.");
 
     // Read in the same transaction as the insert and quota charge. Two staff
     // members can have the same unanswered page open. Other matched dealers
