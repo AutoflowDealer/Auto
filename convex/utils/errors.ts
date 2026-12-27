@@ -410,6 +410,7 @@ export const AppErrorCode = {
   DEPOSIT_HANDOVER_BALANCE: "DEPOSIT_HANDOVER_BALANCE",
   // SCRUM-413 S413B-4/L-2
   OWNER_NAMED_ROLE_LOCKED: "OWNER_NAMED_ROLE_LOCKED",
+  ROLE_EDIT_CHANGED: "ROLE_EDIT_CHANGED",
   // SCRUM-693. Unwinding a paid finance deal (convex/dealUnwind.ts). Messages live in
   // convex/utils/dealUnwindMessages.ts; translated under ServerError_<code>.
   DEAL_CANCEL_USE_UNWIND: "DEAL_CANCEL_USE_UNWIND",
