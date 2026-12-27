@@ -141,7 +141,7 @@ async function replay(ctx: MutationCtx, previous: Doc<"aiAssistantProposals">): 
 
 export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, ar: boolean,
   row?: Doc<"aiAssistantProposals">, command?: string,
-  onMatch?: (existing: Doc<"aiAssistantProposals">) => Promise<void>): Promise<BatchReply | { steps: Step[]; message: string; key: string; required: Permission[]; userId: Id<"users"> } | null> {
+  onMatch?: (existing: Doc<"aiAssistantProposals">) => Promise<void>): Promise<BatchReply | { steps: Step[]; message: string; key: string; businessDay: string; required: Permission[]; userId: Id<"users"> } | null> {
   const parts = clauses(message);
   if (!parts) return null;
   if (parts.length > 10 || /[\u202a-\u202e\u2066-\u2069]/u.test(message)) return failed(ar, parts.length);
@@ -186,7 +186,10 @@ export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, a
   const keys = new Map([[today, key]]);
   const same: typeof recent = [];
   for (const previous of recent) {
-    const day = await dealershipToday(ctx, orgId, previous.requestedAt);
+    if (previous.conversation?.state === "cancelled") continue;
+    // A later settings change cannot reconstruct the original business day.
+    const day = previous.conversation?.businessDay;
+    if (!day) return failed(ar, parts.length);
     if (!keys.has(day)) {
       const parsed = parts.map(part => parseItem(part, currency, day));
       keys.set(day, parsed.every((x): x is Item => x !== null) ? identity(parsed) : "");
@@ -219,7 +222,7 @@ export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, a
     }
     await ctx.db.patch(reuse._id, { conversation: { ...reuse.conversation, state: "cancelled" } });
   }
-  if (!row) return { steps, message: canonical, key, required: [...permissions], userId: user._id };
+  if (!row) return { steps, message: canonical, key, businessDay: today, required: [...permissions], userId: user._id };
   const turn = row.conversation;
   if (turn?.state !== "review" || turn.snapshot !== snapshot(steps)) return failed(ar, parts.length);
   if (!["confirm all","اعتمد الكل","تاكيد الكل","اعتمد الجميع"].includes(command ?? ""))
@@ -233,8 +236,8 @@ export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, a
   return outcome;
 }
 
-export async function presentBatch(ctx: MutationCtx, id: Id<"aiAssistantProposals">, steps: Step[], ar: boolean, batchKey: string, required: Permission[]): Promise<Review> {
+export async function presentBatch(ctx: MutationCtx, id: Id<"aiAssistantProposals">, steps: Step[], ar: boolean, batchKey: string, businessDay: string, required: Permission[]): Promise<Review> {
   await ctx.db.patch(id, { model: BATCH_MODEL, status: "ready", completedAt: Date.now(),
-    conversation: { ar, batchKey, fields: JSON.stringify(required), state: "review", snapshot: snapshot(steps) } });
+    conversation: { ar, batchKey, businessDay, fields: JSON.stringify(required), state: "review", snapshot: snapshot(steps) } });
   return { kind: "review", batch: true, text: summary(steps,ar), proposalId: id };
 }

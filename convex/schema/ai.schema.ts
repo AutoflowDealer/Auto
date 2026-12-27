@@ -104,6 +104,7 @@ export const aiTables = {
     // Versioned, employee-private review. Historical proposals have no conversation.
     conversation: v.optional(v.object({
       state: literals("reading","review","clarify","cancelled","done"),
+      businessDay: v.optional(v.string()),
       batchKey: v.optional(v.string()), revision: v.optional(v.number()), ar: v.boolean(), fields: v.string(), snapshot: v.string(), result: v.optional(v.string()),
     })),
     model: v.string(),

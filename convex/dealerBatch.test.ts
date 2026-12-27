@@ -296,3 +296,18 @@ test("a New York receipt keeps its calendar day across the November DST change",
   expect((await day(date)).total).toBe(25);
   expect((await day(date-86_400_000)).total).toBe(0);
 });
+
+test.each([true,false])("a translated retry keeps its original business day after timezone changes, completed=%s", async completed => {
+  const {t,review,send,expenses} = await setup();
+  vi.setSystemTime(new Date("2026-12-27T01:00:00Z"));
+  const {confirm} = await review("paid 5 fuel cash; pending expense 10 rent");
+  const receipt = completed ? await confirm() : null;
+  await t.run(async ctx => {
+    const settings = (await ctx.db.query("orgSettings").first())!;
+    await ctx.db.patch(settings._id,{timezone:"America/New_York"});
+  });
+  const retry = await send("صرف ٥ بنزين نقدا ثم مصروف معلق ١٠ ايجار");
+  if (completed) expect(retry).toEqual(receipt);
+  else expect(retry.kind).toBe("blocked");
+  expect(await expenses()).toHaveLength(completed ? 2 : 0);
+});

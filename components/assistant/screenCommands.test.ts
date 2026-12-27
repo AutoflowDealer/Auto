@@ -288,3 +288,26 @@ test.each(["data-id","data-record-id","data-customer-id"])("a reused row must re
   expect(applyScreenReview(review,access)).toBe(false);
   expect(click).not.toHaveBeenCalled();
 });
+
+test.each(["inner", "outer"])("an unchanged control moved to a different %s owner loses its review", where => {
+  const main = document.querySelector("main")!;
+  const parent = document.createElement("section");
+  main.replaceWith(parent);
+  parent.append(main);
+  main.innerHTML = '<div data-id="b"><div data-id="a"><button>Save</button></div></div>';
+  const button = main.querySelector("button")!;
+  const list = screenCommand("controls", access, false);
+  const review = screenCommand("use 1",access,false,list.listing).review;
+  if (!review) throw Error("Missing preview");
+  const click = vi.fn();
+  button.onclick = click;
+  if (where === "inner") main.firstElementChild!.append(button);
+  else {
+    const next = document.createElement("section");
+    parent.replaceWith(next);
+    next.append(main);
+  }
+  expect(screenCommand("use 1",access,false,list.listing).review).toBeUndefined();
+  expect(applyScreenReview(review, access)).toBe(false);
+  expect(click).not.toHaveBeenCalled();
+});

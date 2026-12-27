@@ -246,7 +246,7 @@ function surfaceSnapshot(boundary: HTMLElement): string | null {
   // replacing any child, including the still-focused confirmation target.
   const parts: unknown[] = [location.href];
   for (let owner: HTMLElement | null = boundary; owner; owner = owner.parentElement) {
-    parts.push([owner.tagName, ...Array.from(owner.attributes)
+    parts.push([identity(owner), owner.tagName, ...Array.from(owner.attributes)
       .filter(({ name }) => /^(?:id|role|data-|aria-)/u.test(name))
       .map(({ name, value }) => [name, value])]);
   }
@@ -259,9 +259,18 @@ function surfaceSnapshot(boundary: HTMLElement): string | null {
     } else if (node instanceof HTMLElement) {
       // A table can reuse its cells and controls for a different record.
       // Include identity on plain rows and wrappers, even outside a form.
-      const identity = Array.from(node.attributes).filter(({name}) =>
+      const recordAttrs = Array.from(node.attributes).filter(({name}) =>
         /^(?:id|data-(?:(?:[\w-]+-)?(?:id|key|record|binding|reference)))$/u.test(name));
-      if (identity.length) parts.push([count, node.tagName, identity.map(({name,value}) => [name,value])]);
+      if (recordAttrs.length) parts.push([count, node.tagName, recordAttrs.map(({name,value}) => [name,value])]);
+      if (node.matches(controls)) {
+        // Traversal order alone cannot detect a control moving out of its row.
+        const owners: number[] = [];
+        for (let el: HTMLElement | null = node; el && el !== boundary; el = el.parentElement) {
+          if (owners.length >= 64) return null;
+          owners.push(identity(el)!);
+        }
+        parts.push(owners);
+      }
       if (native(node)) {
         if (protectedField(node)) return null;
         parts.push([

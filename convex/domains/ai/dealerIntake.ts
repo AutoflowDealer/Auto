@@ -156,7 +156,7 @@ export async function beginReview(ctx: MutationCtx, args: {
     const { proposalId } = await requestExpenseProposalForStaff(ctx, { orgId, message: batch.message }, batch.userId);
     if (args.requestId) await ctx.db.patch(proposalId, {requestId:args.requestId});
     await ctx.scheduler.runAfter(reviewWindow, internal.dealerAssistant.clearReview, { proposalId });
-    return await presentBatch(ctx, proposalId, batch.steps, ar, batch.key, batch.required);
+    return await presentBatch(ctx, proposalId, batch.steps, ar, batch.key, batch.businessDay, batch.required);
   }
   const records = await readRecords(ctx, orgId, message, ar);
   if (records) return { kind: "done", ...records };
