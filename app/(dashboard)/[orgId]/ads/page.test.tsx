@@ -11,6 +11,43 @@ vi.mock("@/components/providers/LanguageProvider", async () => ({
   useLanguage: (await import("@/test-utils/adsSettingsPage")).useLanguage,
 }));
 
+test.each(["availability", "connection"] as const)("a failed %s has a local retry without logging the exception", async field => {
+  using log = vi.spyOn(console, "error").mockImplementation(() => {});
+  server.reset();
+  Object.assign(server.membership ?? {}, { permissions: [PERMISSIONS.VIEW_ADS_PERFORMANCE] });
+  const failure = new Error("private details");
+  const initial = server[field];
+  server[field] = failure;
+  render(<AdsPage />);
+  expect(screen.getByRole("alert").textContent).toContain(en.AdsConnectionFailed);
+  expect(log).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain(failure.message);
+  Object.assign(server, { [field]: initial });
+  fireEvent.click(screen.getByRole("button", { name: en.WorkRetry }));
+  expect(await screen.findByText(MAIN.name)).toBeTruthy();
+});
+
+test.each([["en", en], ["ar", ar]] as const)("waits for eligibility and shows a way back without reading ads in %s", (locale, words) => {
+  server.reset();
+  server.locale = locale;
+  server.availability = undefined;
+  server.membership = { isSystemOwnerRole: false };
+  Object.assign(server.membership, { permissions: [PERMISSIONS.VIEW_ADS_PERFORMANCE] });
+  const page = render(<AdsPage />);
+  expect(screen.getByText(words.AdsConnectionLoading)).toBeTruthy();
+  expect(server.asked.some(([name]) => name === "ads/metaConnection:getConnectionStatus")).toBe(false);
+
+  server.availability = false;
+  page.rerender(<AdsPage />);
+  expect(screen.getByRole("heading", { name: words.SetAdsNotAvailable })).toBeTruthy();
+  expect(screen.getByRole("link", { name: words.GoToDashboard }).getAttribute("href")).toBe("/org-a/dashboard");
+  expect(screen.queryByText(MAIN.name)).toBeNull();
+  const reads = server.asked.filter(([name]) => name.startsWith("ads/"));
+  expect(reads.length).toBeGreaterThan(0);
+  for (const read of reads) expect(read).toEqual(["ads/metaConnection:getAvailability", { orgId: "org-a" }]);
+  expect(server.sent).toEqual([]);
+});
+
 test.each([["en", en], ["ar", ar]] as const)("shows the connected account and pending spending in %s", (locale, words) => {
   server.reset();
   server.locale = locale;

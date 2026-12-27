@@ -34,6 +34,36 @@ const refuse = (message: string) => {
   server.answer = async () => { throw new ConvexError(message); };
 };
 
+test("losing access closes the connect form and clears its field without sending", () => {
+  const page = openForm();
+  const field = tokenField();
+  field.focus();
+  paste();
+  server.availability = false;
+  page.rerender(<AdsSettingsPage />);
+  expect(field.isConnected).toBe(false);
+  expect(field.value).toBe("");
+  expect(shown(en.SetAdsNotAvailable)).toBe(true);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  expect(server.sent).toEqual([]);
+});
+
+test("a connection read failure returns focus to the step through retry", async () => {
+  const page = openForm();
+  tokenField().focus();
+  paste();
+  server.availability = new ConvexError(META_ADS_MESSAGES.unexpected);
+  page.rerender(<AdsSettingsPage />);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  screen.getByRole("button", { name: en.WorkRetry }).focus();
+  server.availability = true;
+  press(en.WorkRetry);
+  await screen.findByText(en.SetAdsCheck);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  expect(tokenField().value).toBe("");
+  expect(server.sent).toEqual([]);
+});
+
 test("connecting opens the form: the six steps, an app of the same business among them", () => {
   openForm();
   expect(heading()).toBe(en.SetAdsConnect);
