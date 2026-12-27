@@ -14,7 +14,7 @@ import { api } from "@/convex/_generated/api";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 
 import { assistantNavigation, resolvePage } from "./assistantNavigation";
-import { deviceRecognizer, dictation, spokenCommand, type Dictation } from "./deviceSpeech";
+import { appendDictation, deviceRecognizer, dictation, type Dictation } from "./deviceSpeech";
 import { useVoiceNoteRecorder, type RecordedVoiceNote } from "./useVoiceNoteRecorder";
 import { MAX_VOICE_NOTE_BYTES } from "./voiceNote";
 import { closeExpenseAssistant, useExpenseAssistantState } from "./expenseAssistantStore";
@@ -112,7 +112,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
   const allowed = (p: string) => owner || permissions.includes(p);
   const access = useMemo(() => assistantNavigation(orgId, permissions, owner), [orgId, permissions, owner]);
   const examples = chatExamples(allowed, l);
-  useEffect(() => {
+  useLayoutEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
@@ -129,21 +129,21 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
     "Couldn’t transcribe. Try keyboard dictation or type instead.",
     "تعذّر تحويل الصوت. جرّب إملاء لوحة المفاتيح أو اكتب الرسالة.",
   );
-  async function receive({ blob, mimeType }: RecordedVoiceNote) {
+  async function receive({ blob, mimeType, isCurrent }: RecordedVoiceNote) {
     if (!alive.current || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     try {
-      if (!blob.size || blob.size > MAX_VOICE_NOTE_BYTES) throw Error();
+      if (!voice || !blob.size || blob.size > MAX_VOICE_NOTE_BYTES) throw Error();
       const audio = await blob.arrayBuffer();
-      if (!alive.current) return;
+      if (!alive.current || !isCurrent()) return;
       const response = await transcribe({ orgId, audio, mimeType });
-      if (!alive.current) return;
+      if (!alive.current || !isCurrent()) return;
       if (response?.status !== "ready" || !response.text.trim()) throw Error();
-      setText((old) => [old.trim(), spokenCommand(response.text)].filter(Boolean).join(" "));
+      setText((old) => appendDictation(old, response.text, !pending && !screen && !review));
       setNote(l("Check the transcript before sending.", "راجع النص قبل الإرسال."));
     } catch {
-      if (alive.current) setNote(voiceError);
+      if (alive.current && isCurrent()) setNote(voiceError);
     } finally {
       inFlight.current = false;
       if (alive.current) setBusy(false);
@@ -160,7 +160,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
     lang: string;
     engine: Awaited<ReturnType<typeof deviceRecognizer>>;
   } | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     let active = true;
     void deviceRecognizer(lang).then((engine) => {
       if (active) {
@@ -177,7 +177,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
   const engine = device?.lang === lang ? device.engine : null;
   const recording = recorder.state === "recording" || (listening && !!engine);
   const locked = busy || recorder.state !== "idle" || recording;
-  function record() {
+  function record(mode: "native" | "service" = "native") {
     setNote("");
     if (localSpeech.current) {
       localSpeech.current.stop();
@@ -187,8 +187,8 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       recorder.stop();
       return;
     }
-    if (!engine) {
-      if (voice) void recorder.start();
+    if (!engine || mode === "service") {
+      if (mode === "service" && voice) void recorder.start();
       return;
     }
     try {
@@ -200,7 +200,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
           setNote(voiceError);
           return;
         }
-        setText((old) => [old.trim(), spokenCommand(transcript)].filter(Boolean).join(" "));
+        setText((old) => appendDictation(old, transcript, !pending && !screen && !review));
         setNote(l("Check the transcript before sending.", "راجع النص قبل الإرسال."));
       });
       localSpeech.current = local;

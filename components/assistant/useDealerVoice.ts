@@ -1,0 +1,96 @@
+"use client";
+
+import { useLayoutEffect, useRef, useState } from "react";
+import type { useDealerChat } from "./useDealerChat";
+import { appendDictation } from "./deviceSpeech";
+import { useVoiceNoteRecorder, type RecordedVoiceNote } from "./useVoiceNoteRecorder";
+import { browserCanRecordVoice, MAX_VOICE_NOTE_BYTES } from "./voiceNote";
+import { localTranscript } from "./localVoice";
+
+// Local dictation contributes editable text only. The existing chat owns all
+// submissions, native browser dictation and any explicitly chosen server recording.
+export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: boolean) {
+  const { ar, l, setText } = chat;
+  const uiLanguage = ar ? "ar" : "en";
+  const [chosen, setChosen] = useState<"ar" | "en" | "service">();
+  // Browser language discovery must never change an explicit server choice, or vice versa.
+  const allowService = voice;
+  if (!allowService && chosen === "service") setChosen(undefined);
+  const cancelService = chat.recorder.cancel;
+  useLayoutEffect(() => {
+    if (!voice) cancelService();
+  }, [voice, cancelService]);
+  const speechLanguage = chosen ?? uiLanguage;
+  const captureLanguage = useRef<"ar" | "en">(uiLanguage);
+  const [transcribing, setTranscribing] = useState(false);
+  const [note, setNote] = useState("");
+  const alive = useRef(true);
+  const decoding = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      decoding.current?.abort();
+    };
+  }, []);
+
+  async function receive({ blob }: RecordedVoiceNote) {
+    if (!alive.current) return;
+    setTranscribing(true);
+    try {
+      if (!blob.size || blob.size > MAX_VOICE_NOTE_BYTES) throw new Error("Invalid recording size");
+      const audio = await blob.arrayBuffer();
+      if (!alive.current) return;
+      const controller = new AbortController();
+      decoding.current = controller;
+      setNote(l("Preparing on-device speech… First use downloads about 102 MB.", "جارٍ تجهيز التعرّف على الصوت على جهازك… أول استخدام يحمّل حوالي ١٠٢ ميغابايت."));
+      const transcript = await localTranscript(audio, captureLanguage.current, controller.signal, () => {
+        if (alive.current) setNote(l("Transcribing on this device…", "جارٍ تحويل الصوت إلى نص على جهازك…"));
+      });
+      if (!alive.current) return;
+      const standalone = !chat.pending && !chat.screen && !chat.review;
+      setText((old) => appendDictation(old, transcript, standalone));
+      setNote(l("Check the transcript before sending.", "راجع النص قبل الإرسال."));
+    } catch {
+      if (alive.current) setNote(l("Couldn’t transcribe. Try keyboard dictation or type instead.", "تعذّر تحويل الصوت. جرّب إملاء لوحة المفاتيح أو اكتب الرسالة."));
+    } finally {
+      decoding.current = null;
+      if (alive.current) setTranscribing(false);
+    }
+  }
+  const recorder = useVoiceNoteRecorder({
+    onRecorded: (note) => void receive(note),
+    onError: (kind) => {
+      if (kind === "blocked") setNote(l("Allow microphone access in site settings and try again.", "اسمح للميكروفون من إعدادات الموقع وحاول مرة ثانية."));
+      else if (kind === "no_microphone") setNote(l("Connect a microphone and try again.", "وصّل ميكروفون وحاول مرة ثانية."));
+      else setNote(l("Recording is unavailable in this browser.", "التسجيل غير متاح في هذا المتصفح."));
+    },
+  });
+  const canCapture = browserCanRecordVoice() && typeof OfflineAudioContext === "function" && typeof Worker === "function";
+  const locked = chat.locked || transcribing || recorder.state !== "idle";
+  function record() {
+    if (recorder.state === "recording") return recorder.stop();
+    if (chat.recording) return chat.record();
+    if (locked) return;
+    setNote("");
+    if (speechLanguage === "service" && voice && browserCanRecordVoice()) return chat.record("service");
+    if (speechLanguage !== "service" && canCapture) {
+      captureLanguage.current = speechLanguage;
+      void recorder.start();
+      return;
+    }
+    if (chat.engine && speechLanguage === uiLanguage) return chat.record();
+    setNote(l("Recording is unavailable in this browser.", "التسجيل غير متاح في هذا المتصفح."));
+  }
+  async function submit(message: string) {
+    if (locked) return;
+    setNote("");
+    await chat.submit(message);
+  }
+  return {
+    recorder: recorder.state === "idle" ? chat.recorder : recorder,
+    recording: chat.recording || recorder.state === "recording",
+    note: note || chat.note,
+    canCapture, speechLanguage, setSpeechLanguage: setChosen, allowService, locked, record, transcribing, submit,
+  };
+}

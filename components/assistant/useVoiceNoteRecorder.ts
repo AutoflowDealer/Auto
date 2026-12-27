@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { MAX_RECORDING_MS, VOICE_AUDIO_BITS_PER_SECOND, pickVoiceMimeType } from "./voiceNote";
 
 export type VoiceRecorderState = "idle" | "starting" | "recording";
@@ -8,6 +8,8 @@ export type VoiceRecorderError = "blocked" | "no_microphone" | "unavailable";
 
 export interface RecordedVoiceNote {
   blob: Blob;
+  /** Revocation or disposal also invalidates an already delivered Blob during async conversion. */
+  isCurrent: () => boolean;
   /** The recorder's own type (what was actually encoded), else the type that was asked for. */
   mimeType: string;
 }
@@ -65,7 +67,7 @@ export function useVoiceNoteRecorder({ onRecorded, onError }: VoiceNoteRecorderO
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   const handlers = useRef({ onRecorded, onError });
-  useEffect(() => {
+  useLayoutEffect(() => {
     handlers.current = { onRecorded, onError };
   });
 
@@ -145,7 +147,11 @@ export function useVoiceNoteRecorder({ onRecorded, onError }: VoiceNoteRecorderO
         busy.current = false;
         setState("idle");
         const mimeType = next.mimeType || chosen;
-        handlers.current.onRecorded({ blob: new Blob(chunks, mimeType ? { type: mimeType } : {}), mimeType });
+        handlers.current.onRecorded({
+          blob: new Blob(chunks, mimeType ? { type: mimeType } : {}),
+          mimeType,
+          isCurrent: () => generation.current === mine,
+        });
       };
       next.onerror = () => {
         if (generation.current !== mine) return;
@@ -169,7 +175,7 @@ export function useVoiceNoteRecorder({ onRecorded, onError }: VoiceNoteRecorderO
   }, [cancel, clearTimers, stop]);
 
   // Leaving the page (or the panel unmounting) while recording releases the microphone.
-  useEffect(() => cancel, [cancel]);
+  useLayoutEffect(() => cancel, [cancel]);
 
   return { state, elapsedSeconds, start, stop, cancel };
 }

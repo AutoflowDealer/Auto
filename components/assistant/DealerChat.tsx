@@ -1,5 +1,6 @@
 "use client";
 import { useDealerChat } from "./useDealerChat";
+import { useDealerVoice } from "./useDealerVoice";
 
 import { ChatLayer } from "./ChatLayer";
 import { ChatSuggestions } from "./ChatSuggestions";
@@ -11,7 +12,7 @@ import { DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { mainButton, outlineButton } from "@/components/page-kit/styles";
 import { cn } from "@/lib/utils";
 
-import { browserCanRecordVoice, formatElapsed } from "./voiceNote";
+import { formatElapsed } from "./voiceNote";
 
 type Entry = { id: number; user: boolean; text: string };
 interface Props {
@@ -29,7 +30,9 @@ export function DealerChat(props: Readonly<Props>) {
 }
 
 function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readonly<Props>) {
-  const { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, setAbove, surface, closePanel, busy, note, current, box, l, allowed, examples, recorder, listening, engine, recording, locked, record, submit } = useDealerChat({ orgId, permissions, owner, voice, onExpenseForm });
+  const chat = useDealerChat({ orgId, permissions, owner, voice, onExpenseForm });
+  const { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, setAbove, surface, closePanel, busy, current, box, l, allowed, examples, listening } = chat;
+  const { note, recorder, canCapture, transcribing, speechLanguage, setSpeechLanguage, allowService, recording, locked, record, submit } = useDealerVoice(chat, voice);
   const accept = pending?.batch ? l("Confirm all", "اعتمد الكل") : l("Confirm", "اعتمد");
   const cancel = l("Cancel", "إلغاء");
   const approving = !cancelOnly && (!!review || pending?.kind === "review");
@@ -65,6 +68,15 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
       <bdi dir="auto">{entry.text}</bdi>
     </div>
   );
+  function voiceHint() {
+    if (speechLanguage === "service") {
+      return l("Recordings go to your configured transcription server.", "التسجيلات تُرسل لخادم تحويل الصوت المخصّص للمعرض.");
+    }
+    if (canCapture && !entries.length) {
+      return l("On-device speech · About 102 MB on first use", "التعرّف على جهازك · حوالي ١٠٢ ميغابايت عند أول استخدام");
+    }
+    return null;
+  }
   const contents = (
     <>
       {screen ? (
@@ -149,17 +161,31 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
           }}
         />
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {(engine || (voice && browserCanRecordVoice())) && (
+          <div className="me-auto flex items-center gap-1">
             <button
               type="button"
-              className={cn(outlineButton, "me-auto gap-2 px-3 disabled:opacity-50")}
-              disabled={busy || recorder.state === "starting"}
+              className={cn(outlineButton, "gap-2 px-3 disabled:opacity-50", recording && "text-destructive")}
+              disabled={busy || transcribing || recorder.state === "starting"}
               onClick={record}
             >
               {recording ? <Square aria-hidden className="size-5" /> : <Mic aria-hidden className="size-5" />}
               {recording ? l("Stop", "إيقاف") : l("Record", "سجّل")}
             </button>
-          )}
+            <select
+              aria-label={l("Spoken language", "لغة التسجيل")}
+              className="min-h-11 rounded-xl border border-input bg-(--show-page) px-2 text-sm font-semibold"
+              disabled={locked}
+              value={speechLanguage}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (value === "ar" || value === "en" || value === "service") setSpeechLanguage(value);
+              }}
+            >
+              <option value="ar">العربية</option>
+              <option value="en">English</option>
+              {allowService && <option value="service">{l("Server transcription", "تحويل عبر الخادم")}</option>}
+            </select>
+          </div>
           {(pending || review) && (
             <button
               type="button"
@@ -184,7 +210,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
           {recording
             ? listening
               ? l("Listening on this device…", "عم بسمعك على هالجهاز…")
-              : formatElapsed(recorder.elapsedSeconds)
+              : l("Recording · ", "جارٍ التسجيل · ") + formatElapsed(recorder.elapsedSeconds)
             : text.trim().length > 1000
               ? t("ExpenseAssistantTooLong")
               : note ||
@@ -192,7 +218,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
                   ? pending.batch
                     ? l("Review every item. Confirm all together or cancel the list.", "راجع كل بند. أكّد القائمة كاملة أو ألغِها.")
                     : l("Check the details. Cancel to start over.", "راجع التفاصيل. لإعادة الطلب، اختار إلغاء.")
-                  : null)}
+                  : voiceHint())}
         </p>
       </div>
       {!pending && !screen && (

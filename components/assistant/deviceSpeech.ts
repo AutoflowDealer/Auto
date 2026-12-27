@@ -1,4 +1,4 @@
-import { cancelsReview, stripCommandStops } from "@/lib/assistantLanguage";
+import { cancelsReview, stripCommandStops, words } from "@/lib/assistantLanguage";
 
 /** Local-only recognition. Older engines may silently process speech on the
  * network so support for both the local flag and available() is mandatory. */
@@ -103,9 +103,32 @@ const spokenNumbers = [
   ["seven", "سبع", "سبعة", "سبعه"],
   ["eight", "ثمان", "ثمانية", "ثمانيه"],
 ];
-export function spokenCommand(raw: string) {
+// Only standalone reads from dealerReads may lose a dictation engine's final stop.
+// Preserve punctuation in field values, confirmations, and free text.
+const readPhrases = new Set([
+  "collections summary", "how much did we collect today", "كم حصلنا اليوم", "ملخص التحصيل",
+  "inventory value", "inventory report", "قيمة المخزون", "التزامات المخزون",
+  "sales report this month", "sales this month", "مبيعات الشهر", "كم مبيعات الشهر",
+  "expense report this month", "expenses this month", "مصاريف الشهر", "كم مصاريف الشهر",
+  "lead conversion this month", "تحويل الفرص هذا الشهر",
+  "my tasks", "tasks", "مهامي", "المهام", "customers", "العملاء", "الزباين",
+  "available cars", "vehicles", "السيارات", "السيارات المتاحة", "my leads", "leads", "الفرص", "فرصي",
+  "sales", "المبيعات", "expenses", "المصاريف", "المصروفات", "notifications", "اشعاراتي", "الاشعارات",
+]);
+
+export function appendDictation(draft: string, transcript: string, standalone: boolean) {
+  const prefix = draft.trim();
+  return [prefix, spokenCommand(transcript, standalone && !prefix)].filter(Boolean).join(" ");
+}
+
+export function spokenCommand(raw: string, standalone = false) {
   const text = raw.trim();
   if (cancelsReview(text)) return stripCommandStops(text);
+  if (standalone && /[.؟?۔。!]$/u.test(text)) {
+    const phrase = text.slice(0, -1).trimEnd();
+    const read = words(phrase).replace(/^(?:show me |show |list |اعرض |ورجيني |فرجيني )/u, "");
+    if (readPhrases.has(read)) return phrase;
+  }
   if (
     /^(?:confirm all|اعتمد الكل|تأكيد الكل|اعتمد الجميع|confirm|cancel|اعتمد|إلغاء|الغاء|controls|screen|fields|chat|move|more|pages|help|الأزرار|الازرار|الشاشة|الصفحات|المزيد|مساعدة|محادثة|حرّك|حرك)\.$/iu.test(
       text,

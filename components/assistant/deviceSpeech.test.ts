@@ -55,6 +55,14 @@ test("legacy recognizers cannot start", async () => {
   expect(available).not.toHaveBeenCalled();
 });
 test.each([
+  ["My tasks.", "My tasks"],
+  ["Show me my tasks?", "Show me my tasks"],
+  ["مهامي.", "مهامي"],
+  ["اعرض السيارات المتاحة؟", "اعرض السيارات المتاحة"],
+  ["كم حصلنا اليوم؟", "كم حصلنا اليوم"],
+  ["my tasks. write a poem", "my tasks. write a poem"],
+  ["Confirm?", "Confirm?"],
+  ["Add task My tasks.", "Add task My tasks."],
   ["Use number two.", "Use 2"],
   ["Fill   number   two with Sam  O.", "Fill 2 with Sam  O."],
   ["إلغاء ؟!!", "إلغاء"],
@@ -69,9 +77,14 @@ test.each([
   ["Complete task one.", "Complete task 1"],
   ["add task Buy two tires.", "add task Buy two tires."],
 ])("spoken command %s preserves employee data and never submits", (input, expected) => {
-  expect(spokenCommand(input)).toBe(expected);
+  expect(spokenCommand(input, true)).toBe(expected);
 });
 
 test("standalone punctuated list approvals retain the whole command", () => {
   for (const input of ["Confirm all", "اعتمد الكل", "تأكيد الكل", "ألغي", "أَلْغِ"]) expect(spokenCommand(input+".")).toBe(input);
+});
+
+test("a fragment inside a draft or a pending answer keeps read-like punctuation", () => {
+  expect(spokenCommand("My tasks.", false)).toBe("My tasks.");
+  expect(spokenCommand("مهامي.", false)).toBe("مهامي.");
 });
