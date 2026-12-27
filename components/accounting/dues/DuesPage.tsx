@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { flushSync } from "react-dom";
 import { ClosedRow, ClosedRows } from "@/components/page-kit/ClosedRow";
@@ -11,6 +11,7 @@ import { useOrg } from "@/components/providers/OrgProvider";
 import type { Id } from "@/convex/_generated/dataModel";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useOrgSettings } from "@/hooks/useOrgSettings";
+import { interpolate } from "@/lib/i18n/interpolate";
 import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { PERMISSIONS } from "@/lib/permissions";
 import { accountingHref, DUES_PARTS } from "../accountingParts";
@@ -29,13 +30,19 @@ import { People, type Choice } from "./People";
 import type { PersonShared } from "./PersonRow";
 import { RecordedDebts } from "./RecordedDebts";
 import { useDuesTotals } from "./useDuesReads";
+import { NOTHING_LEFT, useReportMoved, type Left } from "./useReportMoved";
 
 type OrgId = Id<"organizations">;
 /** The open window, and the debt as it was when the window opened. */
 type Opened = Readonly<{ act: DebtAct; debt: Debt } | { act: "new" }>;
 
 /** The page's windows. They stand apart from the lists, so an answer that changes a list does not take one away. */
-function DuesWindows({ opened, onClose }: Readonly<{ opened: Opened | null; onClose: (window: Opened | null) => void }>) {
+function DuesWindows({ opened, movedSince, onClose }: Readonly<{
+  opened: Opened | null;
+  /** What to say instead of sending, when the debt is not what it was when its window opened. */
+  movedSince: () => string | null;
+  onClose: (window: Opened | null) => void;
+}>) {
   const debtFor = (act: DebtAct) => (opened?.act === act ? opened.debt : null);
   const change = (open: boolean) => {
     // The window this was drawn for: a save that ends late does not close the one opened since.
@@ -47,9 +54,13 @@ function DuesWindows({ opened, onClose }: Readonly<{ opened: Opened | null; onCl
   return (
     <>
       <ReceivableDialog open={opened?.act === "new"} onOpenChange={change} />
-      <PaymentDialog receivable={debtFor("payment")} onOpenChange={change} />
-      <ChequeDialog key={cheque?._id ?? "closed"} receivable={cheque} onOpenChange={change} />
-      <KeyedApprovalRequestDialog target={asked && { receivable: asked, type: refund ? "REFUND" : "RESCHEDULE" }} onOpenChange={change} />
+      <PaymentDialog receivable={debtFor("payment")} movedSince={movedSince} onOpenChange={change} />
+      <ChequeDialog key={cheque?._id ?? "closed"} receivable={cheque} movedSince={movedSince} onOpenChange={change} />
+      <KeyedApprovalRequestDialog
+        target={asked && { receivable: asked, type: refund ? "REFUND" : "RESCHEDULE" }}
+        movedSince={movedSince}
+        onOpenChange={change}
+      />
     </>
   );
 }
@@ -61,6 +72,15 @@ function Owed({ onOpenAll, ...shared }: PersonShared & Readonly<{ onOpenAll: () 
   const withCurrency = read.state === "ready" ? { ...said, currency: read.data.currency } : said;
   const view = duesView(read, withCurrency);
   const [choice, setChoice] = useState<Choice>({ show: "all", typed: "" });
+  // Someone whose last debt was settled leaves the page with their row, so it is said here that they owe nothing.
+  const { owing } = read.state === "ready" ? read.data : {};
+  const everyone = owing?.complete && owing.customers <= owing.top.length;
+  useReportMoved(
+    // Another amount may be about any of their debts. Nothing is about every one.
+    (customerId, now) => now?.amount === 0 && shared.onMoved(customerId, now),
+    owing ? new Map(owing.top.map(({ customerId, amount }) => [customerId, { amount, words: "" }])) : null,
+    everyone ? NOTHING_LEFT : undefined,
+  );
 
   function start(person: Person) {
     // The row must be on the page before it can be opened: a filter or a search may be hiding it.
@@ -119,8 +139,36 @@ function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
   const seesCustomers = hasPermission(PERMISSIONS.VIEW_CUSTOMERS);
   const today: Today = { asOf: useAsOf(), timeZone: resolveOrgTimeZone(settings?.timezone) };
   const said: Said = { t, locale: locale === "ar" ? "ar" : "en", currency: settings?.currencySymbol ?? "", today };
-  const { opened, open, close } = useOpenWindow<Opened>();
-  const shared: PersonShared = { orgId, said, onAct: records ? (act, debt) => open({ act, debt }) : undefined };
+  const window = useOpenWindow<Opened>();
+
+  /** Debts that moved since the window opened, and customers who owe nothing any more, as the lists heard it. */
+  const moved = useRef(new Map<string, Left | null>());
+
+  function open(next: Opened) {
+    moved.current.clear();
+    window.open(next);
+  }
+  /**
+   * Asked at the moment of pressing. A new amount is said once and the window takes it over, so the next press sends.
+   * A refund is about money that was paid, not about what is left.
+   */
+  function movedSince(): string | null {
+    const asked = window.current();
+    if (!asked || asked.act === "new" || asked.act === "refund") return null;
+    const { debt } = asked;
+    const now = moved.current.has(debt.customerId) ? NOTHING_LEFT : moved.current.get(debt._id);
+    if (now === undefined || now?.amount === debt.outstandingAmount) return null;
+    if (now === null) return t("DuesMovedGone");
+    if (now.amount <= 0) return t("DuesMovedSettled");
+    window.replace({ ...asked, debt: { ...debt, outstandingAmount: now.amount } });
+    return interpolate(t("DuesMovedAmount"), { amount: now.words });
+  }
+  const shared: PersonShared = {
+    orgId,
+    said,
+    onAct: records ? (act, debt) => open({ act, debt }) : undefined,
+    onMoved: (id, now) => moved.current.set(id, now),
+  };
 
   return (
     <PageFrame className="space-y-7 pb-10">
@@ -178,7 +226,7 @@ function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
         </ClosedRows>
         <MorePages orgId={orgId} seesRequests={records || hasPermission(PERMISSIONS.APPROVE_REQUESTS)} said={said} />
       </div>
-      {records && <DuesWindows opened={opened} onClose={close} />}
+      {records && <DuesWindows opened={window.opened} movedSince={movedSince} onClose={window.close} />}
     </PageFrame>
   );
 }

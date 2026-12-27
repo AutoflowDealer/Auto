@@ -3,12 +3,15 @@
  * real address, with the real windows. The rules are in docs/adr/2026-12-25-scrum1207-dues-page.md.
  */
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { ConvexError } from "convex/values";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { runWithIdempotency } from "@/convex/utils/idempotency";
 import { refuseSaleDebt } from "@/convex/utils/saleDebtContainment";
 import { accountingDuesAr, accountingDuesEn } from "@/lib/i18n/domains/accountingDues";
 import { commonAr, commonEn } from "@/lib/i18n/domains/common";
-import { DEBTS, debtsOf, december, LOOKS_ONLY, NOW, OMAR, RECORDED, recorded, server, usualDay } from "./__fixtures__/duesServer";
+import {
+  DEBTS, debtsOf, december, LOOKS_ONLY, NOW, OMAR, person, RECORDED, recorded, server, TOTALS, totals, usualDay,
+} from "./__fixtures__/duesServer";
 import { debtIn, openPart, openRow, openWindow, press, windowGone, words } from "./__fixtures__/openDues";
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
@@ -271,6 +274,117 @@ test("a save that ends late does not close the window opened since", async () =>
   await waitFor(() => expect(toast.success).toHaveBeenCalled());
   expect(amountIn(second).isConnected).toBe(true);
   expect(amountIn(second).value).toBe("7");
+});
+
+/** Opens one of the three windows from a line, and writes what it needs before it can be sent. */
+async function ready(line: HTMLElement, act: "payment" | "cheque" | "date") {
+  const window = await openWindow(line, new RegExp(`^${accountingDuesEn[`DuesDo_${act}`]}`));
+  if (act === "date") fill(window, /^Reason/, "Travelling");
+  else for (const field of window.querySelectorAll('input:not([type="date"])')) fireEvent.change(field, { target: { value: "120" } });
+  return { window, button: { payment: "Record", cheque: "Register", date: "Submit" }[act] };
+}
+const SETTLED = "This debt was settled while the window was open, so nothing was sent.";
+
+test.each(["payment", "cheque", "date"] as const)("a debt settled while its window was open is sent nothing, and that is said (%s)", async (act) => {
+  const { changed } = await openPart();
+  const { window, button } = await ready(debtIn(openRow("Omar Khalil"), "Instalment"), act);
+  changed(() => (server.answers[DEBTS] = () => debtsOf(OMAR.slice(1))));
+  press(window, button);
+  press(window, button);
+  expect(server.sent).toEqual([]);
+  expect(toast.error.mock.calls).toEqual([[SETTLED], [SETTLED]]);
+  expect(window.isConnected).toBe(true);
+});
+
+test.each(["payment", "cheque", "date"] as const)("a debt that moved while its window was open is said once with what is left, then sent (%s)", async (act) => {
+  const { changed } = await openPart();
+  const { window, button } = await ready(debtIn(openRow("Omar Khalil"), "Instalment"), act);
+  changed(() => (server.answers[DEBTS] = () => debtsOf([{ ...OMAR[0], outstandingAmount: 130 }, ...OMAR.slice(1)])));
+  press(window, button);
+  expect(server.sent).toEqual([]);
+  expect(toast.error.mock.calls.map(([said]) => said.replace(/[\u2066-\u2069]/g, "").replace(/\s+/g, " "))).toEqual([
+    "What is left on this debt is now 130 JOD. Nothing was sent yet. If it is still right, press again.",
+  ]);
+  if (act === "payment") expect(amountIn(window)).toMatchObject({ value: "120", placeholder: expect.stringMatching(/130/) });
+  await send(window, button);
+  expect(server.sent).toMatchObject([{ args: { receivableId: "debt-late" } }]);
+});
+
+test.each([
+  ["the others still owe", 1],
+  ["nobody owes any more", 2],
+])("a person whose last debt was settled leaves the page, and their window sends nothing (%s)", async (_case, gone) => {
+  const people = [person("Omar Khalil", 3_100, 1_250), person("Aida Nassar", 9_800)];
+  server.answers[TOTALS] = totals({ top: people, customers: 2 });
+  const { changed } = await openPart();
+  const { window, button } = await ready(debtIn(openRow("Omar Khalil"), "Instalment"), "payment");
+  const left = people.slice(gone);
+  changed(() => (server.answers[TOTALS] = totals({ top: left, customers: left.length, count: left.length, amount: left.length * 9_800, late: 0 })));
+  press(window, button);
+  expect(server.sent).toEqual([]);
+  expect(toast.error.mock.calls).toEqual([[SETTLED]]);
+});
+
+test("a person who is only past the end of a longer list may still pay", async () => {
+  const people = [person("Omar Khalil", 3_100, 1_250), person("Aida Nassar", 9_800)];
+  server.answers[TOTALS] = totals({ top: people, customers: 2 });
+  const { changed } = await openPart();
+  const { window, button } = await ready(debtIn(openRow("Omar Khalil"), "Instalment"), "payment");
+  changed(() => (server.answers[TOTALS] = totals({ top: people.slice(1), customers: 2 })));
+  await send(window, button);
+  expect(sent("recordPayment")).toHaveLength(1);
+});
+
+test("a debt that the two lists state differently has not moved", async () => {
+  server.answers[RECORDED] = { results: [recorded({ _id: "debt-late", outstandingAmount: 249 })], status: "Exhausted" };
+  const { changed } = await openPart();
+  openRow("All recorded debts");
+  const { window, button } = await ready(debtIn(openRow("Omar Khalil"), "Instalment"), "payment");
+  changed(() => {});
+  await send(window, button);
+  expect(sent("recordPayment")).toHaveLength(1);
+});
+
+test("a debt that a partial answer no longer lists is still sent: it may lie past what was read", async () => {
+  const { changed } = await openPart();
+  const { window, button } = await ready(debtIn(openRow("Omar Khalil"), "Instalment"), "payment");
+  changed(() => (server.answers[DEBTS] = () => debtsOf(OMAR.slice(1), { complete: false })));
+  await send(window, button);
+  expect(sent("recordPayment")).toMatchObject([{ receivableId: "debt-late", amount: 120 }]);
+});
+
+test("a recorded debt cancelled while its window was open is sent nothing", async () => {
+  const { changed } = await openPart();
+  const { window, button } = await ready(debtIn(openRow("All recorded debts"), "Omar Khalil"), "date");
+  changed(() => (server.answers[RECORDED] = { results: [recorded({ status: "CANCELLED" })], status: "Exhausted" }));
+  press(window, button);
+  expect(server.sent).toEqual([]);
+  expect(toast.error.mock.calls).toEqual([[SETTLED]]);
+});
+
+test("a recorded debt that left the list while its window was open is sent nothing, and may be opened again", async () => {
+  const { changed } = await openPart();
+  const { window, button } = await ready(debtIn(openRow("All recorded debts"), "Omar Khalil"), "date");
+  changed(() => (server.answers[RECORDED] = { results: [], status: "Exhausted" }));
+  press(window, button);
+  expect(server.sent).toEqual([]);
+  expect(toast.error.mock.calls).toEqual([["This debt changed while the window was open, so nothing was sent. Close it and look at the debt again."]]);
+  press(window, "Cancel");
+  await windowGone();
+  changed(() => (server.answers[RECORDED] = { results: [recorded()], status: "Exhausted" }));
+  const again = await ready(debtIn(document.getElementById("dues-recorded")!, "Omar Khalil"), "date");
+  await send(again.window, again.button);
+  expect(sent("requestApproval")).toHaveLength(1);
+});
+
+test("a refusal the server says in English is said in Arabic too, in the window of a new date", async () => {
+  vi.stubGlobal("localStorage", { getItem: () => "ar", setItem: vi.fn() });
+  server.command.mockRejectedValue(new ConvexError("A pending request of this type already exists."));
+  await openPart();
+  const window = await openWindow(debtIn(openRow("Omar Khalil"), "Instalment"), /^اطلب موعد جديد/);
+  fireEvent.change(window.querySelector("textarea")!, { target: { value: "سفر" } });
+  press(window, IN.ar.Submit);
+  await waitFor(() => expect(toast.error.mock.calls).toEqual([["في طلب زي هاد ناطر قرار."]]));
 });
 
 test("closing a window gives the keyboard back to the button that opened it, or to the title once that is gone", async () => {

@@ -10,12 +10,19 @@ export function useOpenWindow<T extends object>() {
   const [opened, setOpened] = useState<T | null>(null);
   const openNow = useRef<T | null>(null);
   const focus = useReturnFocus();
+  /** The same window goes on with something newer in it. */
+  function replace(next: T) {
+    openNow.current = next;
+    setOpened(next);
+  }
   return {
     opened,
+    /** The window open now, for a save that began under an earlier one. */
+    current: () => openNow.current,
+    replace,
     open(next: T) {
       focus.onOpenAutoFocus();
-      openNow.current = next;
-      setOpened(next);
+      replace(next);
     },
     close(window: T | null) {
       if (window !== openNow.current) return;

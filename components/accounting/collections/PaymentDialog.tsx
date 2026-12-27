@@ -34,7 +34,12 @@ import { collectionLabel } from "./collectionLabels";
 import type { ReceivableRow } from "./collectionShared";
 
 type PaymentReceivable = Pick<ReceivableRow, "_id" | "customerName" | "title" | "outstandingAmount">;
-type PaymentDialogProps = { receivable: PaymentReceivable | null; onOpenChange: (open: boolean) => void };
+type PaymentDialogProps = {
+  receivable: PaymentReceivable | null;
+  /** Asked when it is sent: what to say instead, when the debt is no longer what it was when the window opened. */
+  movedSince?: () => string | null;
+  onOpenChange: (open: boolean) => void;
+};
 
 /** The server already holds a payment under this identity, with other details (convex/utils/idempotency.ts). */
 const sentBefore = (error: unknown) => getErrorMessage(error).includes("Idempotency key reused with different request content");
@@ -48,7 +53,7 @@ export function PaymentDialog(props: PaymentDialogProps) {
   return <PaymentForm key={props.receivable?._id ?? "closed"} command={command} {...props} />;
 }
 
-function PaymentForm({ command, receivable, onOpenChange }: PaymentDialogProps & { command: CommandIdentity }) {
+function PaymentForm({ command, receivable, movedSince, onOpenChange }: PaymentDialogProps & { command: CommandIdentity }) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
   const recordPayment = useMutation(api.collections.recordPayment);
@@ -66,6 +71,8 @@ function PaymentForm({ command, receivable, onOpenChange }: PaymentDialogProps &
   async function submit() {
     if (!activeOrgId || !receivable) return;
     if (needsBank && !bankOptions.chosenOffered) return;
+    const moved = movedSince?.();
+    if (moved) return void toast.error(moved);
     const intent = `collection-payment:${receivable._id}`;
     setSubmitting(true);
     setChanged(false);

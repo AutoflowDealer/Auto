@@ -23,7 +23,8 @@ import type { ReceivableRow } from "./collectionShared";
 
 type ChequeReceivable = Pick<ReceivableRow, "_id" | "customerId" | "vehicleId" | "saleId" | "customerName">;
 
-export function ChequeDialog({ receivable, onOpenChange }: { receivable: ChequeReceivable | null; onOpenChange: (open: boolean) => void }) {
+/** `movedSince` is as in PaymentDialog. */
+export function ChequeDialog({ receivable, movedSince, onOpenChange }: { receivable: ChequeReceivable | null; movedSince?: () => string | null; onOpenChange: (open: boolean) => void }) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
   const registerCheque = useMutation(api.collections.registerCheque);
@@ -36,6 +37,8 @@ export function ChequeDialog({ receivable, onOpenChange }: { receivable: ChequeR
 
   async function submit() {
     if (!activeOrgId || !receivable) return;
+    const moved = movedSince?.();
+    if (moved) return void toast.error(moved);
     setSubmitting(true);
     try {
       await registerCheque({
