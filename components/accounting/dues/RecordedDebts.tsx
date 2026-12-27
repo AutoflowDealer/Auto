@@ -7,8 +7,9 @@ import type { Doc } from "@/convex/_generated/dataModel";
 import { isLegacyCollectionRefundDisabled } from "@/lib/collectionRefund";
 import { cn } from "@/lib/utils";
 import { collectionLabel } from "../collections/collectionLabels";
+import { money } from "../page/said";
 import { customerHref, DebtActions, DebtLine, DebtList, PaidFromDeal } from "./DebtLine";
-import { money, whenDue, type DebtAct } from "./duesView";
+import { whenDue, type DebtAct } from "./duesView";
 import type { PersonShared } from "./PersonRow";
 import { NOTHING_LEFT, useReportMoved } from "./useReportMoved";
 

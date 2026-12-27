@@ -27,7 +27,7 @@ export type ChequeShared = Readonly<{
 function whatFor(said: Said, cheque: Cheque): string[] {
   const { receivableTitle, vehicleLabel, isFinanceCompanyCheque } = cheque;
   const parts = [isFinanceCompanyCheque ? customerOf(said, cheque) : undefined, receivableTitle, vehicleLabel];
-  return [...new Set(parts.filter((part) => part !== undefined && part !== ""))];
+  return [...new Set(parts.filter((part) => part !== undefined))].filter((part) => part !== "");
 }
 
 const saleNote = ({ status, invoiceSaleStatus }: Cheque) => {

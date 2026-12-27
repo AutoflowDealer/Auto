@@ -189,7 +189,8 @@ function cameBack(said: Said, back: ChequeList): { some?: string; note?: string;
   return { some: back.more ? interpolate(said.t("ChequesBackMore"), { n }) : counted(said, "ChequesBack", n), none: false };
 }
 
-function heldSentence(said: Said, rows: readonly ChequeRow[], more: boolean, due: readonly ChequeRow[], dueWhole: boolean) {
+type Sentence = Pick<Shown, "sentence" | "values">;
+function heldSentence(said: Said, rows: readonly ChequeRow[], more: boolean, due: readonly ChequeRow[], dueWhole: boolean): Sentence {
   const { t, today } = said;
   const holding = more ? interpolate(t("ChequesHeldMore"), { n: rows.length }) : counted(said, "ChequesHeld", rows.length);
   if (due.length > 0) {
