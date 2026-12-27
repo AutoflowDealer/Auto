@@ -100,7 +100,7 @@ const DEAL_CLIENT = ["app", "(dashboard)", "[orgId]", "sales", "[saleId]", "deal
 const COLLECTIONS_TAB = ["components", "accounting", "CollectionsTab.tsx"];
 const CLEAR_CHEQUE_BANK_DIALOG = ["components", "accounting", "ClearChequeBankDialog.tsx"];
 const RECEIPT_BANK_SELECT = ["components", "accounting", "ReceiptBankSelect.tsx"];
-const COLLECTIONS_DIALOGS = ["ReceivableDialog", "PaymentDialog", "ChequeDialog", "ApprovalRequestDialog", "ReturnChequeDialog", "ReplaceChequeDialog", "ReconciliationDialog"]
+const COLLECTIONS_DIALOGS = ["ReceivableDialog", "PaymentDialog", "ChequeDialog", "ApprovalRequestDialog", "DepositChequeDialog", "ReturnChequeDialog", "ReplaceChequeDialog", "ReconciliationDialog"]
   .map((name) => ["components", "accounting", "collections", `${name}.tsx`]);
 const MOUNTED_MONEY_UI = [PANEL, PENDING_PANEL, SECTION, DEAL_CLIENT, COLLECTIONS_TAB, ...COLLECTIONS_DIALOGS, CLEAR_CHEQUE_BANK_DIALOG, RECEIPT_BANK_SELECT];
 

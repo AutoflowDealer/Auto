@@ -43,6 +43,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("./CollectionsTab", () => ({ CollectionsTab: ({ tab }: { tab?: string }) => <p>collections {tab ?? "first tab"}</p> }));
 vi.mock("./dues/DuesPage", () => ({ DuesPage: () => <p>the dues page</p> }));
+vi.mock("./cheques/ChequesPage", () => ({ ChequesPage: () => <p>the cheques page</p> }));
 vi.mock("./ClaimsTab", () => ({ ClaimsTab: () => <p>claims</p> }));
 vi.mock("./BankAccountsTab", () => ({ BankAccountsTab: () => <p>banks</p> }));
 vi.mock("./GeneralLedgerTab", () => ({ GeneralLedgerTab: () => <p>ledger</p> }));
@@ -55,7 +56,6 @@ vi.mock("./PartnerEquityTab", () => ({ PartnerEquityTab: () => <p>partners</p> }
 
 /** Typed out, so a part that moves to another screen fails. */
 const PARTS = [
-  ["cheques", "collections cheques"],
   ["drawer", "collections cashDrawer"],
   ["finance-dues", "claims"],
   ["cash", "banks"],
@@ -75,7 +75,9 @@ const FROM_DUES = [
   ["collection-reports", "collections reports"],
   ["collection-requests", "collections approvals"],
 ] as const;
-const ADDRESSES = ["dues", ...PARTS.map(([part]) => part), ...FROM_DUES.map(([part]) => part)];
+/** Pages with a frame, a title and a way back of their own. */
+const OWN_PAGES = ["dues", "cheques"];
+const ADDRESSES = [...OWN_PAGES, ...PARTS.map(([part]) => part), ...FROM_DUES.map(([part]) => part)];
 
 const frontPage = (section?: string | string[]) =>
   AccountingPage({ params: Promise.resolve({ orgId: "org-a" }), searchParams: Promise.resolve({ section }) });
@@ -116,9 +118,9 @@ test.each([...PARTS.map((row) => [...row, BACK] as const), ...FROM_DUES.map((row
   },
 );
 
-test("/accounting/dues is a page of its own, without the frame of the others", async () => {
-  mount(await partPage("dues"));
-  await screen.findByText("the dues page");
+test.each(OWN_PAGES)("/accounting/%s is a page of its own, without the frame of the others", async (part) => {
+  mount(await partPage(part));
+  await screen.findByText(`the ${part} page`);
   expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
 });
 
@@ -176,8 +178,8 @@ test("the role audit finds each page it opens, and visits all of them", async ()
   expect([...visited].sort()).toEqual(["", ...ADDRESSES].sort());
   state.permissions = ["view:finance", "manage:finance"];
   for (const part of visited) {
-    // It has a mark of its own, which its own test looks for.
-    if (part === "dues") continue;
+    // Each has a mark of its own, which its own test looks for.
+    if (OWN_PAGES.includes(part)) continue;
     mount(part ? await partPage(part) : await frontPage());
     expect(document.querySelectorAll(PILOT_ACCOUNTING_PAGE(part)), part).toHaveLength(1);
     cleanup();

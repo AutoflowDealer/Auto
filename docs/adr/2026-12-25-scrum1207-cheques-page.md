@@ -1,0 +1,54 @@
+# SCRUM-1207: the page of cheques
+
+Status: accepted, 2026-12-25. Screens only: no server function, schema or permission changes.
+Risk: HIGH, because the page shows cheques and starts deposits, clearings, returns and replacements.
+
+## Problem
+
+`/accounting/cheques` shows one table of every cheque ever recorded, oldest first, with all the other collections screens in
+tabs beside it. It does not say which cheque goes to the bank today, which ones the bank still holds, or which came back.
+
+## Invariant
+
+1. Every cheque on the page is a row that `collections.listCheques` returned, under the status the server stored. The page
+   works out no status of its own.
+2. A count or a total covers only rows that were read. When the list behind it has more rows, it reads "at least". When a
+   list failed, was refused or is still loading, that is said in words, never as "no cheques" or "nothing today". Amounts of
+   two currencies are never added, and a face that is not known is never counted as an amount.
+3. "Today" and "its day has passed" are worked out from the date on the cheque and the dealership's calendar day.
+4. An action is sent for the cheque it was opened from, with the state that the person saw (`reviewedChequeRow`). What was
+   typed for one cheque never reaches another. A clearing that is tried again after a lost answer keeps its command identity.
+5. Nobody sees a cheque or gets an action that they do not have today.
+
+## Reads
+
+`listCheques` is asked by status: `HELD`, `DEPOSITED` and `RETURNED`. Each list comes with the earliest date first, so the
+cheques due today or earlier are always in the first pages of `HELD`. A day of the coming week shows an amount only when the
+held list was read past that day. Every other status is in a closed row at the end, read when someone opens it.
+
+## Actions
+
+| Stored status | Offered with `manage:finance` |
+|---|---|
+| `HELD` | deposited, cleared, came back, replaced |
+| `DEPOSITED` | cleared, came back, replaced |
+| `RETURNED` | replaced, and a link to the customer's debts |
+| `CLEARED` | none. The return of a cleared cheque is blocked during the pilot, and the reason is said once |
+| `REPLACED`, `CANCELLED` | none |
+
+These are the actions that the old screen offers, except replacing a cheque that was already replaced: it is offered there
+today, and the server decides it. If the server accepts it, it stays offered. A finance company cheque keeps today's rule:
+deposited and came back only, with a line and a link to its deal, where the rest is done.
+
+A held cheque whose sale was cancelled keeps today's sentence about the customer's credit. The page never names it as the
+one to deposit next.
+
+A cheque has no action of its own to register one: it always pays for a debt. "We got a cheque" opens the dues page, where
+each debt has that button.
+
+## Left out, and why
+
+- **"I gave the cheque back".** No server command records it.
+- **What is still owed behind a cheque that came back.** `listCheques` does not return it. The page does not say that the
+  money is still owed, because it may have been paid another way since.
+- **The bank and day of a deposit.** The server takes only the day, and the old screen sends none. A server part adds both.

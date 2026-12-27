@@ -1,0 +1,234 @@
+/**
+ * SCRUM-1207 and SCRUM-974: an action is always sent for the cheque it was opened from, with the state the person saw.
+ * Through the page's real address, with the real windows. The rules are in docs/adr/2026-12-25-scrum1207-cheques-page.md.
+ */
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { ConvexError } from "convex/values";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { NOW, server } from "../dues/__fixtures__/duesServer";
+import { openPart, openRow, openWindow, press, windowGone, words } from "../dues/__fixtures__/openDues";
+import { AT_BANK, BACK, cheque, FINANCE, lists, only, page, TODAY, usualCheques } from "./__fixtures__/chequesServer";
+
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+vi.mock("@/components/ui/sonner", () => ({ toast }));
+vi.mock("convex/react", async () => (await import("../dues/__fixtures__/duesServer")).convexReact());
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ orgId: "org-a" }),
+  usePathname: () => "/org-a/accounting/cheques",
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  notFound: vi.fn(),
+}));
+
+const FACED = cheque("faced", "Omar Khalil", { amountMinor: 600_000, currency: "JOD" });
+const FACE = { amountMinor: 600_000, currency: "JOD" };
+const refusal = () => new ConvexError({ code: "CHEQUE_CHANGED_SINCE_REVIEW", message: "changed" });
+const lost = () => new TypeError("Failed to fetch");
+
+const open = () => openPart("cheques");
+const sent = (name: string) => server.sent.filter((one) => one.name === `collections:${name}`).map(({ args }) => args);
+const fill = (window: HTMLElement, hint: string, value: string) =>
+  fireEvent.change(within(window).getByPlaceholderText(hint), { target: { value } });
+/** Presses a window's button, and waits for the command to have been answered. */
+async function send(window: HTMLElement, button: string) {
+  const before = server.sent.length;
+  press(window, button);
+  await waitFor(() => expect(server.sent).toHaveLength(before + 1));
+  await waitFor(() => expect(screen.queryByRole("button", { name: /^Saving/ })).toBeNull());
+}
+async function choose(window: HTMLElement, bank: string) {
+  fireEvent.pointerDown(within(window).getByRole("combobox"), { button: 0, ctrlKey: false, pointerType: "mouse" });
+  fireEvent.click(await screen.findByRole("option", { name: new RegExp(bank) }));
+}
+
+beforeAll(() => {
+  Element.prototype.hasPointerCapture = () => false;
+  Element.prototype.setPointerCapture = () => {};
+  Element.prototype.releasePointerCapture = () => {};
+  Element.prototype.scrollIntoView = () => {};
+});
+beforeEach(() => {
+  usualCheques();
+  toast.success.mockClear();
+  toast.error.mockClear();
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  vi.stubGlobal("localStorage", { getItem: () => "en", setItem: vi.fn() });
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+test("the main button asks about the first cheque, and sends that one as it was seen", async () => {
+  await open();
+  const window = await openWindow(document.getElementById("cheques-status")!.closest("section")!, /Rania Haddad/);
+  expect(words(window)).toContain("First Example Bank #000099");
+  expect(words(window)).toContain("Rania Haddad · 400 JOD");
+  expect(words(window)).toContain("Our balance does not go up now, and the amount is still owed to us, until the bank clears the cheque.");
+  expect(server.sent).toEqual([]);
+  await send(window, "Yes, I deposited it");
+  await windowGone();
+  expect(sent("depositCheque")).toEqual([{ orgId: "org-a", chequeId: "late", expectedStatus: "HELD", expectedFace: null }]);
+  expect(toast.success).toHaveBeenCalledWith("Cheque marked deposited.");
+});
+
+test("a deposit that is cancelled sends nothing", async () => {
+  await open();
+  press(await openWindow(openRow("Omar Khalil"), /^I deposited it/), "Cancel");
+  await windowGone();
+  expect(server.sent).toEqual([]);
+});
+
+test("each action is sent for the cheque it was opened from, with its status and face", async () => {
+  only(FACED);
+  await open();
+  const row = openRow("Omar Khalil");
+  await send(await openWindow(row, /^I deposited it/), "Yes, I deposited it");
+  await windowGone();
+
+  const back = await openWindow(row, /^It came back/);
+  fill(back, "Return reason", "No money");
+  await send(back, "Return");
+  await windowGone();
+
+  const replace = await openWindow(row, /^They replaced it/);
+  for (const [hint, value] of [["Bank", "Second Example Bank"], ["Cheque number", "77"], ["Amount", "450"]]) fill(replace, hint, value);
+  await send(replace, "Replace");
+  await windowGone();
+
+  const clear = await openWindow(row, /^It cleared/);
+  await choose(clear, "Operating bank");
+  await send(clear, "Clear");
+  await windowGone();
+
+  const one = { orgId: "org-a", chequeId: "faced", expectedStatus: "HELD", expectedFace: FACE };
+  expect(sent("depositCheque")).toEqual([one]);
+  expect(sent("returnCheque")).toEqual([{ ...one, returnReason: "No money" }]);
+  expect(sent("replaceCheque")).toMatchObject([{ ...one, bank: "Second Example Bank", chequeNumber: "77", amount: 450 }]);
+  expect(sent("clearCheque")).toMatchObject([{ ...one, bankAccountId: "bank-1" }]);
+});
+
+test("a finance company cheque is deposited with the face it was recorded with", async () => {
+  await open();
+  const window = await openWindow(openRow("First Example Finance"), /^I deposited it/);
+  expect(words(window)).toContain("First Example Finance · 11,100 JOD");
+  await send(window, "Yes, I deposited it");
+  expect(sent("depositCheque")).toEqual([
+    { orgId: "org-a", chequeId: FINANCE._id, expectedStatus: "HELD", expectedFace: { amountMinor: 11_100_000, currency: "JOD" } },
+  ]);
+});
+
+test("the state that was seen is sent, also when the list behind the window has moved on", async () => {
+  only(FACED);
+  const { changed } = await open();
+  const window = await openWindow(openRow("Omar Khalil"), /^I deposited it/);
+  changed(() => only({ ...FACED, amountMinor: 900_000 }));
+  await send(window, "Yes, I deposited it");
+  expect(sent("depositCheque")[0]).toMatchObject({ expectedFace: FACE });
+});
+
+test.each(["Omar Khalil/They replaced it", "Omar Khalil/It came back"])("what was typed for one cheque is gone for the next: %s", async (one) => {
+  lists({ HELD: page([TODAY, cheque("second", "Sara Hamdan", { chequeNumber: "000202" })]) });
+  await open();
+  const [name, act] = one.split("/");
+  const hint = act === "It came back" ? "Return reason" : "Cheque number";
+  const first = await openWindow(openRow(name), new RegExp(`^${act}`));
+  fill(first, hint, "typed for the first");
+  press(first, "Cancel");
+  await windowGone();
+  const next = await openWindow(openRow("Sara Hamdan"), new RegExp(`^${act}`));
+  expect(words(next)).toContain("000202");
+  expect(within(next).getByPlaceholderText<HTMLInputElement>(hint).value).toBe("");
+});
+
+test.each([
+  ["I deposited it", "Yes, I deposited it"],
+  ["It came back", "Return"],
+  ["They replaced it", "Replace"],
+  ["It cleared", "Clear"],
+])("a cheque that changed since it was seen closes the window and says so: %s", async (act, button) => {
+  server.command.mockRejectedValue(refusal());
+  only(FACED);
+  await open();
+  const window = await openWindow(openRow("Omar Khalil"), new RegExp(`^${act}`));
+  if (act === "They replaced it") for (const [hint, value] of [["Bank", "B"], ["Cheque number", "7"], ["Amount", "450"]]) fill(window, hint, value);
+  if (act === "It cleared") await choose(window, "Operating bank");
+  await send(window, button);
+  await windowGone();
+  expect(toast.error).toHaveBeenCalledTimes(1);
+  expect(toast.success).not.toHaveBeenCalled();
+});
+
+test("another refusal of a deposit is said, and the window stays", async () => {
+  server.command.mockRejectedValue(new ConvexError("Only held cheques can be deposited."));
+  await open();
+  const window = await openWindow(openRow("Omar Khalil"), /^I deposited it/);
+  await send(window, "Yes, I deposited it");
+  expect(toast.error).toHaveBeenCalledWith("Only held cheques can be deposited.");
+  expect(window.isConnected).toBe(true);
+});
+
+test("a clearing whose answer was lost is sent again as the same command, also after another cheque was opened", async () => {
+  server.command.mockRejectedValueOnce(lost());
+  const other = cheque("other", "Sara Hamdan", { status: "DEPOSITED", chequeNumber: "000202" });
+  lists({ DEPOSITED: page([AT_BANK, other]) });
+  const { changed } = await open();
+  const first = await openWindow(openRow("Sami Zaid"), /^It cleared/);
+  await choose(first, "Operating bank");
+  await send(first, "Clear");
+  await within(first).findByRole("alert");
+  press(first, "Cancel");
+  await windowGone();
+
+  const second = await openWindow(openRow("Sara Hamdan"), /^It cleared/);
+  await choose(second, "Second bank");
+  await send(second, "Clear");
+  await windowGone();
+
+  // The row moved while nobody knew whether the first one went through.
+  changed(() => lists({ DEPOSITED: page([{ ...AT_BANK, amountMinor: 1, currency: "JOD" }, other]) }));
+  await send(await openWindow(openRow("Sami Zaid"), /^It cleared/), "Clear");
+  const [once, between, again] = sent("clearCheque");
+  expect(again).toEqual(once);
+  expect(once).toMatchObject({ chequeId: "bank", bankAccountId: "bank-1", expectedStatus: "DEPOSITED", expectedFace: null });
+  expect(between).toMatchObject({ chequeId: "other", bankAccountId: "bank-2" });
+  expect(between.idempotencyKey).not.toBe(once.idempotencyKey);
+});
+
+test("a deposit that ends late does not close the window opened since", async () => {
+  let finish = () => {};
+  server.command.mockReturnValueOnce(new Promise((done) => (finish = () => done("done"))));
+  await open();
+  const first = await openWindow(openRow("Omar Khalil"), /^I deposited it/);
+  press(first, "Yes, I deposited it");
+  press(first, "Cancel");
+  await windowGone();
+  const second = await openWindow(openRow("Aida Nassar"), /^They replaced it/);
+  fill(second, "Cheque number", "7");
+  finish();
+  await waitFor(() => expect(toast.success).toHaveBeenCalled());
+  expect(second.isConnected).toBe(true);
+  expect(within(second).getByPlaceholderText<HTMLInputElement>("Cheque number").value).toBe("7");
+});
+
+test("closing a window gives the keyboard back to the button that opened it, or to the title once that is gone", async () => {
+  const { changed } = await open();
+  const button = within(openRow("Aida Nassar")).getByRole("button", { name: /^They replaced it/ });
+  button.focus();
+  fireEvent.click(button);
+  press(await screen.findByRole("dialog"), "Cancel");
+  await windowGone();
+  expect(document.activeElement).toBe(button);
+
+  fireEvent.click(button);
+  const window = await screen.findByRole("dialog");
+  changed(() => lists({ RETURNED: page([]) }));
+  expect(button.isConnected).toBe(false);
+  press(window, "Cancel");
+  await windowGone();
+  expect(document.activeElement?.id).toBe("page-title");
+  expect(BACK.status).toBe("RETURNED");
+});

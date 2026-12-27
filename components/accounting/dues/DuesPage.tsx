@@ -1,12 +1,11 @@
 "use client";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { flushSync } from "react-dom";
 import { ClosedRow, ClosedRows } from "@/components/page-kit/ClosedRow";
 import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
 import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
 import { outlineButton } from "@/components/page-kit/styles";
-import { useReturnFocus } from "@/components/page-kit/useReturnFocus";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -20,14 +19,16 @@ import { InstallmentCalendar } from "../collections/InstallmentCalendar";
 import { KeyedApprovalRequestDialog } from "../collections/ApprovalRequestDialog";
 import { PaymentDialog } from "../collections/PaymentDialog";
 import { ReceivableDialog } from "../collections/ReceivableDialog";
+import { BackToAccounting, openRow, quietAction } from "../page/parts";
+import type { Said, Today } from "../page/said";
+import { useOpenWindow } from "../page/useOpenWindow";
 import { useAsOf } from "../useAsOf";
-import { quietAction } from "./DebtLine";
 import { DuesNow } from "./DuesNow";
-import { duesView, type Debt, type DebtAct, type Person, type Said } from "./duesView";
-import { openRow, People, type Choice } from "./People";
+import { duesView, type Debt, type DebtAct, type Person } from "./duesView";
+import { People, type Choice } from "./People";
 import type { PersonShared } from "./PersonRow";
 import { RecordedDebts } from "./RecordedDebts";
-import { useDuesTotals, type Today } from "./useDuesReads";
+import { useDuesTotals } from "./useDuesReads";
 
 type OrgId = Id<"organizations">;
 /** The open window, and the debt as it was when the window opened. */
@@ -118,36 +119,13 @@ function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
   const seesCustomers = hasPermission(PERMISSIONS.VIEW_CUSTOMERS);
   const today: Today = { asOf: useAsOf(), timeZone: resolveOrgTimeZone(settings?.timezone) };
   const said: Said = { t, locale: locale === "ar" ? "ar" : "en", currency: settings?.currencySymbol ?? "", today };
-  const [opened, setOpened] = useState<Opened | null>(null);
-  /** The window open now, for a save that began under an earlier one. */
-  const openNow = useRef<Opened | null>(null);
-  const focus = useReturnFocus();
-
-  function open(next: Opened) {
-    focus.onOpenAutoFocus();
-    openNow.current = next;
-    setOpened(next);
-  }
-  function close(window: Opened | null) {
-    if (window !== openNow.current) return;
-    openNow.current = null;
-    // The keyboard goes back once the window is gone: until then the window holds it.
-    flushSync(() => setOpened(null));
-    focus.onCloseAutoFocus(new Event("close"));
-  }
+  const { opened, open, close } = useOpenWindow<Opened>();
   const shared: PersonShared = { orgId, said, onAct: records ? (act, debt) => open({ act, debt }) : undefined };
 
   return (
     <PageFrame className="space-y-7 pb-10">
       <div className="space-y-2">
-        <Link
-          prefetch={false}
-          href={accountingHref(orgId)}
-          className="-my-2 inline-flex min-h-11 items-center gap-2 rounded-lg font-bold text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
-        >
-          <span aria-hidden>{locale === "ar" ? "→" : "←"}</span>
-          {t("BooksBack")}
-        </Link>
+        <BackToAccounting orgId={orgId} said={said} />
         <PageHead
           title={t("DuesTitle")}
           note={t("DuesNote")}

@@ -37,7 +37,6 @@
           "setup"
         ],
         "nestedReaders": [
-          "cheques",
           "paymentLinks",
           "cashDrawer",
           "payments",
@@ -70,7 +69,7 @@
     "file": "playwright/tests/audit-role-access.spec.ts",
     "testName": "pilot Accounting traversal paints every section and nested reader"
   },
-  "fingerprint": "62abf1fddc4bcd5f8243dbe9a881ce33405ce310a0ef372d64ba10000ba7b6dc",
+  "fingerprint": "7d88c32ee467601d58aa03790d238ee0923ee5533de08574aa835f4897524368",
   "sourceGlobs": [
     "app/**/accounting/**",
     "components/accounting/**",

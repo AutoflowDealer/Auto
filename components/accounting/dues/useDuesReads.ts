@@ -6,14 +6,12 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { reportWidgetError } from "@/components/layout/OptionalWidgetBoundary";
 import { orgDayCalendarKeyRange } from "@/lib/orgBusinessDay";
+import type { Today } from "../page/said";
 
 type OrgId = Id<"organizations">;
 export type Totals = FunctionReturnType<typeof api.customerFacts.totals>;
 export type Owing = NonNullable<Totals["owing"]>;
 export type PersonDebts = NonNullable<FunctionReturnType<typeof api.customerFacts.forCustomer>["owed"]>;
-
-/** Which day "late" is about: the time sent to the server, and the time zone its day is in. */
-export type Today = Readonly<{ asOf: number; timeZone: string }>;
 
 /** A read's answer, or what stands in for it. `gone`: the customer was removed, and still owes. */
 export type DuesRead<T> =

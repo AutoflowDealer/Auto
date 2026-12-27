@@ -1,70 +1,13 @@
-import { useRef } from "react";
 import { outlineButton } from "@/components/page-kit/styles";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { cn } from "@/lib/utils";
-import { groupOf, isNamed, type Said, type Show } from "./duesView";
+import { ListTools } from "../page/parts";
+import { isNamed } from "../page/said";
+import { groupOf, type Show } from "./duesView";
 import { PersonRow, type PersonShared } from "./PersonRow";
 import type { Owing } from "./useDuesReads";
 
 const line = "text-[0.9375rem] text-muted-foreground";
-const pressed = "aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-(--show-page)";
 const GROUPS = ["late", "next"] as const;
-
-/** Opens a closed row from elsewhere on the page and gives it the keyboard. */
-export function openRow(place: Element | null) {
-  const row = place?.querySelector("details");
-  if (!row) return;
-  row.open = true;
-  row.querySelector("summary")?.focus();
-}
-
-function Tools({ show, onShow, bothGroups, typed, onType, said: { t } }: Readonly<{
-  show: Show;
-  onShow: (show: Show) => void;
-  bothGroups: boolean;
-  typed: string;
-  onType: (typed: string) => void;
-  said: Said;
-}>) {
-  const field = useRef<HTMLInputElement>(null);
-  return (
-    <div className="flex flex-wrap items-center gap-2.5">
-      <input
-        ref={field}
-        type="search"
-        aria-label={t("DuesSearch")}
-        placeholder={t("DuesSearch")}
-        // "auto" reads an empty field as left to right and puts the Arabic hint on the wrong side.
-        dir={typed ? "auto" : undefined}
-        autoComplete="off"
-        value={typed}
-        onChange={(event) => onType(event.target.value)}
-        className="min-h-11 min-w-0 flex-[1_1_200px] rounded-full border border-input bg-(--show-page) px-[18px] py-1.5 placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden focus-visible:outline-2 focus-visible:outline-(--show-accent-text) @min-[640px]:max-w-[330px]"
-      />
-      {typed && (
-        <button
-          type="button"
-          onClick={() => {
-            onType("");
-            field.current?.focus();
-          }}
-          className={cn(outlineButton, "px-4")}
-        >
-          {t("FolkClear")}
-        </button>
-      )}
-      {bothGroups && (
-        <div role="group" aria-label={t("FolkFilter")} className="flex flex-wrap gap-2">
-          {(["all", ...GROUPS] as const).map((one) => (
-            <button key={one} type="button" aria-pressed={show === one} onClick={() => onShow(one)} className={cn(outlineButton, pressed, "px-4")}>
-              {t(`DuesShow_${one}`)}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
 
 export type Choice = Readonly<{ show: Show; typed: string }>;
 
@@ -95,9 +38,11 @@ export function People({ owing, choice: { show, typed }, onChoice, onOpenAll, ..
         </div>
       )}
       {top.length > 1 && (
-        <Tools
+        <ListTools
+          search={t("DuesSearch")}
+          filter={t("FolkFilter")}
+          shows={bothGroups ? (["all", ...GROUPS] as const).map((one) => ({ show: one, words: t(`DuesShow_${one}`) })) : []}
           show={kept}
-          bothGroups={bothGroups}
           typed={typed}
           said={said}
           onShow={(next) => onChoice({ show: next, typed })}
