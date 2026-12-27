@@ -150,6 +150,7 @@ describe("the list", () => {
       _creationTime: expect.any(Number),
       platform: "instagram",
       customerName: "Cust Omer",
+      customerKey: c.d.customerId,
       vehicleLabel: "2025 BYD Qin L",
       vehicleFacts,
       status: "recorded",
@@ -172,6 +173,7 @@ describe("the list", () => {
         _creationTime: expect.any(Number),
         platform: "instagram",
         customerName: "Cust Omer",
+        customerKey: c.d.customerId,
         status: "failed",
         failureReason: "provider_error",
       },
@@ -211,6 +213,58 @@ describe("the list", () => {
     expect(await found()).toEqual([failed, ids.newer, ids.older, ids.wrong_reply, ids.wrong_fact, ids.correct]);
   });
 
+  test("shows only the matched original DM under live audited access for the same dealership", async () => {
+    const c = await admin();
+    const externalId = `ig_dm_${c.d.subject}`;
+    const replyId = await insertReply(c, { externalId });
+    const otherCustomer = await c.t.run((ctx) => ctx.db.insert("customers", {
+      orgId: c.d.orgId, firstName: "Cust", lastName: "Omer",
+    }));
+    await c.t.run((ctx) => ctx.db.insert("facebookEvents", {
+      orgId: c.d.orgId, externalId, customerId: c.d.customerId,
+      senderFacebookId: "same-platform-independent-id", kind: "dm", text: "Where can I see it?",
+    }));
+    const messengerReply = await insertReply(c, { externalId, platform: "facebook" });
+    const mismatched = await insertReply(c, { externalId, customerId: otherCustomer });
+    const missing = await insertReply(c);
+    const listOriginals = async () => (await c.asAdmin.query(api.aiAdmin.listLeadAgentShadowReplies, {
+      orgId: c.d.orgId, paginationOpts: firstPage, includeOriginalMessages: true,
+    })).page;
+
+    expect((await listOriginals()).every((row) => row.originalMessage === undefined)).toBe(true);
+    const grant = await c.asAdmin.mutation(api.adminImpersonation.startImpersonation, {
+      orgId: c.d.orgId, targetUserId: c.d.userId, reason: "Compare replies",
+    });
+    const rows = await listOriginals();
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ _id: replyId, customerKey: c.d.customerId, originalMessage: "Is this car still available?" }),
+      expect.objectContaining({ _id: messengerReply, customerKey: c.d.customerId, originalMessage: "Where can I see it?" }),
+      expect.objectContaining({ _id: mismatched, customerKey: otherCustomer, originalMessage: null }),
+      expect.objectContaining({ _id: missing, customerKey: c.d.customerId, originalMessage: null }),
+    ]));
+    expect((await list(c)).page.every((row) => row.originalMessage === undefined)).toBe(true);
+    vi.setSystemTime(grant.expiresAt + 1);
+    expect((await listOriginals()).every((row) => row.originalMessage === undefined)).toBe(true);
+  });
+
+  test("an impersonated member without lead-view permission cannot reveal messages", async () => {
+    const c = await admin();
+    await insertReply(c, { externalId: `ig_dm_${c.d.subject}` });
+    await c.t.run(async (ctx) => {
+      const role = await ctx.db.query("roles").withIndex("by_org", (q) => q.eq("orgId", c.d.orgId)).first();
+      if (!role) throw new Error("Missing staff role");
+      await ctx.db.patch(role._id, { permissions: [] });
+    });
+    await c.asAdmin.mutation(api.adminImpersonation.startImpersonation, {
+      orgId: c.d.orgId, targetUserId: c.d.userId, reason: "Check restricted roles",
+    });
+    const result = await c.asAdmin.query(api.aiAdmin.listLeadAgentShadowReplies, {
+      orgId: c.d.orgId, paginationOpts: firstPage, includeOriginalMessages: true,
+    });
+    expect(result.page).toHaveLength(1);
+    expect(result.page[0].originalMessage).toBeUndefined();
+  });
+
   test.each([undefined, "unrated"] as const)("pages newest first without gaps (filter %s)", async (filter) => {
     const c = await admin();
     const inserted: Id<"leadAgentShadowReplies">[] = [];
@@ -239,6 +293,21 @@ describe("the list", () => {
 });
 
 describe("rating", () => {
+  test("keeps an editable correction beside the unchanged generated response", async () => {
+    const c = await admin();
+    const replyId = await insertReply(c);
+    const correct = (correctionText: string) => c.asAdmin.mutation(api.aiAdmin.rateLeadAgentShadowReply, {
+      replyId, verdict: "wrong_reply", correctionText,
+    });
+    await correct("  Send a more helpful reply.  ");
+    await correct("Here's the corrected response.");
+    expect((await list(c, "wrong_reply")).page[0]).toMatchObject({
+      replyText: "Still available.", correctionText: "Here's the corrected response.",
+    });
+    await expectAppError(correct("   "), "VALIDATION_FAILED", "Enter a corrected reply of up to 2000 characters.");
+    expect(await ratingAudits(c.t)).toHaveLength(2);
+  });
+
   test("changes only the rating fields and writes an audit row", async () => {
     const c = await admin();
     const replyId = await insertReply(c);

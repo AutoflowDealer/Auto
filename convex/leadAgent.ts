@@ -1,6 +1,6 @@
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { internal } from "./_generated/api";
-import { internalAction } from "./_generated/server";
+import { action, internalAction, query } from "./_generated/server";
 import { internalMutation } from "./functions";
 import {
   beginLeadShadowJob,
@@ -10,6 +10,11 @@ import {
   recordLeadShadowReply,
   runLeadShadowJob,
   type LeadShadowJob,
+  beginPlaygroundTurn,
+  listPlaygroundCars,
+  playgroundTurnContext,
+  playgroundTurnResult,
+  runPlaygroundTurn,
 } from "./domains/ai";
 
 /** Internal doors for the lead agent's shadow job. Logic lives in `convex/domains/ai/leadAgent`. */
@@ -39,5 +44,34 @@ export const runShadowReply = internalAction({
       record: (outcome) => ctx.runMutation(internal.leadAgent.recordShadowReply, { event: args.event, outcome }),
     });
     return null;
+  },
+});
+
+export const playgroundCars = query({
+  args: { orgId: v.id("organizations") },
+  returns: v.array(v.object({ id: v.id("vehicles"), label: v.string() })),
+  handler: async (ctx, { orgId }) => await listPlaygroundCars(ctx, orgId),
+});
+
+export const beginPlayground = internalMutation({
+  args: { orgId: v.id("organizations"), vehicleId: v.optional(v.id("vehicles")) },
+  returns: playgroundTurnContext,
+  handler: async (ctx, args) => await beginPlaygroundTurn(ctx, args),
+});
+
+export const playCustomerMessage = action({
+  args: {
+    orgId: v.id("organizations"),
+    vehicleId: v.optional(v.id("vehicles")),
+    text: v.string(),
+    isFirstReply: v.boolean(),
+  },
+  returns: playgroundTurnResult,
+  handler: async (ctx, { text, isFirstReply, ...scope }): Promise<Infer<typeof playgroundTurnResult>> => {
+    return await runPlaygroundTurn({
+      text,
+      isFirstReply,
+      begin: (): Promise<Infer<typeof playgroundTurnContext>> => ctx.runMutation(internal.leadAgent.beginPlayground, scope),
+    });
   },
 });

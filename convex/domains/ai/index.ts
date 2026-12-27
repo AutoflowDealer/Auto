@@ -98,3 +98,10 @@ export {
 
 export { openSealedKey } from "./draftLifecycle";
 export { createClient, ANTHROPIC_LEAD_READING_MODEL } from "./anthropicAdapter";
+export {
+  beginPlaygroundTurn,
+  listPlaygroundCars,
+  playgroundTurnContext,
+  playgroundTurnResult,
+  runPlaygroundTurn,
+} from "./leadAgent/playground";

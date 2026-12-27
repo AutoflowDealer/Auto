@@ -1,6 +1,5 @@
 /**
- * A super admin reads and rates what the lead agent would have replied. The list never carries the
- * customer's message, so it is not a second way to read one. Rating changes the verdict only.
+ * A super admin reads and rates what the lead agent would have replied.
  */
 import type { PaginationOptions } from "convex/server";
 import { v, type Infer } from "convex/values";
@@ -24,6 +23,8 @@ export const leadShadowReplyViewValidator = v.object({
   _id: v.id("leadAgentShadowReplies"),
   _creationTime: v.number(),
   customerName: v.union(v.string(), v.null()),
+  customerKey: v.string(),
+  originalMessage: v.optional(v.union(v.string(), v.null())),
   ...pick(aiTables.leadAgentShadowReplies.validator.fields, [
     "platform",
     "vehicleLabel",
@@ -37,22 +38,30 @@ export const leadShadowReplyViewValidator = v.object({
     "visitRequest",
     "verdict",
     "ratedAt",
+    "correctionText",
   ]),
 });
 
-async function customerNameInOrg(ctx: QueryCtx, row: Doc<"leadAgentShadowReplies">): Promise<string | null> {
-  const customer = await ctx.db.get(row.customerId);
-  if (!customer || customer.orgId !== row.orgId || customer.isDeleted) return null;
-  return `${customer.firstName} ${customer.lastName}`.trim() || null;
+async function originalMessage(ctx: QueryCtx, row: Doc<"leadAgentShadowReplies">): Promise<string | null> {
+  const event = row.platform === "instagram"
+    ? await ctx.db.query("instagramEvents").withIndex("by_org_external", (q) =>
+        q.eq("orgId", row.orgId).eq("externalId", row.externalId)).first()
+    : await ctx.db.query("facebookEvents").withIndex("by_org_external", (q) =>
+        q.eq("orgId", row.orgId).eq("externalId", row.externalId)).first();
+  return event?.kind === "dm" && event.customerId === row.customerId ? event.text || null : null;
 }
 
 /** Field by field: a new column on the table must not reach the client by itself. */
-async function toView(ctx: QueryCtx, row: Doc<"leadAgentShadowReplies">): Promise<Infer<typeof leadShadowReplyViewValidator>> {
+async function toView(ctx: QueryCtx, row: Doc<"leadAgentShadowReplies">, showOriginal: boolean): Promise<Infer<typeof leadShadowReplyViewValidator>> {
+  const linked = await ctx.db.get(row.customerId);
+  const customer = linked?.orgId === row.orgId && !linked.isDeleted ? linked : null;
   return {
     _id: row._id,
     _creationTime: row._creationTime,
     platform: row.platform,
-    customerName: await customerNameInOrg(ctx, row),
+    customerKey: customer?._id ?? row._id,
+    customerName: customer ? `${customer.firstName} ${customer.lastName}`.trim() || null : null,
+    originalMessage: showOriginal ? (customer ? await originalMessage(ctx, row) : null) : undefined,
     vehicleLabel: row.vehicleLabel,
     vehicleFacts: row.vehicleFacts,
     status: row.status,
@@ -64,6 +73,7 @@ async function toView(ctx: QueryCtx, row: Doc<"leadAgentShadowReplies">): Promis
     visitRequest: row.visitRequest,
     verdict: row.verdict,
     ratedAt: row.ratedAt,
+    correctionText: row.correctionText,
   };
 }
 
@@ -86,26 +96,36 @@ export async function readLeadShadowReplies(
     orgId: Id<"organizations">;
     filter?: Infer<typeof leadShadowFilterValidator>;
     paginationOpts: PaginationOptions;
-  }
+  },
+  showOriginal = false,
 ) {
   const numItems = boundedCount(args.paginationOpts.numItems, MAX_PAGE_SIZE);
   const result = await shadowReplies(ctx, args.orgId, args.filter)
     .order("desc")
     .paginate({ ...args.paginationOpts, numItems });
-  return { ...result, page: await Promise.all(result.page.map((row) => toView(ctx, row))) };
+  return { ...result, page: await Promise.all(result.page.map((row) => toView(ctx, row, showOriginal))) };
 }
 
 export async function rateLeadShadowReply(
   ctx: MutationCtx,
   actor: Doc<"users">,
-  { replyId, verdict }: { replyId: Id<"leadAgentShadowReplies">; verdict: Infer<typeof leadShadowVerdictValidator> }
+  { replyId, verdict, correctionText }: {
+    replyId: Id<"leadAgentShadowReplies">;
+    verdict: Infer<typeof leadShadowVerdictValidator>;
+    correctionText?: string;
+  },
 ): Promise<void> {
   const row = await ctx.db.get(replyId);
   if (!row) throwAppError(AppErrorCode.VALIDATION_FAILED, "Shadow reply not found.");
   if (row.status !== "recorded") throwAppError(AppErrorCode.VALIDATION_FAILED, "Only a recorded reply can be rated.");
   await assertOrgAcceptsAiWrites(ctx, row.orgId);
-  if (row.verdict === verdict) return;
-  await ctx.db.patch(replyId, { verdict, ratedAt: Date.now(), ratedBy: actor._id });
+  const correction = correctionText?.trim();
+  if (correctionText !== undefined && (verdict !== "wrong_reply" || !correction || correction.length > 2000)) {
+    throwAppError(AppErrorCode.VALIDATION_FAILED, "Enter a corrected reply of up to 2000 characters.");
+  }
+  const nextCorrection = verdict === "wrong_reply" ? correction ?? row.correctionText : undefined;
+  if (row.verdict === verdict && row.correctionText === nextCorrection) return;
+  await ctx.db.patch(replyId, { verdict, ratedAt: Date.now(), ratedBy: actor._id, correctionText: nextCorrection });
   await writeAuditLog(ctx, actor, {
     action: "lead_agent.shadow_rating",
     targetTable: "leadAgentShadowReplies",

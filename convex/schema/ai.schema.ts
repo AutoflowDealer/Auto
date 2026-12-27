@@ -144,6 +144,7 @@ export const aiTables = {
     verdict: v.optional(leadShadowVerdictValidator),
     ratedAt: v.optional(v.number()),
     ratedBy: v.optional(v.id("users")),
+    correctionText: v.optional(v.string()),
   })
     .index("by_org", ["orgId"])
     .index("by_org_customer_platform", ["orgId", "customerId", "platform"])

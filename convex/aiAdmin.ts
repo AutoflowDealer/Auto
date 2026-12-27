@@ -5,7 +5,12 @@ import { action, internalQuery, query } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import { leadShadowVerdictValidator } from "./schema/ai.schema";
-import { requireSuperAdmin } from "./utils/tenancy";
+import { requireSuperAdmin, requireTenantAuth } from "./utils/tenancy";
+import { isSystemOwnerRole, PERMISSIONS } from "./utils/permissions";
+import { requirePlanFeature } from "./utils/subscriptionFeatures";
+import { boundedCount } from "./utils/paginationBounds";
+import type { Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
 import {
   connectionTestResultValidator,
   leadShadowFilterValidator,
@@ -91,22 +96,54 @@ export const setOrgLeadAgentShadow = mutation({
   },
 });
 
-/** One dealership's shadow replies, newest first. Never the customer's message. */
+async function canReadReviewMessages(ctx: QueryCtx, orgId: Id<"organizations">): Promise<boolean> {
+  try {
+    const { membership } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.VIEW_LEADS]);
+    if (!membership.impersonationGrantId) return false;
+    await requirePlanFeature(ctx, orgId, "socialInbox");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const listLeadReviewMembers = query({
+  args: { orgId: v.id("organizations"), paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(v.object({ userId: v.id("users"), name: v.string() })),
+  handler: async (ctx, { orgId, paginationOpts }) => {
+    await requireSuperAdmin(ctx);
+    const result = await ctx.db.query("memberships")
+      .withIndex("by_org_user", (q) => q.eq("orgId", orgId))
+      .paginate({ ...paginationOpts, numItems: boundedCount(paginationOpts.numItems, 30) });
+    const members = await Promise.all(result.page.map(async (membership) => {
+      if (membership.offboardingStatus || membership.impersonationGrantId) return null;
+      const [user, role] = await Promise.all([ctx.db.get(membership.userId), ctx.db.get(membership.roleId)]);
+      if (!user || user.disabled || !role || role.isDeleted || role.orgId !== orgId ||
+          (!isSystemOwnerRole(role) && !role.permissions.includes(PERMISSIONS.VIEW_LEADS))) return null;
+      return { userId: user._id, name: user.name || user.email };
+    }));
+    return { ...result, page: members.filter((member) => member !== null) };
+  },
+});
+
+/** One dealership's shadow replies, newest first. Original messages require audited access. */
 export const listLeadAgentShadowReplies = query({
   args: {
     orgId: v.id("organizations"),
     filter: v.optional(leadShadowFilterValidator),
+    includeOriginalMessages: v.optional(v.boolean()),
     paginationOpts: paginationOptsValidator,
   },
   returns: paginationResultValidator(leadShadowReplyViewValidator),
   handler: async (ctx, args) => {
     await requireSuperAdmin(ctx);
-    return await readLeadShadowReplies(ctx, args);
+    const showOriginal = args.includeOriginalMessages === true && await canReadReviewMessages(ctx, args.orgId);
+    return await readLeadShadowReplies(ctx, args, showOriginal);
   },
 });
 
 export const rateLeadAgentShadowReply = mutation({
-  args: { replyId: v.id("leadAgentShadowReplies"), verdict: leadShadowVerdictValidator },
+  args: { replyId: v.id("leadAgentShadowReplies"), verdict: leadShadowVerdictValidator, correctionText: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const actor = await requireSuperAdmin(ctx);

@@ -8,7 +8,7 @@ import { isProviderKeySet, readProviderStatuses } from "./keyStore";
 
 const ENABLED_ORGS_LIMIT = 100;
 
-async function readMasterSwitch(ctx: QueryCtx): Promise<boolean> {
+export async function readMasterSwitch(ctx: QueryCtx): Promise<boolean> {
   const row = await ctx.db.query("aiSettings").first();
   return row?.draftsEnabled ?? false;
 }

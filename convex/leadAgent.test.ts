@@ -22,6 +22,7 @@ import {
 } from "../test-utils/leadAgentFixture";
 import type { SendOptions } from "../test-utils/leadAgentFixture";
 import schema from "./schema";
+import { api } from "./_generated/api";
 import { rateLimiter } from "./rateLimit";
 
 const ORIGINAL_MASTER = process.env.AI_KEY_ENCRYPTION_KEY;
@@ -121,6 +122,68 @@ const shadowJobs = (t: AiTest) =>
 
 const requestBody = (network: Network, index = 0): Record<string, unknown> =>
   JSON.parse(network.anthropic[index].body) as Record<string, unknown>;
+
+describe("staff playground", () => {
+  async function grantVehicleAccess(t: AiTest, d: Dealership) {
+    await t.run(async (ctx) => {
+      const role = await ctx.db.query("roles").withIndex("by_org", (q) => q.eq("orgId", d.orgId)).first();
+      if (!role) throw new Error("Missing staff role");
+      await ctx.db.patch(role._id, { permissions: [...role.permissions, "view:vehicles"] });
+    });
+  }
+
+  test("uses the lead agent's reply in both languages without sending or recording a customer reply", async () => {
+    const { t, d } = await ready({ shadow: false });
+    await grantVehicleAccess(t, d);
+    const staff = t.withIdentity({ subject: d.subject });
+    const network = stubNetwork(() => answer());
+    const scope = { orgId: d.orgId, vehicleId: d.vehicleId };
+    expect(await staff.action(api.leadAgent.playCustomerMessage, { ...scope, text: "Is it available?", isFirstReply: true }))
+      .toEqual({ ok: true, text: [EN_INTRO, EN_AVAILABLE, EN_INVITE].join("\n"), handover: false });
+    expect(await staff.action(api.leadAgent.playCustomerMessage, { ...scope, text: "هل السيارة متوفرة؟", isFirstReply: false }))
+      .toEqual({ ok: true, text: [AR_AVAILABLE, AR_INVITE].join("\n"), handover: false });
+    expect(network.anthropic).toHaveLength(2);
+    expect(network.meta).toHaveLength(0);
+    expect(await rows(t)).toHaveLength(0);
+    expect(await shadowJobs(t)).toHaveLength(0);
+  });
+
+  test("refuses another dealership's vehicle and an unauthenticated tester before egress", async () => {
+    const { t, d } = await ready();
+    await grantVehicleAccess(t, d);
+    const other = await seedDealership(t, { subject: "other-dealership" });
+    const network = stubNetwork(() => answer());
+    const turn = { orgId: d.orgId, text: "Hi", isFirstReply: true };
+    expect(await t.action(api.leadAgent.playCustomerMessage, turn)).toMatchObject({ ok: false });
+    expect(await t.withIdentity({ subject: d.subject }).action(api.leadAgent.playCustomerMessage, {
+      ...turn, vehicleId: other.vehicleId,
+    })).toMatchObject({ ok: false });
+    expect(network.anthropic).toHaveLength(0);
+    expect(network.meta).toHaveLength(0);
+  });
+
+  test("staff who cannot view inventory can test a general message but cannot inspect a vehicle", async () => {
+    const { t, d } = await ready();
+    const staff = t.withIdentity({ subject: d.subject });
+    const network = stubNetwork(() => answer({ intents: ["location"] }));
+    const turn = { orgId: d.orgId, text: "Where are you?", isFirstReply: true };
+    expect(await staff.query(api.leadAgent.playgroundCars, { orgId: d.orgId })).toEqual([]);
+    expect(await staff.action(api.leadAgent.playCustomerMessage, { ...turn, vehicleId: d.vehicleId }))
+      .toEqual({ ok: false, reason: "unavailable" });
+    expect(network.anthropic).toHaveLength(0);
+    expect(await staff.action(api.leadAgent.playCustomerMessage, turn)).toMatchObject({ ok: true });
+    expect(network.anthropic).toHaveLength(1);
+  });
+
+  test("the platform switch prevents test calls even with a stored key", async () => {
+    const { t, d } = await ready({ master: false });
+    const network = stubNetwork(() => answer());
+    expect(await t.withIdentity({ subject: d.subject }).action(api.leadAgent.playCustomerMessage, {
+      orgId: d.orgId, text: "Where are you?", isFirstReply: true,
+    })).toEqual({ ok: false, reason: "unavailable" });
+    expect(network.anthropic).toHaveLength(0);
+  });
+});
 
 describe("trigger: only a customer's typed private message, only when the switch is on", () => {
   test.each<[string, Parts, SendOptions]>([
