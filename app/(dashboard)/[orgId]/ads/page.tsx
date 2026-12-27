@@ -12,6 +12,7 @@ import { mainButton, outlineButton, panel } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { AccountRow } from "@/components/settings/ads/AccountRow";
+import { AdsReadFailure, AdsUnavailable } from "@/components/settings/ads/AdsUnavailable";
 import { useConnection } from "@/components/settings/ads/useConnection";
 import { useNow } from "@/components/page-kit/When";
 import { api } from "@/convex/_generated/api";
@@ -42,15 +43,16 @@ export default function AdsPage() {
 function AdsConnection({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { t } = useLanguage();
   const now = useNow();
-  const connection = useConnection(orgId);
+  const { connection, retry } = useConnection(orgId);
   const membership = useQuery(api.memberships.getMyMembership, { orgId });
   const settingsHref = `/${orgId}/settings/ads`;
 
+  if (retry) return <AdsReadFailure label={t("AdsConnectionFailed")} retry={retry} />;
   if (connection === undefined || membership === undefined) {
     return <p role="status">{t("AdsConnectionLoading")}</p>;
   }
   if (connection === "unavailable") {
-    return <p className={cn(panel, "p-6")}>{t("SetAdsNotAvailable")}</p>;
+    return <AdsUnavailable orgId={orgId} />;
   }
 
   const accounts = connection.accounts.filter((account) => account.reasonCode !== "deselected");
