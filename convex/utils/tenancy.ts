@@ -181,7 +181,8 @@ export async function requireSupportAgent(
 export async function requireTenantAuth(
   ctx: QueryCtx | MutationCtx,
   orgId: Id<"organizations">,
-  requiredPermissions: Permission[] = []
+  requiredPermissions: Permission[] = [],
+  options: { revalidateRoleAndGrant?: true } = {},
 ): Promise<TenantAuthContext> {
   const user = await requireAuth(ctx);
 
@@ -210,6 +211,9 @@ export async function requireTenantAuth(
   if (!role) {
     throwAppError(AppErrorCode.ROLE_NOT_FOUND, "Membership role not found or corrupted.");
   }
+  if (options.revalidateRoleAndGrant && (role.orgId !== orgId || role.isDeleted)) {
+    throwAppError(AppErrorCode.FORBIDDEN, "Your organization role is unavailable.");
+  }
 
   if (requiredPermissions.length > 0 && !isSystemOwnerRole(role)) {
     const missing = requiredPermissions.filter((p) => !role.permissions.includes(p));
@@ -221,9 +225,22 @@ export async function requireTenantAuth(
     }
   }
 
-  await enforceImpersonationGrant(ctx, { user, membership, orgId, requiredPermissions });
+  await enforceImpersonationGrant(ctx, {
+    user, membership, orgId, requiredPermissions,
+    currentRole: options.revalidateRoleAndGrant ? role : undefined,
+  });
 
   return { user, membership, role };
+}
+
+export function isEligibleImpersonationTarget(
+  membership: Doc<"memberships">,
+  user: Doc<"users"> | null,
+  role: Doc<"roles"> | null,
+): boolean {
+  return user !== null && user._id === membership.userId && !user.disabled &&
+    role !== null && role._id === membership.roleId && role.orgId === membership.orgId && !role.isDeleted &&
+    !membership.offboardingStatus && !membership.impersonationGrantId;
 }
 
 /**
@@ -240,6 +257,7 @@ async function enforceImpersonationGrant(
     membership: Doc<"memberships">;
     orgId: Id<"organizations">;
     requiredPermissions: Permission[];
+    currentRole?: Doc<"roles">;
   }
 ): Promise<void> {
   // membership.impersonationGrantId means this is a super admin's temporary
@@ -255,11 +273,28 @@ async function enforceImpersonationGrant(
   // here makes the session fail closed: the grant's own expiresAt/revokedAt is
   // the authority, and the scheduled cleanup becomes housekeeping rather than
   // the security boundary. Applies to reads as well as writes.
-  if (!(await isGrantOpen(ctx, grantId))) {
+  const grant = await ctx.db.get(grantId);
+  if (!grant || !isGrantOpen(grant)) {
     throwAppError(
       AppErrorCode.UNAUTHORIZED,
       "Unauthorized: This impersonation session has ended."
     );
+  }
+
+  if (args.currentRole) {
+    if (!isSuperAdminUser(args.user) || grant.actorUserId !== args.user._id ||
+        grant.orgId !== args.orgId || grant.membershipId !== args.membership._id) {
+      throwAppError(AppErrorCode.UNAUTHORIZED, "Unauthorized: This impersonation session has ended.");
+    }
+    const [target, targetMembership] = await Promise.all([
+      ctx.db.get(grant.targetUserId),
+      ctx.db.query("memberships").withIndex("by_org_user", (q) =>
+        q.eq("orgId", args.orgId).eq("userId", grant.targetUserId)).unique(),
+    ]);
+    // The grant copies a specific role. A role change requires a new grant.
+    if (!targetMembership || !isEligibleImpersonationTarget(targetMembership, target, args.currentRole)) {
+      throwAppError(AppErrorCode.UNAUTHORIZED, "Unauthorized: This impersonation session has ended.");
+    }
   }
 
   // Audit every write made under an impersonation session. `user` here is the
@@ -276,8 +311,7 @@ async function enforceImpersonationGrant(
   });
 }
 
-async function isGrantOpen(ctx: QueryCtx | MutationCtx, grantId: Id<"impersonationGrants">): Promise<boolean> {
-  const grant = await ctx.db.get(grantId);
+function isGrantOpen(grant: Doc<"impersonationGrants"> | null): boolean {
   return !!grant && !grant.revokedAt && grant.expiresAt > Date.now();
 }
 
@@ -290,7 +324,7 @@ export async function isCurrentMembership(
   membership: Doc<"memberships"> | null
 ): Promise<boolean> {
   if (!membership || membership.offboardingStatus) return false;
-  return !membership.impersonationGrantId || (await isGrantOpen(ctx, membership.impersonationGrantId));
+  return !membership.impersonationGrantId || isGrantOpen(await ctx.db.get(membership.impersonationGrantId));
 }
 
 /** `isCurrentMembership` for a person and an organization. */

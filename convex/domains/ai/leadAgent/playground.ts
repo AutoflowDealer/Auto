@@ -45,7 +45,9 @@ async function requirePlaygroundAccess(ctx: QueryCtx | MutationCtx, orgId: Id<"o
     throwAppError(AppErrorCode.FORBIDDEN, "The test chat is unavailable for this dealership.");
   }
   if (isSuperAdminUser(user)) return true;
-  const { role } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.EDIT_LEADS]);
+  const { role } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.EDIT_LEADS], {
+    revalidateRoleAndGrant: true,
+  });
   await requirePlanFeature(ctx, orgId, "socialInbox");
   return isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_VEHICLES);
 }

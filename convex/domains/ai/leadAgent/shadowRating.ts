@@ -23,7 +23,9 @@ export const leadShadowFilterValidator = v.union(v.literal("unrated"), ...leadSh
 
 export async function canReadReviewMessages(ctx: QueryCtx | MutationCtx, orgId: Id<"organizations">): Promise<boolean> {
   try {
-    const { membership } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.VIEW_LEADS]);
+    const { membership } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.VIEW_LEADS], {
+      revalidateRoleAndGrant: true,
+    });
     if (!membership.impersonationGrantId) return false;
     await requirePlanFeature(ctx, orgId, "socialInbox");
     return true;

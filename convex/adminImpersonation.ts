@@ -3,7 +3,7 @@ import { query, QueryCtx, MutationCtx } from "./_generated/server";
 import { mutation, internalMutation } from "./functions";
 import { internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
-import { requireSuperAdmin } from "./utils/tenancy";
+import { isEligibleImpersonationTarget, requireSuperAdmin } from "./utils/tenancy";
 import { throwAppError, AppErrorCode } from "./utils/errors";
 import { writeAuditLog } from "./utils/auditLog";
 
@@ -56,6 +56,10 @@ export const startImpersonation = mutation({
       .unique();
     if (!targetMembership) {
       throwAppError(AppErrorCode.MEMBER_NOT_FOUND, "Target user is not a member of this organization.");
+    }
+    const targetRole = await ctx.db.get(targetMembership.roleId);
+    if (!isEligibleImpersonationTarget(targetMembership, target, targetRole)) {
+      throwAppError(AppErrorCode.FORBIDDEN, "The target membership is unavailable.");
     }
 
     const adminOwnMembership = await ctx.db

@@ -5,7 +5,7 @@ import { action, internalQuery, query } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import { leadShadowVerdictValidator } from "./schema/ai.schema";
-import { requireSuperAdmin } from "./utils/tenancy";
+import { isEligibleImpersonationTarget, requireSuperAdmin } from "./utils/tenancy";
 import { isSystemOwnerRole, PERMISSIONS } from "./utils/permissions";
 import { boundedCount } from "./utils/paginationBounds";
 import {
@@ -105,7 +105,7 @@ export const listLeadReviewMembers = query({
     const members = await Promise.all(result.page.map(async (membership) => {
       if (membership.offboardingStatus || membership.impersonationGrantId) return null;
       const [user, role] = await Promise.all([ctx.db.get(membership.userId), ctx.db.get(membership.roleId)]);
-      if (!user || user.disabled || !role || role.isDeleted || role.orgId !== orgId ||
+      if (!user || !role || !isEligibleImpersonationTarget(membership, user, role) ||
           (!isSystemOwnerRole(role) && !role.permissions.includes(PERMISSIONS.VIEW_LEADS))) return null;
       return { userId: user._id, name: user.name || user.email };
     }));

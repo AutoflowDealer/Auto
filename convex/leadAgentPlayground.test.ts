@@ -103,6 +103,28 @@ describe("staff playground", () => {
     expect(network.anthropic).toHaveLength(0);
   });
 
+  test.each(["foreign", "deleted"] as const)("refuses a %s staff role before calling the provider", async (change) => {
+    const { t, d } = await ready();
+    const other = await seedDealership(t, { subject: "other-playground-role" });
+    await t.run(async (ctx) => {
+      const membership = await ctx.db.query("memberships")
+        .withIndex("by_org_user", (q) => q.eq("orgId", d.orgId).eq("userId", d.userId)).unique();
+      const otherRole = await ctx.db.query("roles").withIndex("by_org", (q) => q.eq("orgId", other.orgId)).first();
+      if (!membership || !otherRole) throw new Error("Missing test membership or role");
+      if (change === "foreign") {
+        await ctx.db.patch(membership._id, { roleId: otherRole._id });
+      } else {
+        await ctx.db.patch(membership.roleId, { isDeleted: true });
+      }
+    });
+    const network = stubNetwork(() => answer());
+    const result = await t.withIdentity({ subject: d.subject }).action(api.leadAgent.playCustomerMessage, {
+      orgId: d.orgId, text: "Is it available?", isFirstReply: true,
+    });
+    expect(result).toMatchObject({ ok: false });
+    expect(network.anthropic).toHaveLength(0);
+  });
+
   test("test chat and an incoming DM send the same complete characters at the provider cutoff", async () => {
     const { t, d } = await ready();
     const staff = t.withIdentity({ subject: d.subject });
