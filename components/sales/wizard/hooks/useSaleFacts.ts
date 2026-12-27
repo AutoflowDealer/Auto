@@ -34,12 +34,18 @@ function carsToAsk(asked: string) {
 function useCarVerdicts(
   orgId: Id<"organizations"> | null | undefined,
   lines: readonly VehicleLineItem[],
-  livenessOnly: boolean
+  livenessOnly: boolean,
+  buyer: string | null,
+  cashLines: SaleState["draft"]["cashLines"],
 ): CarVerdict[] {
   const asked = JSON.stringify(
     lines.filter((line) => line.vehicleId && line.unitPrice >= 1).map((line) => [line.vehicleId, line.unitPrice])
   );
   const cars = useMemo(() => carsToAsk(asked), [asked]);
+  const intents = useMemo(() => cars.map(({ vehicleId }) => {
+    const lineKey = cashLines?.find(line => line.vehicleId === vehicleId)?.lineKey;
+    return buyer && lineKey ? { customerId: buyer as Id<"customers">, lineKey } : undefined;
+  }), [buyer, cars, cashLines]);
   // Keyed by position, the one shape the contract comparator can follow. `useQueries`
   // reads each answer from the query and arguments under its key in this render.
   const requests = useMemo((): RequestForQueries => {
@@ -49,11 +55,11 @@ function useCarVerdicts(
         `car${index}`,
         {
           query: api.approvals.profitApprovalStatus,
-          args: { orgId, vehicleId: car.vehicleId as Id<"vehicles">, salePrice: car.salePrice, ...(livenessOnly ? { livenessOnly: true } : {}) },
+          args: { orgId, vehicleId: car.vehicleId as Id<"vehicles">, salePrice: car.salePrice, ...(intents[index] ? { cashIntent: intents[index] } : {}), ...(livenessOnly ? { livenessOnly: true } : {}) },
         },
       ])
     );
-  }, [orgId, cars, livenessOnly]);
+  }, [orgId, cars, livenessOnly, intents]);
   const answers = useQueries(requests);
 
   return useMemo(
@@ -61,12 +67,12 @@ function useCarVerdicts(
       carsToAsk(asked).flatMap(({ vehicleId, salePrice }, index): CarVerdict[] => {
         const answer: unknown = answers[`car${index}`];
         if (answer === undefined) return [];
-        const car = { vehicleId, salePrice, livenessOnly };
+        const car = { vehicleId, salePrice, livenessOnly, cashIntent: intents[index] };
         if (answer instanceof Error) return [{ ...car, status: "UNREADABLE" }];
         if (answer === null) return [{ ...car, status: "NOT_FOUND" }];
         return [{ ...car, ...(answer as Omit<CarVerdict, keyof typeof car>) }];
       }),
-    [answers, asked, livenessOnly]
+    [answers, asked, livenessOnly, intents]
   );
 }
 
@@ -79,8 +85,8 @@ export function useSaleFacts(
   const types = useEnabledTypes();
   const payment = effectivePayment(sale.payment, types);
   const several = isSeveralCars(sale.draft);
-  // Cash has no profit rule; before the choice the price is checked in full, to warn early.
-  const verdicts = useCarVerdicts(orgId, sale.draft.lines, several || payment === "CASH");
+  const verdicts = useCarVerdicts(orgId, sale.draft.lines, several || payment === "CASH",
+    payment === "CASH" && customer === "ready" ? sale.customerId : null, sale.draft.cashLines);
 
   const financed = payment === "INSTALLMENT" && !several;
   const vehicleId = sale.draft.lines[0]?.vehicleId ?? "";

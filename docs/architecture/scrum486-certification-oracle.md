@@ -10,6 +10,15 @@
 | Prior self or absent decision | No approval or resume. Independent re-request works. | Same suite, old approval cases |
 | Approver viewing their own price | Refusal available and counted, approval unavailable. | `convex/approvalFeed.test.ts` · an own price request still counts for refusal but only someone else may approve |
 
+## SCRUM1286-cash-price · Money
+
+[Cash pricing decision](../adr/2026-12-27-scrum1286-cash-price.md). Enabled pricing in the local harness with the full-payment pilot restriction retained.
+
+| Scenario | Expected result | Bound test |
+| --- | --- | --- |
+| Two fully funded cars, second minimum rises by one fils | No sale, payment, allocation or journal change | `convex/cashPriceApproval.test.ts` · a second car with changed terms refuses the whole close before payment or ledger effects |
+| Paid approved cash quote and exact retry | One sale linked to one independent decision | Same suite · a paid approved quote consumes one approval and closing again returns the same sale |
+
 ## SCRUM-1054 opening expense to prepaid evidence
 
 Ruling (owner 2026-11-29, SCRUM-1006 comment 26355; design `docs/adr/2026-11-29-opening-expense-moved-to-prepaid.md`): an amount that two authorised people attest sits inside the posted opening entry's debit to one expense account, and belongs to the months from the opening month on, is moved by one posted journal per approved correction: debit Prepaid Expenses (1450), credit that expense account, dated at the opening date, with one prepaid schedule that the ordinary amortisation job recognises month by month. A request needs finance management; a different person approves, sending the title, amount, expense account and term they saw; a support session never approves. The posted opening is never changed and the total moved from one account never exceeds the opening's own net debit to it.

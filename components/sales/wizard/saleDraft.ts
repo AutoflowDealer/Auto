@@ -79,6 +79,7 @@ export function toStored(draft: SaleDraft) {
     manualIncludesCommissionInDebt: draft.manualIncludesCommissionInDebt,
     recipientName: draft.recipientName,
     customerStatuses: draft.customerStatuses,
+    cashLines: draft.cashLines?.map(({ vehicleId, lineKey }) => ({ vehicleId, lineKey })),
     leadId: draft.leadId,
     vehicleItems: isMulti
       ? draft.lines.map((line) => ({ vehicleId: line.vehicleId, unitPrice: line.unitPrice }))
@@ -147,8 +148,8 @@ function withStatus(draft: SaleDraft, statusId: string): SaleDraft {
 
 /** Cash carries no finance figure at all (D1), so a change of mind starts finance clean. */
 function withoutFinance(draft: SaleDraft): SaleDraft {
-  const { lines, recipientName, leadId } = draft;
-  return { lines, recipientName, leadId, desiredProfit: 0, downPayment: 0, termMonths: 0 };
+  const { lines, recipientName, leadId, cashLines } = draft;
+  return { lines, recipientName, leadId, ...(cashLines ? { cashLines } : {}), desiredProfit: 0, downPayment: 0, termMonths: 0 };
 }
 
 export function saleDraftReducer(draft: SaleDraft, action: SaleDraftAction): SaleDraft {

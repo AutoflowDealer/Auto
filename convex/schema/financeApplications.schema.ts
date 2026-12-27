@@ -152,6 +152,13 @@ export const financeApplicationsTables = {
     disbursementVersion: v.optional(v.number()),
     // التنازل بالسيارة للعميل — vehicle handover to the customer, registered
     // before finalizeDeal is allowed to run.
+    cashPriceProof: v.optional(v.object({
+      currency: v.string(), quoteId: v.id("quotes"), customerId: v.id("customers"),
+      lines: v.array(v.object({
+        vehicleId: v.id("vehicles"), priceMinor: v.number(), revision: v.number(),
+        requestId: v.optional(v.id("profitApprovalRequests")),
+      })),
+    })),
     vehicleHandoverAt: v.optional(v.number()),
     firstPaymentEvidenceChecked: v.optional(v.literal(true)),
     pendingFirstPaymentEvidenceCorrectionId: v.optional(v.id("firstPaymentEvidenceCorrections")),

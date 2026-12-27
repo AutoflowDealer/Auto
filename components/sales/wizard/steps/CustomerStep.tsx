@@ -1,5 +1,5 @@
 "use client";
-import { useId, useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo, useState } from "react";
 import { useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { ChevronRight, Search } from "lucide-react";
@@ -87,7 +87,9 @@ function CustomerSearch({ onSelect, onCreate }: Readonly<{
 }
 
 /** Step 3: who the quote is for, and the name printed on it. */
-export function CustomerStep({ customer, pending, unavailable, recipientName, onSelect, onRecipient, onNext, onBack }: Readonly<{
+export function CustomerStep({ approvals, approvalBlocked, customer, pending, unavailable, recipientName, onSelect, onRecipient, onNext, onBack }: Readonly<{
+  approvals?: ReactNode;
+  approvalBlocked?: boolean;
   customer: Customer | null;
   /** The customer on the sale is still being read. */
   pending: boolean;
@@ -174,13 +176,14 @@ export function CustomerStep({ customer, pending, unavailable, recipientName, on
           </div>
         )}
       </div>
+      {approvals && <div className="space-y-4 empty:hidden [&:not(:empty)]:mt-6">{approvals}</div>}
       <StepFooter
         onBack={onBack}
         back={t("Back")}
         // While a new customer is being written, its own button is the main one.
         onNext={creating ? undefined : () => (customer ? onNext() : setAttempted(true))}
         next={t("WizContinue")}
-        disabled={pending}
+        disabled={pending || approvalBlocked}
       />
     </>
   );

@@ -1,5 +1,5 @@
-import { v, ConvexError } from "convex/values";
-import { query } from "./_generated/server";
+import { v, ConvexError, type ObjectType } from "convex/values";
+import { query, type MutationCtx } from "./_generated/server";
 import { mutation } from "./functions";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
@@ -7,6 +7,9 @@ import { assertCurrentQuote, insertQuoteWithCommercialDeal, quoteVehicleForStatu
 import { PERMISSIONS } from "./utils/permissions";
 import { advanceLeadStage } from "./utils/leadStageHelpers";
 import { notifyUser, getActorName } from "./utils/notifications";
+import { checkCashQuote, prepareCashQuote } from "./utils/cashPriceApproval";
+import { cashPriceEnabled } from "./utils/cashPricePolicy";
+import { runWithIdempotency } from "./utils/idempotency";
 import { assertProfitApproved, quoteModeRequiresMinimumProfit } from "./utils/profitApproval";
 import {
   assertCustomerEligibilityForCompany,
@@ -61,19 +64,20 @@ export const get = query({
   args: {
     orgId: v.id("organizations"),
     quoteId: v.id("quotes"),
+    forIssue: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_CUSTOMERS]);
-    const quote = await ctx.db.get(args.quoteId);
-    if (!quote || quote.orgId !== args.orgId) {
-      throw new ConvexError("Quote not found.");
+    const quote = await requireOwnedRow(ctx, args.orgId, "quotes", args.quoteId, "Quote not found.");
+    if (args.forIssue && cashPriceEnabled() && quote.mode === "CASH") {
+      assertCurrentQuote(quote);
+      await checkCashQuote(ctx, quote);
     }
     return quote;
   },
 });
 
-export const saveQuote = mutation({
-  args: {
+const saveQuoteArgs = {
     orgId: v.id("organizations"),
     customerId: v.id("customers"),
     vehicleId: v.id("vehicles"),
@@ -88,6 +92,7 @@ export const saveQuote = mutation({
     companyId: v.optional(v.id("financeCompanies")),
     customerEligibilityStatusIds: v.optional(v.array(v.id("orgCustomerStatuses"))),
     mode: quoteModeValidator,
+    cashPriceRequests: v.optional(v.array(v.id("profitApprovalRequests"))),
     leadId: v.optional(v.id("leads")),
     vehiclePrice: v.number(),
     // The dealer margin the client is quoting, stored for display. It is not
@@ -106,13 +111,27 @@ export const saveQuote = mutation({
     manualAdminFees: v.optional(v.number()),
     manualCommission: v.optional(v.number()),
     manualIncludesCommissionInDebt: v.optional(v.boolean()),
-  },
+};
+
+export const saveQuote = mutation({
+  args: saveQuoteArgs,
   handler: async (ctx, args) => {
     // A quote is an informational financing draft, not a committed sale —
     // gated to VIEW_SALES (held by SALES/MANAGER/ACCOUNTANT/OWNER) rather
     // than CREATE_SALES, which is reserved for finalizing an actual sale.
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
 
+    const save = () => issueQuote(ctx, args, user);
+    const key = args.cashPriceRequests?.[0];
+    if (!key) return await save();
+    return await runWithIdempotency(ctx, {
+      orgId: args.orgId, operation: "quotes.issueCashPrice", economic: true, actorId: user._id,
+      idempotencyKey: key, fingerprint: JSON.stringify(args),
+    }, save);
+  },
+});
+
+async function issueQuote(ctx: MutationCtx, args: ObjectType<typeof saveQuoteArgs>, user: Doc<"users">) {
     // SCRUM-495 (OR-6 / OR-7): LEASE and INTERNAL_INSTALLMENT are no longer deal
     // modes. The union above stays wide so a historical quote still validates
     // and renders; a NEW one is refused here, before anything is read or written.
@@ -482,10 +501,11 @@ export const saveQuote = mutation({
       manualIncludesCommissionInDebt,
       customerEligibilityStatusIds: _clientStatusIds,
       vehicleItems,
+      cashPriceRequests,
       ...quoteArgs
     } = args;
 
-    return await insertQuoteWithCommercialDeal(ctx, {
+    const insert = () => insertQuoteWithCommercialDeal(ctx, {
       ...quoteArgs,
       // SCRUM-629: an empty list is the single-vehicle shape (priced above from
       // `vehicleId`), so it is stored as ABSENT. Every reader iterates
@@ -515,8 +535,23 @@ export const saveQuote = mutation({
       createdBy: user._id,
       createdAt: Date.now(),
     });
-  },
-});
+    if (args.mode !== "CASH" || !cashPriceEnabled()) {
+      if (cashPriceRequests) throw new ConvexError("This quote cannot use a cash price approval.");
+      return await insert();
+    }
+    const issue = async () => {
+      const grants = await prepareCashQuote(ctx, {
+        orgId: args.orgId, customerId: args.customerId, actorId: user._id, currency: orgCurrency,
+        lines: pricedLines, requests: cashPriceRequests,
+      });
+      const quoteId = await insert();
+      for (const { requestId, cash } of grants) {
+        await ctx.db.patch(requestId, { cash: { ...cash, quoteId } });
+      }
+      return quoteId;
+    };
+    return await issue();
+}
 
 export const updateQuoteStatus = mutation({
   args: {
@@ -534,6 +569,7 @@ export const updateQuoteStatus = mutation({
     if (status === "SHARED" || status === "ACCEPTED") assertOperatedDealMode(existing.mode);
 
     if (status === "EXPIRED") await assertQuoteCanClose(ctx, existing);
+    else await checkCashQuote(ctx, existing);
 
     const primaryVehicle = await quoteVehicleForStatusChange(ctx, { quote: existing, status });
 

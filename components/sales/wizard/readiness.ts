@@ -1,3 +1,4 @@
+import type { Id } from "@/convex/_generated/dataModel";
 import { isRequestedFinancingTermValid, matchingCustomerEligibilityStatusIds } from "@/lib/financing";
 import { financeOffer, type CompanyTerms, type CompanyValuation } from "./financeOffer";
 import { fromStored, saleDraftReducer, saleTotal, toStored, type SaleDraft } from "./saleDraft";
@@ -14,7 +15,9 @@ export interface SaleState {
 export interface CarVerdict {
   vehicleId: string;
   salePrice: number;
-  /** Asked only whether the car still exists: says nothing about the price. */
+  cashIntent?: { customerId: Id<"customers">; lineKey: string };
+  requestId?: Id<"profitApprovalRequests">;
+  /** Skip the finance panel for cash. Its decision appears with the identified buyer. */
   livenessOnly: boolean;
   status:
     | "NOT_REQUIRED"
@@ -176,7 +179,17 @@ function paymentBlocker(sale: SaleState, facts: LiveFacts): Blocker | null {
 
 function customerBlocker(sale: SaleState, facts: LiveFacts): Blocker | null {
   if (sale.customerId && facts.customer === "pending") return PENDING;
-  return sale.customerId && facts.customer === "ready" ? null : missing("CUSTOMER_MISSING");
+  if (!sale.customerId || facts.customer !== "ready") return missing("CUSTOMER_MISSING");
+  if (effectivePayment(sale.payment, facts.types) === "CASH" && sale.draft.cashLines) {
+    for (const [index, line] of sale.draft.lines.entries()) {
+      const verdict = verdictFor(facts.verdicts, line);
+      const key = sale.draft.cashLines.find(item => item.vehicleId === line.vehicleId)?.lineKey;
+      if (!verdict || !key || verdict.cashIntent?.customerId !== sale.customerId || verdict.cashIntent.lineKey !== key) return PENDING;
+      if (verdict.status === "NOT_REQUIRED" || (verdict.status === "APPROVED" && verdict.requestId)) continue;
+      return { kind: "blocked", reason: "APPROVAL_NEEDED", line: index };
+    }
+  }
+  return null;
 }
 
 /**

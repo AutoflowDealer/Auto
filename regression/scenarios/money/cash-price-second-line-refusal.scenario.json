@@ -1,0 +1,93 @@
+{
+  "id": "cash-price-second-line-refusal",
+  "domain": "money",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "quotes.saveQuote",
+      "input": {
+        "mode": "CASH",
+        "prices": [
+          21000,
+          21000
+        ],
+        "minimum": 1000,
+        "listPrice": 20000
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "deposits.create",
+      "input": {
+        "amount": 42000
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "deposits.allocateToVehicles",
+      "input": {
+        "amounts": [
+          21000,
+          21000
+        ]
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "vehicles.update",
+      "input": {
+        "line": 2,
+        "minimumProfit": 1000.001
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "sales.completeFromQuote",
+      "input": {}
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step5.refusalCode",
+      "value": "CASH_PRICE_REVIEW"
+    },
+    {
+      "observable": "step5.saleCount",
+      "value": 0
+    }
+  ],
+  "matrixRow": "SCRUM1286-cash-price",
+  "impl": {
+    "file": "convex/cashPriceApproval.test.ts",
+    "testName": "a second car with changed terms refuses the whole close before payment or ledger effects"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "cash-price-second-line-refusal",
+    "firstSeen": "2026-12-27"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "56739c812bee7bda46311b38b8f0b22391372a28f0acca8817f90c7e5059a5eb"
+}

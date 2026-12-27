@@ -42,6 +42,7 @@ import { createSaleFormDefaults, saleSchema, SaleFormValues, SaleDialogProps } f
 import Link from "next/link";
 import { getLocalizedErrorMessage } from "@/lib/errors";
 import { ConsignedSettlementSection } from "./ConsignedSettlementSection";
+import { cashPriceEnabled } from "@/convex/utils/cashPricePolicy";
 import { ProfitApprovalNotice, useProfitApproval } from "./ProfitApprovalNotice";
 import { estimateSalePayment } from "./estimateSalePayment";
 
@@ -130,16 +131,30 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
     status: watchAll.status === "COMPLETED" ? "COMPLETED" : "PENDING",
   });
 
-  // SCRUM-260: profit approval gates financed completion.
+  const [cashLine, setCashLine] = useState(() => cashPriceEnabled() ? crypto.randomUUID() : undefined);
+  function newCashLine() {
+    if (cashPriceEnabled()) setCashLine(crypto.randomUUID());
+  }
+  const cash = cashPriceEnabled() && open && !sale?.quoteId && !sale?.applicationId &&
+    (!sale || sale.status === "PENDING") && (watchAll.financingType ?? "CASH") === "CASH";
+  const unsavedTerms = cash && sale && (Number(watchAll.salePrice) !== sale.salePrice ||
+    initialFinancingType !== "CASH" || watchAll.saleDate !== new Date(sale.saleDate).toISOString().split("T")[0]);
+  const buyer = sale?.customerId ?? watchAll.customerId;
+  const cashIntent = cash && !unsavedTerms && buyer && buyer !== "none" && cashLine ? {
+    customerId: buyer as Id<"customers">, lineKey: sale?._id ?? cashLine, ...(sale ? { draftId: sale._id } : {}),
+  } : undefined;
   const profitApproval = useProfitApproval({
     orgId: activeOrgId,
     vehicleId: selectedVehicleId as Id<"vehicles"> | undefined,
     salePrice: Number(watchAll.salePrice) || 0,
     enabled: (watchAll.financingType ?? "CASH") !== "CASH" && (!sale || sale.status === "PENDING"),
-    // SCRUM-659: a CASH sale has no profit rule but still cannot complete on a deleted car.
+    cashIntent,
     livenessOnly: (watchAll.financingType ?? "CASH") === "CASH" && (!sale || sale.status === "PENDING"),
   });
-  const blockedByProfit = watchAll.status === "COMPLETED" && profitApproval.blocked;
+  const blockedByProfit = watchAll.status === "COMPLETED" && (profitApproval.blocked || !!unsavedTerms);
+  const grant = cashIntent && profitApproval.verdict?.status === "APPROVED" &&
+    "requestId" in profitApproval.verdict ? profitApproval.verdict.requestId : undefined;
+  const pendingCompletion = useRef<{ formKey: string; revision: number } | null>(null);
   const isCancelling = sale != null && sale.status !== "CANCELLED" && !sale.applicationId && watchAll.status === "CANCELLED";
   type SaleSubmission = { orgId: Id<"organizations">; values: SaleFormValues; parsedDate: number };
 
@@ -149,7 +164,9 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
     const idempotencyKey = completeDraftIdempotencyKeyRef.current ?? `complete-draft-sale:${crypto.randomUUID()}`;
     if (typeof idempotencyKey !== "string") return false;
     completeDraftIdempotencyKeyRef.current = idempotencyKey;
-    await completeDraftSale({ orgId, saleId, idempotencyKey, expectedDraftRevision: revision });
+    await completeDraftSale({ orgId, saleId, idempotencyKey, expectedDraftRevision: revision,
+      ...(grant ? { cashPriceRequestId: grant } : {}) });
+    pendingCompletion.current = null;
     completeDraftIdempotencyKeyRef.current = null;
     return true;
   }
@@ -159,6 +176,11 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
     const dateUnchanged = values.saleDate === new Date(sale.saleDate).toISOString().split("T")[0];
     const cashDraft = sale.status === "PENDING" && !sale.applicationId && !sale.quoteId &&
       (sale.financingType ?? "CASH") === "CASH";
+    const formKey = JSON.stringify([orgId, sale._id, values, grant]);
+    if (cash && completingDraft && pendingCompletion.current?.formKey === formKey) {
+      await completeUpdatedDraft(orgId, sale._id, pendingCompletion.current.revision);
+      return;
+    }
     const updated = await updateSale({
       orgId,
       saleId: sale._id,
@@ -185,6 +207,9 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
       // completeDraft uses the route stored on the draft.
       supplierSettlementRoute: values.supplierSettlementRoute,
     });
+    if (cash && completingDraft && typeof updated?.draftRevision === "number") {
+      pendingCompletion.current = { formKey, revision: updated.draftRevision };
+    }
     if (completingDraft && !(await completeUpdatedDraft(orgId, sale._id, updated?.draftRevision))) {
       throw new Error(t("ServerError_CASH_DRAFT_CORRECTION_STALE"));
     }
@@ -221,9 +246,10 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
     if (values.status === "PENDING") {
       await createDraftSale({ ...saleArgs, status: "PENDING" });
     } else {
-      await createSale({ ...saleArgs, status: "COMPLETED" });
+      await createSale({ ...saleArgs, status: "COMPLETED", ...(grant ? { cashPriceRequestId: grant } : {}) });
     }
     createSaleIdempotencyKeyRef.current = null;
+    newCashLine();
   }
 
   async function runSubmission({ action, successMessage = "SaleUpdatedSuccess" }: { action: () => Promise<unknown>; successMessage?: string }) {
@@ -293,6 +319,7 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
                               <SearchableSelect
                                 value={field.value}
                                 onValueChange={(val) => {
+                                  newCashLine();
                                   field.onChange(val);
                                   const v = availableVehicles?.find((v: Doc<"vehicles">) => v._id === val);
                                   if (v && form.getValues("salePrice") === 0) {
@@ -320,7 +347,7 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
                             <FormControl>
                               <SearchableSelect
                                 value={field.value}
-                                onValueChange={field.onChange}
+                                onValueChange={value => { newCashLine(); field.onChange(value); }}
                                 placeholder={t("SelectCustomer" as any)}
                                 options={customers?.map((c) => ({
                                   value: c._id,
@@ -418,7 +445,8 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>{t("SalePriceJOD" as any)} <span className="text-red-500">*</span></FormLabel>
-                        <FormControl><Input type="number" step="0.01" {...field} /></FormControl>
+                        <FormControl><Input type="number" step={cash ? "0.001" : "0.01"} {...field}
+                          onChange={event => { newCashLine(); field.onChange(event); }} /></FormControl>
                         <FormMessage />
                       </FormItem>
                     )}
@@ -522,7 +550,7 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>{t("FinancingType" as any)}</FormLabel>
-                        <Select onValueChange={field.onChange} defaultValue={field.value} value={field.value}>
+                        <Select onValueChange={value => { newCashLine(); field.onChange(value); }} defaultValue={field.value} value={field.value}>
                           <FormControl>
                             <SelectTrigger><SelectValue placeholder={t("SelectType" as any)} /></SelectTrigger>
                           </FormControl>
@@ -546,6 +574,7 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
                     )}
                   />
                 </div>
+                {unsavedTerms && <p role="status" className="warm-shell showroom text-sm text-(--show-amber-text)">{t("CashPriceSaveDraft")}</p>}
                 <ProfitApprovalNotice approval={profitApproval} />
               </div>
             </div>

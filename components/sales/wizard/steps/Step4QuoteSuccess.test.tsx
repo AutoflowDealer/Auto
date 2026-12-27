@@ -63,6 +63,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
+    useConvex: () => ({ query: vi.fn() }),
     useQuery: (reference: never, args: unknown) => {
       if (args === "skip") return undefined;
       const name = getFunctionName(reference);

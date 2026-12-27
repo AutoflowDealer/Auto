@@ -28,6 +28,7 @@ import { buildWizardQuotePayload } from "../quotePayload";
 import type { QuoteCompletionLock } from "./quoteCompletionLock";
 
 export function Step3Review({
+  cashPriceRequests,
   canChangePayment,
   paymentType,
   wizardData,
@@ -38,6 +39,7 @@ export function Step3Review({
   submission,
   onSuccess,
 }: {
+  cashPriceRequests?: Id<"profitApprovalRequests">[];
   canChangePayment: boolean;
   paymentType: "CASH" | "INSTALLMENT";
   wizardData: any;
@@ -231,6 +233,7 @@ export function Step3Review({
 
         const quoteId = await saveQuote({
           ...quotePayload,
+          ...(paymentType === "CASH" && cashPriceRequests?.length ? { cashPriceRequests } : {}),
           orgId: quotePayload.orgId as Id<"organizations">,
           vehicleId: quotePayload.vehicleId as Id<"vehicles">,
           vehicleItems: quotePayload.vehicleItems as

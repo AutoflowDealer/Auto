@@ -83,6 +83,7 @@ import { applicationProvesFinancing, hasVerifiedFinancingApplication } from "./u
 import { assertFinancedDepositsSurviveParentReversal } from "./utils/depositApplications";
 import { projectDealVehicleProfile } from "./utils/dealVehicleProfile";
 import { planSaleInvoiceReceiptReversal } from "./accounting/invoiceReceiptActivation";
+import { cashPriceEnabled } from "./utils/cashPricePolicy";
 import { assertCashDraftHasNoAccountingHistory, assertCashDraftRevision, cashDraftCorrectionReason, isStandaloneCashDraft, validateCashDraftIdentity } from "./utils/cashDraftCorrection";
 import { listEligibleBanks, requireActiveBankInCurrency } from "./utils/bankAccountGuards";
 import { disposeActiveSaleInvoiceReceipts } from "./accounting/invoiceReceiptDisposition";
@@ -593,6 +594,7 @@ export const create = mutation({
     salePrice: v.number(),
     saleDate: v.number(),
     status: v.literal("COMPLETED"),
+    cashPriceRequestId: v.optional(v.id("profitApprovalRequests")),
     quoteId: v.optional(v.id("quotes")),
     taxRate: v.optional(v.number()),
     taxAmount: v.optional(v.number()),
@@ -664,6 +666,7 @@ export const create = mutation({
           salePrice: args.salePrice,
           saleDate: args.saleDate,
           quoteId: args.quoteId ?? null,
+          cashPriceRequestId: args.cashPriceRequestId,
           taxAmount: args.taxAmount ?? null,
           taxRate: args.taxRate ?? null,
           dealerFees: args.dealerFees ?? null,
@@ -694,16 +697,7 @@ export const create = mutation({
         // as "the same command".
       },
       async () => {
-        // SCRUM-195 M3, DOOR 1. A direct completed sale, no quote wizard — and
-        // `quoteId` is OPTIONAL here, a shape no other door can produce. An
-        // unlineaged manual sale on a held car must refuse: naming no lineage
-        // on a committed vehicle proves nothing, which is the authority's
-        // existing rule. A genuinely free car passes, as a walk-in should.
-        //
-        // Both that check and the root's consumption live inside
-        // `completeSale`'s shared boundary — see utils/saleCompletion.ts.
-        // This door adds nothing of its own, so there is nothing here to
-        // drift from the other three.
+        // Shared completion owns commitment, approval and consumption for walk-ins and linked sales.
         return await completeSale(ctx, { ...args, actorId: user._id });
       }
     );
@@ -880,6 +874,7 @@ export const completeDraft = mutation({
   args: {
     orgId: v.id("organizations"),
     saleId: v.id("sales"),
+    cashPriceRequestId: v.optional(v.id("profitApprovalRequests")),
     depositResolution: v.optional(depositResolutionValidator),
     idempotencyKey: v.string(),
     expectedDraftRevision: v.optional(v.number()),
@@ -924,6 +919,7 @@ export const completeDraft = mutation({
         // draft is being completed and how any held deposit is treated.
         fingerprint: JSON.stringify({
           saleId: args.saleId,
+          cashPriceRequestId: args.cashPriceRequestId,
           depositResolution: args.depositResolution ?? null,
           expectedDraftRevision: args.expectedDraftRevision,
         }),
@@ -939,6 +935,7 @@ export const completeDraft = mutation({
         return await completeExistingSale(ctx, {
           orgId: args.orgId,
           saleId: args.saleId,
+          cashPriceRequestId: args.cashPriceRequestId,
           actorId: user._id,
           depositResolution: args.depositResolution,
           idempotencyKey: args.idempotencyKey,
@@ -1149,6 +1146,9 @@ export const update = mutation({
         throw new ConvexError("This draft's revision could not be verified.");
       }
       patch.draftRevision = revision;
+      if (cashPriceEnabled() && (termsChanged || (patch.financingType && patch.financingType !== sale.financingType))) {
+        patch.cashPriceRevision = revision;
+      }
     }
 
     if (args.status === "CANCELLED" && sale.status !== "CANCELLED") {

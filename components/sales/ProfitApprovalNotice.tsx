@@ -21,7 +21,7 @@ export function useProfitApproval(args: {
   orgId: Id<"organizations"> | null | undefined;
   vehicleId: Id<"vehicles"> | null | undefined;
   salePrice: number;
-  /** False for cash sales and anything else the rule does not cover. */
+  cashIntent?: { customerId: Id<"customers">; lineKey: string; draftId?: Id<"sales"> };
   enabled: boolean;
   /**
    * SCRUM-659: a CASH deal has no profit rule but still cannot proceed on a
@@ -45,6 +45,7 @@ export function useProfitApproval(args: {
           vehicleId: args.vehicleId as Id<"vehicles">,
           salePrice: args.salePrice,
           ...(args.enabled ? {} : { livenessOnly: true }),
+          ...(args.cashIntent ? { cashIntent: args.cashIntent } : {}),
         }
       : "skip"
   );
@@ -58,10 +59,11 @@ export function useProfitApproval(args: {
     verdict?.status === "VEHICLE_DELETED";
   return {
     verdict: active ? verdict : undefined,
-    blocked: !!args.loading || (active && (verdict === undefined || needsApproval)),
+    blocked: !!args.loading || (active && (verdict === undefined || needsApproval || (!!args.cashIntent && (!verdict || verdict.status === "INVALID")))),
     /** The request that approves exactly this price; null while inactive. */
     request: active
-      ? { orgId: args.orgId as Id<"organizations">, vehicleId: args.vehicleId as Id<"vehicles">, salePrice: args.salePrice }
+      ? { orgId: args.orgId as Id<"organizations">, vehicleId: args.vehicleId as Id<"vehicles">, salePrice: args.salePrice,
+          ...(args.cashIntent ? { cashIntent: args.cashIntent } : {}) }
       : null,
   };
 }
@@ -93,7 +95,7 @@ export function ProfitApprovalNotice({ approval }: { approval: ProfitApproval })
     return (
       <p
         role="status"
-        className="flex items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm font-medium text-emerald-700 dark:text-emerald-400"
+        className="flex items-center gap-2 rounded-md border border-profit-positive/30 bg-profit-positive/10 px-3 py-2 text-sm font-medium text-profit-positive"
       >
         <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
         {t("ProfitApprovalApproved" as any)}
@@ -117,19 +119,19 @@ export function ProfitApprovalNotice({ approval }: { approval: ProfitApproval })
   return (
     <div
       role="alert"
-      className="space-y-2 rounded-md border border-red-500/30 bg-red-500/10 px-3 py-3 text-sm text-red-700 dark:text-red-400"
+      className="warm-shell showroom space-y-2 rounded-md border border-(--show-amber-text)/40 bg-(--show-panel) px-3 py-3 text-sm text-(--show-amber-text)"
     >
       <p className="flex items-center gap-2 font-semibold">
         <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
         {t("ProfitApprovalRequiredTitle" as any)}
       </p>
       <p className="leading-relaxed">
-        {t("ProfitApprovalRequiredBody" as any)
+        {request.cashIntent || verdict.margin === undefined || verdict.minimumProfit === undefined ? t("WizardCashPriceReview") : t("ProfitApprovalRequiredBody" as any)
           .replace("{margin}", currency.format(verdict.margin))
           .replace("{minimum}", currency.format(verdict.minimumProfit))}
       </p>
       {verdict.status === "PENDING" ? (
-        <p className="flex items-center gap-2 font-medium text-amber-700 dark:text-amber-400">
+        <p className="flex items-center gap-2 font-medium text-(--show-amber-text)">
           <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
           {t("ProfitApprovalPending" as any)}
         </p>

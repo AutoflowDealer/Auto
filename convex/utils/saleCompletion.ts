@@ -71,6 +71,8 @@ import { isChartInitialized } from "../chartOfAccounts";
 import { toMinorUnits, fromMinorUnits, denominationOf, isValidMinorAmount } from "./money";
 import { requireSupplierAmountMinor, requireTradeInValueMinor } from "./supplierPaymentAmounts";
 import { effectiveCommissionMode } from "./commissionMode";
+import { checkCashLine } from "./cashPriceApproval";
+import { cashPriceEnabled } from "./cashPricePolicy";
 import { assertProfitApproved, saleRequiresMinimumProfit } from "./profitApproval";
 import { assertVehicleNotDeleted, assertVehicleReadyForSale } from "./vehicleLiveness";
 import { computeVehicleCapitalizedCost, vehicleHasCostBasis } from "./vehicleCost";
@@ -116,6 +118,8 @@ type SaleCompletionArgs = {
   cashMovementAt?: number;
   status?: SaleStatus;
   quoteId?: Id<"quotes">;
+  cashPriceRequestId?: Id<"profitApprovalRequests">;
+  cashDraftId?: Id<"sales">;
   applicationId?: Id<"financeApplications">;
   /**
    * The frozen recognition plan for an external financed deal settled through
@@ -211,6 +215,7 @@ export function financedMarginOf(
 }
 
 type PreparedSaleCompletion = {
+  cashGrant?: Awaited<ReturnType<typeof checkCashLine>>;
   vehicle: Doc<"vehicles">;
   customer: Doc<"customers">;
   quote: Doc<"quotes"> | null;
@@ -633,6 +638,7 @@ async function prepareSaleCompletion(
     accrueAtCompletion = commissionAmount != null;
   }
 
+  let cashGrant: PreparedSaleCompletion["cashGrant"];
   if (intent === "COMPLETION") {
     // Amounts first — pure input validation, in the position it already
     // occupied (both completion callers ran it immediately after this
@@ -677,24 +683,20 @@ async function prepareSaleCompletion(
       vehicle,
     });
 
-    // SCRUM-260: the minimum-profit approval, judged here for the same reason
-    // as the check above — every completion door reaches this line — and
-    // against the price this sale is about to persist, not a figure a door or
-    // client derived. After the commitment check so its refusal order holds;
-    // a DRAFT is not a sale and is not gated.
+    // Judge each actual line after commitment checks. Uncommitted drafts can still be saved.
     if (saleRequiresMinimumProfit({ financingType: args.financingType, quote })) {
-      await assertProfitApproved(ctx, {
-        orgId: args.orgId,
-        vehicle,
-        salePrice: args.salePrice,
-        currency,
-        subject: "sale",
+      if (args.cashPriceRequestId) throw new ConvexError("Use a financing approval for this sale.");
+      await assertProfitApproved(ctx, { orgId: args.orgId, vehicle, salePrice: args.salePrice, currency, subject: "sale" });
+    } else if (cashPriceEnabled()) {
+      cashGrant = await checkCashLine(ctx, {
+        vehicle, price: args.salePrice, currency, customerId: args.customerId, actorId: args.actorId,
+        application: financeApplication, quoteId: args.quoteId, draftId: args.cashDraftId, requestId: args.cashPriceRequestId,
       });
-    }
+    } else if (args.cashPriceRequestId) throw new ConvexError("Cash price approval is not available.");
   }
 
   return {
-    vehicle,
+    vehicle, cashGrant,
     customer,
     quote,
     financeApplication,
@@ -1595,16 +1597,11 @@ async function beginSaleCompletionSideEffects(
   // SCRUM-886 round 11, Stage 1: the refusals the caller aims with its own arguments, before anything that depends on the price.
   await refuseUnacceptableTradeIn(ctx, args, prepared);
 
-  // SCRUM-195 M3 — OPEN -> CONSUMED, beside the vehicle status change it
-  // belongs with. This function has exactly two callers, `completeSale` and
-  // `completeExistingSale`, and they are the only two ways a sale becomes
-  // COMPLETED — so stamping the root here is reached by every door for the
-  // same reason the check is, and a per-caller copy could drift.
-  //
-  // The root is stamped with the sale produced by THIS call, so a
-  // multi-vehicle completion cannot cross-stamp one car's root with another
-  // car's sale. `consumedBySaleId` carries the precise provenance; the reason
-  // string is deliberately uniform rather than re-derived from the args.
+  // Consume beside the sale inside the same mutation. A failed later line rolls back both.
+  if (prepared.cashGrant) {
+    const { requestId, cash } = prepared.cashGrant;
+    await ctx.db.patch(requestId, { cash: { ...cash, saleId } });
+  }
   await consumeRootForSale(ctx, {
     orgId: args.orgId,
     vehicleId: args.vehicleId,
@@ -2734,6 +2731,7 @@ export async function completeSalesForLineItems(
 export async function completeExistingSale(
   ctx: MutationCtx,
   args: {
+    cashPriceRequestId?: Id<"profitApprovalRequests">;
     orgId: Id<"organizations">;
     saleId: Id<"sales">;
     actorId: Id<"users">;
@@ -2769,6 +2767,7 @@ export async function completeExistingSale(
   await assertNoSaleLinkedLegacyReceivable(ctx, args.orgId, args.saleId);
 
   const completionArgs: SaleCompletionArgs = {
+    cashPriceRequestId: args.cashPriceRequestId, cashDraftId: sale.quoteId ? undefined : args.saleId,
     orgId: sale.orgId,
     vehicleId: sale.vehicleId,
     customerId: sale.customerId,

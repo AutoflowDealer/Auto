@@ -235,6 +235,15 @@ export const dealerConfigurationTables = {
     // SCRUM-260: the server-computed priced state this request asks approval
     // for (see convex/utils/profitApproval.ts). An approval authorizes exactly
     // these values; rows written before them carry none and authorize nothing.
+    cash: v.optional(v.object({
+      customerId: v.id("customers"),
+      lineKey: v.string(),
+      revision: v.number(),
+      quoteId: v.optional(v.id("quotes")),
+      draftId: v.optional(v.id("sales")),
+      draftRevision: v.optional(v.number()),
+      saleId: v.optional(v.id("sales")),
+    })),
     salePriceMinor: v.optional(v.number()),
     listPriceMinor: v.optional(v.number()),
     minimumProfitMinor: v.optional(v.number()),
@@ -270,6 +279,8 @@ export const dealerConfigurationTables = {
     .index("by_status", ["status"])
     // SCRUM-260: the approval lookup for one priced state. Rows written
     // before SCRUM-260 carry no salePriceMinor and are never matched.
+    .index("by_cash_line", ["orgId", "vehicleId", "salespersonId", "cash.lineKey"])
+    .index("by_cash_quote", ["orgId", "cash.quoteId", "vehicleId"])
     .index("by_org_vehicle_salePrice", ["orgId", "vehicleId", "salePriceMinor"])
     // SCRUM-100. `by_org` + a post-read `.filter(status === "PENDING")` reads
     // every request the org ever created and discards most of them; these rows

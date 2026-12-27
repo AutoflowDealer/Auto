@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { cashPriceEnabled } from "@/convex/utils/cashPricePolicy";
 import { useConvex } from "convex/react";
 import { customerQuotePaymentType, customerQuoteTotalAmount } from "@/components/customers/customerQuotePresentation";
 import type { Wording } from "@/components/dashboard/showroom/wording";
@@ -35,11 +36,11 @@ export function usePrintQuote(orgId: Id<"organizations">, { t, locale }: Wording
   async function read({ quoteId, customerId, car }: Asked): Promise<Sheet> {
     if (!customerId) throw new Error("The quote has no customer to print it for");
     const [quote, customer, logoUrl] = await Promise.all([
-      convex.query(api.quotes.get, { orgId, quoteId }),
+      convex.query(api.quotes.get, { orgId, quoteId, ...(cashPriceEnabled() ? { forIssue: true } : {}) }),
       convex.query(api.customers.get, { orgId, customerId }),
       convex.query(api.orgSettings.getLogoUrl, { orgId }),
     ]);
-    if (!customer) throw new Error("The customer could not be read");
+    if (!customer || quote.customerId !== customerId) throw new Error("The customer could not be read");
     const lines = quote.vehicleItems ?? [{ vehicleId: quote.vehicleId, unitPrice: quote.vehiclePrice }];
     const vehicles = await Promise.all(
       lines.map(async ({ vehicleId, unitPrice }) => ({

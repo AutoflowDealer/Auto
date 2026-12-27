@@ -20,8 +20,9 @@ import {
 } from "@/test-utils/saleWizardServer";
 import type { WizardData } from "./wizard/types";
 
-const stubs = vi.hoisted(() => ({ locale: "en" as "en" | "ar" }));
+const stubs = vi.hoisted(() => ({ cash: false, locale: "en" as "en" | "ar" }));
 
+vi.mock("@/convex/utils/cashPricePolicy", () => ({ cashPriceEnabled: () => stubs.cash }));
 vi.mock("convex/react", async () => (await import("@/test-utils/saleWizardServer")).convexReact);
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org_1" }) }));
 vi.mock("@/components/providers/LanguageProvider", () => ({
@@ -77,6 +78,7 @@ afterEach(() => {
   toast.dismiss();
   cleanup();
   stubs.locale = "en";
+  stubs.cash = false;
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -84,6 +86,33 @@ afterEach(() => {
 });
 
 describe("the four steps", () => {
+  test.each(["en", "ar"] as const)("cash approval in %s stays with its buyer and is included on issue", async locale => {
+    stubs.locale = locale;
+    stubs.cash = true;
+    let answer: { status: string; requestId?: string } = { status: "REQUIRED" };
+    saleServer.answers["approvals:profitApprovalStatus"] = ({ cashIntent }) => cashIntent ? answer : verdict("NOT_REQUIRED");
+    saleServer.mutations["quotes:saveQuote"] = async () => "quote_1";
+    saleServer.mutations["approvals:requestProfitApproval"] = async () => "grant_1";
+    const props = { resumeDraft: stored({ ...CAR, cashLines: [{ vehicleId: CAR.vehicleId, lineKey: "line_1" }] }, { paymentType: "CASH" }) };
+    const view = open(props);
+    expect(goOn().disabled).toBe(true);
+    expect(screen.getByTestId("price-approval").textContent).toContain(words("WizardCashPriceReview"));
+    await act(async () => press(words("WizardProfitApprovalRequestAction")));
+    const [request] = saleServer.to("approvals:requestProfitApproval");
+    expect(request).toMatchObject({ cashIntent: { customerId: props.resumeDraft.selectedCustomerId, lineKey: "line_1" } });
+    expect(request).not.toHaveProperty("wizardSnapshot");
+    answer = { status: "PENDING", requestId: "grant_1" };
+    view.rerender(wizard(props));
+    expect(goOn().disabled).toBe(true);
+    expect(screen.getByText(words("WizardProfitApprovalPending"))).toBeTruthy();
+    answer = { status: "APPROVED", requestId: "grant_1" };
+    view.rerender(wizard(props));
+    expect(goOn().disabled).toBe(false);
+    fireEvent.click(goOn());
+    await act(async () => press(words("GenerateQuote")));
+    expect(saleServer.to("quotes:saveQuote")).toMatchObject([{ cashPriceRequests: ["grant_1"] }]);
+  });
+
   test("a cash review can switch to finance and return to review without saving a quote", () => {
     open({ resumeDraft: stored(CAR, { paymentType: "CASH" }) });
     press(words("WizReviewPayment"));

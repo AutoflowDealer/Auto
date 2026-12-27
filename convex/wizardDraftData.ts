@@ -15,6 +15,7 @@ export const wizardDraftDataValidator = v.object({
   manualIncludesCommissionInDebt: v.optional(v.boolean()),
   recipientName: v.optional(v.string()),
   customerStatuses: v.optional(v.array(v.string())),
+  cashLines: v.optional(v.array(v.object({ vehicleId: v.string(), lineKey: v.string() }))),
   leadId: v.optional(v.string()),
   vehicleItems: v.optional(v.array(v.object({ vehicleId: v.string(), unitPrice: v.number() }))),
 });

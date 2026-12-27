@@ -87,6 +87,9 @@ export function profitDecision(
   const listPriceMinor = toMinorUnits(vehicle.sellingPrice, currency);
   const minimumProfitMinor = toMinorUnits(minimumProfit, currency);
   const marginMinor = salePriceMinor - listPriceMinor;
+  if (minimumProfitMinor < 0 || !Number.isSafeInteger(marginMinor)) {
+    throw new ConvexError("Check the vehicle price and minimum profit.");
+  }
   return {
     salePriceMinor,
     listPriceMinor,
@@ -116,7 +119,7 @@ export function independentPriceActor(requester: Id<"users">, actor?: Id<"users"
 }
 
 export function priceApproved(request: Doc<"profitApprovalRequests">): boolean {
-  return request.status === "APPROVED" && independentPriceActor(request.salespersonId, request.approvedBy);
+  return request.status === "APPROVED" && request.supersededAt === undefined && independentPriceActor(request.salespersonId, request.approvedBy);
 }
 
 /**
@@ -140,7 +143,7 @@ export async function requestsForTerms(
     )
     .order("desc")
     .collect();
-  return requests.filter((request) => requestMatchesTerms(request, terms));
+  return requests.filter((request) => !request.cash && requestMatchesTerms(request, terms));
 }
 
 /**

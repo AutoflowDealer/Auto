@@ -10,6 +10,8 @@ import { CustomerRecordRead } from "@/components/sales/wizard/components/Custome
 import { StepFooter, WizardFrame } from "@/components/sales/wizard/components/WizardFrame";
 import { draftWords } from "@/components/sales/wizard/draftWords";
 import { useDraftCleanup, type DraftRevision, type HeldRevision } from "@/components/sales/wizard/hooks/useDraftCleanup";
+import { cashPriceEnabled } from "@/convex/utils/cashPricePolicy";
+import { PriceApproval } from "./wizard/components/PriceApproval";
 import { useSaleFacts } from "@/components/sales/wizard/hooks/useSaleFacts";
 import {
   effectivePayment,
@@ -209,6 +211,13 @@ function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLin
 
   const [draft, dispatch] = useReducer(saleDraftReducer, opening.draft);
   const [payment, setPayment] = useState(opening.payment);
+  // Keys locate requests on resume. Only a server-verified grant authorizes a price.
+  const [lines, setLines] = useState(() => cashPriceEnabled() ? opening.draft.lines.map(({ vehicleId }) => ({
+    vehicleId, lineKey: opening.draft.cashLines?.find(l => l.vehicleId === vehicleId)?.lineKey ?? crypto.randomUUID(),
+  })) : undefined);
+  function renewLines() {
+    if (lines) setLines(draft.lines.map(({ vehicleId }) => ({ vehicleId, lineKey: crypto.randomUUID() })));
+  }
   const { customerId, customer, state: customerState, setRecord, select, markUnreadable } = useSaleCustomer(opening.customerId);
   const [seed, setSeed] = useState(openedSeed);
   const [unpricedVehicleId, setUnpricedVehicleId] = useState(unpricedLink);
@@ -232,7 +241,9 @@ function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLin
   const working = submitting || pendingSources > 0;
   const savedRevision = useRef<HeldRevision>(Promise.resolve(openedRevision));
 
-  const sale = useMemo(() => ({ draft, payment, customerId }), [draft, payment, customerId]);
+  const sale = useMemo(() => ({
+    draft: { ...draft, cashLines: lines }, payment, customerId,
+  }), [draft, payment, customerId, lines]);
   const facts = useSaleFacts(orgId, sale, customerState);
   const { types } = facts;
   const progress = readiness(sale, facts);
@@ -278,6 +289,16 @@ function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLin
     if ((action.type === "setLine" && action.index === 0) || (action.type === "setPrice" && action.vehicleId === unpricedVehicleId)) {
       setUnpricedVehicleId(undefined);
     }
+    if (lines) {
+      const next = saleDraftReducer(draft, action);
+      if (next.lines !== draft.lines) {
+        setLines(next.lines.map(({ vehicleId, unitPrice }) => {
+          const same = draft.lines.some(line => line.vehicleId === vehicleId && line.unitPrice === unitPrice);
+          const previous = same && lines.find(line => line.vehicleId === vehicleId);
+          return previous || { vehicleId, lineKey: crypto.randomUUID() };
+        }));
+      }
+    }
     setTouched(true);
     dispatch(action);
   }
@@ -291,6 +312,7 @@ function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLin
   }
   function choose(chosen: PaymentType) {
     edit({ type: chosen === "CASH" ? "clearFinance" : "startFinance" });
+    if (chosen !== pays) renewLines();
     setPayment(chosen);
     setAsking(false);
     if (chosen === "CASH") setStep(3);
@@ -421,12 +443,17 @@ function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLin
         ))}
       {step === 3 && (
         <CustomerStep
+          approvalBlocked={Boolean(lines && customer && pays === "CASH" && (progress.blockers[1] || progress.blockers[3]))}
+          approvals={lines && customer && pays === "CASH" && facts.verdicts.map((verdict, index) =>
+            verdict.cashIntent && <PriceApproval key={verdict.cashIntent.lineKey} draft={draft} verdict={verdict} cashLine={index + 1} />
+          )}
           customer={customer}
           pending={customerState === "pending"}
           unavailable={customerState === "unavailable"}
           recipientName={draft.recipientName ?? ""}
           onSelect={(chosen) => {
             setTouched(true);
+            if (customerId !== chosen?._id) renewLines();
             if (customerId && customerId !== chosen?._id) dispatch({ type: "releaseCustomer" });
             select(chosen);
           }}
@@ -442,6 +469,7 @@ function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLin
       )}
       {step === 4 && customer && pays && !financeUnavailable && (
         <Step3Review
+          cashPriceRequests={facts.verdicts.flatMap(v => v.cashIntent && v.status === "APPROVED" && v.requestId ? [v.requestId] : [])}
           canChangePayment={financed || (!isSeveralCars(draft) && types?.includes("INSTALLMENT") === true)}
           paymentType={pays}
           wizardData={stored.wizardData}

@@ -17,7 +17,8 @@ import { PERMISSIONS } from "@/convex/utils/permissions";
 import { ConsignedSettlementSection } from "../../ConsignedSettlementSection";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
-import { useQuery, useMutation } from "convex/react";
+import { cashPriceEnabled } from "@/convex/utils/cashPricePolicy";
+import { useQuery, useMutation, useConvex } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { toast } from "@/components/ui/sonner";
@@ -119,6 +120,7 @@ export function Step4QuoteSuccess({
   const isCompletingSale = completion.busy === "SALE";
   const completeSaleIdempotencyKeyRef = useRef<string | null>(null);
   const completeFromQuote = useMutation(api.sales.completeFromQuote);
+  const convex = useConvex();
   const markQuoteShared = useMutation(api.quotes.updateQuoteStatus);
   const quote = useQuery(
     api.quotes.get,
@@ -310,6 +312,15 @@ export function Step4QuoteSuccess({
   };
 
   const handleDownload = async () => {
+    if (cashPriceEnabled() && paymentType === "CASH") {
+      if (!activeOrgId) return;
+      try {
+        await convex.query(api.quotes.get, { orgId: activeOrgId, quoteId, forIssue: true });
+      } catch (error) {
+        toast.error(getLocalizedErrorMessage(error, t));
+        return;
+      }
+    }
     const saved = await downloadElementAsPdf("pdf-quote-content", `Quote_${selectedCustomer.firstName}.pdf`);
 
     // Downloading the quote means it's being handed to the customer — mark it

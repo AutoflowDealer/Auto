@@ -9,7 +9,7 @@ test("SCRUM-862: draft DTO keeps all durable values and canonical rows through t
   const durable: WizardData = { vehicleId: "vehicle-a", vehiclePrice: 0, desiredProfit: 0, downPayment: 0, termMonths: 0,
     selectedCompanyId: "OTHER", manualProfitRate: 0, manualInsuranceRate: 0, manualExecutionCommission: 0,
     manualExecutionFees: 0, manualIncludesCommissionInDebt: false, recipientName: "", customerStatuses: [],
-    leadId: "lead-a", vehicleItems: [{ vehicleId: "vehicle-a", unitPrice: 0 }, { vehicleId: "vehicle-a", unitPrice: 0 }] };
+    cashLines: [{ vehicleId: "vehicle-a", lineKey: "intent-a" }], leadId: "lead-a", vehicleItems: [{ vehicleId: "vehicle-a", unitPrice: 0 }, { vehicleId: "vehicle-a", unitPrice: 0 }] };
   const source = { ...durable, sourceLikeVehicle: { make: "Synthetic seed" }, unrelated: true,
     vehicleItems: durable.vehicleItems?.map(item => ({ ...item, unrelated: true })) };
   const dto = toStored(fromStored(source));

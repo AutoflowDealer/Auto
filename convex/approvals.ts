@@ -1,7 +1,9 @@
 import { v, ConvexError } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
-import { Doc, Id } from "./_generated/dataModel";
+import type { Doc } from "./_generated/dataModel";
+import { cashPriceEnabled } from "./utils/cashPricePolicy";
+import { cashIntent, cashTerms, checkCashDecision, sameCashTerms } from "./utils/cashPriceApproval";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { AppErrorCode, type AppErrorData, throwAppError } from "./utils/errors";
 import { PERMISSIONS } from "./utils/permissions";
@@ -66,15 +68,13 @@ export const requestProfitApproval = mutation({
     requestedProfit: v.optional(v.number()),
     minimumProfit: v.optional(v.number()),
     wizardSnapshot: wizardSnapshotValidator,
+    cashIntent: v.optional(cashIntent),
   },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_VEHICLES]);
 
     // Verify the vehicle belongs to this org
-    const vehicle = await ctx.db.get(args.vehicleId);
-    if (!vehicle || vehicle.orgId !== args.orgId) {
-      throw new ConvexError("Vehicle not found in this organization.");
-    }
+    const vehicle = await requireOwnedRow(ctx, args.orgId, "vehicles", args.vehicleId, "Vehicle not found in this organization.");
     // SCRUM-641 (D-35): no new approval authority for a deleted car.
     assertVehicleNotDeleted(vehicle);
 
@@ -84,6 +84,10 @@ export const requestProfitApproval = mutation({
       throw new ConvexError("This price already meets the vehicle's minimum profit, so it needs no approval.");
     }
 
+    if (args.cashIntent && (args.wizardSnapshot || args.salePrice === undefined)) {
+      throw new ConvexError("Request a cash price for one vehicle.");
+    }
+    const cash = args.cashIntent ? await cashTerms(ctx, vehicle, args.cashIntent, decision) : undefined;
     // Existing pending requests for this vehicle and user.
     //
     // ⚠️ This is a dedup lookup whose result is PATCHED, so an unscoped read
@@ -115,23 +119,24 @@ export const requestProfitApproval = mutation({
     // price they never saw. An identical re-request returns the same row; any
     // other replaces it, and the replaced row is closed as superseded — with no
     // rejection notice, because nobody rejected it.
-    const pending = (
+    const candidates = (
       await ctx.db
         .query("profitApprovalRequests")
-        .withIndex("by_org_vehicle_salesperson", (q) =>
-          q.eq("orgId", args.orgId).eq("vehicleId", args.vehicleId).eq("salespersonId", user._id)
+        .withIndex("by_cash_line", (q) =>
+          q.eq("orgId", args.orgId).eq("vehicleId", args.vehicleId).eq("salespersonId", user._id).eq("cash.lineKey", cash?.lineKey)
         )
         .collect()
-    ).filter((request) => request.status === "PENDING");
+    ).filter(request => request.status === "PENDING" ||
+      (cash && request.cash && !request.cash.quoteId && !request.cash.saleId && priceApproved(request)));
 
-    const identical = pending.find(
-      (request) => requestMatchesTerms(request, decision) && sameSnapshot(request.wizardSnapshot, args.wizardSnapshot)
+    const identical = candidates.find(
+      (request) => sameCashTerms(request.cash, cash) && requestMatchesTerms(request, decision) && sameSnapshot(request.wizardSnapshot, args.wizardSnapshot)
     );
     if (identical) return identical._id;
 
     const now = Date.now();
-    for (const request of pending) {
-      await ctx.db.patch(request._id, { status: "REJECTED", supersededAt: now });
+    for (const request of candidates) {
+      await ctx.db.patch(request._id, { ...(request.status === "PENDING" ? { status: "REJECTED" as const } : {}), supersededAt: now });
     }
 
     const actorName = await getActorName(ctx);
@@ -148,6 +153,7 @@ export const requestProfitApproval = mutation({
       currency,
       salespersonId: user._id,
       status: "PENDING",
+      cash,
       createdAt: now,
       wizardSnapshot: args.wizardSnapshot,
     });
@@ -198,7 +204,8 @@ export const checkPendingApproval = query({
 
     // Sort by createdAt desc to get the most recent one
     requests.sort((a, b) => b.createdAt - a.createdAt);
-    const latest = requests[0];
+    const latest = requests.find(row => !row.cash);
+    if (!latest) return null;
     return latest.status === "APPROVED" && !priceApproved(latest) ? null : latest;
   },
 });
@@ -214,10 +221,9 @@ export const profitApprovalStatus = query({
     orgId: v.id("organizations"),
     vehicleId: v.id("vehicles"),
     salePrice: v.number(),
-    // SCRUM-659: a CASH deal has no profit rule but still cannot proceed on a
-    // deleted car. True answers only the liveness question: VEHICLE_DELETED, or
-    // NOT_REQUIRED, and never REQUIRED/PENDING/REJECTED.
+    // Older clients and the pilot check liveness only. Enabled cash intents require an identified buyer.
     livenessOnly: v.optional(v.boolean()),
+    cashIntent: v.optional(cashIntent),
   },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_VEHICLES]);
@@ -233,12 +239,24 @@ export const profitApprovalStatus = query({
     } catch {
       return { status: "INVALID" as const };
     }
-    const figures = {
+    const figures = args.cashIntent ? {} : {
       margin: fromMinorUnits(decision.marginMinor, currency),
       minimumProfit: fromMinorUnits(decision.minimumProfitMinor, currency),
     };
-    if (!decision.required || args.livenessOnly === true) return { status: "NOT_REQUIRED" as const, ...figures };
+    if (!decision.required || ((args.livenessOnly || args.cashIntent) && !(args.cashIntent && cashPriceEnabled()))) return { status: "NOT_REQUIRED" as const, ...figures };
 
+    if (args.cashIntent) {
+      const terms = await cashTerms(ctx, vehicle, args.cashIntent, decision);
+      const latest = await ctx.db.query("profitApprovalRequests")
+        .withIndex("by_cash_line", q => q.eq("orgId", args.orgId).eq("vehicleId", args.vehicleId)
+          .eq("salespersonId", user._id).eq("cash.lineKey", terms.lineKey)).order("desc").first();
+      const mine = latest && latest.supersededAt === undefined && sameCashTerms(latest.cash, terms) &&
+        requestMatchesTerms(latest, decision) ? latest : null;
+      if (mine && (mine.status !== "APPROVED" || priceApproved(mine))) {
+        return { status: mine.status, requestId: mine._id, ...figures };
+      }
+      return { status: "REQUIRED" as const, ...figures };
+    }
     const matching = await requestsForTerms(ctx, args.orgId, vehicle._id, decision);
     if (matching.some(priceApproved)) {
       return { status: "APPROVED" as const, ...figures };
@@ -295,6 +313,9 @@ export const respondToApproval = mutation({
       });
     }
 
+    if (args.status === "APPROVED" && request.cash && vehicleInOrg) {
+      await checkCashDecision(ctx, request, vehicleInOrg);
+    }
     await ctx.db.patch(args.requestId, {
       status: args.status,
       approvedBy: user._id,
@@ -361,7 +382,7 @@ export const listPendingApprovals = query({
 
     // Map to include salesperson details and vehicle details
     const enriched = await Promise.all(
-      requests.map(async (req) => {
+      requests.map(async ({ cash: _cash, ...req }) => {
         const salesperson = await ctx.db.get(req.salespersonId);
         const vehicle = await ctx.db.get(req.vehicleId);
         // Same fail-closed rule as `listMyPendingApprovals`, and this one has
@@ -491,7 +512,7 @@ export const listMyPendingApprovals = query({
     // Sorting a set already bounded to one salesperson's last seven days is
     // cheap; changing what the salesperson sees is not.
     const recent = recentInOrg
-      .filter(r => r.status === "PENDING" || priceApproved(r))
+      .filter(r => !r.cash && (r.status === "PENDING" || priceApproved(r)))
       .sort((a, b) => a._creationTime - b._creationTime);
 
     const enriched = await Promise.all(recent.map(async (r) => {

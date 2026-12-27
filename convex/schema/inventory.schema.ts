@@ -27,6 +27,7 @@ export const inventoryTables = {
     landedCostTotal: v.optional(v.number()),
     minimumProfit: v.optional(v.number()), // Preset minimum profit required
     sellingPrice: v.number(),
+    priceRevision: v.optional(v.number()), // Internal invalidation counter for a price decision.
     status: v.union(
       v.literal("AVAILABLE"),
       v.literal("RESERVED"),

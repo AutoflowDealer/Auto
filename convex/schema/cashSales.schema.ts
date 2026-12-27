@@ -14,6 +14,7 @@ export const cashSalesTables = {
     saleDate: v.number(), // timestamp
     status: v.union(v.literal("PENDING"), v.literal("COMPLETED"), v.literal("CANCELLED")),
     draftRevision: v.optional(v.number()),
+    cashPriceRevision: v.optional(v.number()),
     idempotencyKey: v.optional(v.string()),
 
     // Deal Structuring Fields

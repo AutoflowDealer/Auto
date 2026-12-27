@@ -20,20 +20,21 @@ export const warnPanel =
 
 /**
  * The price below the lowest allowed: what the server said about exactly this
- * car at this price, and the request a manager answers. It names no customer:
- * an approval belongs to a car and a price.
+ * car at this price. Cash requests also belong to one buyer and transaction.
  */
-export function PriceApproval({ verdict, draft, note }: Readonly<{
+export function PriceApproval({ verdict, draft, note, cashLine }: Readonly<{
   verdict: CarVerdict | undefined;
   draft: SaleDraft;
   note?: string;
+  cashLine?: number;
 }>) {
   const { t } = useLanguage();
   const { activeOrgId } = useOrg();
   const money = useMoneyDisplay();
   const requestApproval = useMutation(api.approvals.requestProfitApproval);
   const [requesting, setRequesting] = useState(false);
-  if (!verdict || verdict.livenessOnly) return null;
+  if (!verdict || (verdict.livenessOnly && !cashLine) || (cashLine && !verdict.cashIntent)) return null;
+  const label = cashLine ? interpolate(t("WizardCashPriceLine"), { line: String(cashLine), price: money.format(verdict.salePrice) }) : null;
 
   const figures = {
     margin: verdict.margin === undefined ? "" : money.format(verdict.margin),
@@ -41,9 +42,9 @@ export function PriceApproval({ verdict, draft, note }: Readonly<{
   };
   if (verdict.status === "APPROVED")
     return (
-      <div role="status" className="rounded-[18px] bg-[#eaf3ee] p-4 dark:bg-[#1a2b22]">
-        <p className="font-extrabold text-[#2c664c] dark:text-[#93d3b2]">{t("WizardProfitApprovedTitle")}</p>
-        <p className="text-[0.9375rem]">{interpolate(t("WizardProfitApprovedBody"), figures)}</p>
+      <div role="status" className="rounded-[18px] bg-profit-positive/10 p-4">
+        <p className="font-extrabold text-profit-positive">{t("WizardProfitApprovedTitle")}</p>
+        <p className="text-[0.9375rem]">{label ?? interpolate(t("WizardProfitApprovedBody"), figures)}</p>
       </div>
     );
   if (verdict.status !== "REQUIRED" && verdict.status !== "PENDING" && verdict.status !== "REJECTED") return null;
@@ -56,7 +57,7 @@ export function PriceApproval({ verdict, draft, note }: Readonly<{
         orgId: activeOrgId as Id<"organizations">,
         vehicleId: asked.vehicleId as Id<"vehicles">,
         salePrice: asked.salePrice,
-        wizardSnapshot: {
+        ...(asked.cashIntent ? { cashIntent: asked.cashIntent } : { wizardSnapshot: {
           paymentType: "INSTALLMENT",
           vehiclePrice: saleTotal(draft),
           desiredProfit: 0,
@@ -68,7 +69,7 @@ export function PriceApproval({ verdict, draft, note }: Readonly<{
           manualExecutionCommission: draft.manualExecutionCommission || 0,
           manualExecutionFees: draft.manualExecutionFees,
           manualIncludesCommissionInDebt: draft.manualIncludesCommissionInDebt ?? true,
-        },
+        } }),
       });
     } catch (error) {
       console.error("requestProfitApproval failed", error);
@@ -83,7 +84,8 @@ export function PriceApproval({ verdict, draft, note }: Readonly<{
   return (
     <section data-testid="price-approval" role="status" className={warnPanel}>
       <p className="text-xl font-extrabold text-(--show-amber-text)">{t("WizardProfitApprovalRequiredTitle")}</p>
-      <p className="mt-1">{interpolate(t("WizardProfitApprovalRequiredBody"), figures)}</p>
+      {label && <p className="mt-1 font-bold">{label}</p>}
+      <p className="mt-1">{label ? t("WizardCashPriceReview") : interpolate(t("WizardProfitApprovalRequiredBody"), figures)}</p>
       {note && <p className="mt-1 text-muted-foreground">{note}</p>}
       {verdict.status === "PENDING" ? (
         <p className="mt-3 font-bold">{t("WizardProfitApprovalPending")}</p>
