@@ -7,6 +7,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { getFunctionName } from "convex/server";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import type { Id } from "@/convex/_generated/dataModel";
+import {
+  failedShadowReply as failed,
+  shadowReply as reply,
+  shadowVehicleFacts as FACTS,
+} from "@/test-utils/leadShadowReplyViewFixture";
 
 type Page = { results: unknown[]; status: string };
 
@@ -46,43 +51,6 @@ import { toast } from "@/components/ui/sonner";
 
 const ORG_ID = "org1" as Id<"organizations">;
 const RATE = "aiAdmin:rateLeadAgentShadowReply";
-
-const FACTS = {
-  vin: "KNACB81CGN5000001",
-  status: "AVAILABLE",
-  mileage: 45200,
-  color: "White",
-  transmission: "Automatic",
-  inspectionPassed: true,
-};
-
-function reply(over: Record<string, unknown> = {}) {
-  return {
-    _id: "r1",
-    _creationTime: Date.UTC(2026, 11, 20, 9, 30),
-    platform: "instagram",
-    customerName: "Rana Example",
-    customerKey: "customer-1",
-    vehicleLabel: "2022 Kia Niro",
-    vehicleFacts: FACTS,
-    status: "recorded",
-    locale: "en",
-    intents: ["availability"],
-    replyText: "The 2022 Kia Niro is still with us.",
-    ...over,
-  };
-}
-
-const failed = (over: Record<string, unknown> = {}) => ({
-  _id: "f1",
-  _creationTime: Date.UTC(2026, 11, 20, 9, 0),
-  platform: "facebook",
-  customerName: "Sami Example",
-  customerKey: "customer-2",
-  status: "failed",
-  failureReason: "timeout",
-  ...over,
-});
 
 const done = (...results: unknown[]): Page => ({ results, status: "Exhausted" });
 const show = () => render(<LeadShadowReplies orgId={ORG_ID} />);
