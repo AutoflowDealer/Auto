@@ -1,25 +1,31 @@
 "use client";
 
 import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useConvexAuth, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { AdminShell } from "@/components/admin/AdminShell";
+import { AccessDenied } from "@/components/ui/access-denied";
 import { Toaster } from "@/components/ui/sonner";
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const { isAuthenticated, isLoading: authLoading } = useConvexAuth();
   const isSuperAdmin = useQuery(api.adminAuth.isSuperAdmin, isAuthenticated ? {} : "skip");
 
   const isLoading = authLoading || (isAuthenticated && isSuperAdmin === undefined);
+  const showLeadReviewDenial = isAuthenticated && isSuperAdmin === false &&
+    /^\/admin\/organizations\/[^/]+\/lead-agent\/?$/.test(pathname ?? "");
 
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || showLeadReviewDenial) return;
     if (!isAuthenticated || !isSuperAdmin) {
       router.replace("/dashboard");
     }
-  }, [isLoading, isAuthenticated, isSuperAdmin, router]);
+  }, [isLoading, showLeadReviewDenial, isAuthenticated, isSuperAdmin, router]);
+
+  if (showLeadReviewDenial) return <AccessDenied variant="page" />;
 
   if (isLoading || !isAuthenticated || !isSuperAdmin) {
     return (
