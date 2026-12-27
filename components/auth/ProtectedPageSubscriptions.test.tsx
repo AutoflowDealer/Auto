@@ -11,6 +11,7 @@ import MarketplaceRequestsPage from "@/app/(dashboard)/[orgId]/marketplace/reque
 import LeadsPage from "@/app/(dashboard)/[orgId]/leads/page";
 import SocialInboxPage from "@/app/(dashboard)/[orgId]/social-inbox/page";
 import TeamPage from "@/app/(dashboard)/[orgId]/team/page";
+import MemberRoute from "@/app/(dashboard)/[orgId]/team/[membershipId]/page";
 import CustomersPage from "@/app/(dashboard)/[orgId]/customers/page";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
@@ -71,9 +72,14 @@ const pages = [
   { name: "social-inbox", permission: "view:leads", Page: SocialInboxPage, deniedRoles: ["ACCOUNTANT", "SENIOR_ACCOUNTANT"] },
 ] as const;
 
+/** An already settled address: React reads `status` and `value`, so the page is drawn without waiting. */
+const address = Object.assign(Promise.resolve({ membershipId: "m-1" }), { status: "fulfilled", value: { membershipId: "m-1" } });
+const OnePersonPage = () => <MemberRoute params={address} />;
+
 // Every default role holds these two permissions, so only a custom role can lack them.
 const customRolePages = [
   { name: "team", permission: "view:users", Page: TeamPage },
+  { name: "one person of the team", permission: "view:users", Page: OnePersonPage },
   { name: "customers", permission: "view:customers", Page: CustomersPage },
 ] as const;
 

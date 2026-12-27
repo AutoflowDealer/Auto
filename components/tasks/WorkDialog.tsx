@@ -30,6 +30,8 @@ export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose
 }>) {
   const { t, isRtl } = useLanguage();
   const [saving, setSaving] = useState(false);
+  // `saving` reaches a second press only once the page is drawn again; this reaches it at once.
+  const busy = useRef(false);
   const [refused, setRefused] = useState(0);
   const content = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(returnTo);
@@ -37,9 +39,13 @@ export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!onSubmit || saving) return;
+    if (!onSubmit || busy.current) return;
+    busy.current = true;
     setSaving(true);
-    const saved = await onSubmit().finally(() => setSaving(false));
+    const saved = await onSubmit().finally(() => {
+      busy.current = false;
+      setSaving(false);
+    });
     if (saved) onClose();
     else setRefused((count) => count + 1);
   }

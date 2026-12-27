@@ -1,0 +1,88 @@
+"use client";
+import { useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { PageHead } from "@/components/page-kit/PageFrame";
+import { mainButton, outlineButton } from "@/components/page-kit/styles";
+import { useLanguage } from "@/components/providers/LanguageProvider";
+import { useOrg } from "@/components/providers/OrgProvider";
+import type { Id } from "@/convex/_generated/dataModel";
+import { usePermissions } from "@/hooks/use-permissions";
+import { PERMISSIONS as P } from "@/lib/permissions";
+import { AddPersonDialog, isFull } from "./AddPersonDialog";
+import { RolesView } from "./RolesView";
+import type { Me, SideRead, Usage } from "./teamFacts";
+import { TeamList } from "./TeamList";
+import { TeamNow } from "./TeamNow";
+import { TeamBones, TeamFrame } from "./TeamParts";
+import { usePeople, useRoles, useSeats } from "./useTeamReads";
+
+export function TeamPage() {
+  const { activeOrgId } = useOrg();
+  const { membership } = usePermissions();
+  const tab = useSearchParams().get("tab");
+  if (!activeOrgId || !membership) return null;
+  if (tab === "roles" && membership.isSystemOwnerRole) return <RolesView orgId={activeOrgId} />;
+  return <Team key={activeOrgId} orgId={activeOrgId} me={membership} />;
+}
+
+type Shared = Readonly<{ orgId: Id<"organizations">; me: Me; manage: boolean; seats: SideRead<Usage>; onAdd: () => void }>;
+
+/** The window for adding someone is kept outside the list, so a failed list does not empty it. */
+function Team({ orgId, me }: Pick<Shared, "orgId" | "me">) {
+  const { t } = useLanguage();
+  const [adding, setAdding] = useState(false);
+  const manage = me.permissions.includes(P.MANAGE_USERS);
+  const seats = useSeats(orgId, manage);
+  return (
+    <>
+      <TeamFrame title={t("CrewTitle")} failed={t("CrewFailed")}>
+        <Everyone orgId={orgId} me={me} manage={manage} seats={seats} onAdd={() => setAdding(true)} />
+      </TeamFrame>
+      {adding && manage && <Adding orgId={orgId} me={me} seats={seats} onClose={() => setAdding(false)} />}
+    </>
+  );
+}
+
+function Adding(props: Omit<Shared, "manage" | "onAdd"> & Readonly<{ onClose: () => void }>) {
+  return <AddPersonDialog {...props} roles={useRoles(props.orgId)} />;
+}
+
+function Everyone({ orgId, me, manage, seats, onAdd }: Shared) {
+  const { t, locale } = useLanguage();
+  const said = { t, locale };
+  const { people, whole } = usePeople(orgId);
+  // The warm panel then has the page's one main button: to add the first person, or to make room.
+  const panelLeads = whole && ((people.length === 1 && !isFull(seats)) || (isFull(seats) && me.isSystemOwnerRole));
+  return (
+    <>
+      <PageHead
+        title={t("CrewTitle")}
+        note={t("CrewNote")}
+        action={
+          <div className="flex flex-wrap gap-2.5 empty:hidden">
+            {manage && (
+              <button type="button" aria-haspopup="dialog" onClick={onAdd} className={panelLeads ? outlineButton : mainButton}>
+                {t("CrewAdd")}
+              </button>
+            )}
+            {me.isSystemOwnerRole && (
+              <Link href={`/${orgId}/team?tab=roles`} className={outlineButton}>
+                {t("CrewRoles")}
+              </Link>
+            )}
+          </div>
+        }
+      />
+      {people.length === 0 && !whole ? (
+        <TeamBones />
+      ) : (
+        <>
+          {whole && <TeamNow orgId={orgId} me={me} manage={manage} people={people} seats={seats} said={said} onAdd={onAdd} />}
+          <TeamList orgId={orgId} me={me} people={people} whole={whole} said={said} />
+        </>
+      )}
+      <p className="max-w-prose text-[0.9375rem] text-muted-foreground">{t(manage ? "CrewPhoneInvites" : "CrewViewOnly")}</p>
+    </>
+  );
+}

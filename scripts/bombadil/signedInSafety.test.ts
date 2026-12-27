@@ -379,7 +379,7 @@ describe("the attested organisation", () => {
   });
 
   it("knows the pages whose controls change the seat's own access", () => {
-    for (const path of [`/${attested}/team`, `/${attested}/settings/billing`]) {
+    for (const path of [`/${attested}/team`, `/${attested}/team/${other}`, `/${attested}/settings/billing`]) {
       expect(mayChangeOwnAccess(path), path).toBe(true);
     }
     for (const path of [`/${attested}/sales`, `/${attested}/settings/general`, "/team"]) {

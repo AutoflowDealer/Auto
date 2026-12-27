@@ -2109,6 +2109,68 @@
           "gap": "no browser scenario sends a reply or answers a trade-in; offer prices are tested in the backend only"
         }
       ]
+    },
+    {
+      "id": "member",
+      "route": "/[orgId]/team/[membershipId]",
+      "pageFile": "app/(dashboard)/[orgId]/team/[membershipId]/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/team/[membershipId]/page.tsx",
+        "components/team/**",
+        "components/tasks/TaskFields.tsx",
+        "components/tasks/WorkDialog.tsx",
+        "convex/directMessages.ts",
+        "convex/memberships.ts",
+        "convex/orgSettings.ts",
+        "convex/roles.ts",
+        "convex/subscriptions.ts",
+        "convex/tasks.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "components/team/TeamList.tsx",
+          "note": ""
+        }
+      ],
+      "access": {
+        "all": [
+          "view:users"
+        ],
+        "allowed": [
+          "OWNER",
+          "MANAGER",
+          "SALES",
+          "RECEPTION",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": []
+      },
+      "primaryTask": "See one person's role and rate, and change or remove them",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "access",
+          "file": "components/team/Member.test.tsx",
+          "testName": "someone who may only look: a message, no change, no rate of others, and no read that would be refused"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/team/MemberDialogs.test.tsx",
+          "testName": "a rate changed meanwhile is told on the press, and what was typed stays"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario opens the page of one person; its role, rate, removal and ownership windows are component tests"
+        }
+      ]
     }
   ],
   "pending": [

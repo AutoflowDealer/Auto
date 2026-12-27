@@ -1,0 +1,132 @@
+/** SCRUM-1207: adding someone. One press adds one person; a full team is said before any field. */
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import TeamPage from "@/app/(dashboard)/[orgId]/team/page";
+import {
+  as, change, dialog, isClosed, khaled, pageText, plain, press, refuses, seats, server, startAgain, words,
+} from "./__fixtures__/teamKit";
+
+vi.mock("convex/react", async () => (await import("./__fixtures__/teamKit")).convexReact);
+vi.mock("next/navigation", async () => (await import("./__fixtures__/teamKit")).navigation);
+vi.mock("@/components/providers/OrgProvider", async () => (await import("./__fixtures__/teamKit")).org);
+vi.mock("@/components/providers/LanguageProvider", async () => (await import("./__fixtures__/teamKit")).language);
+vi.mock("@/components/ui/sonner", async () => (await import("./__fixtures__/teamKit")).sonner);
+
+beforeEach(() => {
+  startAgain();
+  server.answers["memberships:checkEmailExists"] = async () => ({ exists: false });
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const field = (label: string) => dialog().getByLabelText<HTMLInputElement>(label);
+const write = (label: string, value: string) => fireEvent.change(field(label), { target: { value } });
+const choose = (name: string) => fireEvent.click(dialog().getByRole("radio", { name }));
+const open = () => {
+  render(<TeamPage />);
+  press(words.CrewAdd);
+};
+const fillIn = () => {
+  write(words.CrewNewEmail, " lina@example.test ");
+  write(words.CrewNewFirst, "Lina");
+  write(words.CrewNewLast, "Aziz");
+  choose("Sales");
+};
+const added = () => server.sent.filter(([name]) => name === "memberships:createAccount");
+const one = [
+  "memberships:createAccount",
+  { orgId: "org-a", firstName: "Lina", lastName: "Aziz", email: "lina@example.test", roleId: "r-sales" },
+];
+
+test("pressing twice adds one person", async () => {
+  open();
+  fillIn();
+  const ok = dialog().getByRole<HTMLButtonElement>("button", { name: words.CrewNewOk });
+  await act(async () => {
+    ok.click();
+    ok.click();
+  });
+  await isClosed();
+  expect(added()).toEqual([one]);
+  expect(server.said.map(plain)).toEqual(["Lina Aziz is on the team now."]);
+});
+
+test("what is missing is said beside each field, no role is chosen beforehand, and nothing is sent", async () => {
+  open();
+  expect(dialog().getAllByRole<HTMLInputElement>("radio").some((radio) => radio.checked)).toBe(false);
+  press(words.CrewNewOk, dialog());
+  await waitFor(() => expect(pageText()).toContain(words.CrewNewEmailNeed));
+  for (const need of [words.CrewNewFirstNeed, words.CrewNewLastNeed, words.CrewRoleNeed]) expect(pageText()).toContain(need);
+  write(words.CrewNewEmail, "lina@example");
+  press(words.CrewNewOk, dialog());
+  await waitFor(() => expect(field(words.CrewNewEmail).getAttribute("aria-invalid")).toBe("true"));
+  expect(added()).toEqual([]);
+});
+
+test.each([
+  ["Could not create the account: This user is already a member of this organization.", words.CrewRefMember],
+  ["raw: You have reached the user limit on your current plan (3).", words.CrewRefFull],
+  ["An invitation is already pending for this email. Delete it first if you want to recreate.", words.CrewRefPending],
+  ["raw words of another service", words.CrewRefNo],
+])("a refusal stays, in our words, with everything typed: %s", async (said, ours) => {
+  server.answers["memberships:createAccount"] = refuses(said);
+  open();
+  fillIn();
+  press(words.CrewNewOk, dialog());
+  await waitFor(() => expect(dialog().getByRole("alert").textContent).toBe(ours));
+  expect(field(words.CrewNewFirst).value).toBe("Lina");
+  expect(field(words.CrewNewEmail).value).toBe(" lina@example.test ");
+  expect(dialog().getByRole<HTMLInputElement>("radio", { name: "Sales" }).checked).toBe(true);
+  expect(pageText()).not.toMatch(/raw|Could not create/);
+});
+
+test("a full team is said before any field, with the way to a bigger plan for an owner", async () => {
+  seats(3, 3);
+  open();
+  expect(dialog().getByRole("heading").textContent).toBe(words.CrewNewFull);
+  expect(dialog().queryByRole("textbox")).toBeNull();
+  expect(dialog().getByRole("link", { name: words.CrewBigger })).toBeTruthy();
+  cleanup();
+  as(khaled);
+  open();
+  expect(dialog().queryByRole("link")).toBeNull();
+  expect(plain(screen.getByRole("dialog").textContent)).toContain(words.CrewFullAsk);
+});
+
+test("a team that fills up while someone types keeps what was typed, and says it", async () => {
+  open();
+  write(words.CrewNewFirst, "Lina");
+  await change({ "subscriptions:getUsageStats": { vehicleCount: 1, maxVehicles: 50, memberCount: 10, maxUsers: 10 } });
+  expect(field(words.CrewNewFirst).value).toBe("Lina");
+  expect(pageText()).toContain(words.CrewNewFilled);
+});
+
+test("a manager is offered no role he could not give", () => {
+  as(khaled);
+  open();
+  expect(dialog().getAllByRole("radio").map((radio) => plain(radio.closest("label")?.textContent))).toEqual(["Owner", "Manager"]);
+  // A ready Sales role holds rights to ask for approvals that a ready Manager role does not.
+  expect(pageText()).toContain("Only an owner can give these: Dealer principal, Sales, Cashier.");
+});
+
+test("an address that has a login fills the names, but not over a typed one, nor for an address since changed", async () => {
+  vi.useFakeTimers();
+  const answers: ((login: object) => void)[] = [];
+  server.answers["memberships:checkEmailExists"] = () => new Promise((resolve) => answers.push(resolve));
+  open();
+  const wait = () => act(async () => vi.advanceTimersByTime(700));
+  const answer = (at: number, login: object) => act(async () => answers[at](login));
+  write(words.CrewNewEmail, "old@example.test");
+  await wait();
+  write(words.CrewNewEmail, "lina@example.test");
+  await answer(0, { exists: true, firstName: "Wrong", lastName: "Person" });
+  expect(field(words.CrewNewFirst).value).toBe("");
+  write(words.CrewNewFirst, "Leen");
+  await wait();
+  await answer(1, { exists: true, firstName: "Lina", lastName: "Aziz" });
+  expect(field(words.CrewNewFirst).value).toBe("Leen");
+  expect(field(words.CrewNewLast).value).toBe("Aziz");
+  expect(pageText()).toContain(words.CrewNewKnown);
+});
