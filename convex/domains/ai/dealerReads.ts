@@ -160,11 +160,13 @@ export async function readRecords(
       heading = period === "overdue" ? label("My overdue tasks", "مهامي المتأخرة")
         : period === "today" ? label("My tasks due today", "مهامي اليوم") : label("My tasks due tomorrow", "مهامي بكرا");
       // Apply the business-day range before limiting, even with a backlog.
-      const rows = await ctx.db.query("tasks").withIndex("by_org_assignedTo_status_due", q => {
+      const scanned = await ctx.db.query("tasks").withIndex("by_org_assignedTo_status_due", q => {
         const mine = q.eq("orgId", orgId).eq("assignedTo", user._id).eq("status", "PENDING");
         return period === "overdue" ? mine.lt("dueDate", start(0))
           : mine.gte("dueDate", start(offset)).lt("dueDate", start(offset + 1));
-      }).filter(q => q.neq(q.field("isDeleted"), true)).take(6);
+      }).take(61);
+      const rows = scanned.slice(0, 60).filter(row => !row.isDeleted).slice(0, 6);
+      if (rows.length < 6 && scanned.length > 60) return answer(heading, unavailable);
       // A filtered position is never a selection from the unfiltered task list.
       listing = "task-period";
       for (const row of rows) lines.push(row.title + " · " + (await dealershipToday(ctx, orgId, row.dueDate)));

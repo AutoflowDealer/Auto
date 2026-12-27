@@ -37,9 +37,9 @@ type Topic = { subjects: string; qualifiers?: string; options: Read[] };
 // authorize forwarding an unknown payload, a name or a second instruction.
 const common = new Set((
   "please kindly can could would you i me my our we have got do are is there on the for to of a any all right now " +
-  "show see get list check pull up give tell what what's which how much look at like i'd want need available " +
+  "show see get list check pull up give what what's which how much look at like i'd want need available " +
   "لو سمحت ممكن اذا بتقدر بتقدري بدك بدي اشوف اعرف بقدر عندي عندنا عنا عندكم الي اللي لي من شو وش ايش " +
-  "ما هي هو ماذا لدي لدينا في فيه فيي على علي انا احنا حاليا هسا هسه هل هلا طيب يا ريت ياريت " +
+  "ماذا لدي لدينا في فيه فيي على علي انا احنا حاليا هسا هسه هل هلا طيب يا ريت ياريت " +
   "اعرض اعرضلي ورجي ورجيني وريني تورجيني تفرجيني فرجيني شوفلي طلعلي احكيلي اعطيني عطيني وين كم قديش اديش"
 ).split(" "));
 const monthly = "this month so far الشهر هالشهر هاد هذا بالشهر الحالي خلال لحد الان";
@@ -76,11 +76,23 @@ export function periodFollowUp(message: string, listing?: string) {
   if (overdue.split(" ").includes(term)) return "overdue tasks";
 }
 
+// Accept only a request for dealership records. Topic words in definitions,
+// negated questions and comparisons are not permission to buy classification.
+function readRequest(clean: string) {
+  const phrase = clean
+    .replace(/^(?:please |لو سمحت |ممكن |هلا )/u, "")
+    .replace(/^(?:(?:can|could|would) you (?:please )?|can i |could i |بتقدر )/u, "");
+  if (/(?:^| )(?:before|by|قبل)(?: |$)/u.test(phrase) &&
+      !/(?: due by closing| by (?:the )?end of (?:the )?day| قبل نهاية الدوام)$/u.test(phrase)) return false;
+  if (/(?:^| )(?:are|is|what|what's|how|which|شو|ايش)$/u.test(phrase)) return false;
+  return /^(?:show|list|check|pull up|give me|see|i want to see|i'd like to see|my|our|today's|tomorrow's|what (?:do i|is my|are my|are our|tasks|cars|vehicles|notifications|leads|is our|is on my)|what's (?:on my|my|our)|which (?:cars|vehicles|tasks)|how much (?:did we|is our|have we)|are there|do (?:i|we) have|اعرض|اعرضلي|فرجيني|ورجيني|وريني|تورجيني|تفرجيني|شوفلي|طلعلي|بدي اشوف|بدي اعرف|اعطيني|عطيني|احكيلي|شو|ايش|قديش|اديش|كم|هل عندي|هل يوجد|عندي|عنا|مهامي|فرصي|اشعاراتي|مبيعاتنا|مصاريفنا)(?: |$)/u.test(phrase);
+}
+
 export function eligible(message: string): Read[] {
   if (message.length > 180 || /[\p{C}]/u.test(message)) return [];
   const clean = words(message).replace(/[.?!؟]+$/u, "").replace(/’/gu, "'").replace(/[،,]/gu, " ").replace(/ +/gu, " ").trim();
   const tokens = clean.split(" ");
-  if (tokens.length > 20 || !contains(tokens,
+  if (tokens.length > 20 || !readRequest(clean) || !contains(tokens,
     "my our me we i i'd show list check available assigned due open pending overdue today tomorrow this " +
     "اعرض اعرضلي تورجيني تفرجيني ورجيني فرجيني وريني طلعلي شوفلي احكيلي اعطيني عطيني عندي عندنا عنا لدينا لدي علي الي بدي " +
     "مهامي مهماتي شغلي فرصي اشعاراتي تنبيهاتي زبايننا زبائننا عملائنا سياراتنا المتاحة متاحة متوفرة للبيع بالمعرض " +
@@ -100,7 +112,7 @@ export function eligible(message: string): Read[] {
   if (!topic) return [];
   if (topic.options[0] === "tasks") {
     const dates = [today, tomorrow, overdue].filter(group => contains(tokens, group));
-    if (dates.length > 1) return [];
+    if (dates.length > 1 || (dates.length && contains(tokens, hints))) return [];
     if (dates[0] === today) return ["tasksToday"];
     if (dates[0] === tomorrow) return ["tasksTomorrow"];
     if (dates[0] === overdue) return ["tasksOverdue"];

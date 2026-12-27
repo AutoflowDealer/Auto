@@ -159,3 +159,43 @@ test("disposable QA never contacts Claude and cannot turn a question into a conf
   expect((await ask(message)).kind).toBe("blocked");
   expect(net.anthropic).toHaveLength(0);
 });
+
+test("definitions, negated requests and unsupported date comparisons stop before billing", async () => {
+  const { ask, net, t } = await setup({ operation: "tasksTomorrow" }, ALL_PERMISSIONS);
+  for (const prompt of [
+    "Can you tell me what cars are?", "ما بدي اشوف مهامي", "Show my tasks due before tomorrow",
+    "مهامي قبل بكرا", "شو علي قبل اليوم؟", "Can you tell me what sales are?",
+    "What is a task?", "اعطيني ما هي المبيعات", "Show tasks by tomorrow", "What are available cars?",
+    "what are my tasks before today", "Can you tell me what inventory is worth?",
+  ]) expect((await ask(prompt)).kind, prompt).toBe("blocked");
+  expect(net.anthropic).toHaveLength(0);
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+});
+
+test("an interrupted question can be retried with a fresh id without new extraction", async () => {
+  const { caller, orgId, net, t } = await setup({ operation: "tasksToday" });
+  const original = { orgId, message, requestId, ar: true };
+  const start = await caller.mutation(internal.dealerAssistant.begin, original);
+  if (start.kind !== "read") throw Error("missing reservation");
+  const retry = { ...original, requestId: "00000000-0000-4000-8000-000000000002" };
+  expect((await caller.action(api.dealerAssistant.send, retry)).kind).toBe("processing");
+  expect((await caller.action(api.dealerAssistant.send, { ...original, requestId: undefined })).kind).toBe("processing");
+  await t.mutation(internal.dealerAssistant.finish, {
+    orgId, proposalId: start.proposalId, result: {
+      fields: "tasksToday", model: "test", inputTokens: 4, outputTokens: 2,
+    },
+  });
+  expect((await caller.action(api.dealerAssistant.send, retry)).kind).toBe("done");
+  expect((await caller.action(api.dealerAssistant.send, { ...retry, message: "مهامي" })).kind).toBe("blocked");
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("a deleted-heavy backlog reports an incomplete result at the scan cap", async () => {
+  const { t, orgId, d, ask } = await setup({});
+  await t.run(async ctx => {
+    const task = { orgId, assignedTo: d.userId, title: "backlog", dueDate: Date.now() - 86400000, status: "PENDING" as const };
+    for (let i = 0; i < 64; i++) await ctx.db.insert("tasks", { ...task, isDeleted: true });
+    await ctx.db.insert("tasks", { ...task, dueDate: task.dueDate + 1 });
+  });
+  expect((await ask("overdue tasks")).text).toContain("incomplete");
+});

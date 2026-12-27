@@ -180,6 +180,20 @@ export async function beginReview(ctx: MutationCtx, args: {
   if (!intent) {
     const userId = await authorizeQuestion(ctx, orgId, message);
     if (!userId) return blocked(ar);
+    // Resolve lost replies even after remount. Cache only the interpretation,
+    // never the employee's records. Recheck access and query fresh on replay.
+    const recent = await ctx.db.query("aiAssistantProposals").withIndex("by_requester_batch",
+      q => q.eq("orgId", orgId).eq("requestedBy", userId).eq("model", QUESTION_MODEL)
+        .gt("requestedAt", Date.now() - reviewWindow)).order("desc").take(21);
+    const same = recent.find(row => row.message === message.trim() && row.conversation?.ar === ar &&
+      (row.status === "pending" || row.status === "ready"));
+    if (same) {
+      await remember(same);
+      if (same.status === "ready") return await replayReview(ctx, await privateRow(ctx, same), message);
+      return { kind: "processing", text: ar ? "لسّا براجع سؤالك. جرّب نفس السؤال بعد شوي."
+        : "Still checking. Try the same question again in a moment." };
+    }
+    if (recent.length > 20) return blocked(ar);
     const sealedKey = await readSealedProviderKey(ctx, "anthropic");
     if (!sealedKey) return blocked(ar);
     const { proposalId } = await requestExpenseProposalForStaff(ctx, { orgId, message }, userId);
