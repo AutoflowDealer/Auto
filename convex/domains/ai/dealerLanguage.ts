@@ -31,97 +31,67 @@ const reads = {
   conversionMonth: ["lead conversion this month", [P.VIEW_REPORTS]],
 } satisfies Record<string, [string, Permission[]]>;
 type Read = keyof typeof reads;
-type Topic = { subjects: string; qualifiers?: string; options: Read[] };
 
-// Positive vocabulary for the entire utterance. A work noun alone cannot
-// authorize forwarding an unknown payload, a name or a second instruction.
-const common = new Set((
-  "please kindly can could would you i me my our we have got do are is there on the for to of a any all right now " +
-  "show see get list check pull up give what what's which how much look at like i'd want need available " +
-  "لو سمحت ممكن اذا بتقدر بتقدري بدك بدي اشوف اعرف بقدر عندي عندنا عنا عندكم الي اللي لي من شو وش ايش " +
-  "ماذا لدي لدينا في فيه فيي على علي انا احنا حاليا هسا هسه هل هلا طيب يا ريت ياريت " +
-  "اعرض اعرضلي ورجي ورجيني وريني تورجيني تفرجيني فرجيني شوفلي طلعلي احكيلي اعطيني عطيني وين كم قديش اديش"
-).split(" "));
-const monthly = "this month so far الشهر هالشهر هاد هذا بالشهر الحالي خلال لحد الان";
-const today = "today today's اليوم لليوم";
-const tomorrow = "tomorrow tomorrow's بكرا لبكرا بكره بكرة غدا لغد غد";
-const overdue = "overdue late المتاخرة المتاخره متاخرة متاخره متاخر متاخرات";
-const topics: Topic[] = [
-  { subjects: "tasks task مهام مهامي المهام مهمات مهماتي شغلات شغل شغلي",
-    qualifiers: today + " " + tomorrow + " " + overdue + " plate due open pending left still finish assigned scheduled لازم اخلص اعمل اسوي اعملها اخلصها مستحقة المفتوحة المعلقة",
-    options: ["tasks", "tasksToday", "tasksTomorrow", "tasksOverdue"] },
-  { subjects: "customers clients العملاء الزباين الزبائن زباين زبايننا زبائننا عملاء عملائنا", options: ["customers"] },
-  { subjects: "vehicles cars سيارات السيارات سياراتنا المركبات مركبات", qualifiers: "stock in متاحة المتاحة متوفره متوفرة المتوفرة موجودة موجوده للبيع بالمعرض بالمخزون", options: ["cars"] },
-  { subjects: "leads فرص فرصي الفرص", qualifiers: "assigned sales", options: ["leads"] },
-  { subjects: "notifications alerts اشعارات اشعاراتي الاشعارات تنبيهات تنبيهاتي", options: ["notifications"] },
-  { subjects: "sales المبيعات مبيعات مبيعاتنا", options: ["sales"] },
-  { subjects: "expenses المصروفات المصاريف مصاريف مصاريفنا نفقاتنا", options: ["expenses"] },
-  { subjects: "sales sold sell revenue profit مبيعات المبيعات مبيعاتنا بعنا بيعنا ربحنا ارباحنا",
-    qualifiers: monthly + " did make total report اجمالي مجموع تقرير قيمة", options: ["salesMonth"] },
-  { subjects: "expenses spending spent spend المصروفات المصاريف مصاريف مصاريفنا صرفنا نفقاتنا",
-    qualifiers: monthly + " did total report اجمالي مجموع تقرير قيمة", options: ["expensesMonth"] },
-  { subjects: "inventory stock المخزون مخزوننا", qualifiers: "value worth report قيمة قيمته بيسوى تقرير", options: ["inventoryValue"] },
-  { subjects: "collections collected collect receivables التحصيل الذمم ذمم قبضنا حصلنا تحصيلنا",
-    qualifiers: today + " did summary outstanding overdue due ملخص المستحقة المتاخرة علينا النا", options: ["collections"] },
-  { subjects: "conversion تحويل", qualifiers: monthly + " rate leads lead نسبة الفرص", options: ["conversionMonth"] },
-];
-function contains(tokens: string[], terms: string) {
-  return terms.split(" ").some(term => tokens.includes(term));
+// Grammar for complete read requests, never a keyword test. Optional courtesy
+// phrases are stripped only at the boundaries. The residual must match in full.
+const listSubjects: Partial<Record<Read, RegExp>> = {
+  customers: /^(?:(?:our |the )?(?:customers|clients)|(?:قائمة )?(?:العملاء|الزباين|الزبائن|زباين|زبايننا|زبائننا|عملاء|عملائنا))$/u,
+  cars: /^(?:(?:our |the )?(?:available )?(?:cars|vehicles)(?: in stock| available)?|(?:السيارات|سيارات|سياراتنا|المركبات|مركبات)(?: المتاح[ةه]| متاح[ةه]| متوفر[ةه]| المتوفر[ةه]| موجود[ةه]| للبيع| بالمعرض| بالمخزون)?)$/u,
+  leads: /^(?:(?:my )?(?:sales )?leads(?: assigned to me)?|فرص|فرصي|الفرص)$/u,
+  notifications: /^(?:(?:my )?(?:notifications|alerts)|اشعارات|اشعاراتي|الاشعارات|تنبيهات|تنبيهاتي)$/u,
+  sales: /^(?:(?:our |the )?sales|المبيعات|مبيعات|مبيعاتنا)$/u,
+  expenses: /^(?:(?:our |the )?expenses|المصروفات|المصاريف|مصاريف|مصاريفنا|نفقاتنا)$/u,
+};
+
+const reportsByPhrase: Partial<Record<Read, RegExp>> = {
+  salesMonth: /^(?:how much (?:did we sell|have we sold|did we make) this month|(?:our |total )?(?:sales|sales report|revenue|profit) this month|(?:كم |قديش |اديش |مجموع |تقرير )?(?:مبيعات|المبيعات|مبيعاتنا|بعنا|بيعنا|ربحنا|ارباحنا) (?:هالشهر|هاد الشهر|هذا الشهر|الشهر الحالي|الشهر))$/u,
+  expensesMonth: /^(?:how much (?:did we spend|have we spent) this month|(?:our |total )?(?:expenses|expense report|spending) this month|(?:كم |قديش |اديش |مجموع |تقرير )?(?:المصروفات|المصاريف|مصاريف|مصاريفنا|صرفنا|نفقاتنا) (?:هالشهر|هاد الشهر|هذا الشهر|الشهر الحالي|الشهر))$/u,
+  inventoryValue: /^(?:how much is our (?:inventory|stock) worth|(?:our |the )?(?:inventory|stock) (?:value|report)|(?:كم |قديش |اديش )?(?:قيمة|تقرير) (?:المخزون|مخزوننا))$/u,
+  collections: /^(?:how much (?:did we collect|have we collected) today|(?:our |the )?(?:collections summary|collections|outstanding receivables)|(?:كم |قديش |اديش )?(?:قبضنا|حصلنا|تحصيلنا|التحصيل) اليوم|ملخص التحصيل|الذمم المستحقة)$/u,
+  conversionMonth: /^(?:(?:our )?lead conversion(?: rate)? this month|(?:نسبة )?تحويل الفرص (?:هالشهر|هذا الشهر|الشهر))$/u,
+};
+
+const periodNames: Partial<Record<Read, RegExp>> = {
+  tasksToday: /^(?:today|by closing|by (?:the )?end of (?:the )?day|اليوم|لليوم|قبل نهاية الدوام|بنهاية الدوام)$/u,
+  tasksTomorrow: /^(?:tomorrow|بكرا|لبكرا|بكره|بكرة|غدا|لغد|غد)$/u,
+  tasksOverdue: /^(?:overdue|past due|late|المتاخر[ةه]|متاخر[ةه]|فات موعدها|خلص وقتها)$/u,
+};
+function matchPhrase(phrases: Partial<Record<Read, RegExp>>, input: string) {
+  return (Object.keys(phrases) as Read[]).find(key => phrases[key]?.test(input));
 }
 export function periodFollowUp(message: string, listing?: string) {
   if (listing !== "task-period") return;
   const term = words(message).replace(/[.?!؟]+$/u, "").replace(/^(?:(?:and|how about|what about|طيب) )?(?:و ?)?/u, "");
-  if (today.split(" ").includes(term)) return "tasks today";
-  if (tomorrow.split(" ").includes(term)) return "tasks tomorrow";
-  if (overdue.split(" ").includes(term)) return "overdue tasks";
+  const operation = matchPhrase(periodNames, term);
+  return operation && reads[operation][0];
 }
 
-// Accept only a request for dealership records. Topic words in definitions,
-// negated questions and comparisons are not permission to buy classification.
-function readRequest(clean: string) {
-  const phrase = clean
-    .replace(/^(?:please |لو سمحت |ممكن |هلا )/u, "")
-    .replace(/^(?:(?:can|could|would) you (?:please )?|can i |could i |بتقدر )/u, "");
-  if (/(?:^| )(?:before|by|قبل)(?: |$)/u.test(phrase) &&
-      !/(?: due by closing| by (?:the )?end of (?:the )?day| قبل نهاية الدوام)$/u.test(phrase)) return false;
-  if (/(?:^| )(?:are|is|what|what's|how|which|شو|ايش)$/u.test(phrase)) return false;
-  return /^(?:show|list|check|pull up|give me|see|i want to see|i'd like to see|my|our|today's|tomorrow's|what (?:do i|is my|are my|are our|tasks|cars|vehicles|notifications|leads|is our|is on my)|what's (?:on my|my|our)|which (?:cars|vehicles|tasks)|how much (?:did we|is our|have we)|are there|do (?:i|we) have|اعرض|اعرضلي|فرجيني|ورجيني|وريني|تورجيني|تفرجيني|شوفلي|طلعلي|بدي اشوف|بدي اعرف|اعطيني|عطيني|احكيلي|شو|ايش|قديش|اديش|كم|هل عندي|هل يوجد|عندي|عنا|مهامي|فرصي|اشعاراتي|مبيعاتنا|مصاريفنا)(?: |$)/u.test(phrase);
+function taskQuestion(phrase: string): Read | undefined {
+  if (/^(?:my )?(?:overdue|past due) tasks$/u.test(phrase)) return "tasksOverdue";
+  if (/^(?:today's|tomorrow's) tasks$/u.test(phrase)) return phrase.startsWith("today") ? "tasksToday" : "tasksTomorrow";
+  const subject = /^(?:(?:my )?(?:pending |open )?tasks(?: assigned to me)?|(?:what|which) tasks (?:do i have|are assigned to me|are)|مهام|مهامي|المهام|مهمات|مهماتي|شغل|شغلي)(?: (?:due )?(.+))?$/u.exec(phrase);
+  if (subject) return subject[1] ? matchPhrase(periodNames, subject[1]) : "tasks";
+  const idiom = /^(?:what(?:'s| is) on my plate|what do i (?:have|need) to do|(?:شو|ايش) (?:علي|عندي|لازم اعمل|لازم اسوي)) (.+)$/u.exec(phrase);
+  return idiom ? matchPhrase(periodNames, idiom[1]) : undefined;
 }
 
 export function eligible(message: string): Read[] {
   if (message.length > 180 || /[\p{C}]/u.test(message)) return [];
-  const clean = words(message).replace(/[.?!؟]+$/u, "").replace(/’/gu, "'").replace(/[،,]/gu, " ").replace(/ +/gu, " ").trim();
-  const tokens = clean.split(" ");
-  if (tokens.length > 20 || !readRequest(clean) || !contains(tokens,
-    "my our me we i i'd show list check available assigned due open pending overdue today tomorrow this " +
-    "اعرض اعرضلي تورجيني تفرجيني ورجيني فرجيني وريني طلعلي شوفلي احكيلي اعطيني عطيني عندي عندنا عنا لدينا لدي علي الي بدي " +
-    "مهامي مهماتي شغلي فرصي اشعاراتي تنبيهاتي زبايننا زبائننا عملائنا سياراتنا المتاحة متاحة متوفرة للبيع بالمعرض " +
-    "مبيعاتنا مصاريفنا نفقاتنا مخزوننا ارباحنا بعنا صرفنا حصلنا قبضنا تحصيلنا هالشهر الشهر اليوم بكرا"
-  )) return [];
-  // These expressions refer to the signed-in employee's task list.
-  if (/^(?:(?:what's|what is) on my plate|what do i (?:have|need) to do|(?:شو|ايش) (?:علي|عندي|لازم اعمل|لازم اسوي)) (?:today|tomorrow|اليوم|بكرا|بكره|بكرة|غدا)$/u.test(clean))
-    tokens.push("tasks");
-  // Colloquial time hints may describe a deadline or work already past
-  // it. Claude distinguishes those meanings only within the task scope.
-  const hints = "past deadline missed behind catch before end day by closing close " +
-    "فات موعدها موعدهم خلص وقتها تاخرت متاخرين فيها بنهاية قبل نهاية الدوام اخر النهار لسا باقي متبقي";
-  const topic = topics.find(({ subjects, qualifiers = "", options }) => {
-    const vocabulary = (subjects + " " + qualifiers + (options[0] === "tasks" ? " " + hints : "")).split(" ");
-    return contains(tokens, subjects) && tokens.every(token => common.has(token) || vocabulary.includes(token));
-  });
-  if (!topic) return [];
-  if (topic.options[0] === "tasks") {
-    const dates = [today, tomorrow, overdue].filter(group => contains(tokens, group));
-    if (dates.length > 1 || (dates.length && contains(tokens, hints))) return [];
-    if (dates[0] === today) return ["tasksToday"];
-    if (dates[0] === tomorrow) return ["tasksTomorrow"];
-    if (dates[0] === overdue) return ["tasksOverdue"];
-    return contains(tokens, hints) ? ["tasks", "tasksToday", "tasksOverdue"] : ["tasks"];
-  }
-  if (topic.options[0].endsWith("Month") && !contains(tokens, "month الشهر هالشهر بالشهر")) return [];
-  return topic.options;
+  const clean = words(message).replace(/[.?!؟]+$/u, "").replace(/’/gu, "'").trim()
+    .replace(/^(?:please|لو سمحت|هلا)[،,]? /u, "").replace(/[،,]? (?:please|لو سمحت)$/u, "")
+    .replace(/^(?:(?:can|could|would) you (?:please )?|(?:can|could) i (?=see )|ممكن |بتقدر )/u, "");
+  const phrase = clean.replace(/^(?:show me|show|list|check|pull up|give me|see|i want to see|i'd like to see|اعرض|اعرضلي|فرجيني|ورجيني|وريني|تورجيني|تفرجيني|شوفلي|طلعلي|بدي اشوف|بدي اعرف|اعطيني|عطيني|احكيلي) /u, "");
+  const subject = phrase.replace(/^(?:(?:شو|ايش) (?:في )?(?:علي|عندي|عنا|عندنا)(?: من)?|(?:شو|ايش) هي|what are (?=my |our )|what is (?=our )|what's (?=my |our )) /u, "");
+  const report = matchPhrase(reportsByPhrase, subject);
+  if (report) return [report];
+  const task = taskQuestion(subject) ?? taskQuestion(phrase);
+  if (task) return [task];
+  if (/^(?:what|which) (?:cars|vehicles) (?:do we have(?: in stock| available)?|are available(?: now)?)$/u.test(phrase))
+    return ["cars"];
+  const list = matchPhrase(listSubjects, subject);
+  if (!list || (clean === subject && !/^(?:my |our |فرصي|اشعاراتي|تنبيهاتي|زبايننا|مصاريفنا|مبيعاتنا)/u.test(subject))) return [];
+  return [list];
 }
-
 export async function authorizeQuestion(ctx: MutationCtx, orgId: Id<"organizations">, message: string) {
   const [scope] = eligible(message);
   if (!scope) return null;

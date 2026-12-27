@@ -199,3 +199,21 @@ test("a deleted-heavy backlog reports an incomplete result at the scan cap", asy
   });
   expect((await ask("overdue tasks")).text).toContain("incomplete");
 });
+
+test("general advice and definitions with a read prefix spend nothing", async () => {
+  const { t, net, ask } = await setup({ operation: "cars" }, ALL_PERMISSIONS);
+  for (const input of ["Show me what cars look like.", "Show me how to get customers.",
+    "Show me how to make a profit this month.", "شو اعمل عشان اجيب زباين", "ورجيني كيف ابيع سيارات"])
+    expect((await ask(input)).kind).toBe("blocked");
+  expect(net.anthropic).toHaveLength(0);
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+});
+
+test.each([["What tasks do I have due by closing?", "tasksOverdue"], ["شو عندي مهام فات موعدها؟", "tasksToday"]])(
+  "inconsistent colloquial dates cannot be served or replayed for %s", async (input, operation) => {
+    const { caller, orgId, net } = await setup({ operation });
+    const args = { message: input, requestId, orgId, ar: false };
+    expect((await caller.action(api.dealerAssistant.send, args)).kind).toBe("blocked");
+    expect((await caller.action(api.dealerAssistant.send, args)).kind).toBe("blocked");
+    expect(net.anthropic).toHaveLength(1);
+  });
