@@ -12,7 +12,7 @@
  */
 
 import { parseCreativeSignals, type CreativeSignals } from "./metaAdOwnership";
-import { adSettings, conversationStarts, decimalToMinor, scaledDecimal, platformAmounts, deliveryFields, objectRow, readMetrics, videoFields, type AdDetail, parseDailySpend, type DailySpend, type SpendWindow } from "./metaSpendData";
+import { adSettings, periodRow, platformTotals, deliveryFields, readMetrics, videoFields, type AdDetail, parseDailySpend, type DailySpend, type SpendWindow } from "./metaSpendData";
 
 export const META_ADS_GRAPH_VERSION = "v25.0";
 const GRAPH_ORIGIN = "https://graph.facebook.com";
@@ -341,32 +341,6 @@ function verifiedTotals(rows: DailySpend[], links: Map<string, string>) {
     totals.set(adId, entry);
   }
   return [...totals.values()].filter(x => x.spendMinor > 0);
-}
-
-function periodRow(raw: unknown, scope: DetailScope, ads: AdDetail[], platform: boolean) {
-  const row = objectRow(raw);
-  const detail = ads.find(a => a.adId === row.ad_id && a.metaCampaignId === row.campaign_id);
-  const amount = platform ? scaledDecimal(row.spend, 6) : decimalToMinor(row.spend, scope.currency);
-  if (!detail || amount === null || row.account_id !== scope.accountId || row.account_currency !== scope.currency ||
-    row.date_start !== scope.window.since || row.date_stop !== scope.window.until) return null;
-  return { detail, row, amount };
-}
-
-function platformTotals(rows: NonNullable<ReturnType<typeof periodRow>>[], detail: AdDetail, currency: string) {
-  const parts = rows.filter(r => r.detail === detail);
-  const amounts = platformAmounts(parts.map(part => part.amount), currency, detail.spendMinor);
-  if (!amounts) return;
-  const seen = new Set<string>();
-  const platforms: AdDetail["platforms"] = [];
-  for (const [index, { row }] of parts.entries()) {
-    const name = row.publisher_platform;
-    if (typeof name !== "string" || !/^[a-z_]{1,32}$/.test(name) || seen.has(name)) return;
-    seen.add(name);
-    const count = (n: unknown) => typeof n === "string" && /^\d{1,15}$/.test(n) ? Number(n) : undefined;
-    platforms.push({ name, spendMinor: amounts[index], impressions: count(row.impressions), clicks: count(row.clicks),
-      starts: conversationStarts(row.actions) });
-  }
-  detail.platforms = platforms;
 }
 
 // Optional enrichment never substitutes account-wide figures. Reach and frequency are read once per full window.
