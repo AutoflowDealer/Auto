@@ -55,12 +55,21 @@ it("serves vehicle reader assets outside Clerk while matching protected routes",
       "/vehicle-reader/ara.traineddata.gz",
       "/vehicle-reader/vision_wasm_internal.wasm",
       "/vehicle-reader/efficientdet_lite0.tflite",
+      "/vehicle-reader/LICENSE",
+      "/vehicle-reader/NOTICE",
+      "/vehicle-reader/licenses/README.md",
       "/vehicle-reader/licenses/efficientdet-lite0.txt",
     ];
     for (const url of assets) {
       expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url }), url).toBe(false);
     }
-    const protectedRoutes = ["/org/vehicles", "/vehicle-reader-admin", "/api/private/vehicle-reader"];
+    const protectedRoutes = [
+      "/org/vehicles",
+      "/vehicle-reader-admin",
+      "/vehicle-reader/settings/ads",
+      "/vehicle-reader/ara.traineddata.gz/vehicles",
+      "/api/private/vehicle-reader",
+    ];
     for (const url of protectedRoutes) {
       expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url }), url).toBe(true);
     }
