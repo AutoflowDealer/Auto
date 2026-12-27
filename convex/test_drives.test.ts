@@ -1,6 +1,7 @@
 import { convexTestWithComponents } from "../test-utils/convexTest";
 import { expect, test, describe, vi } from "vitest";
 import schema from "./schema";
+import { DEFAULT_ROLE_TEMPLATES } from "./utils/permissions";
 import { api } from "./_generated/api";
 
 vi.mock("./rateLimit", () => ({
@@ -9,9 +10,8 @@ vi.mock("./rateLimit", () => ({
 }));
 
 const PERMISSIONS = [
-  "create:sales",
+  "manage:test_drives",
   "view:sales",
-  "edit:sales",
   "create:vehicles",
   "view:vehicles",
   "edit:vehicles",
@@ -70,8 +70,82 @@ async function setup() {
     ctx.db.insert("customers", { orgId, firstName: "Huda", lastName: "Mansour" })
   );
 
-  return { t, orgId, userId, customerId, vehicleId, otherVehicleId, asUser };
+  return { t, roleId, orgId, userId, customerId, vehicleId, otherVehicleId, asUser };
 }
+
+describe("SCRUM-1218 test drive authority", () => {
+  test("reception can log and complete a test drive without any sales write permission", async () => {
+    const { t, roleId, orgId, userId, customerId, vehicleId, asUser } = await setup();
+    const reception = DEFAULT_ROLE_TEMPLATES.find(role => role.name === "RECEPTION");
+    if (!reception) throw new Error("Missing reception template");
+    for (const key of ["create:sales", "edit:sales", "delete:sales", "view:sales"]) {
+      expect(reception.permissions).not.toContain(key);
+    }
+    await t.run(ctx => ctx.db.patch(roleId, reception));
+    const testDriveId = await asUser.mutation(api.test_drives.create, {
+      orgId, customerId, vehicleId, salespersonId: userId, startTime: 100,
+    });
+    await asUser.mutation(api.test_drives.complete, { orgId, testDriveId, endTime: 200 });
+    expect(await t.run(ctx => ctx.db.get(testDriveId))).toMatchObject({ orgId, vehicleId, startTime: 100, endTime: 200 });
+    await expect(asUser.query(api.test_drives.list, { orgId })).rejects.toThrow(/forbidden/i);
+    await expect(asUser.mutation(api.test_drives.remove, { orgId, testDriveId })).rejects.toThrow(/forbidden/i);
+  });
+
+  test("permission does not cross dealership or revive a deleted drive", async () => {
+    const { t, orgId, customerId, vehicleId, userId, asUser } = await setup();
+    const args = { orgId, customerId, vehicleId, salespersonId: userId, startTime: 50 };
+    const { foreign, deleted, foreignCustomer } = await t.run(async ctx => {
+      const other = await ctx.db.insert("organizations", { name: "Other", createdAt: 1 });
+      const foreignCustomer = await ctx.db.insert("customers", { orgId: other, firstName: "Other", lastName: "Buyer" });
+      const foreign = await ctx.db.insert("test_drives", { ...args, orgId: other, customerId: foreignCustomer });
+      const deleted = await ctx.db.insert("test_drives", { ...args, isDeleted: true });
+      return { foreign, deleted, foreignCustomer };
+    });
+    await expect(asUser.mutation(api.test_drives.create, { ...args, customerId: foreignCustomer })).rejects.toThrow(/not found/i);
+    for (const testDriveId of [foreign, deleted]) {
+      await expect(asUser.mutation(api.test_drives.complete, { orgId, testDriveId, endTime: 51 })).rejects.toThrow(/not found/i);
+      expect((await t.run(ctx => ctx.db.get(testDriveId)))?.endTime).toBeUndefined();
+    }
+    expect(await t.run(ctx => ctx.db.query("notifications").collect())).toHaveLength(0);
+  });
+
+  test.each(["deleted", "foreign", "sales only", "withdrawn"])("refuses a %s role at both writes", async (kind) => {
+    const { t, roleId, orgId, customerId, vehicleId, userId, asUser } = await setup();
+    const args = { orgId, customerId, vehicleId, salespersonId: userId, startTime: 100 };
+    const testDriveId = await t.run(async (ctx) => {
+      const id = await ctx.db.insert("test_drives", args);
+      const elsewhere = await ctx.db.insert("organizations", { name: "Other", createdAt: 1 });
+      const held = kind === "withdrawn" ? [] : PERMISSIONS;
+      await ctx.db.patch(roleId, {
+        orgId: kind === "foreign" ? elsewhere : orgId,
+        isDeleted: kind === "deleted",
+        permissions: kind === "sales only" ? ["create:sales", "edit:sales"] : held,
+      });
+      return id;
+    });
+    await expect(asUser.mutation(api.test_drives.create, args)).rejects.toThrow(/forbidden|not allowed/i);
+    await expect(asUser.mutation(api.test_drives.complete, { orgId, testDriveId, endTime: 101 })).rejects.toThrow(/forbidden|not allowed/i);
+    const drives = await t.run((ctx) => ctx.db.query("test_drives").collect());
+    expect(drives).toHaveLength(1);
+    expect(drives[0].endTime).toBeUndefined();
+    expect(await t.run((ctx) => ctx.db.query("notifications").collect())).toHaveLength(0);
+  });
+
+  test("completion preserves the first outcome, and test drive authority cannot delete it", async () => {
+    const { t, orgId, customerId, vehicleId, userId, asUser } = await setup();
+    const testDriveId = await asUser.mutation(api.test_drives.create, {
+      orgId, customerId, vehicleId, salespersonId: userId, startTime: 1,
+    });
+    const completion = { orgId, testDriveId, endTime: 2, notes: "Returned" };
+    await asUser.mutation(api.test_drives.complete, completion);
+    const count = await t.run(async (ctx) => (await ctx.db.query("notifications").collect()).length);
+    await asUser.mutation(api.test_drives.complete, completion);
+    await expect(asUser.mutation(api.test_drives.complete, { ...completion, endTime: 3 })).rejects.toThrow(/completed/i);
+    await expect(asUser.mutation(api.test_drives.remove, { orgId, testDriveId })).rejects.toThrow(/forbidden/i);
+    expect(await t.run((ctx) => ctx.db.get(testDriveId))).toMatchObject({ endTime: 2, notes: "Returned" });
+    expect(await t.run((ctx) => ctx.db.query("notifications").collect())).toHaveLength(count);
+  });
+});
 
 describe("test_drives.create salesperson tenancy", () => {
   test("refuses a salespersonId that is not a member of the org", async () => {

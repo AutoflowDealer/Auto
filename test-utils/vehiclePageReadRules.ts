@@ -17,8 +17,8 @@ export const VEHICLE_PAGE_READ_RULES: Readonly<Record<string, ReadRule>> = {
   "customers:list": { permission: "view:customers", needsSocialInbox: false },
   "memberships:list": { permission: "view:users", needsSocialInbox: false },
   // Writes behind the test drive controls, so the screen offers only what the server accepts.
-  "test_drives:create": { permission: "create:sales", needsSocialInbox: false },
-  "test_drives:complete": { permission: "edit:sales", needsSocialInbox: false },
+  "test_drives:create": { permission: "manage:test_drives", needsSocialInbox: false },
+  "test_drives:complete": { permission: "manage:test_drives", needsSocialInbox: false },
 };
 
 /** The server's refusal message for this read, or null when the server allows it. */

@@ -1,7 +1,8 @@
+import { isDriveTemplateName, markDriveRoleReviewed } from "./utils/testDriveRoles";
 import { v, ConvexError } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
-import { requireTenantAuth, requireOwner } from "./utils/tenancy";
+import { requireOwnedRow, requireTenantAuth, requireOwner } from "./utils/tenancy";
 import {
   PERMISSIONS,
   assertRoleMayBeStored,
@@ -57,8 +58,8 @@ export const get = query({
   handler: async (ctx, args) => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_USERS]);
 
-    const role = await ctx.db.get(args.roleId);
-    if (!role || role.isDeleted || role.orgId !== args.orgId) {
+    const role = await requireOwnedRow(ctx, args.orgId, "roles", args.roleId, "Role not found in this organization.");
+    if (role.isDeleted) {
       throw new ConvexError("Role not found in this organization.");
     }
 
@@ -146,8 +147,8 @@ export const update = mutation({
     await requireOwner(ctx, args.orgId);
     await requireFeature(ctx, args.orgId, "customRoles");
 
-    const role = await ctx.db.get(args.roleId);
-    if (!role || role.isDeleted || role.orgId !== args.orgId) {
+    const role = await requireOwnedRow(ctx, args.orgId, "roles", args.roleId, "Role not found in this organization.");
+    if (role.isDeleted) {
       throw new ConvexError("Role not found in this organization.");
     }
 
@@ -218,6 +219,10 @@ export const update = mutation({
     assertRoleMayBeStored(args.permissions ?? role.permissions);
 
     if (Object.keys(patch).length > 0) {
+      // An explicit owner edit takes precedence over a still-running template migration.
+      if (role.isSystemOwnerRole === false && isDriveTemplateName(patch.name ?? role.name)) {
+        patch.appliedRoleMigrations = markDriveRoleReviewed(role.appliedRoleMigrations);
+      }
       await ctx.db.patch(args.roleId, patch);
 
       const actorName = await getActorName(ctx);
@@ -240,8 +245,8 @@ export const remove = mutation({
     await requireOwner(ctx, args.orgId);
     await requireFeature(ctx, args.orgId, "customRoles");
 
-    const role = await ctx.db.get(args.roleId);
-    if (!role || role.isDeleted || role.orgId !== args.orgId) {
+    const role = await requireOwnedRow(ctx, args.orgId, "roles", args.roleId, "Role not found in this organization.");
+    if (role.isDeleted) {
       throw new ConvexError("Role not found in this organization.");
     }
 

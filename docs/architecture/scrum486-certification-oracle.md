@@ -2418,6 +2418,20 @@ All tests in `convex/financeReadLimits.scrum728.test.ts`. Design: `docs/adr/2026
 
 Harness evidence only (convex-test): no production or browser certification.
 
+## SCRUM-1218 test drive writes (2026-12-27)
+
+[Owner decision](https://autoflowdealer.atlassian.net/browse/SCRUM-1218?focusedCommentId=28242) and
+[permission ADR](../adr/2026-12-27-scrum1218-test-drive-permission.md). Supersedes the two server write cells below.
+
+| Cell | Expected | Executable evidence |
+| --- | --- | --- |
+| SCRUM1218-drive-reception | Log and complete, no sales read or drive delete | convex/test_drives.test.ts · reception can log and complete a test drive without any sales write permission |
+| Six defaults plus custom | OWNER, MANAGER, SALES, RECEPTION and explicit grant only | convex/vehiclePageRoleReads.test.ts and convex/testDriveRoleBackfill.test.ts |
+| Revocation or invalid role | Refuse both writes, no notification | convex/test_drives.test.ts · refuses a %s role at both writes |
+| Completed drive | Exact repeat is inert, conflicting outcome refused | convex/test_drives.test.ts · completion preserves the first outcome, and test drive authority cannot delete it |
+| Existing templates | Exact seeded cohort once, owner edits preserved during restart | convex/testDriveRoleBackfill.test.ts and convex/adminData.test.ts |
+| Rollout | Stop on invalid page or deadline | scripts/releaseTestDriveRoles.test.ts |
+
 ## SCRUM-1216: reads behind the vehicles page (2026-12-22)
 
 Server cells are in `convex/vehiclePageRoleReads.test.ts`, screen cells in `components/vehicles/page/VehiclePageRetries.test.tsx` (the car's own page, SCRUM-1207); the two cells of rights withdrawn with the test drive dialog open are in `components/vehicles/VehiclePageRoleReads.test.tsx`. Design: `docs/adr/2026-12-22-scrum1216-vehicle-screen-role-reads.md`.

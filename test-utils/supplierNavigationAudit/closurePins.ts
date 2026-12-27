@@ -149,9 +149,9 @@ export const EXECUTABLE_CLOSURE: readonly ClosurePin[] = [
     "file": "test-utils/supplierNavigationAudit/authorizationContracts.ts",
     "hashes": [
       "4e0985bb8d267b5e7e6b129dfce3f91da49cc3825ae4c01e6218f987213f21c9",
-      "1facf021e7f6f92a23906b84703165dc0aa3b512499416ad05bae9e83515c930"
+      "97534337a5dc9738faacfad97047eed19a4be1a76da11d8b27fa8b4b06af4eaf"
     ],
-    "textHash": "fccd987d1a6b8e50982cc1b9336cc64fa5fb2ca1b782abdb8e1132776586a749"
+    "textHash": "c90afb91dfdda09695733053fc0f87b4b597c61b71364d79bb0313827d05915c"
   },
   {
     "file": "test-utils/supplierNavigationAudit/authorizationDecisions.ts",
@@ -326,9 +326,9 @@ export const EXECUTABLE_CLOSURE: readonly ClosurePin[] = [
     "file": "test-utils/supplierNavigationAudit/externalClosurePins.ts",
     "hashes": [
       "b32fe8fdb23bc83f8f3304e0578733c78afa702c4511ae840def5992c42a56b7",
-      "e5b7c5050b7b974eb34a0b0d07e98850324d72b3a0d19b40b40e665b16acafae"
+      "d80657cf7b6f9fec3facef15b6f74a644679e724df9f74ea968ed2e72c52d288"
     ],
-    "textHash": "7da4f448aeb804707bf207ba6d45043422da06b682e3a8f7f0f6a5e7ae05e123"
+    "textHash": "139375f57298fe89e751eaf0993f7f728a443422fbe754539a3df9be9aa4ac6d"
   },
   {
     "file": "test-utils/supplierNavigationAudit/fingerprints.ts",
@@ -530,13 +530,13 @@ export const EXECUTABLE_CLOSURE: readonly ClosurePin[] = [
     "hashes": [
       "43f97a8c202312e7f0e8cbd5731512eed08cb127c0a86c9f21ec160fca18e160",
       "8c4e96c88e714bfe59356351cb8ef72232d862455d0ba00bca4c8c8e6d1f70c1",
-      "925d27ac28a2ea57228d487e79a8382a266f9a366efacdc3df7e9a6a35142d90",
+      "51f710895f02c38ee27e8ce0d57dc58992cdfe851a12af028233e05d034ca382",
       "5310680f0ce96175ee906f43937ab7c9cf3e6bc6fc3fdd2a6b3f48bddce821ca",
       "8916e7389d1c8c9b40a5b72f554033422caa91392f9365f0bf47d88a83bcd7be",
       "07d70358a2002c1630ebba532c3bd4455315fdd5b80dca35de9e17e64bfc6bf4",
       "6c5a37faf81f1216c3edb40d06357ea6908eec6744cdd1d8f5a9c5dc7253111c"
     ],
-    "textHash": "345a4a1f4e84d9c33149c14efbb22616a302e84098d2e0bf2a414955f22e753e"
+    "textHash": "833518a89c30e225c54b3b99ad6ad9999c78ef88544432fd465b97da417dc4a6"
   },
   {
     "file": "test-utils/supplierNavigationAudit/runnerReferenceCases.ts",

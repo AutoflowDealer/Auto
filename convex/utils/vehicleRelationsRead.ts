@@ -1,5 +1,6 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { createOrgUserReader, sameOrgOrNull } from "./tenancy";
 import { projectSaleRow } from "./saleRowProjection";
 import { ConvexError } from "convex/values";
 import { canReadExpenseMoney, canReadVehicleCost, keepOpenFields } from "./vehicleCostVisibility";
@@ -153,10 +154,11 @@ export async function readVehicleRelations(
     .withIndex("by_org_vehicle", (q) => q.eq("orgId", args.orgId).eq("vehicleId", args.vehicleId))
     .collect();
 
+  const readDriveUser = createOrgUserReader(ctx, args.orgId);
   const enrichedTestDrives = await Promise.all(
     testDrives.map(async (td) => {
-      const customer = await ctx.db.get(td.customerId);
-      const salesperson = await ctx.db.get(td.salespersonId);
+      const customer = sameOrgOrNull(await ctx.db.get(td.customerId), args.orgId);
+      const salesperson = await readDriveUser(td.salespersonId);
       return {
         ...td,
         customerName: customer ? `${customer.firstName} ${customer.lastName}` : "Unknown",
