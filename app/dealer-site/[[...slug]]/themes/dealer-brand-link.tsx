@@ -14,7 +14,7 @@ export function DealerBrandLink({ profile, primary, variant }: BrandProps) {
   const size = velocity ? 38 : 36;
   const fontSize = velocity ? 16 : 15;
   return (
-    <Link href="/" style={{ display: "flex", minWidth: 0, overflowWrap: "anywhere", alignItems: "center", gap: 12, textDecoration: "none" }}>
+    <Link href="/" style={{ display: "flex", minWidth: 0, alignItems: "center", gap: 12, textDecoration: "none" }}>
       {profile.logoUrl ? (
         <img src={profile.logoUrl} alt={profile.dealershipName} style={{
           height: size, width: "auto", minWidth: 0, maxWidth: velocity ? 150 : 140, objectFit: "contain",
@@ -22,11 +22,11 @@ export function DealerBrandLink({ profile, primary, variant }: BrandProps) {
         }} />
       ) : (
         <>
-          <div style={{ width: size, height: size, background: variant === "avant" ? "rgba(255,255,255,0.2)" : primary,
+          <div style={{ flexShrink: 0, width: size, height: size, background: variant === "avant" ? "rgba(255,255,255,0.2)" : primary,
             borderRadius: prestige ? 4 : 8, display: "grid", placeItems: "center" }}>
             <Car size={prestige ? 16 : 18} color={prestige ? "#000" : "#fff"} aria-hidden="true" />
           </div>
-          <span style={{ fontSize: prestige ? 13 : fontSize, fontWeight: 700, color: velocity ? "#0f172a" : "#fff",
+          <span title={profile.dealershipName} className="min-w-0 truncate" style={{ fontSize: prestige ? 13 : fontSize, fontWeight: 700, color: velocity ? "#0f172a" : "#fff",
             letterSpacing: prestige ? "0.15em" : undefined, textTransform: prestige ? "uppercase" : undefined }}>
             {profile.dealershipName}
           </span>
