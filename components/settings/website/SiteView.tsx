@@ -11,6 +11,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
 import { AddressDialog, AddressPart } from "./AddressPart";
+import { RemoveAfterDowngrade } from "./OwnedAddress";
 import { LookPart } from "./LookPart";
 import { Overview } from "./Overview";
 import { PublishDialog, PublishPart, TakeDownDialog } from "./PublishPart";
@@ -55,7 +56,7 @@ function MadeSite({ orgId, site: stored }: Readonly<{ orgId: OrgId; site: Site }
   return (
     <>
       {part === null && <Overview orgId={orgId} site={site} onGo={go} onPublish={publish} onTakeDown={() => setAsking("down")} />}
-      {part === "address" && <AddressPart site={site} onGo={go} onChange={() => setAsking("address")} />}
+      {part === "address" && <AddressPart orgId={orgId} site={site} onGo={go} onChange={() => setAsking("address")} />}
       {part === "show" && <ShowPart site={site} onGo={go} />}
       {part === "look" && <LookPart orgId={orgId} site={site} onGo={go} />}
       {part === "requests" && <RequestsPart orgId={orgId} site={site} onGo={go} />}
@@ -72,6 +73,7 @@ function NotInPlan({ orgId }: Readonly<{ orgId: OrgId }>) {
   return (
     <>
       <PageHead title={t("DoorWebsite")} />
+      <RemoveAfterDowngrade orgId={orgId} />
       <EmptyList title={t("SitePlanTitle")} note={t("SitePlanNote")}>
         <Link href={`/${orgId}/settings/billing`} className={mainButton}>
           {t("SitePlans")}

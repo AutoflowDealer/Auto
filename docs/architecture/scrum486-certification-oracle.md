@@ -2495,3 +2495,16 @@ customer of another organization (SCRUM-206). Serial `convex-test` evidence only
 | --- | --- | --- |
 | Supplier receipt with another organization's account, or a missing one | Same refusal; claim, journal and audit log unchanged | "a receipt naming another organization's account is refused and nothing is stored" |
 | Reservation expiry pointing at another organization's vehicle and customer | Expired; the notification carries the neutral labels and no foreign id | "expireReservations never names another organization's vehicle or customer in the notification" |
+
+## SCRUM-1274 · Dealer-owned domain permission matrix
+
+The Settings layout remains owner-only. These are backend permissions, independent of page navigation. The permission cases below use `convex/ownedDomains.test.ts` with the real permission checks in the Convex test harness. Provider responses are fixtures. This evidence covers serial behavior only. Hosted checks, concurrent provisioning, DNS and TLS are outstanding.
+
+| Caller and state | Expected decision | Regression |
+| --- | --- | --- |
+| Anonymous | Refuse start, management and removal details | blocks platform and malformed addresses · plan loss and an unavailable provider |
+| Non-owner with WEBSITE_VIEW only | Refuse start, check, removal details and removal with a known challenge. Preserve the owner's claim | the domain role matrix checks non-owners before allocation and after downgrade |
+| Non-owner with WEBSITE_DOMAIN_MANAGE | Permit setup and verification while entitled. After downgrade allow only cleanup | the domain role matrix checks non-owners before allocation and after downgrade |
+| Owner with expired plan | Refuse verification, permit local disconnection during outage and finish only on provider confirmation | plan loss and an unavailable provider |
+| Foreign settings link | Refuse publication resolution, lead creation and removal | foreign website settings cannot receive alias leads or authorize operations |
+| Changed provider zone | Keep unresolved provider evidence and prevent deletion against another zone | an empty replacement zone cannot retire an existing provider identifier · unknown create outcome is quarantined |

@@ -63,8 +63,6 @@ export const UNPROVEN_GET_REASONS: Record<string, string> = {
   "publish | websiteSettings.activeFinanceCompanyId [unproven]":
     "websiteSettings.activeFinanceCompanyId has one writer, saveDraft, which refuses a company of another org (company.orgId !== args.orgId); the settings row is this org's",
   "preview | websiteSettings.activeFinanceCompanyId [unproven]": "same single writer as publish: saveDraft checks company.orgId before storing it",
-  "createPublicLead | domain.websiteSettingsId [unproven]":
-    "websiteDomains.websiteSettingsId is written only by saveDraft and purchaseDomain from the caller org's own settings row, and activePublishedSnapshot then requires snapshot.orgId === domain.orgId and snapshot.websiteSettingsId === settings._id",
 };
 
 const BLOOM_ORG = "orgId === process.env.BLOOM_SHOWROOM_ORG_ID";
@@ -150,7 +148,7 @@ export const WEBSITE_DOOR_TABLE: readonly DoorFacts[] = [
   row("resolveDomain", "query", {
     planGates: ["has:websiteBuilder"],
     orgArgs: ["domain.orgId [host]"],
-    orgGuards: [BLOOM_ORG, "settings.orgId !== domain.orgId", "snapshot.orgId !== domain.orgId"],
+    orgGuards: [BLOOM_ORG, "domain.orgId !== settings.orgId", "settings.orgId !== domain.orgId", "snapshot.orgId !== domain.orgId", "snapshot.orgId !== settings.orgId"],
     dbGets: ["domain.websiteSettingsId [compared]", "snapshotId [compared]"],
   }),
   row("resolveOrgIdForHost", "internalQuery"),
@@ -163,10 +161,10 @@ export const WEBSITE_DOOR_TABLE: readonly DoorFacts[] = [
     planGates: ["has:websiteBuilder"],
     orgArgs: ["domain.orgId [host]"],
     rateLimits: ["websiteLeadContact", "websiteLeadFingerprint", "websiteLeadHost", "websiteLeadOrg"],
-    orgGuards: [BLOOM_ORG, "snapshot.orgId !== domain.orgId", "vehicle.orgId !== domain.orgId"],
+    orgGuards: [BLOOM_ORG, "domain.orgId !== settings.orgId", "settings.orgId !== domain.orgId", "snapshot.orgId !== domain.orgId", "snapshot.orgId !== settings.orgId", "vehicle.orgId !== domain.orgId"],
     dbGets: [
       "insert websiteLeadAbuseEvents [orgId=args.orgId as Id<\"organizations\">]",
-      "domain.websiteSettingsId [unproven]",
+      "domain.websiteSettingsId [compared]",
       "snapshotId [compared]",
       "vehicleId [compared]",
       "insert customers [orgId=domain.orgId]",

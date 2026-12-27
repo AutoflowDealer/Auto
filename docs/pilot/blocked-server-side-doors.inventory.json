@@ -2531,6 +2531,11 @@
   "reason": "organization record and lifecycle"
  },
  {
+  "door": "ownedDomains.start",
+  "class": "NON_FINANCIAL",
+  "reason": "Creates a website ownership verification challenge and audit entry only. No provider call or purchase."
+ },
+ {
   "door": "partnerEquity.add",
   "class": "UNCLASSIFIED",
   "effect": "creates a partner and posts or enqueues the opening equity",
