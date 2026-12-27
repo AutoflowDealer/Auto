@@ -90,6 +90,10 @@ export const approvalMessages = defineBilingualMessages({
     "The price has to change, or approval has to be asked for again.",
     "لازم يتغيّر السعر، أو تنطلب موافقة من جديد.",
   ],
+  ServerError_PRICE_APPROVAL_REQUIRES_OTHER: [
+    "Someone else must approve the price you requested. You can still refuse the request.",
+    "لازم شخص ثاني عنده صلاحية يوافق على السعر اللي طلبته. بتقدر ترفض الطلب.",
+  ],
   ApvOff_PROFIT: [
     "This car is no longer in your stock, so the price cannot be approved. You can refuse the request.",
     "هالسيارة ما عادت بالمعرض، فما بينفع توافق على سعرها. بتقدر ترفض الطلب.",

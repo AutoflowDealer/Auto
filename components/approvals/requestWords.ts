@@ -105,6 +105,9 @@ function offOf(say: Say, item: Request, rest: Read<Rest> | undefined): RequestWo
   const { t, ownCurrency } = say;
   const { kind, currency } = item;
   if (item.approvalBlocked) {
+    if (kind === "PROFIT" && item.ownPriceRequest) {
+      return { short: t("ApvCannot"), why: t("ServerError_PRICE_APPROVAL_REQUIRES_OTHER") };
+    }
     const why = t(`ApvOff_${kind === "COLLECTION" ? "REFUND" : kind}`);
     // `t` returns the key itself when a text does not exist.
     return { short: t(SWITCHED.has(kind) ? "ApvOff" : "ApvCannot"), why: why.startsWith("ApvOff_") ? t("ApvOffOther") : why };

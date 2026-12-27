@@ -10,6 +10,7 @@ import {
 import { confirmationStanding, currentNoCostDeclaration, isCustodian, requireNoCosts } from "./cashNoCosts";
 import { formatDealNumber } from "./dealNumberFormat";
 import { fromMinorUnits } from "./money";
+import { independentPriceActor } from "./profitApproval";
 import { PERMISSIONS } from "./permissions";
 import { isCashBalanceApprovalDisabled } from "./saleDebtContainment";
 import { canReadVehicleCost, projectVehicleEditPayloadForRole } from "./vehicleCostVisibility";
@@ -25,10 +26,13 @@ const profit = tableKind<Doc<"profitApprovalRequests">>({
   asked: (row) => ({ id: row._id, askedAt: row.createdAt, askedBy: row.salespersonId }),
   details: async (env, row) => {
     const vehicle = await env.vehicle(row.vehicleId);
+    const unavailable = !vehicle || vehicle.isDeleted === true;
+    const ownPriceRequest = !independentPriceActor(row.salespersonId, env.userId);
     return {
       vehicleId: vehicle?._id,
       vehicleLabel: vehicleTitle(vehicle),
-      approvalBlocked: !vehicle || vehicle.isDeleted === true ? true : undefined,
+      approvalBlocked: unavailable || ownPriceRequest ? true : undefined,
+      ownPriceRequest: !unavailable && ownPriceRequest ? true : undefined,
       ...(row.salePriceMinor !== undefined && row.currency
         ? { amount: fromMinorUnits(row.salePriceMinor, row.currency), currency: row.currency }
         : {}),

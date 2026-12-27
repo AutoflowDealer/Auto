@@ -122,6 +122,48 @@ function financedQuote(ids: any, desiredProfit: number | undefined) {
   };
 }
 
+describe("SCRUM-387 independent price approval", () => {
+  test("an owner cannot approve their own price, even as the only approver", async () => {
+    const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
+    const ids = await seedOrg(t, "only", 1000);
+    const { orgId, vehicleId, asOwner } = ids;
+    await t.run(async ctx => {
+      const other = await ctx.db.query("memberships").withIndex("by_org_user", q =>
+        q.eq("orgId", orgId).eq("userId", ids.approverId)).unique();
+      expect(other).toBeTruthy();
+      await ctx.db.delete(other!._id);
+    });
+    const requestId = await asOwner.mutation(api.approvals.requestProfitApproval, {orgId, vehicleId, salePrice: 20400});
+    const before = await t.run(ctx => ctx.db.get(requestId));
+    await expect(asOwner.mutation(api.approvals.respondToApproval, {orgId, requestId, status: "APPROVED"}))
+      .rejects.toMatchObject({data: {code: "PRICE_APPROVAL_REQUIRES_OTHER"}});
+    expect(await t.run(ctx => ctx.db.get(requestId))).toEqual(before);
+    await expect(asOwner.mutation(api.quotes.saveQuote, financedQuote(ids, 400))).rejects.toThrow(/below the minimum/i);
+    await asOwner.mutation(api.approvals.cancelMyApproval, {orgId, requestId});
+    expect((await t.run(ctx => ctx.db.get(requestId)))?.status).toBe("REJECTED");
+  });
+
+  test.each(["self", "absent"])("old %s approval cannot authorize a new quote or be resumed", async actor => {
+    const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
+    const ids = await seedOrg(t, actor, 1000);
+    const {orgId, vehicleId, asOwner} = ids;
+    const terms = {orgId, vehicleId, salePrice: 20400};
+    const old = await asOwner.mutation(api.approvals.requestProfitApproval, terms);
+    await t.run(ctx => ctx.db.patch(old, {status: "APPROVED", approvedBy: actor === "self" ? ids.userId : undefined}));
+    const status = async () => (await asOwner.query(api.approvals.profitApprovalStatus, terms))?.status;
+    expect(await status()).toBe("REQUIRED");
+    expect(await asOwner.query(api.approvals.checkPendingApproval, {orgId, vehicleId})).toBeNull();
+    expect(await asOwner.query(api.approvals.listMyPendingApprovals, {orgId})).toEqual([]);
+    await expect(asOwner.mutation(api.quotes.saveQuote, financedQuote(ids, 400))).rejects.toThrow(/below the minimum/i);
+    const next = await asOwner.mutation(api.approvals.requestProfitApproval, terms);
+    expect(await status()).toBe("PENDING");
+    await ids.asApprover.mutation(api.approvals.respondToApproval, {orgId, requestId: next, status: "APPROVED"});
+    expect(await status()).toBe("APPROVED");
+    expect(await asOwner.mutation(api.quotes.saveQuote, financedQuote(ids, 400))).toBeTruthy();
+    expect((await t.run(ctx => ctx.db.get(old)))?.status).toBe("APPROVED");
+  });
+});
+
 describe("quotes.saveQuote enforces the minimum-profit approval", () => {
   test("rejects a financed quote below the vehicle's minimum profit", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
@@ -412,7 +454,7 @@ async function approveLegacyRequest(t: any, ids: any, requestedProfit: number) {
     orgId: ids.orgId,
     vehicleId: ids.vehicleId,
   });
-  await ids.asOwner.mutation(api.approvals.respondToApproval, {
+  await ids.asApprover.mutation(api.approvals.respondToApproval, {
     orgId: ids.orgId,
     requestId: pending._id,
     status: "APPROVED",
@@ -714,7 +756,7 @@ describe("SCRUM-260: approvals.profitApprovalStatus is the same verdict the muta
       orgId: ids.orgId, vehicleId: ids.vehicleId, salePrice: 20400,
     });
     expect((await status(20400))?.status).toBe("PENDING");
-    await ids.asOwner.mutation(api.approvals.respondToApproval, { orgId: ids.orgId, requestId, status: "APPROVED" });
+    await ids.asApprover.mutation(api.approvals.respondToApproval, { orgId: ids.orgId, requestId, status: "APPROVED" });
     expect((await status(20400))?.status).toBe("APPROVED");
     expect((await status(20500))?.status).toBe("REQUIRED");
     expect((await status(Number.NaN))?.status).toBe("INVALID");

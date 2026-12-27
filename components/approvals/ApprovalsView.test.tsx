@@ -106,6 +106,17 @@ test("a request that waits for somebody else has no answer here and is not count
   expect(screen.queryByRole("button", { name: /Approve|Refuse/ })).toBeNull();
 });
 
+test("your own price needs another approver and you can still refuse it", async () => {
+  show([{ ...price, approvalBlocked: true, ownPriceRequest: true }]);
+  expect(page()).toContain("Someone else must approve the price you requested");
+  expect(screen.queryByRole("button", { name: APPROVE_PRICE })).toBeNull();
+  press("Refuse");
+  await send("Refuse");
+  expect(mock.mutate).toHaveBeenCalledWith("approvals:respondToApproval", {
+    orgId, requestId: "p1", status: "REJECTED",
+  });
+});
+
 test("a request that cannot be approved says why first, and can still be refused", async () => {
   show([{ ...refund, approvalBlocked: true }, { ...balance, approvalBlocked: true }]);
   expect(page()).toContain("Returning money here is off during the pilot");

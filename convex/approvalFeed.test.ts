@@ -281,10 +281,15 @@ describe("the person's own request", () => {
     expect((await count(w, decider)).count).toBe(0);
   });
 
-  test("where the mutation has no own-request rule the request counts", async () => {
+  test("an own price request still counts for refusal but only someone else may approve", async () => {
     const w = await seed();
     const decider = await w.actor("Decider", [P.APPROVE_REQUESTS, P.EDIT_VEHICLES, P.CONFIRM_FINANCE_DISBURSEMENT]);
     for (const kind of ["PROFIT", "DEPOSIT", "VEHICLE_EDIT", "VEHICLE_STATUS"] as const) await add(w, kind, { by: decider.userId });
+    const own = (await waiting(w, decider)).items.find(item => item.kind === "PROFIT");
+    expect(own).toMatchObject({ approvalBlocked: true, ownPriceRequest: true });
+    expect(own?.waitsForOther).toBeFalsy();
+    const independent = (await waiting(w, w.owner)).items.find(item => item.kind === "PROFIT");
+    expect(independent?.approvalBlocked).toBeFalsy();
     expect((await count(w, decider)).count).toBe(4);
   });
 });

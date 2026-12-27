@@ -559,10 +559,9 @@ describe("SCRUM-100: listMyPendingApprovals tenancy and bounds", () => {
       const orgB = await ctx.db.insert("organizations", { name: "Dealer B", createdAt: Date.now() });
 
       const userId = await ctx.db.insert("users", {
-        clerkId: "multi_org_sales",
-        email: "multi@test.com",
-        name: "Multi Org Salesperson",
+        clerkId: "multi_org_sales", email: "multi@test.com", name: "Multi Org Salesperson",
       });
+      const approver = await ctx.db.insert("users", { clerkId: "other", name: "Other", email: "other@test.com" });
 
       for (const orgId of [orgA, orgB]) {
         const roleId = await ctx.db.insert("roles", {
@@ -571,6 +570,8 @@ describe("SCRUM-100: listMyPendingApprovals tenancy and bounds", () => {
           permissions: ["view:vehicles"],
         });
         await ctx.db.insert("memberships", { orgId, userId, roleId });
+        const manager = await ctx.db.insert("roles", { orgId, name: "MANAGER", permissions: ["approve:requests"] });
+        await ctx.db.insert("memberships", { orgId, userId: approver, roleId: manager });
       }
 
       const addVehicle = (orgId: any, vin: string, make: string) =>
@@ -605,16 +606,15 @@ describe("SCRUM-100: listMyPendingApprovals tenancy and bounds", () => {
           requestedProfit,
           minimumProfit: 500,
           salespersonId: userId,
+          approvedBy: status === "APPROVED" ? approver : undefined,
           status,
           createdAt,
         });
 
-      // Org A: one of each status, all inside the 7-day window.
       await addRequest(orgA, vehA, "PENDING", 1000, now - 1 * DAY);
       await addRequest(orgA, vehA, "APPROVED", 1100, now - 2 * DAY);
       await addRequest(orgA, vehA, "REJECTED", 1200, now - 3 * DAY);
 
-      // Org B: the rows that must never surface when Org A is queried.
       await addRequest(orgB, vehB, "PENDING", 9000, now - 1 * DAY);
       await addRequest(orgB, vehB, "APPROVED", 9100, now - 2 * DAY);
 

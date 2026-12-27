@@ -1,0 +1,59 @@
+{
+  "id": "sole-owner-cannot-grant-own-price",
+  "domain": "permission",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "approvals.requestProfitApproval",
+      "input": {
+        "salePrice": 20400,
+        "listPrice": 20000,
+        "minimum": 1000,
+        "approvers": 1
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "approvals.respondToApproval",
+      "input": {
+        "status": "APPROVED",
+        "request": "OWN"
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step2.refusalCode",
+      "value": "PRICE_APPROVAL_REQUIRES_OTHER"
+    },
+    {
+      "observable": "step2.requestUnchanged",
+      "value": true
+    }
+  ],
+  "matrixRow": "SCRUM387-independent-price",
+  "impl": {
+    "file": "convex/profitApprovalEnforcement.test.ts",
+    "testName": "an owner cannot approve their own price, even as the only approver"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "sole-owner-cannot-grant-own-price",
+    "firstSeen": "2026-12-27"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-387#c28195",
+      "digest": "e784ce4013a00d0463d666c7b6967bbce1f9efe85644a42b8728e04f0301f80d"
+    }
+  ],
+  "fingerprint": "774300ae788d007226f263696fd0aefe1f133335b385ce14233d093a5256b32f"
+}
