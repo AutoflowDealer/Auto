@@ -23,6 +23,8 @@ const ORG_READ = "UNRULED: org-wide read open to any active member (no permissio
 
 /** guard === "none": nothing in the function's own handler looks like an auth guard. */
 export const NO_GUARD_ALLOWLIST: AllowEntry[] = [
+  { id: "convex/aiAssistant.ts:transcribeVoiceNote", reason: "authorizeVoiceNote checks membership, AI settings, configuration and both rate limits before transcription." },
+  { id: "convex/dealerAssistant.ts:send", reason: "begin authenticates and checks the selected employee operation before extraction. Reads call guarded queries. No model-selected function names." },
   { id: "convex/ownedDomains.ts:manage", reason: "The action first calls internal.ownedDomains.open under the caller identity. It requires WEBSITE_DOMAIN_MANAGE for the organization, checks the claim token and enforces the website plan except for removal. No provider request precedes that check. Covered by convex/ownedDomains.test.ts." },
   ...entries(STUB, [
     "convex/accountingMigration.ts:migrateUnpostedTransactions",
@@ -132,6 +134,7 @@ export const NO_GUARD_ALLOWLIST: AllowEntry[] = [
 
 /** guard === "member": requireTenantAuth(ctx, org) only — any active member passes. */
 export const MEMBER_ONLY_ALLOWLIST: AllowEntry[] = [
+  { id: "convex/aiAssistant.ts:getAvailability", reason: "Active staff can see whether chat and voice are enabled. Each operation checks its own permissions." },
   ...entries(SELF, [
     "convex/directMessages.ts:listConversations",
     "convex/directMessages.ts:listMyConversations",

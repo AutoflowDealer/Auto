@@ -54,6 +54,7 @@ export const collectionsTables = {
     title: v.string(),
     originalAmount: v.number(),
     outstandingAmount: v.number(),
+    reviewRevision: v.optional(v.number()),
     dueDate: v.number(),
     status: v.union(
       v.literal("OPEN"),
