@@ -92,8 +92,12 @@ test("local 08:00 gate, daily claim, one retry, fenced completion and read-time 
     return ctx.db.insert("aiOrgSettings", { orgId, ...fields });
   });
   expect(await claim()).toBeNull();
+  const manual = (manualDay: string) => t.mutation(internal.ads.dailyAdvice.claim, { orgId, manualDay });
+  expect(await manual("2026-12-25")).toBeNull();
+  expect(await manual("2026-12-27")).toBeNull();
+  const first = await manual("2026-12-26");
+  expect(await manual("2026-12-26")).toBeNull();
   vi.setSystemTime(morning);
-  const first = await claim();
   expect(first?.items).toHaveLength(2);
   expect(await claim()).toBeNull();
   expect(await read()).toHaveLength(2);
@@ -102,6 +106,7 @@ test("local 08:00 gate, daily claim, one retry, fenced completion and read-time 
   const finish = (startedAt: number) => t.mutation(internal.ads.dailyAdvice.finish, { orgId, startedAt, text: modelText() });
   expect(await finish(first?.startedAt ?? 0)).toBe(false);
   expect(await finish(next?.startedAt ?? 0)).toBe(true);
+  expect(await manual("2026-12-26")).toBeNull();
   expect((await read())?.[0].copy?.ar).toContain("تكلفة");
   expect(await claim()).toBeNull();
   await t.run(ctx => ctx.db.patch(switchId, { draftsEnabled: false }));

@@ -12,13 +12,13 @@ import { findConnection } from "./metaConnectionInternal";
 import { accountReports } from "./metaSpend";
 
 type Job = { startedAt: number; items: Signal[]; sealed: SealedProviderKey };
-const scope = { orgId: v.id("organizations") };
+const scope = { orgId: v.id("organizations"), manualDay: v.optional(v.string()) };
 
 // Reserve in a single mutation before external I/O. A worker that crashes leaves useful rule
 // evidence behind. One retry after the lease expires, never a call per dashboard view.
 export const claim = internalMutation({
-  args: { orgId: v.id("organizations") },
-  handler: async (ctx, { orgId }): Promise<Job | null> => {
+  args: { orgId: v.id("organizations"), manualDay: v.optional(v.string()) },
+  handler: async (ctx, { orgId, manualDay }): Promise<Job | null> => {
     const connection = await findConnection(ctx, orgId);
     if (connection?.status !== "healthy" || connection.identityVersion === undefined) return null;
     const clock = await adviceClock(ctx, connection);
@@ -27,7 +27,9 @@ export const claim = internalMutation({
     if (connection.dailyAdvice && connection.dailyAdvice.day !== clock.day) {
       await ctx.db.patch(connection._id, { dailyAdvice: undefined });
     }
-    if (!clock.due) return null;
+    // The scheduler supplies no date. An operator can request today's report early,
+    // never a different day or an extra generation after a completed claim.
+    if (manualDay === undefined ? !clock.due : manualDay !== clock.day) return null;
     const startedAt = Date.now();
     const prior = today(connection, clock.day);
     if (prior && (prior.items.every(s => s.copy) || prior.attempts >= 2 ||
@@ -71,7 +73,7 @@ export const generate = internalAction({
       const result = await writeDailyAdvice(job.sealed, writingInstructions, user, schema);
       if (!result.ok) return "rules_only";
       const saved: boolean = await ctx.runMutation(internal.ads.dailyAdvice.finish,
-        { ...args, startedAt: job.startedAt, text: result.text });
+        { orgId: args.orgId, startedAt: job.startedAt, text: result.text });
       return saved ? "explained" : "discarded";
     } catch (error) {
       logMetaAdsFailure("Daily ads explanation failed", error);
