@@ -120,7 +120,7 @@ export async function prepare(ctx: MutationCtx, row: Row): Promise<Choice> {
     const base = { orgId, taskId: task._id };
     if (listed.date) {
       if (calendarDayNumber(listed.date) === null) return block("Check the date.", "راجع التاريخ.");
-      const [year, month, day] = listed.date.split("-").map(Number);
+      const [year, month, day] = listed.date.split("-").map(part => Number(part));
       const dueDate = startOfCalendarDateInZone(await getOrgTimeZone(ctx, orgId), { year, month, day });
       const args = { ...base, dueDate };
       return review(
@@ -207,7 +207,7 @@ export async function prepare(ctx: MutationCtx, row: Row): Promise<Choice> {
     if (!title) return ask("title", "What is the task?", "شو المهمة؟");
     if (!date || calendarDayNumber(date) === null)
       return ask("date", "Which date? Use YYYY-MM-DD.", "شو تاريخ المهمة؟ اكتب YYYY-MM-DD.");
-    const [year, month, day] = date.split("-").map(Number);
+    const [year, month, day] = date.split("-").map(part => Number(part));
     const dueDate = startOfCalendarDateInZone(await getOrgTimeZone(ctx, orgId), { year, month, day });
     const args = { orgId, title, dueDate, assignedTo: employee._id, status: "PENDING" as const };
     return review(

@@ -1,5 +1,4 @@
 import { isSystemOwnerRole, PERMISSIONS } from "../../utils/permissions";
-import { getOrgCurrency } from "../../accounting/workflowHooks";
 import { activeEmployee, billAmount, currencyMatches, permitsPaidExtraction } from "./assistantScope";
 import type { Infer } from "convex/values";
 import type { Id } from "../../_generated/dataModel";
@@ -10,7 +9,7 @@ import { anthropicExpenseProvider } from "./anthropicAdapter";
 import { openSealedKey } from "./draftLifecycle";
 import { decideExpenseProposal } from "./expenseProposal";
 import { buildExpenseUserMessage, EXPENSE_SYSTEM_PROMPT } from "./expenseProposalPrompt";
-import { dealershipToday } from "./expenseProposalRequest";
+import { dealershipToday, proposalCurrency } from "./expenseProposalRequest";
 import type { expenseJobValidator, StoredExpenseOutcome } from "./expenseProposalValidators";
 import { readSealedProviderKey } from "./keyStore";
 import type { ExpenseProvider } from "./provider";
@@ -28,7 +27,7 @@ export async function loadExpenseJobData(ctx: QueryCtx, proposalId: Id<"aiAssist
   if (row?.status !== "pending") return { ok: false, reason: "not_pending" };
 
   if(!permitsPaidExtraction(row.message) || !row.requestCurrency || !currencyMatches(row.message, row.requestCurrency) ||
-    row.requestCurrency !== await getOrgCurrency(ctx, row.orgId))return {ok:false,reason:"not_enabled"};
+    row.requestCurrency !== await proposalCurrency(ctx, row.orgId))return {ok:false,reason:"not_enabled"};
   const member=await ctx.db.query("memberships").withIndex("by_org_user",q=>q.eq("orgId",row.orgId).eq("userId",row.requestedBy)).unique();
   if(!member)return {ok:false,reason:"not_enabled"};
   const [user,role]=await Promise.all([ctx.db.get(row.requestedBy),ctx.db.get(member.roleId)]);

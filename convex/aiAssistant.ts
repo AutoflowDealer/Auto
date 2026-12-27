@@ -3,11 +3,10 @@ import type { Infer } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, internalAction, internalQuery, query } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
-import { getOrgCurrency } from "./accounting/workflowHooks";
 import { PERMISSIONS } from "./utils/permissions";
 import { requireTenantAuth } from "./utils/tenancy";
 import {
-  activeEmployee, currencyMatches, permitsPaidExtraction,
+  activeEmployee, currencyMatches, permitsPaidExtraction, proposalCurrency,
   completePendingProposal,
   EXPENSE_PROPOSAL_EXPIRY_MS,
   expenseJobValidator,
@@ -50,7 +49,7 @@ export const requestExpenseProposal = mutation({
     const { user, membership, role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.CREATE_EXPENSES]);
     if (!activeEmployee(membership,role,user)) throw new ConvexError("This request is unavailable.");
     const { proposalId } = await requestExpenseProposalForStaff(ctx, args, user._id);
-    if (!permitsPaidExtraction(args.message) || !currencyMatches(args.message, await getOrgCurrency(ctx, args.orgId))) {
+    if (!permitsPaidExtraction(args.message) || !currencyMatches(args.message, await proposalCurrency(ctx, args.orgId))) {
       await ctx.db.patch(proposalId, { status: "not_expense", completedAt: Date.now() });
       return { proposalId };
     }

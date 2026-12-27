@@ -1,4 +1,3 @@
-import { getOrgCurrency } from "../../accounting/workflowHooks";
 import type { Infer } from "convex/values";
 import type { Id } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
@@ -14,6 +13,13 @@ import { isAiDraftEnabledForOrg } from "./settings";
 export const EXPENSE_PROPOSAL_EXPIRY_MS = 120_000;
 
 type ProposalView = Infer<typeof expenseProposalViewValidator>;
+
+// Keep the proposal reader independent of posting code. Mirror the native
+// currency lookup (accounting/workflow/posting.ts) and its missing-row default.
+export async function proposalCurrency(ctx: QueryCtx, orgId: Id<"organizations">): Promise<string> {
+  const settings = await ctx.db.query("orgSettings").withIndex("by_org", q => q.eq("orgId", orgId)).unique();
+  return settings?.currency ?? "JOD";
+}
 
 /** The dealership's calendar day, `YYYY-MM-DD`, in its configured time zone. */
 export async function dealershipToday(ctx: QueryCtx, orgId: Id<"organizations">, at: number): Promise<string> {
@@ -48,7 +54,7 @@ export async function requestExpenseProposalForStaff(
   const proposalId = await ctx.db.insert("aiAssistantProposals", {
     orgId: args.orgId,
     requestedBy: userId,
-    requestCurrency: await getOrgCurrency(ctx, args.orgId),
+    requestCurrency: await proposalCurrency(ctx, args.orgId),
     requestedAt: Date.now(),
     status: "pending",
     message,
@@ -71,7 +77,7 @@ export async function readExpenseProposalForStaff(
   if (!row || row.conversation || row.orgId !== args.orgId || row.requestedBy !== userId) return null;
   const view: NonNullable<ProposalView> = { status: row.status };
   if (row.proposal !== undefined) {
-    if (!row.requestCurrency || row.requestCurrency !== await getOrgCurrency(ctx, args.orgId)) return {status:"not_understood"};
+    if (!row.requestCurrency || row.requestCurrency !== await proposalCurrency(ctx, args.orgId)) return {status:"not_understood"};
     view.proposal = row.proposal;
     view.requestCurrency = row.requestCurrency;
   }
@@ -105,7 +111,7 @@ export async function completePendingProposal(
   const usage = { model: outcome.model, inputTokens: outcome.inputTokens, outputTokens: outcome.outputTokens, completedAt };
   if (outcome.status === "ready") {
     const today = await dealershipToday(ctx, row.orgId, completedAt);
-    if (row.requestCurrency === await getOrgCurrency(ctx, row.orgId) && isValidProposal(outcome.proposal, today)) {
+    if (row.requestCurrency === await proposalCurrency(ctx, row.orgId) && isValidProposal(outcome.proposal, today)) {
       await ctx.db.patch(proposalId, { status: "ready", proposal: outcome.proposal, ...usage });
       return;
     }

@@ -87,6 +87,7 @@ export {
   completePendingProposal,
   expirePendingProposal,
   readExpenseProposalForStaff,
+  proposalCurrency,
   requestExpenseProposalForStaff,
 } from "./expenseProposalRequest";
 export { loadExpenseJobData, runGenerateExpenseProposal } from "./expenseProposalJob";
