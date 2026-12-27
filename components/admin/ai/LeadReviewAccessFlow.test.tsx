@@ -82,6 +82,19 @@ describe("private review access", () => {
     expect(screen.queryByRole("textbox", { name: "Suggested reply" })).toBeNull();
   });
 
+  test("moving the browser clock backwards does not extend access past the scheduled timeout", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout", "performance"] });
+    const start = Date.now();
+    stubs.access = { expiresAt: start + 60_000 };
+    open();
+    wrongReply();
+    expect(screen.getByText(originalMessage)).toBeTruthy();
+    vi.setSystemTime(start - 300_000);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(screen.queryByText(originalMessage)).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Suggested reply" })).toBeNull();
+  });
+
   test("marks a successful explicit end as restricted even while the server result is cached", async () => {
     stubs.access = { expiresAt: Date.now() + 60_000 };
     open();

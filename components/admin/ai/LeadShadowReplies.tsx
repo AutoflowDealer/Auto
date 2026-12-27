@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { Inbox, Loader2 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
@@ -199,22 +199,41 @@ function RatingGuide() {
   );
 }
 
-/** Recheck a wall-clock deadline on render and when a suspended browser becomes active. */
-function useLiveReviewDeadline(expiresAt: number | undefined): boolean {
-  const subscribe = useCallback((refresh: () => void) => {
+/** Keep the original elapsed duration even if the browser's wall clock moves backwards. */
+function createReviewClock(expiresAt: number | undefined) {
+  let stopped = false;
+  let elapsedDeadline: number | undefined;
+  const getSnapshot = () => !stopped && expiresAt !== undefined && Date.now() < expiresAt &&
+    (elapsedDeadline === undefined || performance.now() < elapsedDeadline);
+
+  function subscribe(refresh: () => void) {
     if (expiresAt === undefined) return () => {};
-    const timeout = setTimeout(refresh, Math.max(0, expiresAt - Date.now()));
-    document.addEventListener("visibilitychange", refresh);
-    window.addEventListener("focus", refresh);
-    window.addEventListener("pageshow", refresh);
+    elapsedDeadline ??= performance.now() + Math.max(0, expiresAt - Date.now());
+    const timeout = setTimeout(() => {
+      stopped = true;
+      refresh();
+    }, Math.max(0, elapsedDeadline - performance.now()));
+    const recheck = () => {
+      if (!getSnapshot()) stopped = true;
+      refresh();
+    };
+    document.addEventListener("visibilitychange", recheck);
+    window.addEventListener("focus", recheck);
+    window.addEventListener("pageshow", recheck);
     return () => {
       clearTimeout(timeout);
-      document.removeEventListener("visibilitychange", refresh);
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener("pageshow", refresh);
+      document.removeEventListener("visibilitychange", recheck);
+      window.removeEventListener("focus", recheck);
+      window.removeEventListener("pageshow", recheck);
     };
-  }, [expiresAt]);
-  return useSyncExternalStore(subscribe, () => expiresAt !== undefined && Date.now() < expiresAt, () => false);
+  }
+
+  return { subscribe, getSnapshot };
+}
+
+function useLiveReviewDeadline(expiresAt: number | undefined): boolean {
+  const clock = useMemo(() => createReviewClock(expiresAt), [expiresAt]);
+  return useSyncExternalStore(clock.subscribe, clock.getSnapshot, () => false);
 }
 
 function ReviewAccessState({ orgId, children }: OrgProps & Readonly<{ children: (accessUntil?: number) => ReactNode }>) {
