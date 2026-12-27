@@ -2,6 +2,7 @@ import { v, ConvexError } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { createOrgUserReader, requireOwnedRow, requireTenantAuth, requireOrgMember, sameOrgOrNull } from "./utils/tenancy";
+import { requireDriveAvailability, requireUnlinkedDrive } from "./utils/testDriveAvailability";
 import { assertActiveRole, canAssignDrive } from "./utils/testDriveRoles";
 import { PERMISSIONS } from "./utils/permissions";
 import { advanceLeadStageForCustomerVehicle } from "./utils/leadStageHelpers";
@@ -70,7 +71,7 @@ export const create = mutation({
     const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_TEST_DRIVES]);
     assertActiveRole(role, args.orgId);
     
-    if (!Number.isFinite(args.startTime)) throw new ConvexError("Choose a valid start time.");
+    if (!Number.isFinite(args.startTime) || args.startTime > Date.now()) throw new ConvexError("Choose a valid start time.");
     const vehicle = await requireOwnedRow(ctx, args.orgId, "vehicles", args.vehicleId);
     if (vehicle.isDeleted) throw new ConvexError("Vehicle not found");
     
@@ -81,6 +82,7 @@ export const create = mutation({
     const seller = await requireOrgMember(ctx, args.orgId, args.salespersonId);
     if (!await canAssignDrive(ctx, seller)) throw new ConvexError("Salesperson is not a member of this organization.");
 
+    await requireDriveAvailability(ctx, args);
     const testDriveId = await ctx.db.insert("test_drives", {
       orgId: args.orgId,
       vehicleId: args.vehicleId,
@@ -126,11 +128,12 @@ export const complete = mutation({
     const td = await requireOwnedRow(ctx, args.orgId, "test_drives", args.testDriveId);
     if (td.isDeleted) throw new ConvexError("Test drive not found");
 
-    if (td.endTime !== undefined) {
+    // A legacy future timestamp is not a return. Permit recording the actual return once.
+    if (td.endTime !== undefined && td.endTime <= Date.now()) {
       if (td.endTime === args.endTime && (args.notes === undefined || args.notes === td.notes)) return;
       throw new ConvexError("This test drive has already been completed.");
     }
-    if (!Number.isFinite(args.endTime) || args.endTime < td.startTime) {
+    if (!Number.isFinite(args.endTime) || args.endTime < td.startTime || args.endTime > Date.now()) {
       throw new ConvexError("Choose a valid return time.");
     }
     await ctx.db.patch(args.testDriveId, {
@@ -172,6 +175,7 @@ export const remove = mutation({
     const td = await requireOwnedRow(ctx, args.orgId, "test_drives", args.testDriveId);
     if (td.isDeleted) throw new ConvexError("Test drive not found");
 
+    await requireUnlinkedDrive(ctx, args.orgId, args.testDriveId);
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new ConvexError("Unauthenticated");
     await ctx.db.patch(args.testDriveId, {

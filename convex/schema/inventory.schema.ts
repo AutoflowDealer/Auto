@@ -322,6 +322,7 @@ export const inventoryTables = {
     .index("by_org", ["orgId"])
     .index("by_org_key", ["orgId", "bookingKey"])
     .index("by_org_start", ["orgId", "startAt"])
+    .index("by_org_drive", ["orgId", "testDriveId"])
     .index("by_org_car_slot", ["orgId", "vehicleId", "reservedFrom"])
     .index("by_org_staff_slot", ["orgId", "salespersonId", "reservedFrom"]),
 
@@ -340,7 +341,9 @@ export const inventoryTables = {
   })
     .index("by_org", ["orgId"])
     .index("by_org_vehicle", ["orgId", "vehicleId"])
-    .index("by_org_customer", ["orgId", "customerId"]),
+    .index("by_org_customer", ["orgId", "customerId"])
+    .index("by_org_car_return", ["orgId", "vehicleId", "isDeleted", "endTime"])
+    .index("by_org_staff_return", ["orgId", "salespersonId", "isDeleted", "endTime"]),
 
   workOrders: defineTable({
     orgId: v.id("organizations"),

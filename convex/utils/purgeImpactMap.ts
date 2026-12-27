@@ -235,6 +235,7 @@ export const PURGE_IMPACT_MAP: Readonly<Record<string, PurgeImpactClass>> = {
   roleMigrationRuns: "NOT_APPLICABLE",
   roles: "KEEP",
   sales: "ROOT",
+  showroomVisits: "NOT_APPLICABLE",
   siteConfig: "NOT_APPLICABLE",
   siteVisitorEvents: "NOT_APPLICABLE",
   siteVisitors: "NOT_APPLICABLE",

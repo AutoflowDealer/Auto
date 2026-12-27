@@ -45,6 +45,8 @@ const pairKey = (table: string, path: string, target: string) => `${table}.${pat
  * preflight blocks every non-internal caller, and the reason must say so.
  */
 const ACCEPTED_OPTIONAL_DANGLING: Record<string, string> = {
+  "showroomVisits.previousId->showroomVisits": "Optional slot history during a suspended reset. The whole chain drains. Reminders never follow history.",
+  "showroomVisits.nextId->showroomVisits": "Optional replacement link. No booking writes during suspension. All versions drain before vehicles.",
   "commitmentRoots.lineageRootId->commitmentRoots": "Optional same-table immutable lineage, no ordering can protect self references. Reset removes all roots while suspended.",
   "commitmentRoots.restoredFromRootId->commitmentRoots": "Optional same-table predecessor; all roots are deleted, no new authority is granted by this reference.",
   "commitmentRoots.originReservationId->vehicleReservations": "Historical optional origin. Reservations drain first, so expiry has no source rows to act on before claims/roots drain.",

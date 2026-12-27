@@ -37,6 +37,26 @@ async function seedOrgWithVehicle(t: ReturnType<typeof convexTestWithComponents>
   return { orgId, vehicleId, asAdmin: t.withIdentity({ subject: "dev_1" }), asMember: t.withIdentity({ subject: "member_1" }) };
 }
 
+test("SCRUM-1277: a deleted drive cannot displace an active one via admin restore or edit", async () => {
+  const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
+  const { orgId, vehicleId, asAdmin } = await seedOrgWithVehicle(t);
+  const { id, active } = await t.run(async ctx => {
+    const salespersonId = await ctx.db.insert("users", { clerkId: "staff", email: "staff@test.com" });
+    const customerId = await ctx.db.insert("customers", { orgId, firstName: "Test", lastName: "Customer" });
+    const data = { orgId, salespersonId, vehicleId, customerId, startTime: 10 };
+    const id = await ctx.db.insert("test_drives", { ...data, isDeleted: true });
+    const active = await ctx.db.insert("test_drives", { ...data, startTime: 20 });
+    return { id, active };
+  });
+  const table = "test_drives";
+  await expect(asAdmin.mutation(api.adminData.adminRestoreRecords, { table, ids: [id] })).rejects.toThrow(/outstanding/i);
+  await expect(asAdmin.mutation(api.adminData.adminUpdateRecord, { table, id, patch: { isDeleted: false } }))
+    .rejects.toThrow(/drive/i);
+  await t.run(ctx => ctx.db.patch(active, { endTime: 21 }));
+  await asAdmin.mutation(api.adminData.adminRestoreRecords, { table, ids: [id] });
+  expect((await t.run(ctx => ctx.db.get(id)))?.isDeleted).toBe(false);
+});
+
 test("SCRUM-1218: a raw edit to a seeded role records the explicit decision", async () => {
   const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
   const { orgId, asAdmin } = await seedOrgWithVehicle(t);

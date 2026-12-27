@@ -9,6 +9,7 @@ import { logAdminAction } from "./adminAudit";
 import { assertAdminMayMutateTable } from "./utils/financialGuards";
 import { VEHICLE_OWNERSHIP_FIELD_KEYS, throwVehicleSourceShape } from "./utils/vehicleSourceShape";
 import { assertRoleMayBeStored } from "./utils/permissions";
+import { requireDriveAvailability, requireUnlinkedDrive } from "./utils/testDriveAvailability";
 import { isDriveTemplateName, markDriveRoleReviewed } from "./utils/testDriveRoles";
 import { assertRetiredNotDeleted } from "./accounting/scrum1082EstarEvent";
 import { assertNoHeldOpeningDeposits } from "./utils/openingRefundAuthority";
@@ -277,6 +278,17 @@ export const adminUpdateRecord = mutation({
     const before = await ctx.db.get(id);
     if (!before) throwAppError(AppErrorCode.VALIDATION_FAILED, "Record not found.");
 
+    if (table === "test_drives") {
+      const drive = before as Doc<"test_drives">;
+      if (!args.patch || typeof args.patch !== "object" || Array.isArray(args.patch)) {
+        throwAppError(AppErrorCode.VALIDATION_FAILED, "Check the drive details.");
+      }
+      const facts = ["customerId", "vehicleId", "salespersonId", "startTime", "endTime", "isDeleted"] as const;
+      if (facts.some(key => Object.hasOwn(args.patch, key) && args.patch[key] !== drive[key])) {
+        throwAppError(AppErrorCode.VALIDATION_FAILED, "Use the test drive workflow to change the drive or record its return.");
+      }
+    }
+
     // The raw editor may round-trip provenance, but cannot erase or forge it.
     const rolePatch: unknown = args.patch;
     if (table === "roles" && rolePatch && typeof rolePatch === "object" && "appliedRoleMigrations" in rolePatch) {
@@ -360,6 +372,10 @@ export const adminRestoreRecords = mutation({
         throwAppError(AppErrorCode.VALIDATION_FAILED, "Record is not soft-deleted, so there is nothing to restore.");
       }
 
+      if (table === "test_drives") {
+        const drive = before as Doc<"test_drives">;
+        if (drive.endTime === undefined || drive.endTime > Date.now()) await requireDriveAvailability(ctx, drive);
+      }
       assertRoleWriteKeepsRuleThree(args.table, { ...(before as unknown as Record<string, unknown>), isDeleted: false });
 
       await ctx.db.patch(id, {
@@ -401,6 +417,10 @@ export const adminHardDelete = mutation({
       await assertRetiredNotDeleted(ctx, before as Doc<"vehicles">);
     }
 
+    if (table === "test_drives") {
+      const drive = before as Doc<"test_drives">;
+      await requireUnlinkedDrive(ctx, drive.orgId, drive._id);
+    }
     await ctx.db.delete(id);
 
     await logAdminAction(ctx, admin, {

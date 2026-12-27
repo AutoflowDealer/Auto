@@ -795,6 +795,7 @@ import type * as utils_supplierSettlement from "../utils/supplierSettlement.js";
 import type * as utils_supplierSettlementContainment from "../utils/supplierSettlementContainment.js";
 import type * as utils_taskRows from "../utils/taskRows.js";
 import type * as utils_tenancy from "../utils/tenancy.js";
+import type * as utils_testDriveAvailability from "../utils/testDriveAvailability.js";
 import type * as utils_testDriveRoles from "../utils/testDriveRoles.js";
 import type * as utils_trafficSource from "../utils/trafficSource.js";
 import type * as utils_transactionReadHeadroom from "../utils/transactionReadHeadroom.js";
@@ -1644,6 +1645,7 @@ declare const fullApi: ApiFromModules<{
   "utils/supplierSettlementContainment": typeof utils_supplierSettlementContainment;
   "utils/taskRows": typeof utils_taskRows;
   "utils/tenancy": typeof utils_tenancy;
+  "utils/testDriveAvailability": typeof utils_testDriveAvailability;
   "utils/testDriveRoles": typeof utils_testDriveRoles;
   "utils/trafficSource": typeof utils_trafficSource;
   "utils/transactionReadHeadroom": typeof utils_transactionReadHeadroom;

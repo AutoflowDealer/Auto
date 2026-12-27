@@ -120,6 +120,8 @@ test("use the dealership day, preserve a missed visit and only offer one follow-
   const task = await actor.mutation(visits.followUp, request);
   await t.run(ctx => ctx.db.patch(task, { status: "COMPLETED" }));
   expect(await actor.mutation(visits.followUp, request)).toBe(task);
+  await t.run(ctx => ctx.db.patch(task, { isDeleted: true }));
+  await expect(actor.mutation(visits.followUp, request)).rejects.toThrow(/unavailable/i);
   const replacement = await actor.mutation(visits.book, {
     ...slot, previousId: visitId, bookingKey: crypto.randomUUID(), startAt: slot.endAt + minute, endAt: slot.endAt + 5 * minute,
   });
@@ -212,7 +214,7 @@ test("inventory reservations drain before their dependencies on reset and before
 });
 
 test("starting a drive once advances only the selected lead and requires a return before closing", async () => {
-  const { t, actor, slot, orgId } = await setup();
+  const { t, actor, slot, orgId, roleId } = await setup();
   const newLead = () => t.run(ctx => ctx.db.insert("leads", {
     orgId, customerId: slot.customerId, vehicleId: slot.vehicleId, stage: "NEW", source: "Visit",
   }));
@@ -230,10 +232,91 @@ test("starting a drive once advances only the selected lead and requires a retur
   ]);
   expect((await t.run(ctx => ctx.db.get(leadId)))?.stage).toBe("TEST_DRIVE");
   expect((await t.run(ctx => ctx.db.get(unrelated)))?.stage).toBe("NEW");
+  await t.run(async ctx => {
+    const role = await ctx.db.get(roleId);
+    await ctx.db.patch(roleId, { permissions: [...role!.permissions, "delete:sales"] });
+    await ctx.db.insert("users", { clerkId: "admin", email: "admin@autoflow.dev" });
+  });
+  vi.stubEnv("SUPER_ADMIN_EMAILS", "admin@autoflow.dev");
+  try {
+    await expect(t.withIdentity({ subject: "admin" }).mutation(api.adminData.adminHardDelete, {
+      table: "test_drives", id: drive,
+    })).rejects.toThrow(/visit/i);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  await expect(actor.mutation(api.test_drives.remove, { orgId, testDriveId: drive })).rejects.toThrow(/visit/i);
   const close = { ...visit, outcome: "Interested" };
   await expect(actor.mutation(visits.complete, close)).rejects.toThrow(/return/i);
   vi.setSystemTime(slot.endAt);
   await actor.mutation(api.test_drives.complete, { orgId, testDriveId: drive, endTime: slot.endAt });
   await actor.mutation(visits.complete, close);
   expect(await t.run(ctx => ctx.db.get(visitId))).toMatchObject({ status: "COMPLETED", testDriveId: drive });
+});
+
+test("a second employee cannot issue the same car through either route until its return", async () => {
+  const { actor, t, slot, orgId, colleague, otherCar } = await setup();
+  const second = t.withIdentity({ subject: "two" });
+  const firstId = await actor.mutation(visits.book, slot);
+  const nextId = await second.mutation(visits.book, {
+    ...slot, salespersonId: colleague, bookingKey: crypto.randomUUID(), startAt: slot.endAt, endAt: slot.endAt + minute,
+  });
+  vi.setSystemTime(slot.startAt);
+  await actor.mutation(visits.arrive, { orgId, visitId: firstId });
+  const first = await actor.mutation(visits.startDrive, { orgId, visitId: firstId });
+  vi.setSystemTime(slot.endAt);
+  const next = { orgId, visitId: nextId };
+  await second.mutation(visits.arrive, next);
+  const direct = { orgId, customerId: slot.customerId, vehicleId: slot.vehicleId, salespersonId: colleague, startTime: slot.endAt };
+  await expect(second.mutation(visits.startDrive, next)).rejects.toThrow(/outstanding/i);
+  await expect(second.mutation(api.test_drives.create, direct)).rejects.toThrow(/outstanding/i);
+  await expect(actor.mutation(api.test_drives.create, {
+    ...direct, salespersonId: slot.salespersonId, vehicleId: otherCar,
+  })).rejects.toThrow(/outstanding/i);
+  await actor.mutation(api.test_drives.complete, { orgId, testDriveId: first, endTime: slot.endAt });
+  const id = await second.mutation(visits.startDrive, next);
+  expect(id).not.toBe(first);
+});
+
+test("a future return cannot release an active drive", async () => {
+  const { actor, slot, orgId } = await setup();
+  const visitId = await actor.mutation(visits.book, slot);
+  vi.setSystemTime(slot.startAt);
+  await actor.mutation(visits.arrive, { orgId, visitId });
+  const testDriveId = await actor.mutation(visits.startDrive, { orgId, visitId });
+  await expect(actor.mutation(api.test_drives.complete, { orgId, testDriveId, endTime: slot.endAt }))
+    .rejects.toThrow(/return time/i);
+});
+
+test("a suspended reset can split rebooked rows without losing their car early or delivering a reminder", async () => {
+  const { runContinuationBatch, resetOrgToCompletion } = await import("../test-utils/orgResetFixtures");
+  const { actor, slot, t, orgId } = await setup();
+  const previousId = await actor.mutation(visits.book, slot);
+  await actor.mutation(visits.book, {
+    ...slot, previousId, bookingKey: crypto.randomUUID(), reminderAt: slot.startAt - minute,
+  });
+  await t.run(ctx => ctx.db.patch(orgId, { suspended: true, suspendedAt: now }));
+  await runContinuationBatch(t, orgId, 1);
+  expect(await t.run(ctx => ctx.db.query("showroomVisits").collect())).toHaveLength(1);
+  expect(await t.run(ctx => ctx.db.get(slot.vehicleId))).not.toBeNull();
+  await resetOrgToCompletion(t, orgId, 1);
+  await t.run(ctx => ctx.db.patch(orgId, { suspended: false }));
+  await vi.advanceTimersByTimeAsync(slot.startAt - now);
+  await t.finishInProgressScheduledFunctions();
+  expect(await t.run(ctx => ctx.db.query("showroomVisits").collect())).toHaveLength(0);
+  expect(await t.run(ctx => ctx.db.query("notifications").collect())).toHaveLength(0);
+  expect(await t.run(ctx => ctx.db.get(slot.vehicleId))).toBeNull();
+  expect(await t.run(ctx => ctx.db.get(slot.customerId))).not.toBeNull();
+});
+
+test("a legacy future end time stays reserved until an actual return and cannot be edited afterwards", async () => {
+  const { actor, t, slot, orgId } = await setup();
+  const args = { orgId, vehicleId: slot.vehicleId, salespersonId: slot.salespersonId, customerId: slot.customerId, startTime: now };
+  const testDriveId = await t.run(ctx => ctx.db.insert("test_drives", { ...args, endTime: slot.endAt, isDeleted: false }));
+  await expect(actor.mutation(api.test_drives.create, args)).rejects.toThrow(/outstanding/i);
+  await actor.mutation(api.test_drives.complete, { orgId, testDriveId, endTime: now });
+  vi.setSystemTime(now + minute);
+  await expect(actor.mutation(api.test_drives.complete, { orgId, testDriveId, endTime: now + minute }))
+    .rejects.toThrow(/already/i);
+  await actor.mutation(api.test_drives.create, { ...args, startTime: now + minute });
 });

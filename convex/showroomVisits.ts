@@ -1,4 +1,4 @@
-import { ConvexError, v, type Infer } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { inventoryTables } from "./schema/inventory.schema";
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
@@ -9,6 +9,7 @@ import { getOrgTimeZone } from "./utils/orgBusinessDay";
 import { advanceLeadStage } from "./utils/leadStageHelpers";
 import { dayStarts } from "./utils/taskRows";
 import { isSystemOwnerRole, type Permission, PERMISSIONS } from "./utils/permissions";
+import { requireDriveAvailability } from "./utils/testDriveAvailability";
 import { assertActiveRole, canAssignDrive } from "./utils/testDriveRoles";
 import { requireOrgMember, requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 
@@ -17,20 +18,8 @@ const access = [
   PERMISSIONS.VIEW_VEHICLES, PERMISSIONS.VIEW_CUSTOMERS, PERMISSIONS.VIEW_USERS, PERMISSIONS.VIEW_LEADS,
 ];
 
-const booking = v.object({
-  orgId: v.id("organizations"),
-  bookingKey: v.string(),
-  customerId: v.id("customers"),
-  leadId: v.optional(v.id("leads")),
-  vehicleId: v.id("vehicles"),
-  salespersonId: v.id("users"),
-  previousId: v.optional(v.id("showroomVisits")),
-  startAt: v.optional(v.number()), // Walk-ins arrive at server time.
-  endAt: v.number(),
-  reminderAt: v.optional(v.number()),
-});
-
-type Booking = Infer<typeof booking>;
+type Booking = Pick<Visit, "orgId" | "customerId" | "vehicleId" | "salespersonId" | "leadId" | "bookingKey"
+  | "endAt" | "reminderAt" | "previousId"> & { startAt?: number };
 type Visit = Doc<"showroomVisits">;
 
 function matchesVisit(row: Visit, args: Booking, actor: Id<"users">) {
@@ -44,6 +33,12 @@ async function checkPeopleAndCar(ctx: QueryCtx, args: Booking) {
   const { orgId, salespersonId } = args;
   const member = await requireOrgMember(ctx, orgId, salespersonId);
   if (!await canAssignDrive(ctx, member)) throw new ConvexError("Choose an active staff member.");
+  if (args.reminderAt !== undefined) {
+    const role = await ctx.db.get(member.roleId);
+    if (!role || (!isSystemOwnerRole(role) && !access.every(p => role.permissions.includes(p)))) {
+      throw new ConvexError("Choose a staff member who can receive visit reminders.");
+    }
+  }
   await checkReferences(ctx, args, true);
 }
 
@@ -84,7 +79,18 @@ function validateTime(start: number, end: number) {
 }
 
 export const book = mutation({
-  args: booking,
+  args: {
+    orgId: v.id("organizations"),
+    bookingKey: v.string(),
+    customerId: v.id("customers"),
+    leadId: v.optional(v.id("leads")),
+    vehicleId: v.id("vehicles"),
+    salespersonId: v.id("users"),
+    previousId: v.optional(v.id("showroomVisits")),
+    startAt: v.optional(v.number()), // Walk-ins arrive at server time.
+    endAt: v.number(),
+    reminderAt: v.optional(v.number()),
+  },
   returns: v.id("showroomVisits"),
   handler: async (ctx, args) => {
     const { orgId, bookingKey, previousId } = args;
@@ -129,10 +135,8 @@ export const book = mutation({
   },
 });
 
-const visitArgs = { orgId: v.id("organizations"), visitId: v.id("showroomVisits") };
-
 export const cancel = mutation({
-  args: visitArgs,
+  args: { orgId: v.id("organizations"), visitId: v.id("showroomVisits") },
   returns: v.null(),
   handler: async (ctx, { orgId, visitId }) => {
     const { user, role } = await requireTenantAuth(ctx, orgId, access);
@@ -182,7 +186,7 @@ export const remind = internalMutation({
 });
 
 export const arrive = mutation({
-  args: visitArgs,
+  args: { orgId: v.id("organizations"), visitId: v.id("showroomVisits") },
   returns: v.null(),
   handler: async (ctx, { orgId, visitId }) => {
     const { user, role } = await requireTenantAuth(ctx, orgId, access);
@@ -190,7 +194,7 @@ export const arrive = mutation({
     const row = await requireOwnedRow(ctx, orgId, "showroomVisits", visitId);
     if (row.status === "ARRIVED") return null;
     if (row.status !== "BOOKED" || Date.now() >= row.endAt) throw new ConvexError("Choose a current booking.");
-    await checkPeopleAndCar(ctx, row);
+    await checkPeopleAndCar(ctx, { ...row, reminderAt: undefined });
     if (Date.now() < row.startAt) await checkSlot(ctx, { ...row, previousId: visitId }, Date.now());
     await stopReminder(ctx, row);
     await ctx.db.patch(visitId, {
@@ -201,7 +205,7 @@ export const arrive = mutation({
 });
 
 export const miss = mutation({
-  args: visitArgs,
+  args: { orgId: v.id("organizations"), visitId: v.id("showroomVisits") },
   returns: v.null(),
   handler: async (ctx, { orgId, visitId }) => {
     const { user, role } = await requireTenantAuth(ctx, orgId, access);
@@ -216,7 +220,7 @@ export const miss = mutation({
 });
 
 export const followUp = mutation({
-  args: { ...visitArgs, title: v.string(), dueDate: v.number() },
+  args: { orgId: v.id("organizations"), visitId: v.id("showroomVisits"), title: v.string(), dueDate: v.number() },
   returns: v.id("tasks"),
   handler: async (ctx, { orgId, visitId, title, dueDate }) => {
     const { user, role } = await requireTenantAuth(ctx, orgId, [...access, PERMISSIONS.CREATE_TASKS, PERMISSIONS.VIEW_TASKS]);
@@ -224,7 +228,8 @@ export const followUp = mutation({
     const row = await requireOwnedRow(ctx, orgId, "showroomVisits", visitId);
     if (row.status !== "MISSED") throw new ConvexError("Choose a missed appointment.");
     if (row.taskId) {
-      await requireOwnedRow(ctx, orgId, "tasks", row.taskId);
+      const task = await requireOwnedRow(ctx, orgId, "tasks", row.taskId);
+      if (task.isDeleted) throw new ConvexError("The follow-up task is unavailable.");
       return row.taskId;
     }
     if (row.nextId || !title.trim() || title.length > 250 || !Number.isSafeInteger(dueDate) ||
@@ -245,7 +250,7 @@ export const followUp = mutation({
 // A linked visit already identifies the lead. Do not advance unrelated enquiries
 // by guessing from the same buyer and car. The existing drive return path stays authoritative.
 export const startDrive = mutation({
-  args: visitArgs,
+  args: { orgId: v.id("organizations"), visitId: v.id("showroomVisits") },
   returns: v.id("test_drives"),
   handler: async (ctx, { orgId, visitId }) => {
     const { role } = await requireTenantAuth(ctx, orgId, access);
@@ -258,8 +263,9 @@ export const startDrive = mutation({
       return drive._id;
     }
     if (Date.now() >= row.endAt) throw new ConvexError("The reserved time has ended.");
-    await checkPeopleAndCar(ctx, row);
+    await checkPeopleAndCar(ctx, { ...row, reminderAt: undefined });
     const { customerId, vehicleId, salespersonId, leadId } = row;
+    await requireDriveAvailability(ctx, row);
     const testDriveId = await ctx.db.insert("test_drives", {
       orgId, customerId, vehicleId, salespersonId, startTime: Date.now(),
     });
@@ -270,7 +276,7 @@ export const startDrive = mutation({
 });
 
 export const complete = mutation({
-  args: { ...visitArgs, outcome: v.string(), quoteId: v.optional(v.id("quotes")) },
+  args: { orgId: v.id("organizations"), visitId: v.id("showroomVisits"), outcome: v.string(), quoteId: v.optional(v.id("quotes")) },
   returns: v.null(),
   handler: async (ctx, { orgId, visitId, outcome, quoteId }) => {
     const { user, role } = await requireTenantAuth(ctx, orgId, quoteId ? [...access, PERMISSIONS.VIEW_SALES] : access);

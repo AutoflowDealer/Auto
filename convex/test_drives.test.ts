@@ -441,13 +441,14 @@ describe("test_drives.create lead stage advance", () => {
     });
     await t.run((ctx) => ctx.db.patch(lostLeadId, { stage: "LOST" }));
 
-    await asUser.mutation(api.test_drives.create, {
+    const testDriveId = await asUser.mutation(api.test_drives.create, {
       orgId,
       vehicleId,
       customerId,
       salespersonId: userId,
       startTime: Date.now(),
     });
+    await asUser.mutation(api.test_drives.complete, { orgId, testDriveId, endTime: Date.now() });
     await asUser.mutation(api.test_drives.create, {
       orgId,
       vehicleId,

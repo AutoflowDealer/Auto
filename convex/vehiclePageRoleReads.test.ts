@@ -48,9 +48,10 @@ async function setup(permissions: string[], plan: "professional" | "free", isOwn
     "subscriptions:getMySubscription": () => asUser.query(api.subscriptions.getMySubscription, { orgId }),
     "customers:list": () => asUser.query(api.customers.list, { orgId, paginationOpts }),
     "memberships:list": () => asUser.query(api.memberships.list, { orgId, paginationOpts }),
-    "test_drives:create": () =>
-      asUser.mutation(api.test_drives.create, { orgId, vehicleId, customerId, salespersonId: userId, startTime: 0 }),
+    // Return the seeded drive before issuing the next one for this car and person.
     "test_drives:complete": () => asUser.mutation(api.test_drives.complete, { orgId, testDriveId, endTime: 1 }),
+    "test_drives:create": () =>
+      asUser.mutation(api.test_drives.create, { orgId, vehicleId, customerId, salespersonId: userId, startTime: 2 }),
     "socialIntegrations:getConnectionStatus": () => asUser.query(api.socialIntegrations.getConnectionStatus, { orgId }),
     "facebookIntegrations:getConnectionStatus": () => asUser.query(api.facebookIntegrations.getConnectionStatus, { orgId }),
     "socialPostingData:listForVehicle": () => asUser.query(api.socialPostingData.listForVehicle, { orgId, vehicleId }),

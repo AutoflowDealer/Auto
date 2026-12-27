@@ -2886,6 +2886,41 @@
   "note": "enabled; the cancel path that would pay customer credit out is refused"
  },
  {
+  "door": "showroomVisits.arrive",
+  "class": "NON_FINANCIAL",
+  "reason": "records an arrival and releases its reminder"
+ },
+ {
+  "door": "showroomVisits.book",
+  "class": "NON_FINANCIAL",
+  "reason": "reserves car and employee time, including walk-ins and rebooking"
+ },
+ {
+  "door": "showroomVisits.cancel",
+  "class": "NON_FINANCIAL",
+  "reason": "releases a showroom reservation"
+ },
+ {
+  "door": "showroomVisits.complete",
+  "class": "NON_FINANCIAL",
+  "reason": "records a visit outcome and optional quote reference without editing the quote"
+ },
+ {
+  "door": "showroomVisits.followUp",
+  "class": "NON_FINANCIAL",
+  "reason": "creates one personal task for a missed appointment"
+ },
+ {
+  "door": "showroomVisits.miss",
+  "class": "NON_FINANCIAL",
+  "reason": "records a missed appointment and releases its slot"
+ },
+ {
+  "door": "showroomVisits.startDrive",
+  "class": "NON_FINANCIAL",
+  "reason": "records a drive and advances the selected lead"
+ },
+ {
   "door": "siteVisitors.purgeEventsOlderThan",
   "class": "NON_FINANCIAL",
   "reason": "analytics event retention"
