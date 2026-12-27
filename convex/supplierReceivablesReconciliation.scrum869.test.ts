@@ -1546,6 +1546,19 @@ const rawPosting = (s: Seed, o: RawPosting) =>
 const reconAt = (s: Seed, toDate: number) =>
   s.asUser.query(api.accountingReports.supplierReceivablesReconciliation, { orgId: s.orgId, toDate });
 const POST_DATED = 5 * DAY;
+// seed opens the current UTC year. A real post-dated sale also needs an
+// open period in January when the cutoff falls in the last five days.
+async function postDatedSale(s: Seed, tag: string) {
+  const saleDate = Date.now() + POST_DATED;
+  if (saleDate > (await periodOf(s)).endDate) {
+    const fiscalYear = new Date(saleDate).getUTCFullYear();
+    await s.asUser.mutation(api.accountingPeriods.create, {
+      orgId: s.orgId, fiscalYear, periodNumber: 1, openImmediately: true,
+      startDate: Date.UTC(fiscalYear, 0, 1), endDate: Date.UTC(fiscalYear + 1, 0, 1) - 1,
+    });
+  }
+  await directSale(s, tag, saleDate);
+}
 const laterLines = (r: unknown) => (r as { accountsWithLaterLines?: Array<Id<"chartOfAccounts">> }).accountsWithLaterLines;
 
 describe("SCRUM-869 r3 H1 - activity dated after the cutoff", () => {
@@ -1562,7 +1575,7 @@ describe("SCRUM-869 r3 H1 - activity dated after the cutoff", () => {
     const s = await seed("h1hide");
     const a = await directSale(s, "h1hideA");
     await s.t.run((ctx) => ctx.db.delete(a.receivable._id)); // the real error: 3,000 in the GL, no row
-    await directSale(s, "h1hideB", Date.now() + POST_DATED); // its row exists now, its GL line is dated in the future
+    await postDatedSale(s, "h1hideB"); // its row exists now, its GL line is dated in the future
     const ar = await accountOf(s, "RECEIVABLE_FROM_SUPPLIERS");
     const future = await s.t.run((ctx) =>
       ctx.db.query("journalLines").withIndex("by_org_account_date", (q) => q.eq("orgId", s.orgId).eq("accountId", ar._id).gt("accountingDate", Date.now())).collect()
@@ -1578,7 +1591,7 @@ describe("SCRUM-869 r3 H1 - activity dated after the cutoff", () => {
 
   test("a post-dated sale alone is UNAVAILABLE, not a manufactured difference", async () => {
     const s = await seed("h1alone");
-    await directSale(s, "h1alone", Date.now() + POST_DATED);
+    await postDatedSale(s, "h1alone");
     const r = await recon(s);
     expect(r.status).toBe("UNAVAILABLE");
     expect(r.unavailableReason).toBe("ACTIVITY_AFTER_CUTOFF");
@@ -1588,7 +1601,7 @@ describe("SCRUM-869 r3 H1 - activity dated after the cutoff", () => {
 
   test("a future toDate that still ends before the post-dated sale is UNAVAILABLE; one that covers it reconciles", async () => {
     const s = await seed("h1future");
-    await directSale(s, "h1future", Date.now() + POST_DATED);
+    await postDatedSale(s, "h1future");
     const short = await reconAt(s, Date.now() + DAY);
     expect(short.status).toBe("UNAVAILABLE");
     expect(short.unavailableReason).toBe("ACTIVITY_AFTER_CUTOFF");
