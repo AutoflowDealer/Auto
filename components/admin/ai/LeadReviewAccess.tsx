@@ -25,17 +25,16 @@ export function ReviewAccessLoadError({ onRetry }: Readonly<{ onRetry: () => voi
 function AccessForm({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { t } = useLanguage();
   const { results, status, loadMore } = usePaginatedQuery(api.aiAdmin.listLeadReviewMembers, { orgId }, { initialNumItems: 20 });
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState<Id<"users"> | null>(null);
   const [reason, setReason] = useState("");
   const [pending, setPending] = useState(false);
   const start = useMutation(api.adminImpersonation.startImpersonation);
 
   async function requestAccess() {
-    const member = results.find(({ userId }) => userId === selected);
-    if (pending || !member || !reason.trim()) return;
+    if (pending || !selected || !reason.trim() || !results.some(({ userId }) => userId === selected)) return;
     setPending(true);
     try {
-      await start({ orgId, targetUserId: member.userId, reason });
+      await start({ orgId, targetUserId: selected, reason });
     } catch (error: unknown) {
       toast.error(getCodedErrorMessage(error, t) ?? t("AiAdminShadowAccessFailed"));
     } finally {
@@ -50,8 +49,8 @@ function AccessForm({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
     }}>
       <label className="grid min-w-0 gap-1">
         {t("AiAdminShadowAccessMember")}
-        <select className="h-9 max-w-full rounded-md border border-input bg-background px-2" value={selected}
-          onChange={(event) => setSelected(event.target.value)}>
+        <select className="h-9 max-w-full rounded-md border border-input bg-background px-2" value={selected ?? ""}
+          onChange={(event) => setSelected(results.find(({ userId }) => userId === event.target.value)?.userId ?? null)}>
           <option value="">{t(status === "LoadingFirstPage" ? "Loading" : "AiAdminShadowAccessChoose")}</option>
           {results.map((member) => <option key={member.userId} value={member.userId}>{member.name}</option>)}
         </select>

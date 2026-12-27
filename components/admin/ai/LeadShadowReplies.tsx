@@ -70,7 +70,7 @@ function ReplyList({ orgId, filter, accessUntil }: OrgProps & Readonly<{ filter:
   const showOriginal = accessUntil !== undefined;
   const { results, status, loadMore } = usePaginatedQuery(
     api.aiAdmin.listLeadAgentShadowReplies,
-    { orgId, filter: filter === "all" ? undefined : filter, ...(showOriginal && { includeOriginalMessages: true }) },
+    { orgId, filter: filter === "all" ? undefined : filter, includeOriginalMessages: showOriginal ? true : undefined },
     { initialNumItems: PAGE_SIZE }
   );
   const saveVerdict = useMutation(api.aiAdmin.rateLeadAgentShadowReply);
@@ -113,9 +113,9 @@ function ReplyList({ orgId, filter, accessUntil }: OrgProps & Readonly<{ filter:
     if (document.activeElement === document.body) focusedId.current = null;
   }
 
-  async function rate(id: ShadowReply["_id"], verdict: ShadowVerdict, correctionText?: string) {
+  async function rate(replyId: Id<"leadAgentShadowReplies">, verdict: ShadowVerdict, correctionText?: string) {
     try {
-      await saveVerdict({ replyId: id, verdict, ...(correctionText !== undefined && { correctionText }) });
+      await saveVerdict({ replyId, verdict, correctionText });
       toast.success(t("AiAdminShadowRated"));
       return true;
     } catch (error: unknown) {

@@ -1910,6 +1910,43 @@
       ]
     },
     {
+      "id": "social-inbox-test-assistant",
+      "route": "/[orgId]/social-inbox/test-assistant",
+      "pageFile": "app/(dashboard)/[orgId]/social-inbox/test-assistant/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/social-inbox/test-assistant/page.tsx",
+        "components/admin/ai/LeadAgentPlayground.tsx",
+        "components/auth/RoleGuard.tsx",
+        "convex/leadAgent.ts",
+        "convex/domains/ai/leadAgent/playground.ts",
+        "convex/memberships.ts",
+        "convex/organizations.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "app/(dashboard)/[orgId]/social-inbox/page.tsx",
+          "note": "Test assistant for staff with edit:leads"
+        }
+      ],
+      "access": {
+        "all": ["edit:leads"],
+        "allowed": ["OWNER", "MANAGER", "SALES", "RECEPTION"],
+        "denied": ["ACCOUNTANT", "SENIOR_ACCOUNTANT"]
+      },
+      "primaryTask": "Send a simulated customer message and review the assistant reply",
+      "languages": ["en", "ar"],
+      "money": false,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "interaction",
+          "file": "components/admin/ai/LeadAgentPlayground.test.tsx",
+          "testName": "renders two tester turns and resets in %s"
+        }
+      ]
+    },
+    {
       "id": "social-inbox",
       "route": "/[orgId]/social-inbox",
       "pageFile": "app/(dashboard)/[orgId]/social-inbox/page.tsx",
