@@ -336,3 +336,18 @@ export const UNBOUND_READ_CHECKED_BY: Record<string, string> = {
   "createPublicLead | read websiteDomains:by_domain[domain]": "domain.orgId",
   "addLeadBlocklistEntry | read websiteDomains:by_domain[domain]": "domain.orgId",
 };
+
+const OWNED = "convex/ownedDomains.test.ts";
+const verifiedAlias = proof(OWNED, "alias routing, attribution and lead creation require current verified non-primary records");
+cover(["getStatus"], ["process.env.DEALER_DOMAIN_ROUTING_READY", "process.env.CF_SAAS_ZONE_ID", "process.env.CF_SAAS_API_TOKEN"],
+  proof(OWNED, "readiness requires explicit routing and both provider settings"));
+cover(["resolveDomain", "resolveOrgIdForHost", "createPublicLead"], [
+  "domain.registrarProvider", "domain.type", "domain.isPrimary", "domain.registrarDomainId", "domain.sslStatus",
+  "domain.dnsStatus", "domain.aliasExpiresAt",
+], verifiedAlias);
+cover(["resolveOrgIdForHost"], ["domain", "domain.status"], verifiedAlias);
+cover(["resolveDomain", "createPublicLead"], [
+  "domain.websiteSettingsId", "settings.ownedDomain.state", "settings.ownedDomain.hostname", "published", "published.domain",
+], verifiedAlias);
+cover(["resolveDomain"], ["args.host"], verifiedAlias);
+cover(["createPublicLead"], ["settings.orgId"], verifiedAlias);

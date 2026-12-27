@@ -1,3 +1,4 @@
+import { seedDealerOrg, seedMatch, seedRequest, CAN_SOURCE_REPLY } from "../test-utils/marketplaceReplyFixture";
 import { convexTestWithComponents } from "../test-utils/convexTest";
 import { expect, test, describe } from "vitest";
 import schema from "./schema";
@@ -40,81 +41,6 @@ async function seedFinanceCompany(t: ReturnType<typeof convexTestWithComponents>
   );
 }
 
-// A positive reply that needs no vehicle — used by tests exercising scoring,
-// quota, routing, and lifecycle rather than the HAVE_MATCH offer path.
-const CAN_SOURCE_REPLY = {
-  kind: "CAN_SOURCE" as const,
-  sourcingRange: { minJod: 15000, maxJod: 18000, etaDays: 14 },
-};
-
-async function seedDealerOrg(t: ReturnType<typeof convexTestWithComponents>, opts?: { name?: string }) {
-  const orgId = await t.run((ctx) =>
-    ctx.db.insert("organizations", { name: opts?.name ?? "Dealer Org", createdAt: Date.now() })
-  );
-  const userId = await t.run((ctx) =>
-    ctx.db.insert("users", { clerkId: `sales_${orgId}`, email: `sales_${orgId}@test.com`, name: "Sales Rep" })
-  );
-  const roleId = await t.run((ctx) =>
-    ctx.db.insert("roles", { orgId, name: "SALES", permissions: ["marketplace:respond"] })
-  );
-  await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId, roleId }));
-  await t.run((ctx) =>
-    ctx.db.insert("marketplaceDealerProfiles", {
-      orgId,
-      isOptedIn: true,
-      areas: [],
-      brandsCarried: [],
-      badges: [],
-      totalResponses: 0,
-      totalAccepted: 0,
-      tier: "FREE_FOUNDING",
-      leadsUsedThisPeriod: 0,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    })
-  );
-  return { orgId, userId, asSales: t.withIdentity({ subject: `sales_${orgId}` }) };
-}
-
-async function seedRequest(
-  t: ReturnType<typeof convexTestWithComponents>,
-  overrides?: Partial<{ status: "OPEN" | "MATCHED" | "FULFILLED" | "EXPIRED" | "SPAM"; buyerPhone: string }>
-) {
-  return await t.run((ctx) =>
-    ctx.db.insert("marketplaceRequests", {
-      status: overrides?.status ?? "MATCHED",
-      buyerFirstName: "Sami",
-      buyerPhone: overrides?.buyerPhone ?? "+962791234567",
-      buyerCity: "Amman",
-      make: "Toyota",
-      model: "Corolla",
-      paymentType: "CASH",
-      buyerTimeframe: "ASAP",
-      buyerIntent: "HOT",
-      consentAcceptedAt: Date.now(),
-      clientFingerprint: "fp-1",
-      expiresAt: Date.now() + 100000,
-      createdAt: Date.now(),
-    })
-  );
-}
-
-async function seedMatch(
-  t: ReturnType<typeof convexTestWithComponents>,
-  requestId: Id<"marketplaceRequests">,
-  orgId: Id<"organizations">,
-  overrides?: Partial<{ matchedAt: number; notifiedAt: number }>
-) {
-  return await t.run((ctx) =>
-    ctx.db.insert("marketplaceRequestMatches", {
-      requestId,
-      orgId,
-      matchedAt: overrides?.matchedAt ?? Date.now(),
-      notifiedAt: overrides?.notifiedAt,
-    })
-  );
-}
-
 test("a marketplace-only member can reply without gaining inventory visibility", async () => {
   const t = convexTestWithComponents(schema, import.meta.glob("./**/*.ts"));
   const { orgId, asSales } = await seedDealerOrg(t);
@@ -124,6 +50,157 @@ test("a marketplace-only member can reply without gaining inventory visibility",
     .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
   const { responseId } = await asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, kind: "NOT_AVAILABLE" });
   expect(await t.run(ctx => ctx.db.get(responseId))).toMatchObject({ orgId, requestId, kind: "NOT_AVAILABLE" });
+});
+
+describe("market reply guards", () => {
+  const publicId = "test-buyer-room";
+  async function matchedDealer(inventory = false) {
+    const t = convexTestWithComponents(schema, import.meta.glob("./**/*.ts"));
+    const { orgId, asSales } = await seedDealerOrg(t, { inventory });
+    const requestId = await seedRequest(t);
+    await seedMatch(t, requestId, orgId);
+    const profileId = await t.run(async (ctx) => {
+      await ctx.db.patch(requestId, { publicId });
+      const profile = await ctx.db.query("marketplaceDealerProfiles").withIndex("by_org", q => q.eq("orgId", orgId)).unique();
+      if (!profile) throw new Error("Missing fixture dealer");
+      await ctx.db.patch(profile._id, { tier: "LEAD_PACKAGE", leadQuota: 3, leadPeriodStartedAt: Date.now() });
+      return profile._id;
+    });
+    const effects = () => t.run(async (ctx) => {
+      const dealer = await ctx.db.get(profileId);
+      const responses = await ctx.db.query("marketplaceResponses").withIndex("by_request", q => q.eq("requestId", requestId)).collect();
+      const events = await ctx.db.query("marketplaceEvents").collect();
+      const jobs = await ctx.db.system.query("_scheduled_functions").collect();
+      return {
+        pushes: jobs.filter(job => job.name.includes("sendBuyerOfferPush")).length,
+        quotaUsed: dealer?.leadsUsedThisPeriod, counted: dealer?.totalResponses,
+        sent: events.filter(e => e.event === "response.sent").length,
+        replies: responses.map(item => item.kind),
+        status: (await ctx.db.get(requestId))?.status,
+      };
+    });
+    return { t, orgId, requestId, asSales, effects };
+  }
+
+  test.each(["HAVE_MATCH", "HAVE_SIMILAR"] as const)("a stale %s cannot use unavailable inventory or spend the reply", async kind => {
+    const { t, orgId, requestId, asSales, effects } = await matchedDealer(true);
+    const vehicleId = await seedVehicle(t, orgId);
+    const other = await seedDealerOrg(t, { name: "Another dealer" });
+    const foreign = await seedVehicle(t, other.orgId);
+    const send = (id: Id<"vehicles">) => asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, kind, vehicleId: id });
+    const before = await effects();
+    await expect(send(foreign)).rejects.toThrow("Vehicle not found.");
+    for (const status of ["RESERVED", "SOLD", "IN_REPAIR", "IN_INSPECTION", "ARCHIVED", "SOURCING"] as const) {
+      await t.run(ctx => ctx.db.patch(vehicleId, { status }));
+      await expect(send(vehicleId)).rejects.toThrow("Vehicle not found.");
+      expect(await effects()).toEqual(before);
+    }
+    await t.run(ctx => ctx.db.patch(vehicleId, { status: "AVAILABLE" }));
+    await send(vehicleId);
+    expect(await effects()).toMatchObject({ quotaUsed: 1, replies: [kind], pushes: 1 });
+  });
+
+  test("attaching stock requires inventory access even when the vehicle ID is known", async () => {
+    const { t, orgId, requestId, asSales, effects } = await matchedDealer();
+    const vehicleId = await seedVehicle(t, orgId);
+    const before = await effects();
+    await expect(asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, kind: "HAVE_SIMILAR", vehicleId }))
+      .rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
+    expect(await effects()).toEqual(before);
+    await asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, kind: "HAVE_SIMILAR" });
+  });
+
+  test("unrouted requests have a single refusal regardless of buyer status or expiry", async () => {
+    const { t, requestId, effects } = await matchedDealer();
+    const { orgId, asSales } = await seedDealerOrg(t, { name: "Unmatched" });
+    const refuse = () => expect(asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, ...CAN_SOURCE_REPLY }))
+      .rejects.toThrow("This request was not routed to your dealership.");
+    for (const status of ["MATCHED", "ACCEPTED", "COMPLETED", "SPAM", "EXPIRED"] as const) {
+      await t.run(ctx => ctx.db.patch(requestId, { status }));
+      await refuse();
+    }
+    await t.run(ctx => ctx.db.patch(requestId, { status: "OPEN", expiresAt: Date.now() - 1 }));
+    await refuse();
+    await t.run(ctx => ctx.db.delete(requestId));
+    await refuse();
+    expect(await effects()).toMatchObject({ replies: [], sent: 0, pushes: 0 });
+  });
+
+  test("buyer acceptance closes a second dealer's draft without another notification", async () => {
+    const { t, orgId, requestId, asSales, effects } = await matchedDealer();
+    const other = await seedDealerOrg(t, { name: "Chosen dealer" });
+    await seedMatch(t, requestId, other.orgId);
+    const { responseId } = await other.asSales.mutation(api.marketplaceResponses.respond, {
+      orgId: other.orgId, requestId, ...CAN_SOURCE_REPLY,
+    });
+    await t.mutation(api.marketplaceBuyerActions.acceptOffer, { publicId, responseId, buyerPhone: "+962791234567" });
+    await expect(asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, ...CAN_SOURCE_REPLY }))
+      .rejects.toThrow(/no longer open/);
+    expect(await effects()).toEqual({ quotaUsed: 0, counted: 0, sent: 1, pushes: 1, replies: ["CAN_SOURCE"], status: "ACCEPTED" });
+  });
+
+  test("a dealership can use only one lead per request even after a different reply", async () => {
+    for (const kind of ["NOT_AVAILABLE", "CAN_SOURCE"] as const) await checkFirstAnswer(kind);
+  });
+
+  async function checkFirstAnswer(kind: "NOT_AVAILABLE" | "CAN_SOURCE") {
+    const { orgId, requestId, asSales, effects } = await matchedDealer();
+    const first = kind === "NOT_AVAILABLE" ? { kind } : CAN_SOURCE_REPLY;
+    await asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, ...first });
+    await expect(asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, ...CAN_SOURCE_REPLY }))
+      .rejects.toThrow(/already answered/);
+    expect(await effects()).toEqual({
+      quotaUsed: 1, counted: 1, sent: 1, pushes: kind === "NOT_AVAILABLE" ? 0 : 1, replies: [kind], status: kind === "NOT_AVAILABLE" ? "MATCHED" : "OFFERS_RECEIVED",
+    });
+  }
+
+  test.each(["OPEN", "MATCHED"] as const)("an overdue %s request cannot receive a pass or an offer before the sweep", async status => {
+    const { t, orgId, requestId, asSales, effects } = await matchedDealer();
+    await t.run(ctx => ctx.db.patch(requestId, { status, expiresAt: Date.now() - 1 }));
+    expect(await asSales.query(api.marketplaceResponses.listForOrg, { orgId })).toMatchObject([{ requestId, status: "EXPIRED" }]);
+    for (const reply of [{ kind: "NOT_AVAILABLE" } as const, CAN_SOURCE_REPLY]) {
+      await expect(asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, ...reply }))
+        .rejects.toThrow(/no longer open/);
+      expect(await effects()).toEqual({ quotaUsed: 0, counted: 0, sent: 0, pushes: 0, replies: [], status });
+    }
+  });
+
+  test("a different dealer may answer a legacy request but another employee cannot answer it twice", async () => {
+    const { t, orgId, requestId, asSales, effects } = await matchedDealer();
+    const other = await seedDealerOrg(t, { name: "Another dealer" });
+    await seedMatch(t, requestId, other.orgId);
+    await other.asSales.mutation(api.marketplaceResponses.respond, { orgId: other.orgId, requestId, ...CAN_SOURCE_REPLY });
+    await t.run(async ctx => {
+      await ctx.db.patch(requestId, { status: "FULFILLED" });
+      const userId = await ctx.db.insert("users", { clerkId: "second", email: "second@example.com", name: "Second" });
+      const roleId = await ctx.db.insert("roles", { orgId, name: "Responder", permissions: ["marketplace:respond"] });
+      await ctx.db.insert("memberships", { orgId, roleId, userId });
+    });
+    await asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, ...CAN_SOURCE_REPLY });
+    await expect(t.withIdentity({ subject: "second" }).mutation(api.marketplaceResponses.respond, {
+      orgId, requestId, kind: "NOT_AVAILABLE",
+    })).rejects.toThrow(/already answered/);
+    expect(await effects()).toEqual({ quotaUsed: 1, counted: 1, sent: 2, pushes: 2, replies: ["CAN_SOURCE", "CAN_SOURCE"], status: "FULFILLED" });
+  });
+
+  test.each(["ACCEPTED", "COMPLETED"] as const)("a draft cannot send after the buyer reaches %s", async status => {
+    const { t, orgId, requestId, asSales, effects } = await matchedDealer();
+    await t.run(ctx => ctx.db.patch(requestId, { status }));
+    await expect(asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, ...CAN_SOURCE_REPLY }))
+      .rejects.toThrow(/no longer open/);
+    expect(await effects()).toEqual({ quotaUsed: 0, counted: 0, sent: 0, pushes: 0, replies: [], status });
+  });
+
+  test.each([
+    { minJod: -1 }, { minJod: 0 }, { maxJod: 0 }, { etaDays: 0 }, { etaDays: -1 }, { etaDays: 1.25 },
+    { etaDays: Number.NaN }, { etaDays: Number.POSITIVE_INFINITY }, { etaDays: Number.MAX_SAFE_INTEGER + 1 },
+  ])("a malformed sourcing estimate %j leaves the buyer and dealer unchanged", async change => {
+    const { orgId, requestId, asSales, effects } = await matchedDealer();
+    await expect(asSales.mutation(api.marketplaceResponses.respond, {
+      orgId, requestId, kind: "CAN_SOURCE", sourcingRange: { ...CAN_SOURCE_REPLY.sourcingRange, ...change },
+    })).rejects.toThrow(/sourcing/i);
+    expect(await effects()).toEqual({ quotaUsed: 0, counted: 0, sent: 0, pushes: 0, replies: [], status: "MATCHED" });
+  });
 });
 
 describe("respond", () => {
@@ -152,7 +229,7 @@ describe("respond", () => {
 
   test("computes the finance offer from the dealer's finance company + down/term — dealer never types the installment", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.ts"));
-    const { orgId, asSales } = await seedDealerOrg(t);
+    const { orgId, asSales } = await seedDealerOrg(t, { inventory: true });
     const requestId = await seedRequest(t);
     await seedMatch(t, requestId, orgId);
     const vehicleId = await seedVehicle(t, orgId);
@@ -325,7 +402,7 @@ describe("respond", () => {
 
   test("rejects a negative offer price", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.ts"));
-    const { orgId, asSales } = await seedDealerOrg(t);
+    const { orgId, asSales } = await seedDealerOrg(t, { inventory: true });
     const requestId = await seedRequest(t);
     await seedMatch(t, requestId, orgId);
 
@@ -471,7 +548,7 @@ describe("getStatusForBuyer respondedCount", () => {
 describe("marketplaceResponses.respond — non-finite numeric inputs", () => {
   test("a NaN finance term cannot produce a NaN quote for the buyer", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
-    const { orgId, asSales } = await seedDealerOrg(t);
+    const { orgId, asSales } = await seedDealerOrg(t, { inventory: true });
     const requestId = await seedRequest(t);
     await seedMatch(t, requestId, orgId);
     const vehicleId = await seedVehicle(t, orgId);
@@ -503,7 +580,7 @@ describe("marketplaceResponses.respond — non-finite numeric inputs", () => {
 
   test("a NaN offer price is rejected", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
-    const { orgId, asSales } = await seedDealerOrg(t);
+    const { orgId, asSales } = await seedDealerOrg(t, { inventory: true });
     const requestId = await seedRequest(t);
     await seedMatch(t, requestId, orgId);
     const vehicleId = await seedVehicle(t, orgId);

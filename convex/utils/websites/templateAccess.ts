@@ -1,7 +1,27 @@
-import type { Doc } from "../../_generated/dataModel";
+import type { Doc, Id } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { ConvexError, v } from "convex/values";
 import { DEFAULT_ENABLED_WEBSITE_SECTIONS, DEFAULT_WEBSITE_SECTION_KEYS } from "../../websiteConfig";
+
+export async function getSettingsByOrg(ctx: QueryCtx | MutationCtx, orgId: Id<"organizations">) {
+  return await ctx.db
+    .query("websiteSettings")
+    .withIndex("by_org", (q) => q.eq("orgId", orgId))
+    .unique();
+}
+
+export async function requireWebsiteSettings(ctx: QueryCtx | MutationCtx, orgId: Id<"organizations">) {
+  const settings = await getSettingsByOrg(ctx, orgId);
+  if (!settings) throw new ConvexError("Create the website setup first.");
+  return settings;
+}
+
+export async function activePrimaryDomain(ctx: QueryCtx | MutationCtx, orgId: Id<"organizations">) {
+  return await ctx.db
+    .query("websiteDomains")
+    .withIndex("by_org_primary", (q) => q.eq("orgId", orgId).eq("isPrimary", true))
+    .first();
+}
 
 // One deployment-specific tenant. Never authorize by display name, host or client input.
 export function canUseBloom(orgId: string) {
@@ -60,6 +80,10 @@ function templateAvailable(snapshot: Doc<"websitePublishSnapshots">) {
 
 /** A new draft can change the primary address. Follow the actual publication, even beyond the domain list. */
 export async function publishedWebsiteAddress(ctx: QueryCtx, settings: Doc<"websiteSettings">) {
+  return (await publishedWebsiteSnapshot(ctx, settings))?.domain ?? null;
+}
+
+async function publishedWebsiteSnapshot(ctx: QueryCtx, settings: Doc<"websiteSettings">) {
   const snapshotId = settings.publishedSnapshotId;
   if (!snapshotId || settings.status !== "active" || !settings.enabled) return null;
   const snapshot = await ctx.db.get(snapshotId);
@@ -69,7 +93,14 @@ export async function publishedWebsiteAddress(ctx: QueryCtx, settings: Doc<"webs
   const domain = await ctx.db.query("websiteDomains").withIndex("by_domain", q => q.eq("domain", host)).unique();
   if (!domain || domain.orgId !== settings.orgId || domain.websiteSettingsId !== settings._id || domain.status !== "active") return null;
   if ((domain.publishedSnapshotId ?? settings.publishedSnapshotId) !== snapshotId) return null;
-  return domain.domain;
+  return snapshot;
+}
+
+export function usableHost(domain: Doc<"websiteDomains"> | null) {
+  if (!domain || domain.status !== "active") return false;
+  if (domain.registrarProvider !== "cloudflare-saas") return true;
+  return domain.type === "external_custom_domain" && !domain.isPrimary && Boolean(domain.registrarDomainId)
+    && domain.sslStatus === "active" && domain.dnsStatus === "configured" && (domain.aliasExpiresAt ?? 0) > Date.now();
 }
 
 export async function activePublishedSnapshot(
@@ -77,6 +108,13 @@ export async function activePublishedSnapshot(
   domain: Doc<"websiteDomains">,
   settings: Doc<"websiteSettings">,
 ) {
+  if (!usableHost(domain) || domain.orgId !== settings.orgId || domain.websiteSettingsId !== settings._id) return null;
+  if (domain.registrarProvider === "cloudflare-saas") {
+    const claim = settings.ownedDomain;
+    if (claim?.state !== "active" || claim.hostname !== domain.domain || !settings.publishedSnapshotId) return null;
+    const published = await publishedWebsiteSnapshot(ctx, settings);
+    return published && published.domain !== domain.domain ? published : null;
+  }
   const snapshotId = domain.publishedSnapshotId ?? settings.publishedSnapshotId;
   if (!snapshotId) return null;
 

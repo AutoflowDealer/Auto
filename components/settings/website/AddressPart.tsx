@@ -12,12 +12,14 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { platformDomainForSlug, RESERVED_WEBSITE_SUBDOMAINS, validateSubdomainSlug } from "@/convex/websiteConfig";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
+import { OwnedAddress } from "./OwnedAddress";
 import { PartFrame } from "./PartFrame";
 import { freeName, reasonKey, type Part, type Standing } from "./siteFacts";
 import { useNewestAddress, type SiteEdits } from "./useSite";
 
 /** The address never goes along with another save: it changes only from the dialog. */
-export function AddressPart({ site, onGo, onChange }: Readonly<{
+export function AddressPart({ orgId, site, onGo, onChange }: Readonly<{
+  orgId: Id<"organizations">;
   site: SiteEdits;
   onGo: (part: Part | null) => void;
   onChange: () => void;
@@ -46,7 +48,7 @@ export function AddressPart({ site, onGo, onChange }: Readonly<{
           {t(address ? "SiteChangeAddress" : "SiteChooseAddress")}
         </button>
       </div>
-      <Hint>{t("SiteOwnNote")}</Hint>
+      <OwnedAddress key={orgId} orgId={orgId} site={site} />
     </PartFrame>
   );
 }
