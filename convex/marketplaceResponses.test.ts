@@ -167,6 +167,35 @@ describe("market reply guards", () => {
     });
   }
 
+  test.each(["OPEN", "MATCHED"] as const)("an overdue %s request cannot receive a pass or an offer before the sweep", async status => {
+    const { t, orgId, requestId, asSales, effects } = await matchedDealer();
+    await t.run(ctx => ctx.db.patch(requestId, { status, expiresAt: Date.now() - 1 }));
+    expect(await asSales.query(api.marketplaceResponses.listForOrg, { orgId })).toMatchObject([{ requestId, status: "EXPIRED" }]);
+    for (const reply of [{ kind: "NOT_AVAILABLE" } as const, CAN_SOURCE_REPLY]) {
+      await expect(asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, ...reply }))
+        .rejects.toThrow(/no longer open/);
+      expect(await effects()).toEqual({ quotaUsed: 0, counted: 0, sent: 0, replies: [], status });
+    }
+  });
+
+  test("a different dealer may answer a legacy request but another employee cannot answer it twice", async () => {
+    const { t, orgId, requestId, asSales, effects } = await matchedDealer();
+    const other = await seedDealerOrg(t, { name: "Another dealer" });
+    await seedMatch(t, requestId, other.orgId);
+    await other.asSales.mutation(api.marketplaceResponses.respond, { orgId: other.orgId, requestId, ...CAN_SOURCE_REPLY });
+    await t.run(async ctx => {
+      await ctx.db.patch(requestId, { status: "FULFILLED" });
+      const userId = await ctx.db.insert("users", { clerkId: "second", email: "second@example.com", name: "Second" });
+      const roleId = await ctx.db.insert("roles", { orgId, name: "Responder", permissions: ["marketplace:respond"] });
+      await ctx.db.insert("memberships", { orgId, roleId, userId });
+    });
+    await asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, ...CAN_SOURCE_REPLY });
+    await expect(t.withIdentity({ subject: "second" }).mutation(api.marketplaceResponses.respond, {
+      orgId, requestId, kind: "NOT_AVAILABLE",
+    })).rejects.toThrow(/already answered/);
+    expect(await effects()).toEqual({ quotaUsed: 1, counted: 1, sent: 2, replies: ["CAN_SOURCE", "CAN_SOURCE"], status: "FULFILLED" });
+  });
+
   test.each(["ACCEPTED", "COMPLETED"] as const)("a draft cannot send after the buyer reaches %s", async status => {
     const { t, orgId, requestId, asSales, effects } = await matchedDealer();
     await t.run(ctx => ctx.db.patch(requestId, { status }));

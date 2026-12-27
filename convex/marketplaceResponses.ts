@@ -33,6 +33,11 @@ const responseKindValidator = v.union(
 const FULFILLING_KINDS = new Set(["HAVE_MATCH", "HAVE_SIMILAR", "CAN_SOURCE"]);
 const OFFERABLE_FROM = new Set(["OPEN", "MATCHED"]);
 
+/** Same strict cutoff as expireStaleRequests, including the interval before its daily sweep. */
+function statusAt(request: Doc<"marketplaceRequests">, now: number) {
+  return OFFERABLE_FROM.has(request.status) && request.expiresAt < now ? "EXPIRED" : request.status;
+}
+
 type FinanceOffer = NonNullable<Doc<"marketplaceResponses">["financeOffer"]>;
 
 /**
@@ -125,6 +130,7 @@ export const listForOrg = query({
       else responsesByRequest.set(response.requestId, [response]);
     }
 
+    const now = Date.now();
     const rows = await Promise.all(
       matches.map(async (match) => {
         const request = await ctx.db.get(match.requestId);
@@ -135,7 +141,7 @@ export const listForOrg = query({
 
         return {
           requestId: request._id,
-          status: request.status,
+          status: statusAt(request, now),
           buyerFirstName: request.buyerFirstName,
           buyerCity: request.buyerCity,
           make: request.make,
@@ -189,8 +195,9 @@ export const respond = mutation({
 
     const request = await ctx.db.get(args.requestId);
     if (!request) throw new ConvexError("Request not found.");
-    if (request.status === "SPAM" || request.status === "EXPIRED" ||
-        request.status === "ACCEPTED" || request.status === "COMPLETED") {
+    const now = Date.now();
+    const status = statusAt(request, now);
+    if (status === "SPAM" || status === "EXPIRED" || status === "ACCEPTED" || status === "COMPLETED") {
       throw new ConvexError("This request is no longer open.");
     }
 
@@ -208,8 +215,7 @@ export const respond = mutation({
     // still have their own turn, and legacy duplicate rows only count as present.
     const previous = await ctx.db
       .query("marketplaceResponses")
-      .withIndex("by_request", q => q.eq("requestId", args.requestId))
-      .filter(q => q.eq(q.field("orgId"), args.orgId))
+      .withIndex("by_request_org", q => q.eq("requestId", args.requestId).eq("orgId", args.orgId))
       .first();
     if (previous) throw new ConvexError("Your dealership already answered this request.");
 
@@ -264,8 +270,6 @@ export const respond = mutation({
         expiresAt: args.offerExpiresAt,
       });
     }
-
-    const now = Date.now();
 
     // Phase 63 monetization gate — a FREE_FOUNDING dealer past their window,
     // or a LEAD_PACKAGE dealer who's exhausted this period's quota, can't

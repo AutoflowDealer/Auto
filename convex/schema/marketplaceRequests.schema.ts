@@ -231,7 +231,8 @@ export const marketplaceRequestsTables = {
     .index("by_request", ["requestId"])
     .index("by_org", ["orgId"])
     // Weekly proof report (SCRUM-807): range-bounds the read by date BEFORE any row cap.
-    .index("by_org_createdAt", ["orgId", "createdAt"]),
+    .index("by_org_createdAt", ["orgId", "createdAt"])
+    .index("by_request_org", ["requestId", "orgId"]),
 
   // Funnel telemetry (request submitted, offer sent/viewed/accepted, contact
   // unlocked, ...) — powers dealer response-SLA scoring and liquidity
