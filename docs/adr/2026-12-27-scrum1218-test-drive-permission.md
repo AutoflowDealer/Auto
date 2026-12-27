@@ -31,6 +31,11 @@ independent template ID. Leave unmarked legacy roles, changed roles and ambiguou
 owner's role editor. Already granted roles, newly seeded roles and owner edits must survive retries.
 Record completion once. Role and deployment markers prevent a later release from restoring a revocation.
 
+A role edit carries the original name and ordered permission list. Compare these in the
+same transaction that writes the change. Refuse a stale editor, including retries after
+template sync or another owner's revocation. Older editors may preserve the drive grant
+but must reopen the updated editor to add or remove it.
+
 No historical drive rewrite. Release backend before controls. A rollback must retain the stored
 permission vocabulary and migration record, remove the new controls first and preserve all saved drives.
 Reverting to broad sales checks would reopen access for unrelated sales roles.

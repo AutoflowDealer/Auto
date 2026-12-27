@@ -1,5 +1,6 @@
 export const settingsEn = {
   Settings: "Settings",
+  ServerError_ROLE_EDIT_CHANGED: "This role has changed. Close and reopen the editor before saving.",
   "Finance Companies": "Finance Companies",
   "Add Company": "Add Company",
   "Edit Company": "Edit Company",
@@ -281,6 +282,7 @@ export const settingsEn = {
 
 export const settingsAr = {
   Settings: "الإعدادات",
+  ServerError_ROLE_EDIT_CHANGED: "تغيّر هذا الدور. أغلق نافذة التعديل وافتحها من جديد قبل الحفظ.",
   "Finance Companies": "شركات التمويل",
   "Add Company": "إضافة شركة",
   "Edit Company": "تعديل الشركة",

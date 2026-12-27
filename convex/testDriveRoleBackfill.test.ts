@@ -74,7 +74,7 @@ test("walk grants only exact seeded defaults and preserves revocation across a r
   }
 });
 
-test("owner edits before the first page win even if the final set matches an old default", async () => {
+async function editableSalesRole() {
   const t = convexTestWithComponents(schema, modules);
   const { orgId, roleId } = await t.run(async ctx => {
     const orgId = await ctx.db.insert("organizations", { name: "Edited", createdAt: 1 });
@@ -88,7 +88,29 @@ test("owner edits before the first page win even if the final set matches an old
     return { orgId, roleId };
   });
   const owner = t.withIdentity({ subject: "owner-drive" });
-  await owner.mutation(api.roles.update, { orgId, roleId, permissions: previous("SALES") });
+  return { t, owner, orgId, roleId, expectedRole: { name: "SALES", permissions: [...previous("SALES"), grant] } };
+}
+
+test("the drive permission cannot be changed without reviewing the current role", async () => {
+  const { t, owner, orgId, roleId, expectedRole } = await editableSalesRole();
+  const permissions = previous("SALES");
+  const conflict = { data: { code: "ROLE_EDIT_CHANGED" } };
+  await expect(owner.mutation(api.roles.update, { orgId, roleId, permissions })).rejects.toMatchObject(conflict);
+  await owner.mutation(api.roles.update, { orgId, roleId, expectedRole, permissions });
+  const stale = { orgId, roleId, name: "Updated sales", permissions: expectedRole.permissions };
+  await expect(owner.mutation(api.roles.update, stale)).rejects.toMatchObject(conflict);
+  await expect(owner.mutation(api.roles.update, { ...stale, expectedRole })).rejects.toMatchObject(conflict);
+  const current = { name: "SALES", permissions };
+  expect(await t.run(ctx => ctx.db.get(roleId))).toMatchObject(current);
+  await owner.mutation(api.roles.update, { orgId, roleId, name: "New name" });
+  await expect(owner.mutation(api.roles.update, { ...stale, expectedRole: current })).rejects.toMatchObject(conflict);
+  await owner.mutation(api.roles.update, { ...stale, expectedRole: { ...current, name: "New name" } });
+  expect(await t.run(ctx => ctx.db.get(roleId))).toMatchObject({ name: stale.name, permissions: stale.permissions });
+});
+
+test("owner edits before the first page win even if the final set matches an old default", async () => {
+  const { t, owner, orgId, roleId, expectedRole } = await editableSalesRole();
+  await owner.mutation(api.roles.update, { orgId, roleId, expectedRole, permissions: previous("SALES") });
   expect(await t.mutation(runPage, { cursor: null })).toMatchObject({ granted: 0, checked: 2 });
   expect((await t.run(ctx => ctx.db.get(roleId)))?.permissions).toEqual(previous("SALES"));
 

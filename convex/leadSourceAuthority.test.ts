@@ -30,7 +30,9 @@ test("Reception receives active own lead sources while settings remains refused"
   expect(await reception.query(api.orgLeadSources.listForLeads, { orgId })).toEqual([{ _id: sourceId, label: "Synthetic configured channel" }]);
   await expect(reception.query(api.orgLeadSources.listForLeads, { orgId: foreignOrgId })).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
   await expect(t.query(api.orgLeadSources.listForLeads, { orgId })).rejects.toMatchObject({ data: { code: "UNAUTHENTICATED" } });
-  await t.withIdentity({ subject: "lead-source-owner" }).mutation(api.roles.update, { orgId, roleId, permissions: ["view:org"] });
+  await t.withIdentity({ subject: "lead-source-owner" }).mutation(api.roles.update, {
+    orgId, roleId, expectedRole: { name: template.name, permissions: [...template.permissions] }, permissions: ["view:org"],
+  });
   await expect(reception.query(api.orgLeadSources.listForLeads, { orgId })).rejects.toMatchObject({ data: { code: "FORBIDDEN" } });
 });
 

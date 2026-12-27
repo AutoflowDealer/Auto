@@ -161,7 +161,8 @@ test("vehicle details of one organization are not served to a member of another"
   const s = await seed();
   await expect(s.outsider.query(api.vehicles.getRelations, { orgId: s.orgId, vehicleId: s.vehicleId })).rejects.toThrow();
 
-  const own = await s.outsider.query(api.vehicles.getRelations, { orgId: s.otherOrgId, vehicleId: s.vehicleId });
-  expect(own.expenses).toEqual([]);
-  expect(own.workOrders).toEqual([]);
+  // A valid membership in the other dealership cannot authorize this vehicle.
+  await expect(
+    s.outsider.query(api.vehicles.getRelations, { orgId: s.otherOrgId, vehicleId: s.vehicleId }),
+  ).rejects.toThrow("Record not found in this organization.");
 });

@@ -1,5 +1,5 @@
 import { assertActiveRole, isDriveTemplateName, markDriveRoleReviewed } from "./utils/testDriveRoles";
-import { v, ConvexError } from "convex/values";
+import { v, ConvexError, type Infer } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { requireOwnedRow, requireTenantAuth, requireOwner } from "./utils/tenancy";
@@ -134,6 +134,25 @@ export const create = mutation({
   },
 });
 
+const roleSnapshot = v.object({ name: v.string(), permissions: v.array(v.string()) });
+
+type RoleSnapshot = Infer<typeof roleSnapshot>;
+
+function assertReviewedRole(role: RoleSnapshot, expected?: RoleSnapshot, next?: string[]) {
+  // Older editors can still round-trip a grant. Only a reviewed edit may change it.
+  const drive = PERMISSIONS.MANAGE_TEST_DRIVES;
+  if (!expected) {
+    if (!next || next.includes(drive) === role.permissions.includes(drive)) return;
+  } else if (
+    expected.name === role.name &&
+    expected.permissions.length === role.permissions.length &&
+    expected.permissions.every((value, index) => value === role.permissions[index])
+  ) {
+    return;
+  }
+  throwAppError(AppErrorCode.ROLE_EDIT_CHANGED, "This role has changed. Close and reopen the editor before saving.");
+}
+
 /**
  * Updates a role's name and/or permissions.
  * Owner-only — role/permission management can't be delegated.
@@ -145,6 +164,7 @@ export const update = mutation({
     roleId: v.id("roles"),
     name: v.optional(v.string()),
     permissions: v.optional(v.array(v.string())),
+    expectedRole: v.optional(roleSnapshot),
   },
   handler: async (ctx, args) => {
     const auth = await requireOwner(ctx, args.orgId);
@@ -172,6 +192,7 @@ export const update = mutation({
       throwAppError(AppErrorCode.OWNER_NAMED_ROLE_LOCKED, OWNER_NAMED_ROLE_LOCKED_MESSAGE);
     }
 
+    assertReviewedRole(role, args.expectedRole, args.permissions);
     const patch: Record<string, unknown> = {};
     if (args.name !== undefined) {
       const roleName = args.name.trim();
