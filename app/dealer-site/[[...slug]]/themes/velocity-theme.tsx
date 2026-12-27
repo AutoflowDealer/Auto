@@ -1,5 +1,6 @@
 "use client";
 
+import { DealerBrandLink } from "./dealer-brand-link";
 import { InventorySearch } from "./inventory-search-field";
 import { RequestAlternative } from "./request-alternative";
 import Link, { DealerAnchor } from "../dealer-link";
@@ -67,18 +68,7 @@ export function VelocityTheme(props: ThemeProps) {
           </div>
         )}
         <div style={{ maxWidth: 1280, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "0 24px", height: 68 }}>
-          <Link href="/" style={{ display: "flex", minWidth: 0, overflowWrap: "anywhere", alignItems: "center", gap: 12, textDecoration: "none" }}>
-            {profile.logoUrl ? (
-              <img src={profile.logoUrl} alt={profile.dealershipName} style={{ height: 38, width: "auto", minWidth: 0, maxWidth: 150, objectFit: "contain" }} />
-            ) : (
-              <>
-                <div style={{ width: 38, height: 38, background: primary, borderRadius: 8, display: "grid", placeItems: "center" }}>
-                  <Car size={18} color="#fff" />
-                </div>
-                <span style={{ fontSize: 16, fontWeight: 700, color: "#0f172a" }}>{profile.dealershipName}</span>
-              </>
-            )}
-          </Link>
+          <DealerBrandLink profile={profile} primary={primary} variant="velocity" />
 
           <nav style={{ display: "flex", gap: 28, alignItems: "center" }} className="vl-desktop-nav">
             {navLinks.map(([label, href]) => (

@@ -1,6 +1,6 @@
 "use client";
 
-import { inventorySearchText } from "./inventory-search";
+import { inventorySearchText, searchableVehicleText } from "./inventory-search";
 import { useMemo, useState } from "react";
 import type { CSSProperties, FormEvent, ReactNode } from "react";
 import { RequestAlternative } from "./request-alternative";
@@ -553,24 +553,6 @@ function uniqueVehicleValues(
         .map((value) => String(value)),
     ),
   ).sort((a, b) => a.localeCompare(b));
-}
-
-function searchableVehicleText(vehicle: PublicVehicle) {
-  return inventorySearchText([
-    vehicle.make,
-    vehicle.model,
-    vehicle.year,
-    vehicle.trim,
-    availability(vehicle.status, true),
-    availability(vehicle.status, false),
-    vehicle.fuelType,
-    vehicle.transmission,
-    vehicle.exteriorColor,
-    vehicle.mileage,
-    vehicle.price,
-  ]
-    .filter((value): value is string | number => value !== null && value !== undefined)
-    .join(" "));
 }
 
 function sortableNumber(value: number | null, fallback: number) {

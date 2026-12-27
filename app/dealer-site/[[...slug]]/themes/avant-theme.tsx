@@ -1,5 +1,6 @@
 "use client";
 
+import { DealerBrandLink } from "./dealer-brand-link";
 import { InventorySearch } from "./inventory-search-field";
 import { RequestAlternative } from "./request-alternative";
 import Link, { DealerAnchor } from "../dealer-link";
@@ -71,18 +72,7 @@ export function AvantTheme(props: ThemeProps) {
           </div>
         )}
         <div style={{ maxWidth: 1280, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "0 24px", height: 64 }}>
-          <Link href="/" style={{ display: "flex", minWidth: 0, overflowWrap: "anywhere", alignItems: "center", gap: 12, textDecoration: "none" }}>
-            {profile.logoUrl ? (
-              <img src={profile.logoUrl} alt={profile.dealershipName} style={{ height: 36, width: "auto", minWidth: 0, maxWidth: 140, objectFit: "contain", filter: "brightness(0) invert(1)" }} />
-            ) : (
-              <>
-                <div style={{ width: 36, height: 36, background: "rgba(255,255,255,0.2)", borderRadius: 8, display: "grid", placeItems: "center" }}>
-                  <Car size={18} color="#fff" />
-                </div>
-                <span style={{ fontSize: 15, fontWeight: 700, color: "#fff" }}>{profile.dealershipName}</span>
-              </>
-            )}
-          </Link>
+          <DealerBrandLink profile={profile} primary={primary} variant="avant" />
 
           <nav style={{ display: "flex", gap: 28, alignItems: "center" }} className="av-desktop-nav">
             {navLinks.map(([label, href]) => (

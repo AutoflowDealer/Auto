@@ -1,5 +1,6 @@
 "use client";
 
+import { DealerBrandLink } from "./dealer-brand-link";
 import { InventorySearch } from "./inventory-search-field";
 import { RequestAlternative } from "./request-alternative";
 import Link, { DealerAnchor } from "../dealer-link";
@@ -66,18 +67,7 @@ export function PrestigeTheme(props: ThemeProps) {
           </div>
         )}
         <div style={{ maxWidth: 1280, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "0 24px", height: 64 }}>
-          <Link href="/" style={{ display: "flex", minWidth: 0, overflowWrap: "anywhere", alignItems: "center", gap: 12, textDecoration: "none" }}>
-            {profile.logoUrl ? (
-              <img src={profile.logoUrl} alt={profile.dealershipName} style={{ height: 36, width: "auto", minWidth: 0, maxWidth: 140, objectFit: "contain" }} />
-            ) : (
-              <>
-                <div style={{ width: 36, height: 36, background: primary, borderRadius: 4, display: "grid", placeItems: "center" }}>
-                  <Car size={16} color="#000" />
-                </div>
-                <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: "0.15em", textTransform: "uppercase", color: "#fff" }}>{profile.dealershipName}</span>
-              </>
-            )}
-          </Link>
+          <DealerBrandLink profile={profile} primary={primary} variant="prestige" />
 
           <nav style={{ display: "flex", gap: 32, alignItems: "center" }} className="hidden-mobile">
             {navLinks.map(([label, href]) => (
