@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useQuery } from "convex/react";
 import { ChevronDown } from "lucide-react";
+import { MetaDetails } from "@/components/ads/MetaDetails";
 import { AdFollowUpList } from "@/components/ads/AdFollowUpList";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 import { DashboardPanel } from "@/components/dashboard/showroom/ReadFailure";
@@ -215,7 +216,7 @@ function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
             {accounts.length > 1 && <h3 className="break-words font-semibold"><bdi>{name}</bdi></h3>}
             {!report.campaigns?.length ? <p className="text-muted-foreground">{t("AdsCampaignsEmpty")}</p> : (
               <ul className="divide-y">
-                {report.campaigns.map(({ id, name, spendMinor, conversations, costPerConversationMinor, attribution }) => (
+                {report.campaigns.map(({ ads, id, name, spendMinor, conversations, costPerConversationMinor, attribution }) => (
                   <li key={id} className="min-w-0">
                     <details id={"ads-campaign-" + id} className="group/campaign">
                       <summary className="block cursor-pointer list-none space-y-1 rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-(--show-accent-text) [&::-webkit-details-marker]:hidden">
@@ -252,6 +253,9 @@ function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
                         <Metric label={t("AdsLinkedSales")} value={attribution?.sales ?? (attribution ? t("AdsMetricUnavailable") : dash)} />
                         <Metric label={t("AdsCostPerSale")} value={cost(attribution?.costPerSaleMinor, currency)} />
                       </dl>
+                      <MetaDetails ads={connected ? ads : undefined} currency={currency} fetchedAt={report.fetchedAt}
+                        money={minor => displayed(minor, currency)}
+                        advice={suggestions.find(s => s.item.campaignId === id)?.item} />
                       {connected && canReadLeads && (
                         <div className="pb-3 ps-6">
                           <Link href={`/${orgId}/ads/campaigns/${id}/leads`} className={outlineButton}>

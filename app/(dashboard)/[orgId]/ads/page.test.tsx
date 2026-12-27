@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import { ar, en, MAIN, server } from "@/test-utils/adsSettingsPage";
+import { adDetails } from "@/lib/i18n/domains/adDetails";
 import AdsPage from "./page";
 
 vi.mock("convex/react", async () => (await import("@/test-utils/adsSettingsPage")).convexReact);
@@ -31,7 +32,10 @@ function reportCampaigns() {
     accountId: MAIN.accountId, name: MAIN.name, currency: "USD", syncFailed: false,
     report: { since: "2026-11-27", until: "2026-12-24", fetchedAt: 0, totalMinor: 1200,
       campaigns: [
-        { id: "campaign-a", name: "Bloom Campaign", spendMinor: 700, conversations: 4, costPerConversationMinor: 175,
+        { id: "campaign-a", name: "Bloom Campaign", spendMinor: 700,
+            ads: [{ adId: "711", metaCampaignId: "77", spendMinor: 700, settings: { name: "Nano Box", set_daily_budget: "500",
+              set_optimization_goal: "CONVERSATIONS" }, metrics: { reach: 146, ctr: 1.75, clicks: 7 }, events: { comment: 0 },
+              platforms: [{ name: "facebook", spendMinor: 700, clicks: 7, starts: 4 }] }], conversations: 4, costPerConversationMinor: 175,
           attribution: { since: "2026-12-20", leads: 3, qualified: 2, costPerQualifiedMinor: 350,
             qualificationRate: 66.7, sales: 1, costPerSaleMinor: 499 } },
         { id: "campaign-b", name: "New Campaign", spendMinor: 500, conversations: 0, costPerConversationMinor: null, attribution: null },
@@ -70,7 +74,7 @@ test.each([["en", en], ["ar", ar]] as const)("expands a campaign inside the exis
   expect(disclosure.textContent).toContain(words.AdsQualificationRate);
   expect(disclosure.textContent).toContain(words.AdsLinkedSales);
   expect(disclosure.textContent).toContain(words.AdsCostPerSale);
-  expect(within(disclosure).getByText("4").tagName).toBe("BDI");
+  expect(within(disclosure).getAllByText("4").every(node => node.tagName === "BDI")).toBe(true);
   if (locale === "en") {
     expect(summary.textContent).toContain("$1.75");
     expect(disclosure.textContent).toContain("66.7%");
@@ -165,7 +169,7 @@ const daily = {
 };
 
 test.each([["en", en], ["ar", ar]] as const)("opens and focuses only the suggested campaign in %s", (locale, words) => {
-  dailyReport([daily]);
+  dailyReport([{ ...daily, experiment: "appointment" }]);
   server.locale = locale;
   render(<AdsPage />);
   const button = screen.getByRole("button", { name: words.AdsReviewCampaign + " Bloom Campaign" });
@@ -179,6 +183,13 @@ test.each([["en", en], ["ar", ar]] as const)("opens and focuses only the suggest
   const details = document.getElementById("ads-campaign-campaign-a");
   expect(details?.hasAttribute("open")).toBe(true);
   expect(document.activeElement).toBe(details?.querySelector("summary"));
+  expect(details?.querySelector("summary")?.textContent).not.toContain("Nano Box");
+  expect(details?.textContent).toContain("Nano Box");
+  const labels = adDetails[locale];
+  for (const word of [labels.reach, labels.facebook, labels.comment, labels.setup, labels.CONVERSATIONS,
+    labels.testAppointment, labels.kia, labels.set_daily_budget]) expect(details?.textContent).toContain(word);
+  expect(details?.querySelector("a")?.getAttribute("href")).toContain("kia-italy");
+  if (locale === "en") expect(details?.textContent).toContain("$5.00");
   expect(document.getElementById("ads-campaign-campaign-b")?.hasAttribute("open")).toBe(false);
   expect(screen.queryByText(words.AdsViewCampaignLeads)).toBeNull();
   expect(server.sent).toEqual([]);
