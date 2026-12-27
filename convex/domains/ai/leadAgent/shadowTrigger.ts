@@ -2,9 +2,9 @@ import { internal } from "../../../_generated/api";
 import type { Id } from "../../../_generated/dataModel";
 import type { MutationCtx } from "../../../_generated/server";
 import { isLeadShadowSwitchOn } from "../settings";
+import { normalizeLeadMessage } from "./leadReading";
 import type { LeadShadowEvent } from "./shadowJob";
 
-const MAX_MESSAGE_CHARS = 1500;
 // The webhook links the post's vehicle to the event only after the inbound mutation returns.
 const SHADOW_DELAY_MS = 15_000;
 
@@ -14,17 +14,18 @@ const SHADOW_DELAY_MS = 15_000;
  */
 export async function scheduleLeadShadow(
   ctx: MutationCtx,
-  inbound: { orgId: Id<"organizations">; kind: "dm" | "comment"; senderText?: string },
+  inbound: { orgId: Id<"organizations">; kind: "dm" | "comment"; senderText?: string; text?: string },
   event: LeadShadowEvent
 ): Promise<void> {
   const text = inbound.senderText?.trim();
   if (inbound.kind !== "dm" || !text) return;
   try {
     if (!(await isLeadShadowSwitchOn(ctx, inbound.orgId))) return;
+    // The webhook joins the typed text and any referral or reply context with a space.
+    const senderTextLength = inbound.text === text || inbound.text?.startsWith(`${text} `) ? text.length : undefined;
     await ctx.scheduler.runAfter(SHADOW_DELAY_MS, internal.leadAgent.runShadowReply, {
-      event,
-      // By code points, so the cut never splits a character.
-      text: Array.from(text).slice(0, MAX_MESSAGE_CHARS).join(""),
+      event: { ...event, senderTextLength },
+      text: normalizeLeadMessage(text),
     });
   } catch (error) {
     console.error("[leadShadow] scheduling failed", error instanceof Error ? error.name : "unknown");

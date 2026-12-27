@@ -130,7 +130,7 @@
  {
   "door": "aiAdmin.rateLeadAgentShadowReply",
   "class": "NON_FINANCIAL",
-  "reason": "super admin's verdict on a shadow reply; writes only the three rating fields and an audit row, sends nothing"
+  "reason": "super admin's verdict and optional correction on a shadow reply; updates rating fields and audits the change, sends nothing"
  },
  {
   "door": "aiAdmin.removeProviderKey",

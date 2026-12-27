@@ -63,6 +63,7 @@ export {
   readLeadShadowReplies,
   rateLeadShadowReply,
   leadShadowFilterValidator,
+  canReadReviewMessages,
   leadShadowReplyViewValidator,
 } from "./leadAgent/shadowRating";
 export { runGenerateDraft, testProviderConnection, writeDailyAdvice } from "./draftLifecycle";
@@ -112,3 +113,10 @@ export { authorizeVoiceNoteForStaff } from "./voiceTranscriptRequest";
 export { runTranscribeVoiceNote } from "./voiceTranscriptRun";
 export { voiceNoteResultValidator } from "./voiceTranscriptProvider";
 export { beginReview, replayReview, privateRow, present, expired, reviewWindow, receipts, blocked, unavailable, type Start, type Reply, type Proposal } from "./dealerIntake";
+export {
+  beginPlaygroundTurn,
+  listPlaygroundCars,
+  playgroundTurnContext,
+  playgroundTurnResult,
+  runPlaygroundTurn,
+} from "./leadAgent/playground";
