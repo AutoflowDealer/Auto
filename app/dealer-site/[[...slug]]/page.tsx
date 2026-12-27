@@ -3,41 +3,26 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useAction, useQuery } from "convex/react";
 import {
-  ArrowRight, Car, CheckCircle2, Globe2, Mail, MapPin, Menu, Phone, Send, ShieldCheck, X,
+  Car, CheckCircle2, Globe2, Mail, MapPin, Menu, Phone, Send, ShieldCheck, X,
 } from "lucide-react";
-import Link from "next/link";
+import { RequestAlternative } from "./themes/request-alternative";
+import Link, { DealerAnchor, DealerRoute, useDealerAddress } from "./dealer-link";
 import Script from "next/script";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams } from "next/navigation";
 import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/sonner";
 import { Id } from "@/convex/_generated/dataModel";
-import { PrestigeTheme } from "./themes/prestige-theme";
-import { VelocityTheme } from "./themes/velocity-theme";
-import { AvantTheme } from "./themes/avant-theme";
-import {
-  AtlasRallyTheme,
-  CarbonTrackTheme,
-  CinemaNoirTheme,
-  ConciergeEditorialTheme,
-  DesertGrandTourerTheme,
-  GlassHorizonTheme,
-  LucentStudioTheme,
-  NeonGridTheme,
-  ObsidianAtelierTheme,
-  PearlMajlisTheme,
-  PixelShowroomTheme,
-  PrismMotionTheme,
-  SolarisBayTheme,
-  TorqueLabTheme,
-  VelocityCommandTheme,
-} from "./themes/showcase-themes";
-import { KineticLuxuryTheme, KineticModernEvTheme, KineticSalesTheme } from "./themes/kinetic-themes";
+import { PREMIUM_THEME_COMPONENTS } from "./themes/theme-registry";
+import { StandardCatalog } from "./themes/standard-catalog";
+import { useDealerLanguage } from "./use-dealer-language";
+import { themeAccents } from "./themes/showcase-colors";
+import { displayProfile, mileageText, vehicleLabel } from "./themes/vehicle-copy";
 import { TurnstileWidget } from "./turnstile-widget";
 import { DEFAULT_WEBSITE_TEMPLATE_ID } from "@/lib/website/websiteTemplates";
-import type { PublicVehicle } from "./themes/theme-props";
+import type { PublicVehicle, SubmitLeadOptions } from "./themes/theme-props";
 import { useSiteVisitorTracking } from "@/hooks/useSiteVisitorTracking";
 
 type PublicBranch = {
@@ -151,10 +136,6 @@ type TurnstileWindow = Window & {
   turnstile?: { reset: (container?: HTMLElement | string) => void };
 };
 
-type SubmitLeadOptions = {
-  vehicleId?: Id<"vehicles">;
-};
-
 type StoredHeadLink = {
   rel: string;
   href: string | null;
@@ -195,30 +176,6 @@ const EXPECTED_PUBLIC_SUBMISSION_ERRORS = [
   "This form is not enabled.",
   "Vehicle not found.",
 ] as const;
-const PREMIUM_THEME_COMPONENTS = {
-  prestige: PrestigeTheme,
-  velocity: VelocityTheme,
-  avant: AvantTheme,
-  "obsidian-atelier": ObsidianAtelierTheme,
-  "desert-grand-tourer": DesertGrandTourerTheme,
-  "velocity-command": VelocityCommandTheme,
-  "lucent-studio": LucentStudioTheme,
-  "concierge-editorial": ConciergeEditorialTheme,
-  "neon-grid": NeonGridTheme,
-  "cinema-noir": CinemaNoirTheme,
-  "atlas-rally": AtlasRallyTheme,
-  "glass-horizon": GlassHorizonTheme,
-  "torque-lab": TorqueLabTheme,
-  "pearl-majlis": PearlMajlisTheme,
-  "prism-motion": PrismMotionTheme,
-  "carbon-track": CarbonTrackTheme,
-  "solaris-bay": SolarisBayTheme,
-  "pixel-showroom": PixelShowroomTheme,
-  "kinetic-luxury": KineticLuxuryTheme,
-  "kinetic-ev": KineticModernEvTheme,
-  "kinetic-sales": KineticSalesTheme,
-};
-
 // crypto.randomUUID() only exists in secure contexts (HTTPS/localhost). A
 // dealer's custom domain can be reached over plain HTTP before its
 // certificate is provisioned, so fall back to crypto.getRandomValues (which
@@ -271,8 +228,8 @@ function publicSubmissionErrorMessage(error: unknown, lang: Lang) {
 
 function resetTurnstile(formElement: HTMLFormElement) {
   const turnstile = (window as TurnstileWindow).turnstile;
-  const widget = formElement.querySelector<HTMLElement>(".cf-turnstile");
-  if (turnstile && widget) turnstile.reset(widget);
+  const widget = formElement.querySelector<HTMLElement>(".cf-turnstile, [data-turnstile-widget]");
+  if (turnstile && widget) turnstile.reset(widget.dataset.turnstileWidget || widget);
 }
 
 function publicSiteOrigin(host: string) {
@@ -342,31 +299,24 @@ function DealerBrowserChrome({
 }
 
 export default function DealerSitePage() {
+  return <DealerRoute><DealerContent /></DealerRoute>;
+}
+
+function DealerContent() {
   const params = useParams<{ slug?: string[] }>();
-  const searchParams = useSearchParams();
-  const [form, setForm] = useState({ firstName: "", lastName: "", email: "", phone: "", whatsapp: "", message: "" });
+  const { browserHost, fallbackHost, org } = useDealerAddress();
+  const [leadForm, setForm] = useState({ firstName: "", lastName: "", email: "", phone: "", whatsapp: "", message: "" });
   const [selectedVehicleId, setSelectedVehicleId] = useState<Id<"vehicles"> | undefined>();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const submitLead = useAction(api.websites.submitPublicLead);
 
-  // Host detection
-  const hostParam = searchParams.get("host");
-  const [browserHost, setBrowserHost] = useState("");
-  useEffect(() => {
-    if (!hostParam) {
-      const h = window.location.hostname;
-      if (h && !h.includes("localhost") && !h.includes("vercel.app") && h !== "autoflowdealer.com" && !h.startsWith("www.")) {
-        setBrowserHost(h);
-      }
-    }
-  }, [hostParam]);
-  const liveHost = hostParam ?? browserHost;
-  const previewOrgId = searchParams.get("previewOrgId") as Id<"organizations"> | null;
+  const liveHost = browserHost || fallbackHost;
+  const previewOrgId = org as Id<"organizations"> | null;
   const liveSite = useQuery(api.websites.resolveDomain, !previewOrgId && liveHost ? { host: liveHost } : "skip");
-  const previewSite = useQuery(api.websites.preview, previewOrgId ? { orgId: previewOrgId } : "skip");
-  const site = previewOrgId ? previewSite : liveSite;
+  const previewSite = useQuery(api.websites.preview, browserHost !== null && previewOrgId ? { orgId: previewOrgId } : "skip");
+  const site = previewOrgId ? previewSite : browserHost === "" && !fallbackHost ? null : liveSite;
   const host = liveHost || site?.settings.domain || "";
   const isPreviewMode = Boolean(previewOrgId);
   const slug = params?.slug ?? [];
@@ -387,38 +337,31 @@ export default function DealerSitePage() {
   // Language: derive from site's defaultLanguage, allow user toggle
   const supportedLangs = (site?.settings.supportedLanguages ?? ["en"]) as Lang[];
   const siteLang = (site?.settings.defaultLanguage ?? "en") as Lang;
-  const [userSelectedLang, setUserSelectedLang] = useState<Lang | null>(null);
-  const lang: Lang = userSelectedLang ?? siteLang;
+  const { lang, toggle } = useDealerLanguage(previewOrgId ? "draft:" + previewOrgId : host, supportedLangs, siteLang);
 
   const t = STRINGS[lang];
   const isArabic = lang === "ar";
   const dir: "ltr" | "rtl" = isArabic ? "rtl" : "ltr";
   const showLangToggle = supportedLangs.includes("en") && supportedLangs.includes("ar");
 
-  const primary = site?.settings.primaryColor ?? "#0f172a";
-  const secondary = site?.settings.secondaryColor ?? "#f97316";
+  const templateId = site?.settings?.templateId ?? DEFAULT_WEBSITE_TEMPLATE_ID;
+  const { primary, secondary } = themeAccents(templateId, site?.settings?.primaryColor, site?.settings?.secondaryColor);
 
   function formatPrice(price: number | null) {
     return price == null ? t.contactForPrice : `${price.toLocaleString()} JOD`;
   }
 
   const siteOrigin = publicSiteOrigin(host);
-  const templateId = site?.settings?.templateId ?? DEFAULT_WEBSITE_TEMPLATE_ID;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>, formType: string, options: SubmitLeadOptions = {}) {
+    const form = options.message === undefined ? leadForm : { ...leadForm, message: options.message };
     event.preventDefault();
     if (isPreviewMode) { toast.error(t.previewNoSubmit); return; }
     if (![form.email, form.phone, form.whatsapp].some((value) => value.trim())) {
       toast.error(missingContactMethodMessage(lang));
       return;
     }
-    if (!host) {
-      console.error("Dealer website lead submission attempted without a resolved host.");
-      toast.error(formUnavailableMessage(lang));
-      return;
-    }
-    if (!turnstileSiteKey) {
-      console.error("NEXT_PUBLIC_TURNSTILE_SITE_KEY is not configured for dealer website lead forms.");
+    if (!host || !turnstileSiteKey) {
       toast.error(formUnavailableMessage(lang));
       return;
     }
@@ -426,13 +369,13 @@ export default function DealerSitePage() {
     const token = new FormData(formElement).get("cf-turnstile-response");
     const turnstileToken = typeof token === "string" ? token : "";
     if (!turnstileToken) {
-      toast.error("Please complete the verification challenge.");
+      toast.error(isArabic ? "أكمل التحقق أولاً." : "Please complete the verification challenge.");
       return;
     }
     setIsSubmitting(true);
     try {
       const submittedVehicleId = options.vehicleId ?? selectedVehicleId;
-      await submitLead({
+      const result = await submitLead({
         host, formType,
         vehicleId: submittedVehicleId,
         firstName: form.firstName,
@@ -444,15 +387,21 @@ export default function DealerSitePage() {
         turnstileToken,
         clientFingerprint: publicLeadFingerprint(),
       });
+      if (!formElement.isConnected) return;
+      if (result?.duplicate) {
+        toast.error(isArabic
+          ? "سبق استلام طلب مشابه. لم تُرسل التفاصيل الجديدة. تواصل مع المعرض لتعديل طلبك."
+          : "A similar request was already received. Your new details were not sent. Contact the dealership to update your request.");
+        return;
+      }
       toast.success(t.requestSent);
       setForm({ firstName: "", lastName: "", email: "", phone: "", whatsapp: "", message: "" });
       setSelectedVehicleId(undefined);
       setFormSuccess(formType);
     } catch (error) {
-      console.error("Website lead submission failed", error);
-      toast.error(publicSubmissionErrorMessage(error, lang));
+      if (formElement.isConnected) toast.error(publicSubmissionErrorMessage(error, lang));
     } finally {
-      resetTurnstile(formElement);
+      if (formElement.isConnected) resetTurnstile(formElement);
       setIsSubmitting(false);
     }
   }
@@ -478,8 +427,9 @@ export default function DealerSitePage() {
   }
 
   // Premium theme dispatch
+  const displaySite = { ...site, profile: displayProfile(site.profile, isArabic, t.inventorySub) };
   const premiumThemeProps = {
-    site,
+    site: displaySite,
     page,
     detailVehicle,
     siteOrigin,
@@ -488,7 +438,7 @@ export default function DealerSitePage() {
     dir,
     showLangToggle,
     isPreviewMode,
-    form,
+    form: leadForm,
     setForm,
     setSelectedVehicleId,
     isSubmitting,
@@ -496,7 +446,7 @@ export default function DealerSitePage() {
     setFormSuccess,
     onSubmit: handleSubmit,
     turnstileSiteKey,
-    onToggleLang: () => setUserSelectedLang(lang === "en" ? "ar" : "en"),
+    onToggleLang: toggle,
     mobileNavOpen,
     setMobileNavOpen,
     t,
@@ -513,6 +463,7 @@ export default function DealerSitePage() {
       async
       defer
       strategy="afterInteractive"
+      onReady={() => { window.dispatchEvent(new Event("dealer-turnstile-ready")); }}
     />
   ) : null;
 
@@ -530,6 +481,8 @@ export default function DealerSitePage() {
   }
 
   const profile = site.profile;
+  const catalogPrice = (price: number | null) => price != null && isArabic
+    ? `${price.toLocaleString("ar-JO")} د.أ` : formatPrice(price);
   const nav = [
     [t.nav.home, "/"],
     [t.nav.inventory, "/inventory"],
@@ -542,7 +495,7 @@ export default function DealerSitePage() {
     <>
     {turnstileScript}
     <DealerBrowserChrome dealershipName={profile.dealershipName} logoUrl={profile.logoUrl} />
-    <main dir={dir} className="min-h-screen bg-white text-slate-950">
+    <main dir={dir} lang={lang} className="min-h-screen bg-white text-slate-950">
       {/* Header */}
       <header className="sticky top-0 z-30 border-b bg-white/95 backdrop-blur">
         {isPreviewMode && (
@@ -552,33 +505,33 @@ export default function DealerSitePage() {
         )}
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">
           {/* Logo */}
-          <Link href="/" className="flex items-center gap-3 shrink-0">
+          <Link href="/" aria-label={profile.dealershipName} className="flex min-w-0 items-center gap-3">
             {profile.logoUrl ? (
               <img
                 src={profile.logoUrl}
                 alt={profile.dealershipName}
-                className="h-12 w-auto max-w-[160px] object-contain md:h-14 md:max-w-[200px]"
+                className="h-12 w-auto min-w-0 max-w-[140px] object-contain md:h-14 md:max-w-[200px]"
               />
             ) : (
-              <div className="grid h-12 w-12 place-items-center rounded-md text-white" style={{ backgroundColor: primary }}>
+              <div className="grid h-12 w-12 shrink-0 place-items-center rounded-md text-white" style={{ backgroundColor: primary }}>
                 <Car className="h-6 w-6" />
               </div>
             )}
-            <span className="hidden font-bold sm:inline-block">{profile.dealershipName}</span>
+            <span className={profile.logoUrl ? "hidden truncate font-bold sm:inline-block" : "truncate font-bold"}>{profile.dealershipName}</span>
           </Link>
 
           {/* Desktop nav */}
           <nav className="hidden gap-5 text-sm font-medium lg:flex">
             {nav.map(([label, href]) => (
-              <a key={label} href={href} className="text-slate-600 hover:text-slate-950 transition-colors">{label}</a>
+              <DealerAnchor key={label} href={href} className="text-slate-600 hover:text-slate-950 transition-colors">{label}</DealerAnchor>
             ))}
           </nav>
 
           {/* Right side controls */}
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             {showLangToggle && (
               <button
-                onClick={() => setUserSelectedLang(lang === "en" ? "ar" : "en")}
+                aria-label={isArabic ? "English" : "العربية"} onClick={toggle}
                 className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
               >
                 <Globe2 className="h-4 w-4" />
@@ -596,7 +549,7 @@ export default function DealerSitePage() {
             <button
               className="lg:hidden rounded-md p-2 text-slate-700 hover:bg-slate-100 transition-colors"
               onClick={() => setMobileNavOpen((prev) => !prev)}
-              aria-label="Toggle navigation"
+              aria-label={isArabic ? "قائمة التنقل" : "Toggle navigation"} aria-expanded={mobileNavOpen}
             >
               {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
@@ -608,76 +561,23 @@ export default function DealerSitePage() {
           <div className="border-t bg-white lg:hidden">
             <nav className="mx-auto flex max-w-7xl flex-col px-4 py-2">
               {nav.map(([label, href]) => (
-                <a
+                <DealerAnchor
                   key={label}
                   href={href}
                   className="border-b py-3 text-sm font-medium text-slate-700 last:border-b-0 hover:text-slate-950"
                   onClick={() => setMobileNavOpen(false)}
                 >
                   {label}
-                </a>
+                </DealerAnchor>
               ))}
             </nav>
           </div>
         )}
       </header>
 
-      {/* Home page */}
-      {(page === "home" || page === "") && (
-        <>
-          <section className="border-b">
-            <div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 md:py-16 lg:grid-cols-[1.1fr_0.9fr] lg:items-center lg:min-h-[500px]">
-              <div>
-                <p className="mb-3 text-sm font-semibold uppercase tracking-wide" style={{ color: secondary }}>{t.brand}</p>
-                <h1 className="text-3xl font-black tracking-tight sm:text-4xl md:text-5xl lg:text-6xl">{profile.heroTitle}</h1>
-                <p className="mt-4 text-base text-slate-600 sm:text-lg">{profile.heroSubtitle}</p>
-                <div className="mt-6 flex flex-wrap gap-3">
-                  <Link
-                    href="/inventory"
-                    className="inline-flex items-center gap-2 rounded-md px-5 py-3 text-sm font-semibold text-white sm:text-base"
-                    style={{ backgroundColor: primary }}
-                  >
-                    {t.browseInventory} <ArrowRight className={`h-4 w-4 ${isArabic ? "rotate-180" : ""}`} />
-                  </Link>
-                  <Link href="/contact" className="inline-flex items-center gap-2 rounded-md border px-5 py-3 text-sm font-semibold sm:text-base">
-                    {t.contactSales}
-                  </Link>
-                </div>
-              </div>
-              <div className="order-first overflow-hidden rounded-md border bg-slate-100 lg:order-last">
-                {featuredVehicles[0]?.imageUrls[0] ? (
-                  <img src={featuredVehicles[0].imageUrls[0]} alt="" className="aspect-[4/3] h-full w-full object-cover" />
-                ) : (
-                  <div className="grid aspect-[4/3] place-items-center text-slate-400">
-                    <Car className="h-16 w-16" />
-                  </div>
-                )}
-              </div>
-            </div>
-          </section>
-
-          <section className="mx-auto max-w-7xl px-4 py-10 md:py-14">
-            <div className="mb-6 flex items-end justify-between">
-              <div>
-                <h2 className="text-xl font-bold sm:text-2xl">{t.featuredVehicles}</h2>
-                <p className="text-sm text-slate-600">{t.featuredSub}</p>
-              </div>
-              <Link href="/inventory" className="text-sm font-semibold" style={{ color: primary }}>{t.viewAll}</Link>
-            </div>
-            <VehicleGrid vehicles={featuredVehicles} primary={primary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
-          </section>
-        </>
-      )}
-
-      {/* Inventory list */}
-      {page === "inventory" && !detailVehicle && (
-        <section className="mx-auto max-w-7xl px-4 py-8 md:py-10">
-          <h1 className="text-2xl font-bold sm:text-3xl">{t.inventoryTitle}</h1>
-          <p className="mt-2 text-sm text-slate-600">{t.inventorySub}</p>
-          <div className="mt-6">
-            <VehicleGrid vehicles={vehicles} primary={primary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
-          </div>
-        </section>
+      {(page === "home" || (page === "inventory" && !detailVehicle)) && (
+        <StandardCatalog key={page} templateId={templateId} home={page === "home"} site={displaySite}
+          vehicles={vehicles} formatPrice={catalogPrice} isArabic={isArabic} primary={primary} secondary={secondary} t={t} />
       )}
 
       {/* Vehicle detail */}
@@ -685,9 +585,9 @@ export default function DealerSitePage() {
         <section className="mx-auto max-w-7xl px-4 py-8 md:py-10">
           <div className="grid gap-8 lg:grid-cols-[1.1fr_0.9fr]">
             <div className="overflow-hidden rounded-md border bg-slate-100">
-              {detailVehicle.imageUrls[0] ? (
+              {detailVehicle.imageUrls?.[0] ? (
                 <img
-                  src={detailVehicle.imageUrls[0]}
+                  src={detailVehicle.imageUrls?.[0]}
                   alt={`${detailVehicle.year} ${detailVehicle.make} ${detailVehicle.model}`}
                   className="aspect-[4/3] w-full object-cover"
                 />
@@ -696,13 +596,13 @@ export default function DealerSitePage() {
               )}
             </div>
             <div>
-              <p className="text-sm font-semibold uppercase" style={{ color: secondary }}>{detailVehicle.status}</p>
+              <p className="text-sm font-semibold uppercase" style={{ color: secondary }}>{vehicleLabel(detailVehicle, isArabic)}</p>
               <h1 className="mt-2 text-3xl font-black sm:text-4xl">{detailVehicle.year} {detailVehicle.make} {detailVehicle.model}</h1>
-              <p className="mt-4 text-xl font-bold sm:text-2xl">{formatPrice(detailVehicle.price)}</p>
+              <p className="mt-4 text-xl font-bold sm:text-2xl">{catalogPrice(detailVehicle.price)}</p>
               <dl className="mt-6 grid grid-cols-2 gap-3 text-sm">
                 {[
                   [t.trim, detailVehicle.trim],
-                  [t.mileage, detailVehicle.mileage ? `${detailVehicle.mileage.toLocaleString()} km` : null],
+                  [t.mileage, mileageText(detailVehicle.mileage, isArabic)],
                   [t.transmission, detailVehicle.transmission],
                   [t.fuelType, detailVehicle.fuelType],
                   [t.color, detailVehicle.exteriorColor],
@@ -714,7 +614,9 @@ export default function DealerSitePage() {
                 ))}
               </dl>
 
-              {formSuccess === "vehicle_inquiry" ? (
+              {site.sections?.["forms.vehicleInquiry"] === false ? (
+                <RequestAlternative t={t} />
+              ) : formSuccess === "vehicle_inquiry" ? (
                 <SuccessCard t={t} secondary={secondary} onReset={() => setFormSuccess(null)} />
               ) : (
                 <form
@@ -724,7 +626,7 @@ export default function DealerSitePage() {
                   }}
                 >
                   <h2 className="font-bold">{t.askAbout}</h2>
-                  <LeadFields form={form} setForm={setForm} t={t} />
+                  <LeadFields form={leadForm} setForm={setForm} t={t} />
                   <TurnstileWidget siteKey={turnstileSiteKey} />
                   <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto" style={{ backgroundColor: primary }}>
                     <Send className="h-4 w-4" />
@@ -742,7 +644,9 @@ export default function DealerSitePage() {
         <section className="mx-auto max-w-4xl px-4 py-8 md:py-10">
           <h1 className="text-2xl font-bold sm:text-3xl">{t.financeTitle}</h1>
           <p className="mt-2 text-slate-600">{site.legal.financingDisclaimer}</p>
-          {formSuccess === "financing" ? (
+          {site.sections?.["forms.financing"] === false ? (
+            <RequestAlternative t={t} />
+          ) : formSuccess === "financing" ? (
             <div className="mt-8">
               <SuccessCard t={t} secondary={secondary} onReset={() => setFormSuccess(null)} />
             </div>
@@ -751,7 +655,7 @@ export default function DealerSitePage() {
               className="mt-8 space-y-3 rounded-md border p-4"
               onSubmit={(event) => void handleSubmit(event, "financing")}
             >
-              <LeadFields form={form} setForm={setForm} t={t} />
+              <LeadFields form={leadForm} setForm={setForm} t={t} />
               <TurnstileWidget siteKey={turnstileSiteKey} />
               <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto" style={{ backgroundColor: primary }}>
                 {t.requestFinancing}
@@ -766,7 +670,7 @@ export default function DealerSitePage() {
         <section className="mx-auto max-w-5xl px-4 py-8 md:py-10">
           <h1 className="text-2xl font-bold sm:text-3xl">{t.branchesTitle}</h1>
           <div className="mt-6 grid gap-4 sm:grid-cols-2">
-            {(profile.branches as PublicBranch[]).map((branch) => (
+            {((profile.branches ?? []) as PublicBranch[]).map((branch) => (
               <div key={branch.id} className="rounded-md border p-4">
                 <h2 className="font-bold text-base">{branch.name}</h2>
                 {branch.address && (
@@ -822,14 +726,16 @@ export default function DealerSitePage() {
                 {t.contactDisclaimer}
               </p>
             </div>
-            {formSuccess === "contact" ? (
+            {site.sections?.["forms.contact"] === false ? (
+              <RequestAlternative t={t} contact />
+            ) : formSuccess === "contact" ? (
               <SuccessCard t={t} secondary={secondary} onReset={() => setFormSuccess(null)} />
             ) : (
               <form
                 className="space-y-3 rounded-md border p-4"
                 onSubmit={(event) => void handleSubmit(event, "contact")}
               >
-                <LeadFields form={form} setForm={setForm} t={t} />
+                <LeadFields form={leadForm} setForm={setForm} t={t} />
                 <TurnstileWidget siteKey={turnstileSiteKey} />
                 <Button type="submit" disabled={isSubmitting} className="w-full sm:w-auto" style={{ backgroundColor: primary }}>
                   {t.sendMessage}
@@ -856,7 +762,7 @@ export default function DealerSitePage() {
       <footer className="mt-12 border-t px-4 py-8">
         <div className="mx-auto flex max-w-7xl flex-col gap-3 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between">
           <p>{profile.dealershipName}</p>
-          <div className="flex gap-4">
+          <div className="flex flex-wrap gap-4">
             <Link href="/privacy" className="hover:text-slate-700">{t.footerPrivacy}</Link>
             <Link href="/terms" className="hover:text-slate-700">{t.footerTerms}</Link>
             <Link href="/data-deletion" className="hover:text-slate-700">{t.footerDataDeletion}</Link>
@@ -890,53 +796,6 @@ function SuccessCard({
       >
         {t.sendAnother}
       </button>
-    </div>
-  );
-}
-
-function VehicleGrid({
-  vehicles,
-  primary,
-  formatPrice,
-  noVehiclesLabel,
-}: {
-  vehicles: PublicVehicle[];
-  primary: string;
-  formatPrice: (price: number | null) => string;
-  noVehiclesLabel: string;
-}) {
-  if (vehicles.length === 0) {
-    return <div className="rounded-md border border-dashed p-10 text-center text-slate-500">{noVehiclesLabel}</div>;
-  }
-  return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-      {vehicles.map((vehicle) => (
-        <a
-          key={vehicle.id}
-          href={`/inventory/${vehicle.slug}`}
-          className="overflow-hidden rounded-md border bg-white transition hover:shadow-md"
-        >
-          <div className="bg-slate-100">
-            {vehicle.imageUrls[0] ? (
-              <img
-                src={vehicle.imageUrls[0]}
-                alt={`${vehicle.year} ${vehicle.make} ${vehicle.model}`}
-                className="aspect-[4/3] w-full object-cover"
-              />
-            ) : (
-              <div className="grid aspect-[4/3] place-items-center text-slate-400"><Car className="h-12 w-12" /></div>
-            )}
-          </div>
-          <div className="p-3 sm:p-4">
-            <p className="text-xs font-semibold uppercase" style={{ color: primary }}>{vehicle.status}</p>
-            <h3 className="mt-1 font-bold text-sm sm:text-base">{vehicle.year} {vehicle.make} {vehicle.model}</h3>
-            <p className="mt-1 text-xs text-slate-600 sm:mt-2 sm:text-sm">
-              {[vehicle.trim, vehicle.mileage ? `${vehicle.mileage.toLocaleString()} km` : null].filter(Boolean).join(" · ")}
-            </p>
-            <p className="mt-2 font-bold sm:mt-3">{formatPrice(vehicle.price)}</p>
-          </div>
-        </a>
-      ))}
     </div>
   );
 }

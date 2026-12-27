@@ -1,3 +1,4 @@
+import { firstMetaTouch } from "./ads/metaLeadAttribution";
 import { v, ConvexError } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
 import { internalQuery, internalAction, query, action } from "./_generated/server";
@@ -16,6 +17,7 @@ import { buildSmartReplyText } from "./utils/smartReplyBuilder";
 import { matchVehicleFromText, suggestVehiclesFromText } from "./utils/vehicleTextMatch";
 import { attachSharedMobileNumberToCustomer, readSettingsAndSharedMobile, applyResolvedDisplayName, splitDisplayName } from "./utils/socialMobile";
 import { nextGeneratedLeadAssignee } from "./utils/leadAssignment";
+import { manualReplyFields, saveDeliveredReply, socialLeadAtIntake } from "./utils/socialDmAccess";
 import { recordLeadCreated, recordLeadActivity, describeLeadFieldValue } from "./utils/leadActivity";
 import { mobileReceivedAutoReplyText } from "./utils/socialMobileReply";
 
@@ -92,16 +94,7 @@ export const getSettingsByInstagramAccountId = internalQuery({
   },
 });
 
-/**
- * Finds or creates a customer for an inbound comment/DM, opens a lead if
- * none is open, logs the dedup/audit event, notifies managers, and — if
- * eligible — picks the next round-robin auto-reply message. Mirrors
- * `whatsapp.handleIncomingMessage`'s find-or-create shape.
- *
- * Returns null if this externalId was already processed (Meta retries
- * webhook deliveries), otherwise returns what the caller (the HTTP action)
- * needs to actually send the auto-reply, since mutations can't fetch().
- */
+/** Deduplicate inbound events, reuse an open lead, and return any eligible auto-reply for the webhook. */
 export const handleIncomingInstagramEvent = internalMutation({
   args: {
     orgId: v.id("organizations"),
@@ -114,6 +107,7 @@ export const handleIncomingInstagramEvent = internalMutation({
     senderUsername: v.optional(v.string()),
     text: v.optional(v.string()),
     senderText: v.optional(v.string()),
+    adId: v.optional(v.string()),
     // Comment media ID; absent on plain-text DMs. Links to the vehicle via
     // socialPosts.externalPostId.
     mediaId: v.optional(v.string()),
@@ -196,14 +190,11 @@ export const handleIncomingInstagramEvent = internalMutation({
           && (!(settings?.instagramLeadFromDmsRequiresMobile ?? false) || Boolean(sharedMobileNumber));
 
     const label = kind === "dm" ? "Instagram DM" : "Instagram Comment";
+    const touch = kind === "dm" ? firstMetaTouch(orgId, args.adId, "instagram") : undefined;
     let leadId: Id<"leads"> | undefined;
+    let certain = false;
     if (leadCreationEnabled) {
-      const existingLeads = await ctx.db
-        .query("leads")
-        .withIndex("by_org_customer", (q) => q.eq("orgId", orgId).eq("customerId", customer!._id))
-        .collect();
-      const openLead = existingLeads.find((l) => !l.isDeleted && l.stage !== "WON" && l.stage !== "LOST");
-      leadId = openLead?._id;
+      ({ leadId, certain } = await socialLeadAtIntake(ctx, orgId, customer._id, args.adId));
 
       if (!leadId) {
         const assignedUserId = await nextGeneratedLeadAssignee(ctx, orgId);
@@ -213,6 +204,7 @@ export const handleIncomingInstagramEvent = internalMutation({
           assignedUserId,
           vehicleId,
           source: label,
+          adAttribution: touch,
           stage: "NEW",
           notes: text ? `First ${label}: "${text.slice(0, 200)}"` : `Lead created from ${label}`,
         });
@@ -343,13 +335,13 @@ export const handleIncomingInstagramEvent = internalMutation({
         }
       }
     }
-
     const autoReplySource = smartReplySource ? ("smart" as const) : ("canned" as const);
     const autoReplyChannel = smartReplyVisibility === "dm" ? "dm" : kind;
-
     const eventId = await ctx.db.insert("instagramEvents", {
       orgId,
       externalId,
+      adReferral: touch && { adId: touch.adId, at: touch.capturedAt },
+      dmContactLeadId: kind === "dm" && certain ? leadId : null,
       kind,
       senderInstagramId,
       senderUsername,
@@ -363,7 +355,6 @@ export const handleIncomingInstagramEvent = internalMutation({
       pendingAutoReply: shouldAutoReply ? true : undefined,
       pendingAutoReplyChannel: shouldAutoReply ? autoReplyChannel : undefined,
     });
-
     await scheduleLeadShadow(ctx, args, { platform: "instagram", eventId });
 
     return {
@@ -601,7 +592,7 @@ export const listEvents = query({
       .paginate(args.paginationOpts);
 
     const page = await Promise.all(
-      pageResult.page.map(async (ev) => {
+      pageResult.page.map(async ({ adReferral: _adReferral, ...ev }) => {
         const vehicle = ev.vehicleId ? await ctx.db.get(ev.vehicleId) : null;
         const lead = ev.leadId ? await ctx.db.get(ev.leadId) : null;
         const customer = ev.customerId ? await ctx.db.get(ev.customerId) : null;
@@ -723,7 +714,7 @@ export const listEventsForLead = query({
       .collect();
 
     return await Promise.all(
-      events.map(async (ev) => {
+      events.map(async ({ adReferral: _adReferral, ...ev }) => {
         const customer = ev.customerId ? await ctx.db.get(ev.customerId) : null;
         const vehicle = ev.vehicleId ? await ctx.db.get(ev.vehicleId) : null;
         const repliedByUser = ev.manualRepliedByUserId ? await ctx.db.get(ev.manualRepliedByUserId) : null;
@@ -759,9 +750,7 @@ export const requireReplyAccessForEvent = internalQuery({
 export const saveManualReply = internalMutation({
   args: {
     instagramEventId: v.id("instagramEvents"),
-    manualReplyText: v.string(),
-    manualRepliedByUserId: v.id("users"),
-    aiDraftId: v.optional(v.id("aiDrafts")),
+    ...manualReplyFields,
   },
   handler: async (ctx, args) => {
     const linked = await linkReplyDraft(ctx, {
@@ -771,12 +760,7 @@ export const saveManualReply = internalMutation({
       sentBy: args.manualRepliedByUserId,
       sentText: args.manualReplyText,
     });
-    await ctx.db.patch(args.instagramEventId, {
-      manualReplyText: args.manualReplyText,
-      manualRepliedAt: Date.now(),
-      manualRepliedByUserId: args.manualRepliedByUserId,
-      manualReplyAiDraftId: linked ?? undefined,
-    });
+    await saveDeliveredReply(ctx, "instagramEvents", args.instagramEventId, args, linked);
   },
 });
 
@@ -811,15 +795,7 @@ export const replyToInstagramComment = action({
   },
 });
 
-/**
- * Auth gate + data load for a manual DM send. Resolves the most recent
- * inbound DM event for the customer (Instagram DMs aren't threaded
- * per-message like comments, so this is how the UI knows the customer's
- * senderInstagramId in the first place, and purely to have somewhere to
- * record the reply for display) and the org's Instagram credentials. Keyed
- * by customerId rather than leadId since lead creation is optional —
- * a conversation can exist with no lead at all.
- */
+/** The newest customer DM supplies the recipient. A conversation may have no lead. */
 export const requireSendDmAccess = internalQuery({
   args: dmSendArgs,
   handler: async (ctx, args) => await requireSendAccess(ctx, { ...args, platform: "instagram" }),
@@ -855,6 +831,7 @@ export const sendInstagramDirectMessage = action({
 
     await ctx.runMutation(internal.instagramEngagement.saveManualReply, {
       instagramEventId: dmEvent._id,
+      dmTarget: { orgId: args.orgId, customerId: args.customerId, leadId: dmEvent.leadId },
       manualReplyText: args.message,
       manualRepliedByUserId: userId,
       aiDraftId: linkedDraftId ?? undefined,

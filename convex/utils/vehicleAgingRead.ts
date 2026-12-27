@@ -1,6 +1,7 @@
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { LIVE, OWN_STOCK, SOURCED, SUM_EPOCH, vehiclesByOrg } from "../aggregates";
+import { LIVE, OWN_STOCK, SOURCED, SUM_EPOCH, vehicleCreatedAt, vehiclesByOrg } from "../aggregates";
+import { calendarDateInTimeZone } from "./orgBusinessDay";
 
 /** The stock kinds `getAgingBuckets` sums over, in key order. */
 const STOCK_KINDS = [OWN_STOCK, SOURCED];
@@ -9,6 +10,32 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** A car in stock this many days or more is "long in stock" (dashboard card and Cars page). */
 export const AGED_STOCK_DAYS = 60;
+
+/** A sourced car not yet arrived. `preHoldStatus` is stale on a car that was since bought outright. */
+function isOnOrder(car: Doc<"vehicles">) {
+  if (car.sourceType !== "SOURCED" || car.arrivedAt !== undefined) return false;
+  return car.status === "SOURCING" || car.preHoldStatus === "SOURCING";
+}
+
+export function isInStock(car: Doc<"vehicles">) {
+  if (car.isDeleted || car.status === "SOLD" || car.status === "ARCHIVED") return false;
+  return !isOnOrder(car);
+}
+
+/** The Cars page and the dashboard count local dates from arrival, or entry if arrival is unknown. */
+export function daysInStockReader(timeZone: string) {
+  const dayOf = (at: number) => {
+    const { year, month, day } = calendarDateInTimeZone(timeZone, at);
+    return Date.UTC(year, month - 1, day) / DAY_MS;
+  };
+  const today = dayOf(Date.now());
+  return (car: Doc<"vehicles">) => {
+    if (!isInStock(car)) return null;
+    const since = car.arrivedAt ?? vehicleCreatedAt(car);
+    const basis = car.arrivedAt === undefined ? ("ADDED" as const) : ("ARRIVED" as const);
+    return { since, basis, days: Math.max(0, today - dayOf(since)) };
+  };
+}
 
 /**
  * The vehicle aging histogram's four buckets, as inclusive age ranges in days

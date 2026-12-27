@@ -244,8 +244,8 @@ describe("payroll pays the line employee", () => {
     await d.asAdmin.mutation(api.dealCommissions.removeLine, { orgId: d.orgId, lineId });
     const result = await d.asAdmin.mutation(api.payroll.payRun, { orgId: d.orgId, runId, method: "CASH" });
     expect(result.status).toBe("NEEDS_REAPPROVAL");
-    await d.asAdmin.mutation(api.payroll.approveRun, { orgId: d.orgId, runId });
-    await d.asAdmin.mutation(api.payroll.payRun, { orgId: d.orgId, runId, method: "CASH" });
+    await d.asAdmin.mutation(api.payroll.approveRun, { orgId: d.orgId, runId, reviewed: (await d.asAdmin.query(api.payroll.listRunItems, { orgId: d.orgId, runId })).map(i => i.reviewKey) });
+    await d.asAdmin.mutation(api.payroll.payRun, { orgId: d.orgId, runId, approvalRevision: 1, method: "CASH" });
     expect(await payable(d)).toBe(0);
     expect(await expense(d)).toBe(25_000);
   });

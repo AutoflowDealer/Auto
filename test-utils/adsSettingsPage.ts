@@ -62,7 +62,12 @@ export const server = {
   /** The dealership the person is looking at. */
   orgId: "org-a",
   membership: undefined as { isSystemOwnerRole: boolean } | undefined,
+  availability: true as boolean | Error | undefined,
   connection: undefined as Connection | Error | undefined,
+  spend: undefined as unknown,
+  adThreads: undefined as unknown,
+  adFollowUp: undefined as unknown,
+  campaignLeads: undefined as unknown,
   asked: [] as Call[],
   sent: [] as Call[],
   answer: async (): Promise<unknown> => null,
@@ -77,7 +82,12 @@ export const server = {
     server.online = true;
     server.orgId = "org-a";
     server.membership = { isSystemOwnerRole: true };
+    server.availability = true;
     server.connection = connection();
+    server.spend = undefined;
+    server.adThreads = undefined;
+    server.adFollowUp = undefined;
+    server.campaignLeads = undefined;
     server.asked = [];
     server.sent = [];
     server.answer = async () => null;
@@ -87,6 +97,11 @@ export const server = {
 function read(reference: never, args: Record<string, unknown>) {
   const name = getFunctionName(reference);
   server.asked.push([name, args]);
+  if (name === "ads/metaConnection:getAvailability") return server.availability;
+  if (name === "ads/metaSpend:dashboardSpend") return server.spend;
+  if (name === "ads/campaignLeadReads:recentAdConversations") return server.adThreads;
+  if (name === "ads/campaignLeadReads:followUpQueue") return server.adFollowUp;
+  if (name === "ads/campaignLeadReads:listCampaignLeads") return server.campaignLeads;
   return name === "memberships:getMyMembership" ? server.membership : server.connection;
 }
 const change = (reference: never) => (args: Record<string, unknown>) => {

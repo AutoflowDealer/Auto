@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
 import { mainButton, outlineButton, panel } from "@/components/page-kit/styles";
@@ -119,7 +120,12 @@ function Inbox({ page }: Readonly<{ page: LeadPage }>) {
   const q = useLeadQueue(page);
   const { orgId, access, said } = page;
   const { t } = said;
-  if (q.loading) return <LeadBones />;
+  // The inbox is keyed by organization. Keep drafts mounted when only a count is refreshing.
+  const [started, setStarted] = useState(false);
+  if (!started) {
+    if (q.loading) return <LeadBones />;
+    setStarted(true);
+  }
   const none = q.allRead && q.open.length === 0;
   // One main button on the page: this one only while nobody needs anything.
   const quiet = q.reads.quiet.state === "ready" ? q.reads.quiet.data.quietCount : 1;
@@ -138,7 +144,9 @@ function Inbox({ page }: Readonly<{ page: LeadPage }>) {
           )
         }
       />
-      <LeadStatus q={q} />
+      {q.loading ? (
+        <output className={cn(panel, "block px-[18px] py-4")}>{t("ProspectLoading")}</output>
+      ) : <LeadStatus q={q} />}
       {q.linkedElsewhere && (
         <p className={cn(panel, "px-[18px] py-4")}>
           {t("ProspectElsewhere")}{" "}

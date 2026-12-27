@@ -63,6 +63,32 @@ async function rowCount(t: Harness): Promise<number> {
 const ACCOUNTS = [acct("1001", "Bloom Main"), acct("1002", "Bloom Used", "JOD")];
 
 describe("owner and pilot gates (I1, I5)", () => {
+  test("availability is a boolean only for an authorized ads viewer, before any account read", async () => {
+    const { t, orgId, otherOrgId, owner } = await setup("first");
+    await addMember(t, orgId, "ads_viewer", ADS_VIEWER);
+    await addMember(t, otherOrgId, "no_ads", []);
+    const calls = mockGraph(healthyGraph(ACCOUNTS));
+    const available = api.ads.metaConnection.getAvailability;
+    await expect(owner.query(available, { orgId })).resolves.toBe(true);
+    await expect(t.withIdentity({ subject: "ads_viewer" }).query(available, { orgId })).resolves.toBe(true);
+    await expect(t.withIdentity({ subject: "other_owner" }).query(available, { orgId: otherOrgId })).resolves.toBe(false);
+    await expect(t.withIdentity({ subject: "no_ads" }).query(available, { orgId: otherOrgId })).rejects.toThrow(
+      /Missing required permissions/
+    );
+    await expect(owner.query(available, { orgId: otherOrgId })).rejects.toThrow();
+    await expect(t.query(available, { orgId })).rejects.toThrow();
+    expect(calls).toHaveLength(0);
+    expect(await rowCount(t)).toBe(0);
+  });
+
+  test("an empty pilot list returns false even to the owner and does not enable connection reads", async () => {
+    const { orgId, owner } = await setup("none");
+    await expect(owner.query(api.ads.metaConnection.getAvailability, { orgId })).resolves.toBe(false);
+    await expect(owner.query(api.ads.metaConnection.getConnectionStatus, { orgId })).rejects.toThrow(
+      /Meta ads is not available for this organization/
+    );
+  });
+
   test("a non-owner, even with the ads permission, cannot connect and nothing is stored", async () => {
     const { t, orgId } = await setup();
     await addMember(t, orgId, "ads_viewer", ADS_VIEWER);
@@ -129,7 +155,18 @@ describe("secret handling (I2)", () => {
     }
     // Object keys are unique, so comparing them as sets loses nothing.
     expect(new Set(Object.keys(status))).toEqual(
-      new Set(["accounts", "connectedAt", "generation", "lastCheckedAt", "pendingAccounts", "reasonCode", "status"])
+      new Set([
+        "accounts",
+        "connectedAt",
+        "generation",
+        "identity",
+        "identityConfirmed",
+        "lastCheckedAt",
+        "pagePrefill",
+        "pendingAccounts",
+        "reasonCode",
+        "status",
+      ])
     );
     expect(JSON.stringify(status)).not.toMatch(/ciphertext|"iv"|keyVersion/);
   });

@@ -6,6 +6,7 @@ import type { ActionCtx, MutationCtx } from "./_generated/server";
 export const rateLimiter = new RateLimiter(components.rateLimiter, {
   // Lead agent shadow mode: provider calls per dealership per UTC day (start 0 aligns the window).
   leadAgentShadowDaily: { kind: "fixed window", rate: 200, period: 24 * 60 * 60 * 1000, start: 0 },
+  leadAgentPlaygroundDaily: { kind: "fixed window", rate: 100, period: 24 * 60 * 60 * 1000, start: 0 },
   // Outbound email, keyed per recipient address or per org — see convex/email.ts.
   //
   // This was a single unkeyed `email` bucket (5/min), i.e. five emails per
@@ -68,6 +69,8 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
   aiDraftRequest: { kind: "token bucket", rate: 20, period: 60000, capacity: 20 }, // AI reply drafts per dealership, keyed by orgId: each request is a paid provider call
   aiAssistantRequest: { kind: "token bucket", rate: 20, period: 60000, capacity: 20 }, // Expense assistant requests per dealership, keyed by orgId: each request is a paid provider call
   aiAssistantRequestUser: { kind: "token bucket", rate: 5, period: 60000, capacity: 5 }, // Expense assistant requests per member, keyed by orgId:userId
+  aiAssistantVoice: { kind: "token bucket", rate: 20, period: 60000, capacity: 20 }, // Assistant voice notes per dealership, keyed by orgId: each is a transcriber call
+  aiAssistantVoiceUser: { kind: "token bucket", rate: 5, period: 60000, capacity: 5 }, // Assistant voice notes per member, keyed by orgId:userId
   aiDraftRequestUser: { kind: "token bucket", rate: 5, period: 60000, capacity: 5 }, // AI reply drafts per member, keyed by orgId:userId
   socialPosting: { kind: "token bucket", rate: 10, period: 60000, capacity: 10 }, // Instagram/Facebook posts, keyed by orgId — stays well under Meta's own API limits
   marketplaceRequestFingerprint: { kind: "token bucket", rate: 5, period: 600000, capacity: 5 }, // Public "Request a Car" intake, keyed by browser fingerprint/IP hash

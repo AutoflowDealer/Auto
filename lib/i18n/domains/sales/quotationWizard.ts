@@ -26,7 +26,6 @@ export const quoteWizardQaMessages = defineBilingualMessages({
     "أدخل المبلغ كرقم، دون إشارة، وبعدد منازل عشرية لا يتجاوز ما تسمح به العملة.",
   ],
   DepositAmountPositive: ["The amount must be greater than zero.", "يجب أن يكون المبلغ أكبر من صفر."],
-  QuoteWizardComplete: ["Quote created", "تم إنشاء العرض"],
   NoRequiredDocuments: [
     "This finance company has no required documents set up.",
     "لا توجد مستندات مطلوبة معرّفة لدى شركة التمويل هذه.",

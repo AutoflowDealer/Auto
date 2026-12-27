@@ -1,11 +1,12 @@
-import { v } from "convex/values";
+import { getDocumentSize, v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
-import type { Doc, Id } from "./_generated/dataModel";
-import { LEAD_STAGES } from "./constants";
-import { ACTIVE_LEADS_CAP } from "./utils/leadStageHelpers";
+import type { Id } from "./_generated/dataModel";
+import { internalMutation } from "./functions";
+import { leadWork, recordDmContact } from "./utils/leadActivity";
+import { readOpenLeads } from "./utils/leadStageHelpers";
 import { requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
-import { inTurn, readBoundedStream } from "./utils/transactionReadHeadroom";
+import { hasReadHeadroom, inTurn, readBoundedStream } from "./utils/transactionReadHeadroom";
 import { unansweredMessages } from "../lib/leads/waitingForReply";
 
 // Together at most 8,400 messages. Their size is bounded separately, by the transaction's remaining headroom.
@@ -45,28 +46,6 @@ async function customerChats(ctx: QueryCtx, orgId: Id<"organizations">, customer
   };
 }
 
-const OPEN_STAGES = LEAD_STAGES.filter((stage) => stage !== "WON" && stage !== "LOST");
-
-/** The dashboard's open leads, read under the same headroom budget as the messages. */
-async function openLeads(ctx: QueryCtx, orgId: Id<"organizations">) {
-  const rows: Doc<"leads">[] = [];
-  let complete = true;
-  await inTurn(OPEN_STAGES, async (stage) => {
-    if (!complete) return;
-    const remaining = ACTIVE_LEADS_CAP - rows.length;
-    const read = await readBoundedStream(
-      ctx,
-      ctx.db.query("leads").withIndex("by_org_stage", (q) => q.eq("orgId", orgId).eq("stage", stage)),
-      remaining
-    );
-    rows.push(...read.docs.slice(0, remaining));
-    complete = !read.outOfHeadroom && read.docs.length <= remaining;
-  });
-  return { rows: rows.filter((lead) => !lead.isDeleted), complete };
-}
-
-const lastWorked =(lead: Doc<"leads">) => lead.updatedAt ?? lead._creationTime;
-
 /**
  * For each open lead whose customer wrote on social media: when they last wrote
  * and what still waits for an answer. Times and counts only, never the text.
@@ -93,9 +72,12 @@ export const waiting = query({
   handler: async (ctx, args) => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_LEADS]);
 
-    const open = await openLeads(ctx, args.orgId);
+    const open = await readOpenLeads(ctx, args.orgId);
     const customerIds = [
-      ...new Set([...open.rows].sort((a, b) => lastWorked(b) - lastWorked(a)).map((lead) => lead.customerId)),
+      ...new Set(open.rows
+        .map((lead) => ({ customerId: lead.customerId, workedAt: leadWork(lead).workedAt }))
+        .sort((a, b) => b.workedAt - a.workedAt)
+        .map((lead) => lead.customerId)),
     ];
     let complete = open.complete && customerIds.length <= MAX_CUSTOMERS;
     const chats = new Map<Id<"customers">, NonNullable<Awaited<ReturnType<typeof customerChats>>>>();
@@ -136,5 +118,57 @@ export const waiting = query({
     leads.sort((a, b) => (a.waitingSince ?? Infinity) - (b.waitingSince ?? Infinity));
 
     return { leads, complete };
+  },
+});
+
+/** A newer reply or changed link supersedes the delayed work. Tenancy comes from the stored event. */
+export const finishDmContact = internalMutation({
+  args: {
+    eventId: v.union(v.id("facebookEvents"), v.id("instagramEvents")),
+    leadId: v.id("leads"), customerId: v.id("customers"), at: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const event = await ctx.db.get(args.eventId);
+    if (event?.manualRepliedAt === args.at && event.leadId === args.leadId && event.customerId === args.customerId) {
+      await recordDmContact(ctx, event);
+    }
+    return null;
+  },
+});
+
+/** SCRUM-1289. Only pre-deploy human DM stamps need replay. Leave the conversation history intact. */
+export const backfillContactPage = internalMutation({
+  args: { platform: v.union(v.literal("facebook"), v.literal("instagram")), cursor: v.union(v.null(), v.string()) },
+  returns: v.object({
+    checked: v.number(), changed: v.number(), isDone: v.boolean(), continueCursor: v.union(v.null(), v.string()),
+  }),
+  handler: async (ctx, { platform, cursor }) => {
+    const table = platform === "instagram" ? "instagramEvents" : "facebookEvents";
+    // Each decision removes its event from the index range. Restart from the front even after
+    // interruption. Keep space for the next event, lead, customer and trigger reads.
+    if (cursor !== null && !/^\d{1,9}$/.test(cursor)) throw new Error("Invalid repair page.");
+    const pending = () => ctx.db.query(table).withIndex("by_kind_manual_reply", q =>
+      q.eq("kind", "dm").eq("dmContactChecked", undefined).gt("manualRepliedAt", 0)
+    ).first();
+    let checked = 0;
+    let changed = 0;
+    for (; checked < 20; checked++) {
+      const metrics = await ctx.meta.getTransactionMetrics();
+      if (!(await hasReadHeadroom(ctx)) || metrics.bytesRead.remaining < 10 * 1024 * 1024 ||
+          metrics.bytesWritten.remaining < 3 * 1024 * 1024 || metrics.documentsWritten.remaining < 64) break;
+      const event = await pending();
+      if (!event) return { checked, changed, isDone: true, continueCursor: null };
+      if (getDocumentSize({ ...event, dmContactChecked: true }) > 1024 * 1024) {
+        console.error("DM history stopped: event at document limit", event._id);
+        throw new Error("History repair reached the event document limit.");
+      }
+      const result = await recordDmContact(ctx, event);
+      if (result === "full") throw new Error("History repair reached the lead document limit.");
+      if (result) changed++;
+      // A future customer change cannot turn rejection into contact.
+      await ctx.db.patch(event._id, { dmContactChecked: true });
+    }
+    return { checked, changed, isDone: false, continueCursor: String(Number(cursor ?? 0) + 1) };
   },
 });

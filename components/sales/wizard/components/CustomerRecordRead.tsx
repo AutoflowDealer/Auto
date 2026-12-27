@@ -14,17 +14,20 @@ export function CustomerRecordRead({
   orgId,
   customerId,
   onRead,
+  onMissing,
 }: {
   orgId: Id<"organizations">;
   /** Unchecked text (link or saved draft): the query's validator decides. */
   customerId: string;
   onRead: (customer: Doc<"customers">) => void;
+  onMissing: () => void;
 }) {
   const customer = useQuery(api.customers.get, { orgId, customerId: customerId as Id<"customers"> });
 
   useEffect(() => {
     if (customer && customer._id === customerId) onRead(customer);
-  }, [customer, customerId, onRead]);
+    else if (customer === null) onMissing();
+  }, [customer, customerId, onRead, onMissing]);
 
   return null;
 }

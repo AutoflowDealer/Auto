@@ -15,7 +15,7 @@
       "rationale": "Sends chunks of at most 100 distinct _id values taken from rows vehicles.list returned, typed Id<\"vehicles\">[] with no cast, to a backend argument declared v.array(v.id(\"vehicles\")); the checker treats every element of a mapped useQueries request as unproven whatever its type, so this path stays unproven here.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 implementer source review 2026-12-23, not an independent review seat and not live-spec evidence; evidence-blobs [[\"components/vehicles/list/useStockFacts.ts\",\"3857b618ec685f0190dc3afe490041e412654954\"],[\"convex/vehicleStock.ts\",\"1235ec9c2935e43bd9ebfdebaa7f803d1f187100\"]]"
+      "renewal": "SCRUM-1275 implementer source review 2026-12-26. useLotReads maps vehicles.list IDs through useStockFacts in distinct batches of at most 100. vehicleStock.rows still validates an array of vehicle IDs, enforces the cap and filters by organization. No live-spec or independent review claim; evidence-blobs [[\"components/vehicles/list/useStockFacts.ts\",\"3857b618ec685f0190dc3afe490041e412654954\"],[\"convex/vehicleStock.ts\",\"d70e22a359e59b5884a77c5dcd12946152f5ea8c\"]]"
     }
   ]
 }

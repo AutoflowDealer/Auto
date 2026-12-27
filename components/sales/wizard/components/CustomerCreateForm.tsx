@@ -13,7 +13,6 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 
 import { toast } from "@/components/ui/sonner";
 
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   Form,
@@ -24,10 +23,10 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 
-import { UserPlus } from "lucide-react";
-import { PaymentType } from "../types";
+import { mainButton, outlineButton } from "@/components/page-kit/styles";
 import { cn } from "@/lib/utils";
 import { getErrorMessage } from "@/lib/errors";
+import { fieldControl } from "./NumberField";
 
 
 type Translate = (key: string) => string;
@@ -49,7 +48,6 @@ export type NewCustomerValues = z.infer<ReturnType<typeof buildNewCustomerSchema
 // ─── Props ─────────────────────────────────────────────
 
 interface CustomerCreateFormProps {
-  paymentType: PaymentType;
   onCancel: () => void;
   onCreated: (customer: Doc<"customers">) => void;
 }
@@ -57,7 +55,6 @@ interface CustomerCreateFormProps {
 // ─── Component ─────────────────────────────────────────
 
 export function CustomerCreateForm({
-  paymentType,
   onCancel,
   onCreated,
 }: CustomerCreateFormProps) {
@@ -67,8 +64,6 @@ export function CustomerCreateForm({
   const newCustomerSchema = useMemo(() => buildNewCustomerSchema(t), [t]);
   const createCustomer = useMutation(api.customers.create);
   const [isCreating, setIsCreating] = useState(false);
-
-  const isCash = paymentType === "CASH";
 
   const form = useForm<NewCustomerValues>({
     resolver: zodResolver(newCustomerSchema),
@@ -81,10 +76,6 @@ export function CustomerCreateForm({
       address: "",
     },
   });
-
-  const accentBtn = isCash
-    ? "bg-teal-600 hover:bg-teal-700"
-    : "bg-indigo-600 hover:bg-indigo-700";
 
   const onSubmit = async (values: NewCustomerValues) => {
     if (!activeOrgId) return;
@@ -125,18 +116,8 @@ export function CustomerCreateForm({
   };
 
   return (
-    <div className="rounded-xl border border-border bg-muted/20 p-5 space-y-4">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold flex items-center gap-2">
-          <UserPlus className="w-4 h-4" />
-          {t("NewCustomerFormTitle")}
-        </h3>
-
-        <Button variant="ghost" size="sm" onClick={onCancel}>
-          {t("Cancel")}
-        </Button>
-      </div>
+    <div className="space-y-4">
+      <h2 className="text-lg font-extrabold">{t("NewCustomerFormTitle")}</h2>
 
       {/* Form */}
       <Form {...form}>
@@ -144,7 +125,7 @@ export function CustomerCreateForm({
           onSubmit={form.handleSubmit(onSubmit)}
           className="space-y-4"
         >
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 @min-[640px]:grid-cols-2">
             <FormField
               control={form.control}
               name="firstName"
@@ -155,7 +136,7 @@ export function CustomerCreateForm({
                   </FormLabel>
                   <FormControl>
                     <Input
-                      className="bg-background"
+                      className={fieldControl}
                       placeholder={t("CustomerFirstNamePlaceholder")}
                       {...field}
                     />
@@ -175,7 +156,7 @@ export function CustomerCreateForm({
                   </FormLabel>
                   <FormControl>
                     <Input
-                      className="bg-background"
+                      className={fieldControl}
                       placeholder={t("CustomerLastNamePlaceholder")}
                       {...field}
                     />
@@ -193,7 +174,7 @@ export function CustomerCreateForm({
                   <FormLabel>{t("Phone")}</FormLabel>
                   <FormControl>
                     <Input
-                      className="bg-background"
+                      className={fieldControl}
                       dir="ltr"
                       placeholder="+962 7X XXX XXXX"
                       {...field}
@@ -212,7 +193,7 @@ export function CustomerCreateForm({
                   <FormLabel>{t("NationalId")}</FormLabel>
                   <FormControl>
                     <Input
-                      className="bg-background"
+                      className={fieldControl}
                       placeholder={t("CustomerNationalIdPlaceholder")}
                       {...field}
                     />
@@ -226,12 +207,12 @@ export function CustomerCreateForm({
               control={form.control}
               name="email"
               render={({ field }) => (
-                <FormItem className="md:col-span-2">
+                <FormItem className="@min-[640px]:col-span-2">
                   <FormLabel>{t("Email")}</FormLabel>
                   <FormControl>
                     <Input
                       type="email"
-                      className="bg-background"
+                      className={fieldControl}
                       dir="ltr"
                       placeholder="customer@example.com"
                       {...field}
@@ -246,11 +227,11 @@ export function CustomerCreateForm({
               control={form.control}
               name="address"
               render={({ field }) => (
-                <FormItem className="md:col-span-2">
+                <FormItem className="@min-[640px]:col-span-2">
                   <FormLabel>{t("Address")}</FormLabel>
                   <FormControl>
                     <Input
-                      className="bg-background"
+                      className={fieldControl}
                       placeholder={t("CustomerAddressPlaceholder")}
                       {...field}
                     />
@@ -262,14 +243,13 @@ export function CustomerCreateForm({
           </div>
 
           {/* Submit */}
-          <div className="flex justify-end pt-2">
-            <Button
-              type="submit"
-              disabled={isCreating}
-              className={accentBtn}
-            >
+          <div className="flex flex-col-reverse gap-3 pt-2 @min-[640px]:flex-row @min-[640px]:justify-end">
+            <button type="button" onClick={onCancel} className={outlineButton}>
+              {t("Cancel")}
+            </button>
+            <button type="submit" disabled={isCreating} className={cn(mainButton, "disabled:opacity-50")}>
               {isCreating ? t("Saving") : t("CreateAndSelectCustomer")}
-            </Button>
+            </button>
           </div>
         </form>
       </Form>

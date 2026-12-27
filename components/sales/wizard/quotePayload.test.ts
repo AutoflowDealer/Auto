@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { buildWizardDraftData, buildWizardQuotePayload } from "./quotePayload";
+import { buildWizardQuotePayload } from "./quotePayload";
+import { fromStored, toStored } from "./saleDraft";
 import { convexToJson, jsonToConvex } from "convex/values";
 import { wizardDraftDataValidator } from "@/convex/wizardDraftData";
 import { OTHER_COMPANY_ID, WizardData } from "./types";
@@ -11,12 +12,13 @@ test("SCRUM-862: draft DTO keeps all durable values and canonical rows through t
     leadId: "lead-a", vehicleItems: [{ vehicleId: "vehicle-a", unitPrice: 0 }, { vehicleId: "vehicle-a", unitPrice: 0 }] };
   const source = { ...durable, sourceLikeVehicle: { make: "Synthetic seed" }, unrelated: true,
     vehicleItems: durable.vehicleItems?.map(item => ({ ...item, unrelated: true })) };
-  const dto = buildWizardDraftData(source);
-  expect(Object.keys(dto).sort()).toEqual(Object.keys(wizardDraftDataValidator.fields).sort());
+  const dto = toStored(fromStored(source));
+  const byName = (a: string, b: string) => a.localeCompare(b);
+  expect(Object.keys(dto).sort(byName)).toEqual(Object.keys(wizardDraftDataValidator.fields).sort(byName));
   const wire = jsonToConvex(JSON.parse(JSON.stringify(convexToJson(dto))));
   expect(wire).toEqual(durable);
   expect(source).toHaveProperty("sourceLikeVehicle");
-  const partial = buildWizardDraftData({ vehicleId: "", vehiclePrice: 0, desiredProfit: 0, downPayment: 0, termMonths: 0 });
+  const partial = toStored(fromStored({ vehicleId: "", vehiclePrice: 0, desiredProfit: 0, downPayment: 0, termMonths: 0 }));
   expect(jsonToConvex(JSON.parse(JSON.stringify(convexToJson(partial))))).toEqual({
     vehicleId: "", vehiclePrice: 0, desiredProfit: 0, downPayment: 0, termMonths: 0 });
 });

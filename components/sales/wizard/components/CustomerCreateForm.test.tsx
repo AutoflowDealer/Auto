@@ -38,7 +38,7 @@ const { en, ar } = dictionaries;
 function renderForm() {
   const onCreated = vi.fn();
   const onCancel = vi.fn();
-  render(<CustomerCreateForm paymentType="INSTALLMENT" onCancel={onCancel} onCreated={onCreated} />);
+  render(<CustomerCreateForm onCancel={onCancel} onCreated={onCreated} />);
   return { onCreated, onCancel };
 }
 

@@ -224,6 +224,17 @@ test("each change sends only what it is about", async () => {
   ]);
 });
 
+test("a confirmed Ads contact moves the lead forward while an unanswered message still takes priority", () => {
+  state.answers["leads:get"] = theLead({
+    stage: "NEW", _creationTime: Date.now() - 9 * DAY, updatedAt: undefined, workedAt: Date.now(), needsFirstCall: false,
+  });
+  const view = render(page());
+  expect(now().textContent).toContain("Moving along. Updated less than an hour ago.");
+  state.answers["leads:customerMessages"] = { total: 1, waitingCount: 1, unansweredCount: 1, messages: [written("a", 1, true)] };
+  view.rerender(page());
+  expect(now().textContent).toContain("Reply.");
+});
+
 test("a first call is recorded as a note, moves a new lead on, and can leave a task", async () => {
   state.answers["leads:get"] = theLead({ stage: "NEW" });
   render(page());

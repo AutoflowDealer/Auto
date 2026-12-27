@@ -3,13 +3,15 @@ name: Trusted Main E2E (Playwright)
 # Full credential-backed browser regression runs only after code is on main.
 # Pull requests are exercised by the immutable workflow_run controller instead.
 #
-# SCRUM-892 (owner ruling c24441): the one job gives itself a per-job LOCAL
+# SCRUM-892 (owner ruling c24441): the suite job gives itself a per-job LOCAL
 # self-hosted Convex backend (scripts/localConvexBackend.mjs, the mechanism
 # browser-attack-swarm.yml already uses) instead of a Convex cloud
 # preview. No Convex cloud credential, deployment quota or cleanup identity
-# exists in this file. The job id `playwright` and its `if` are unchanged: on
-# main this job still produces the required `github-actions/playwright` check,
-# once per SHA.
+# exists in this file.
+#
+# SCRUM-1271: `visual-gate` and `full-suite` run side by side. The `playwright`
+# job joins them and, on main, produces the required `github-actions/playwright`
+# check, once per SHA. Secrets and the backend exist only in `full-suite`.
 on:
   push:
     branches: ["main"]
@@ -23,10 +25,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  playwright:
+  visual-gate:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -60,6 +62,41 @@ jobs:
           node scripts/assertRoleAccessVisualFrames.mjs test-results/deal-cockpit-visual
         env:
           CI: true
+
+      - name: Upload visual gate report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: trusted-main-visual-gate-report
+          path: test-results/deal-cockpit-visual/artifacts/
+          retention-days: 14
+
+  full-suite:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: 11.13.0
+
+      - name: Use Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22.21.1"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install Playwright browsers
+        # The suite's projects are Desktop Chrome only (playwright.config.ts).
+        run: pnpm exec playwright install --with-deps chromium
 
       # SCRUM-892: the backend is a disposable self-hosted Convex container on this
       # runner. It is pinned by digest in scripts/localConvexBackend.mjs, listens on
@@ -151,5 +188,27 @@ jobs:
           path: |
             playwright-report/
             playwright-json/
-            test-results/deal-cockpit-visual/artifacts/
           retention-days: 14
+
+  # The release guard reads one check named `playwright`. Without always(), a red
+  # half would leave this job skipped instead of failed, so it tests both results.
+  # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idneeds
+  # https://docs.github.com/en/actions/reference/workflows-and-actions/expressions#status-check-functions
+  playwright:
+    needs: [visual-gate, full-suite]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Require both halves to have succeeded
+        env:
+          VISUAL_GATE_RESULT: ${{ needs.visual-gate.result }}
+          FULL_SUITE_RESULT: ${{ needs.full-suite.result }}
+        run: |
+          echo "visual-gate: $VISUAL_GATE_RESULT"
+          echo "full-suite: $FULL_SUITE_RESULT"
+          if [ "$VISUAL_GATE_RESULT" != "success" ] || [ "$FULL_SUITE_RESULT" != "success" ]; then
+            echo "The release gate needs both halves to be success." >&2
+            exit 1
+          fi

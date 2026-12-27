@@ -49,7 +49,7 @@ vi.mock("convex/react", async () => {
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { ExpenseDialog } from "@/components/expenses/ExpenseDialog";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
-import { ExpenseAssistant } from "./ExpenseAssistant";
+import { ExpenseFormAssistant as ExpenseAssistant } from "./ExpenseAssistant";
 import { closeExpenseAssistant, openExpenseAssistant } from "./expenseAssistantStore";
 
 type Locale = "en" | "ar";

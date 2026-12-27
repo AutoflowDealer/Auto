@@ -27,6 +27,7 @@ describe("isDealerWebsiteHost", () => {
 
   it("recognizes custom dealer domains", () => {
     expect(isDealerWebsiteHost("premiumcarsjo.com")).toBe(true);
+    expect(isDealerWebsiteHost("www.dealer.example")).toBe(true);
   });
 
   it("excludes platform, local, configured app, and Vercel hosts", () => {

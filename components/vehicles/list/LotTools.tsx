@@ -8,7 +8,7 @@ import type { AgingFilter, VehicleStatusFilter } from "@/components/vehicles/veh
 import { interpolate } from "@/lib/i18n/interpolate";
 import { moneyDisplayLabel } from "@/lib/moneyDisplay";
 import { cn } from "@/lib/utils";
-import { carsAsCsv, OLDEST_FIRST, SORTS, STATUS_CHOICES, type LotSort } from "./lotView";
+import { carsAsCsv, OLDEST_FIRST, SORTS, STATUS_CHOICES, usesAvailableStockAge, type LotSort } from "./lotView";
 import { stateWord } from "./lotWords";
 import type { LotQueue } from "./useLotQueue";
 
@@ -53,6 +53,11 @@ function StatusChips({ q }: Readonly<{ q: LotQueue }>) {
   );
 }
 
+function minimumAgeLabel({ filters, page }: LotQueue) {
+  const key = usesAvailableStockAge(filters) ? "LotStockAtLeast" : "LotAgeAtLeast";
+  return filters.minAgeDays === null ? "" : interpolate(page.said.t(key), { days: filters.minAgeDays });
+}
+
 function MoreChoices({ q }: Readonly<{ q: LotQueue }>) {
   const { filters, saved, change } = q;
   const { said } = q.page;
@@ -75,13 +80,13 @@ function MoreChoices({ q }: Readonly<{ q: LotQueue }>) {
           className={selectLook}
         />
         <NativeSelect
-          aria-label={t("LotAgeFilter")}
+          aria-label={t(usesAvailableStockAge(filters) ? "LotStockAgeFilter" : "LotAgeFilter")}
           value={filters.minAgeDays === null ? filters.aging : LINKED_AGE}
           onChange={(value) => change({ aging: value as AgingFilter, minAgeDays: null })}
           options={
             filters.minAgeDays === null
               ? ages
-              : [[LINKED_AGE, interpolate(t("LotAgeAtLeast"), { days: filters.minAgeDays })], ...ages]
+              : [[LINKED_AGE, minimumAgeLabel(q)], ...ages]
           }
           className={selectLook}
         />
@@ -177,7 +182,7 @@ export function LotTools({ q }: Readonly<{ q: LotQueue }>) {
         )}
         {filters.minAgeDays !== null && (
           <>
-            <p className="font-bold">{interpolate(t("LotAgeAtLeast"), { days: filters.minAgeDays })}</p>
+            <p className="font-bold">{minimumAgeLabel(q)}</p>
             <button type="button" onClick={() => q.change({ minAgeDays: null })} className={pill}>
               {t("LotClearAge")}
             </button>

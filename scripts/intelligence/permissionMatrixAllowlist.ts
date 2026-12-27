@@ -23,6 +23,9 @@ const ORG_READ = "UNRULED: org-wide read open to any active member (no permissio
 
 /** guard === "none": nothing in the function's own handler looks like an auth guard. */
 export const NO_GUARD_ALLOWLIST: AllowEntry[] = [
+  { id: "convex/aiAssistant.ts:transcribeVoiceNote", reason: "authorizeVoiceNote checks membership, AI settings, configuration and both rate limits before transcription." },
+  { id: "convex/dealerAssistant.ts:send", reason: "begin authenticates and checks the selected employee operation before extraction. Reads call guarded queries. No model-selected function names." },
+  { id: "convex/ownedDomains.ts:manage", reason: "The action first calls internal.ownedDomains.open under the caller identity. It requires WEBSITE_DOMAIN_MANAGE for the organization, checks the claim token and enforces the website plan except for removal. No provider request precedes that check. Covered by convex/ownedDomains.test.ts." },
   ...entries(STUB, [
     "convex/accountingMigration.ts:migrateUnpostedTransactions",
     "convex/transactions.ts:add",
@@ -86,6 +89,8 @@ export const NO_GUARD_ALLOWLIST: AllowEntry[] = [
   ]),
   { id: "convex/prepaidExpenses.ts:runAmortizationNow", reason: "action delegating to listActiveForManualRun, which requires MANAGE_FINANCE (read by the PR #512 reviewer, prepaidExpenses.ts:556)" },
   { id: "convex/subscriptions.ts:requestUpgrade", reason: "action delegating to _requireMemberOrg, which is member-only (requireTenantAuth with no permission; read by the PR #512 reviewer, subscriptions.ts:731)" },
+  { id: "convex/leadAgent.ts:playCustomerMessage", reason: "SCRUM-1181: delegates authorization before provider use to the internal beginPlayground mutation. Staff need EDIT_LEADS and the Social Inbox plan; selecting a vehicle also requires VIEW_VEHICLES and proof of vehicle ownership. Super admins still need an active dealership. Exercised by leadAgentPlayground.test.ts." },
+  { id: "convex/leadAgent.ts:playgroundCars", reason: "SCRUM-1181: delegates to listPlaygroundCars. The server checks the active dealership and either super-admin status or staff EDIT_LEADS and Social Inbox entitlement. Staff without VIEW_VEHICLES receive no cars. Exercised by leadAgentPlayground.test.ts." },
   { id: "convex/organizations.ts:listMine", reason: SELF },
   ...entries(
     "SCRUM-868 S1 supplier reads: delegate to requireSupplierReadAccess in convex/suppliers.ts, which calls requireTenantAuth and then requires VIEW_VEHICLES or VIEW_FINANCE (either one; the full record needs VIEW_FINANCE). An either-or rule cannot be written as a requireTenantAuth permission list, which means all of them. Pinned by the role matrix in convex/suppliers.test.ts (read)",
@@ -113,6 +118,7 @@ export const NO_GUARD_ALLOWLIST: AllowEntry[] = [
   { id: "convex/marketplaceTradeIns.ts:acceptOffer", reason: "gated by offer id plus buyer phone, no login (read by the reviewer)" },
   { id: "convex/sales.ts:listCommissionsPaginated", reason: "delegates to commissionPage(), which calls requireTenantAuth with VIEW_COMMISSIONS (convex/sales.ts:1308, read)" },
   { id: "convex/dealWorkspace.ts:financedDealCockpit", reason: "authorization delegated to api.applications.dealCockpit through ctx.runQuery (documented at dealWorkspace.ts:124), plus its own requireOwnedRow (read)" },
+  { id: "convex/vehicleAssist.ts:identify", reason: "The action rejects malformed JPEGs locally. Its first server operation calls internal.vehicleAssist.preparePhoto with the caller identity. That mutation requires VIEW_VEHICLES, a same-organization active role, create or request-create permission, a live pilot dealership, AI switches and rate limits before returning a sealed key. No vendor call without the key (convex/vehicleAssist.ts)." },
   { id: "convex/aiAdmin.ts:saveProviderKey", reason: "super-admin-only action: its first statement is ctx.runQuery(internal.aiAdmin.assertSuperAdminForAiAction), which calls requireSuperAdmin; the plaintext key never leaves the action; only the encrypted blob and the last four characters are stored and returned (convex/aiAdmin.ts, read)" },
   { id: "convex/aiAdmin.ts:testProviderConnection", reason: "super-admin-only action: its first statement is ctx.runQuery(internal.aiAdmin.assertSuperAdminForAiAction), which calls requireSuperAdmin; the stored key is opened only inside the domain function (convex/aiAdmin.ts, read)" },
   { id: "convex/aiDrafts.ts:requestDraft", reason: "the domain call requestDraftForStaff starts with requireSocialInboxAccess (requireTenantAuth with EDIT_LEADS, then the socialInbox plan feature); it then checks the platform and dealership AI switches, short-circuits a fresh pending draft, applies a per-user and a per-dealership rate limit, and looks up the customer's newest private message last (convex/domains/ai/draftRequest.ts, read)" },
@@ -128,6 +134,7 @@ export const NO_GUARD_ALLOWLIST: AllowEntry[] = [
 
 /** guard === "member": requireTenantAuth(ctx, org) only — any active member passes. */
 export const MEMBER_ONLY_ALLOWLIST: AllowEntry[] = [
+  { id: "convex/aiAssistant.ts:getAvailability", reason: "Active staff can see whether chat and voice are enabled. Each operation checks its own permissions." },
   ...entries(SELF, [
     "convex/directMessages.ts:listConversations",
     "convex/directMessages.ts:listMyConversations",

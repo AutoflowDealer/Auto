@@ -7,7 +7,7 @@ import { When } from "@/components/page-kit/When";
 import { applicationDealHref } from "@/components/sales/wizard/steps/OpenCashDealAction";
 import { cn } from "@/lib/utils";
 import { canRefuse, elsewhereOf, type Can, type Decision, type OrgId, type Read, type Request } from "./approvalItems";
-import { changesOf, factsOf, wordsOf, type RequestWords, type Said, type Say } from "./requestWords";
+import { changesOf, factsOf, wordsOf, type RequestWords, type Said, type Say, type Told } from "./requestWords";
 import { useRest, type Rest } from "./useApprovalReads";
 
 /** What the parts of the page share. */
@@ -55,7 +55,7 @@ function FactList({ facts }: { facts: readonly (readonly [string, string])[] }) 
 }
 
 /** Everything known about one request: why it was asked, and its figures. */
-export function RequestFacts({ page, item, rest }: Shown & { rest: Read<Rest> }) {
+export function RequestFacts({ page, item, rest }: Readonly<{ page: Page; item: Told; rest: Read<Rest> }>) {
   const { say } = page;
   const { t } = say;
   const known = rest.state === "ready" ? rest.data : {};
@@ -65,6 +65,10 @@ export function RequestFacts({ page, item, rest }: Shown & { rest: Read<Rest> })
     <div className="space-y-3">
       {reason && (
         <p className="whitespace-pre-wrap">
+          {/* Beside an answer and its note, these words need a name of their own. */}
+          {"outcome" in item && (
+            <span className="text-muted-foreground">{t(item.kind === "CASH_DRAWER" ? "ApvPastCountNote" : "ApvPastReason")} </span>
+          )}
           <bdi>{reason}</bdi>
         </p>
       )}

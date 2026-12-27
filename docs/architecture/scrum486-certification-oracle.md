@@ -328,6 +328,10 @@ One shared category tuple preserves the independently captured native twelve-val
 
 Matrix rows `SCRUM760-lead-choice-read-budget` and `SCRUM760-quote-choice-read-budget` bind the two literal tests in `convex/configChoiceReadBudget.test.ts`: `lead choices retain boundary values and refuse an oversized configuration` and `quote choices retain boundary values and refuse an oversized configuration`. Each authorized reader receives the final active row among 8,192 configured rows; adding one inactive row makes the query explicitly refuse with `CONFIG_CHOICE_LIMIT`. Inactive rows count toward the read budget. These controls distinguish refusal from silent truncation; they establish harness behavior, not Convex platform I/O, concurrency or capacity. Settings write authority and write quotas do not change.
 
+## Marketplace reply quota, SCRUM-1207
+
+Matrix row `SCRUM1207-marketplace-reply-quota` binds `convex/marketplaceResponses.test.ts`, test `a dealership can use only one lead per request even after a different reply`. A pass or sourcing offer consumes one lead for this dealership. A later sourcing answer is refused. The recorded response, lead counter, response score count, event count and request status must still describe the first answer. This exercises sequential retries in the harness. It cannot demonstrate concurrent execution on the platform.
+
 ## Marketplace reply authority, SCRUM-760
 
 Matrix row `SCRUM760-marketplace-reply` binds `convex/marketplaceResponses.test.ts`, test `a marketplace-only member can reply without gaining inventory visibility`. The same member is refused by `vehicles.list` and persists a matched request's `NOT_AVAILABLE` response under existing `marketplace:respond` authority. The actual form skips the protected catalog query when visibility is absent; a separate control preserves catalog choices for authorized members. A non-vehicle reply does not promise lead creation, and the success message now states only that the reply was sent. These are source/harness and anonymous paint controls, not authenticated platform acceptance. No reply-kind requirements, inventory permission or write authority change.
@@ -2495,3 +2499,16 @@ customer of another organization (SCRUM-206). Serial `convex-test` evidence only
 | --- | --- | --- |
 | Supplier receipt with another organization's account, or a missing one | Same refusal; claim, journal and audit log unchanged | "a receipt naming another organization's account is refused and nothing is stored" |
 | Reservation expiry pointing at another organization's vehicle and customer | Expired; the notification carries the neutral labels and no foreign id | "expireReservations never names another organization's vehicle or customer in the notification" |
+
+## SCRUM-1274 · Dealer-owned domain permission matrix
+
+The Settings layout remains owner-only. These are backend permissions, independent of page navigation. The permission cases below use `convex/ownedDomains.test.ts` with the real permission checks in the Convex test harness. Provider responses are fixtures. This evidence covers serial behavior only. Hosted checks, concurrent provisioning, DNS and TLS are outstanding.
+
+| Caller and state | Expected decision | Regression |
+| --- | --- | --- |
+| Anonymous | Refuse start, management and removal details | blocks platform and malformed addresses · plan loss and an unavailable provider |
+| Non-owner with WEBSITE_VIEW only | Refuse start, check, removal details and removal with a known challenge. Preserve the owner's claim | the domain role matrix checks non-owners before allocation and after downgrade |
+| Non-owner with WEBSITE_DOMAIN_MANAGE | Permit setup and verification while entitled. After downgrade allow only cleanup | the domain role matrix checks non-owners before allocation and after downgrade |
+| Owner with expired plan | Refuse verification, permit local disconnection during outage and finish only on provider confirmation | plan loss and an unavailable provider |
+| Foreign settings link | Refuse publication resolution, lead creation and removal | foreign website settings cannot receive alias leads or authorize operations |
+| Changed provider zone | Keep unresolved provider evidence and prevent deletion against another zone | an empty replacement zone cannot retire an existing provider identifier · unknown create outcome is quarantined |

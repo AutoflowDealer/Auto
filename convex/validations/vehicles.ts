@@ -38,6 +38,7 @@ export const CreateVehicleSchema = z.object({
   accidentDisclosed: z.boolean().optional(),
   ownerCount: z.number().int().min(0, "Owner count cannot be negative").optional(),
   dealerGuarantee: z.boolean().optional(),
+  websiteCondition: z.enum(["new", "used", "unspecified"]).optional(),
 });
 
 export const UpdateVehicleSchema = CreateVehicleSchema.partial().extend({

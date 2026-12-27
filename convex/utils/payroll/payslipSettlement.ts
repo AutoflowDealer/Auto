@@ -1,15 +1,15 @@
+import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { MutationCtx } from "../../_generated/server";
 import { hookPayrollPaid } from "../../accounting/workflowHooks";
 import { toMinorUnits } from "../money";
 import type { PaymentMethod } from "../paymentMethods";
 import { isCommissionOwed } from "../commission";
-import { saleHasActiveDealUnwind } from "../dealUnwindGuard";
-import { commissionHeldForUnsettledBalance } from "../commissionBalanceHold";
 import { openingCommissionsForItem } from "../openingCommissionBasis";
 import type { OpeningSettlementReader } from "../openingSettlementBasis";
-import { outstandingAdvanceMinor, recoverItemAdvances } from "./advanceBalances";
-import { isDealLineOwed } from "./payrollRunSources";
+import { allocationsForMonth, planTotal, sameAllocations } from "./advancePlan";
+import { recoverItemAdvances } from "./advanceBalances";
+import { commissionOnHold, isDealLineOwed } from "./payrollRunSources";
 
 // Settling one payslip: live commission re-derivation, drift preview and payment.
 
@@ -39,12 +39,8 @@ async function settleItemCommissions(
     // to the rule would silently produce the disagreement the shared predicate
     // exists to prevent.
     if (!sale || !isCommissionOwed(sale)) continue;
-    // SCRUM-693 D1: nor paid while it is being unwound. The live payable then
-    // differs from the approved snapshot, so payRun's drift check sends the run
-    // back for re-approval instead of silently dropping the line.
-    if (await saleHasActiveDealUnwind(ctx, sale.orgId, sale._id)) continue;
-    // SCRUM-968: nor paid while the balance sale's customer invoice is unsettled; same drift handling as an unwind.
-    if (await commissionHeldForUnsettledBalance(ctx, sale)) continue;
+    if (sale.orgId !== item.orgId || sale.salespersonId !== item.userId) throw new ConvexError("Review the commission employee.");
+    if (await commissionOnHold(ctx, sale)) continue;
     commissionMinor += toMinorUnits(sale.commissionAmount, item.currency);
     saleIdsToSettle.push(saleId);
   }
@@ -54,7 +50,7 @@ async function settleItemCommissions(
 /**
  * Read-only preview of what a payslip WOULD pay right now (same figures payItem
  * derives, without mutating): salary is the frozen accrued amount, commission is
- * re-derived from live sales, and the advance deduction is capped at gross. Used
+ * re-derived from live sales, and only the selected installments are included. Used
  * by payRun's drift check to compare the live payable against the approved
  * snapshot before any money moves.
  */
@@ -62,16 +58,22 @@ export async function computeCurrentPayable(
   ctx: MutationCtx,
   orgId: Id<"organizations">,
   item: Doc<"payrollItems">,
-  openingReader: OpeningSettlementReader
-): Promise<{ grossMinor: number; netMinor: number }> {
-  const { commissionMinor } = await settleItemCommissions(ctx, item);
-  const opening = await openingCommissionsForItem(ctx, { ...item, orgId }, openingReader);
-  const grossMinor = item.baseSalaryMinor + commissionMinor + opening.minor;
-  const advanceDeductionMinor = Math.min(
-    await outstandingAdvanceMinor(ctx, orgId, item.userId, item.currency),
-    grossMinor
-  );
-  return { grossMinor, netMinor: grossMinor - advanceDeductionMinor };
+  openingReader: OpeningSettlementReader,
+  run: Doc<"payrollRuns">,
+) {
+  const commissions = await settleItemCommissions(ctx, item);
+  const opening = await openingCommissionsForItem(ctx, item, openingReader);
+  const grossMinor = item.baseSalaryMinor + commissions.commissionMinor + opening.minor;
+  const due = await allocationsForMonth(ctx, orgId, item.userId, item.currency, run);
+  const deduction = planTotal(due);
+  const identical = (saved: string[] | undefined, live: string[]) =>
+    JSON.stringify(saved ?? []) === JSON.stringify(live);
+  const sameSources = identical(item.commissionSaleIds, commissions.saleIdsToSettle) &&
+    identical(item.commissionLineIds, commissions.lineIdsToSettle) &&
+    identical(item.openingCommissionLiabilityIds, opening.settlements.map(row => row.liabilityId));
+  const matches = sameSources && sameAllocations(item.advanceAllocations, due) && deduction === item.advanceDeductionMinor &&
+    (item.advanceAllocations !== undefined || deduction === 0) && grossMinor >= deduction;
+  return { grossMinor, netMinor: grossMinor - deduction, matches, commissions, opening };
 }
 
 /**
@@ -90,11 +92,12 @@ export async function payItem(
     actorId: Id<"users">;
     now: number;
     openingReader: OpeningSettlementReader;
+    prepared: Awaited<ReturnType<typeof computeCurrentPayable>>;
   }>,
 ): Promise<{ grossMinor: number; netMinor: number }> {
   const { orgId, item, method, bankAccountId, actorId, now, openingReader } = payment;
-  const { commissionMinor, saleIdsToSettle, lineIdsToSettle } = await settleItemCommissions(ctx, item);
-  const opening = await openingCommissionsForItem(ctx, { ...item, orgId }, openingReader);
+  const { commissionMinor, saleIdsToSettle, lineIdsToSettle } = payment.prepared.commissions;
+  const opening = payment.prepared.opening;
   const salaryMinor = item.baseSalaryMinor;
   const grossMinor = salaryMinor + commissionMinor + opening.minor;
   const advanceRecoveredMinor = await recoverItemAdvances(
@@ -102,12 +105,15 @@ export async function payItem(
     orgId,
     item.userId,
     item.currency,
-    grossMinor,
+    item.advanceAllocations ?? [],
     item._id,
     actorId,
     now,
   );
   const netMinor = grossMinor - advanceRecoveredMinor;
+  if (!payment.prepared.matches || netMinor !== payment.prepared.netMinor || grossMinor !== payment.prepared.grossMinor) {
+    throw new ConvexError("Payroll changed. Review it again before paying.");
+  }
 
   // Nothing left to pay (e.g. the only commission was settled by another run and
   // there's no salary) → skip the GL post (an all-zero entry) but still zero the

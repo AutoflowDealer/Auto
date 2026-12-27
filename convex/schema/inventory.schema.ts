@@ -1,7 +1,8 @@
+import { proposal } from "../carIntake/validators.shared";
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
 import { acquisitionPaymentMethodValidator } from "../utils/paymentMethods";
-import { trustPassportFieldValidators } from "../utils/vehicleStatusGuards";
+import { trustPassportFieldValidators, websiteConditionValidator } from "../utils/vehicleStatusGuards";
 
 export const inventoryTables = {
   vehicles: defineTable({
@@ -91,6 +92,7 @@ export const inventoryTables = {
     ),
     accidentDisclosed: v.optional(v.boolean()),
     ownerCount: v.optional(v.number()),
+    websiteCondition: v.optional(websiteConditionValidator),
     dealerGuarantee: v.optional(v.boolean()),
     createdAt: v.optional(v.number()),
     addedBy: v.optional(v.id("users")),
@@ -244,6 +246,7 @@ export const inventoryTables = {
     .index("by_org_resolvedAt", ["orgId", "resolvedAt"]),
 
   vehicleEdits: defineTable({
+    intake: v.optional(v.array(proposal)),
     orgId: v.id("organizations"),
     vehicleId: v.optional(v.id("vehicles")), // Null means it's a creation request
     requestedBy: v.id("users"),

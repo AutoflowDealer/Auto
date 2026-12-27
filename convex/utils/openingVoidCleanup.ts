@@ -60,7 +60,7 @@ async function validateOpeningPayroll(ctx: QueryCtx, draft: Opening, row: Alloca
   if (row.kind === "EMPLOYEE_ADVANCE" && result.kind === row.kind) {
     const advance = await requireOwnedRow(ctx, draft.orgId, "employeeAdvances", result.advanceId);
     requireUnchanged(advance.openingBalanceDraftId === draft._id && !advance.isDeleted && advance.userId === row.userId &&
-      advance.amountMinor === row.amountMinor && advance.currency === draft.currency && advance.recoveredMinor === 0 && advance.status === "OUTSTANDING");
+      advance.amountMinor === row.amountMinor && advance.currency === draft.currency && advance.recoveredMinor === 0 && !advance.repaymentPlan?.length && advance.status === "OUTSTANDING");
     return true;
   }
   if (row.kind === "EMPLOYEE_COMMISSION" && result.kind === row.kind) {

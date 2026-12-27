@@ -4,7 +4,7 @@ import { useQuery } from "convex/react";
 import { CarShape } from "@/components/page-kit/CarShape";
 import { PageHead } from "@/components/page-kit/PageFrame";
 import { StatusPanel } from "@/components/page-kit/StatusPanel";
-import { mainButton, outlineButton, panel } from "@/components/page-kit/styles";
+import { mainButton, outlineButton } from "@/components/page-kit/styles";
 import { useNow } from "@/components/page-kit/When";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { SectionHead } from "@/components/settings/SectionHead";
@@ -15,6 +15,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { AccountRow, Status, type StatusTone } from "./AccountRow";
 import { useAdsWords } from "./adsWords";
+import { AdsReadFailure, AdsUnavailable } from "./AdsUnavailable";
 import { DisconnectDialog } from "./DisconnectDialog";
 import { useConnection, type Connection } from "./useConnection";
 
@@ -40,12 +41,11 @@ export function AdsHome({ orgId, ...steps }: Readonly<{ orgId: Id<"organizations
 
 function OwnerView({ orgId, onConnect, onPick }: Readonly<{ orgId: Id<"organizations"> }> & Steps) {
   const { t } = useLanguage();
-  const connection = useConnection(orgId);
-  // Here and not beside its button, which leaves the page as soon as the ads are disconnected.
-  const [asking, setAsking] = useState(false);
+  const { connection, retry } = useConnection(orgId);
+  if (retry) return <AdsReadFailure label={t("SetAdsFailed")} retry={retry} />;
   if (connection === undefined) return <ListBones />;
   if (connection === "unavailable") {
-    return <p className={cn(panel, "px-[18px] py-[22px] text-lg font-bold @min-[640px]:p-8")}>{t("SetAdsNotAvailable")}</p>;
+    return <AdsUnavailable orgId={orgId} />;
   }
   return (
     <>
@@ -60,14 +60,15 @@ function OwnerView({ orgId, onConnect, onPick }: Readonly<{ orgId: Id<"organizat
           </button>
         </EmptyList>
       ) : (
-        <Connected connection={connection} onConnect={onConnect} onPick={onPick} onDisconnect={() => setAsking(true)} />
+        <Connected key={connection.generation} orgId={orgId} connection={connection} onConnect={onConnect} onPick={onPick} />
       )}
-      {asking && <DisconnectDialog orgId={orgId} onClose={() => setAsking(false)} />}
     </>
   );
 }
 
-function Connected({ connection, onConnect, onPick, onDisconnect }: Readonly<{ connection: Connection; onDisconnect: () => void }> & Steps) {
+function Connected({ orgId, connection, onConnect, onPick }: Readonly<{ orgId: Id<"organizations">; connection: Connection }> & Steps) {
+  // A confirmation belongs only to this uninterrupted view of this connection.
+  const [asking, setAsking] = useState(false);
   const { t } = useLanguage();
   const words = useAdsWords();
   const now = useNow();
@@ -161,12 +162,13 @@ function Connected({ connection, onConnect, onPick, onDisconnect }: Readonly<{ c
                 {t("SetAdsReplace")}
               </button>
             )}
-            <button type="button" onClick={onDisconnect} className={cn(rowButton, "text-(--show-accent-text)")}>
+            <button type="button" onClick={() => setAsking(true)} className={cn(rowButton, "text-(--show-accent-text)")}>
               {t("SetAdsDisconnect")}
             </button>
           </div>
         </div>
       </section>
+      {asking && <DisconnectDialog orgId={orgId} onClose={() => setAsking(false)} />}
     </>
   );
 }

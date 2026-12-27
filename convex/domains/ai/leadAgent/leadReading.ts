@@ -82,3 +82,9 @@ export function parseLeadReading(text: string, { today }: { today: string }): Le
     preferredTime: readTime(Reflect.get(parsed, "preferredTime")),
   };
 }
+const MAX_LEAD_MESSAGE_CODE_POINTS = 1500;
+
+/** Preserve complete Unicode characters at the provider input limit. */
+export function normalizeLeadMessage(text: string): string {
+  return Array.from(text.trim()).slice(0, MAX_LEAD_MESSAGE_CODE_POINTS).join("");
+}

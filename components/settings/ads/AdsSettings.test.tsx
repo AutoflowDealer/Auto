@@ -46,25 +46,59 @@ test.each(["membership", "connection"] as const)("says nothing about the ads whi
   for (const claim of [en.SetAdsOffTitle, en.SetAdsOwnerOnly, en.SetAdsPickFirst]) expect(shown(claim)).toBe(false);
 });
 
-test("a failed read says so, and trying again shows the page", () => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
+test("a failed read says so, and trying again shows the page", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
   server.connection = new ConvexError(META_ADS_MESSAGES.unexpected);
   render(<AdsSettingsPage />);
   expect(screen.getByRole("alert").textContent).toContain(en.SetAdsFailed);
   expect(shown(en.SetAdsOffTitle)).toBe(false);
   server.connection = connection();
+  expect(log).not.toHaveBeenCalled();
   press(en.WorkRetry);
-  expect(shown(en.SetAdsAccounts)).toBe(true);
+  expect(await screen.findByText(en.SetAdsAccounts)).toBeTruthy();
 });
 
 test("someone who is not the owner is told whose page it is: no read of the connection, no control, no write", () => {
   server.membership = { isSystemOwnerRole: false };
   render(<AdsSettingsPage />);
   expect(shown(en.SetAdsOwnerOnly)).toBe(true);
+  expect(asked("ads/metaConnection:getAvailability")).toBe(0);
   expect(asked(STATUS_READ)).toBe(0);
   expect(screen.queryAllByRole("button")).toEqual([]);
   expect(screen.queryAllByRole("switch")).toEqual([]);
   expect(server.sent).toEqual([]);
+});
+
+test.each([["en", en], ["ar", ar]] as const)("an unavailable owner sees no account data or connection action in %s", (locale, words) => {
+  server.locale = locale;
+  server.availability = false;
+  const page = render(<AdsSettingsPage />);
+  expect(screen.getByRole("heading", { name: words.SetAdsNotAvailable })).toBeTruthy();
+  expect(screen.getByRole("link", { name: words.GoToDashboard }).getAttribute("href")).toBe("/org-a/dashboard");
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(asked(STATUS_READ)).toBe(0);
+  expect(server.sent).toEqual([]);
+
+  server.availability = true;
+  page.rerender(<AdsSettingsPage />);
+  expect(shown(words.SetAdsAccounts)).toBe(true);
+  server.availability = false;
+  page.rerender(<AdsSettingsPage />);
+  expect(screen.queryByText(MAIN.name)).toBeNull();
+  expect(shown(words.SetAdsNotAvailable)).toBe(true);
+});
+
+test("an availability failure keeps the real retry path", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  server.availability = new ConvexError(META_ADS_MESSAGES.unexpected);
+  render(<AdsSettingsPage />);
+  expect(screen.getByRole("alert").textContent).toContain(en.SetAdsFailed);
+  expect(shown(en.SetAdsNotAvailable)).toBe(false);
+  expect(asked(STATUS_READ)).toBe(0);
+  server.availability = true;
+  expect(log).not.toHaveBeenCalled();
+  press(en.WorkRetry);
+  expect(await screen.findByText(en.SetAdsAccounts)).toBeTruthy();
 });
 
 test("a dealership outside the pilot is told so, without a retry that cannot work", () => {
@@ -350,8 +384,52 @@ test("a connection that dropped while picking brings the owner back to what happ
   expect(shown(en.SetAdsChangeLater)).toBe(true);
 });
 
+test.each([OFF, connection({ generation: 6 })])("retry never reopens a disconnect prompt for generation $generation", async (next) => {
+  const page = render(<AdsSettingsPage />);
+  press(en.SetAdsDisconnect);
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  server.connection = new ConvexError(META_ADS_MESSAGES.unexpected);
+  page.rerender(<AdsSettingsPage />);
+  server.connection = next;
+  press(en.WorkRetry);
+  await screen.findByText(next === OFF ? en.SetAdsOffTitle : en.SetAdsAccounts);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(server.sent).toEqual([]);
+});
+
+test.each(["withdrawal", "replacement"])("disconnect expires after %s", (change) => {
+  const page = render(<AdsSettingsPage />);
+  press(en.SetAdsDisconnect);
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  if (change === "withdrawal") {
+    server.availability = false;
+    page.rerender(<AdsSettingsPage />);
+    server.availability = true;
+  } else {
+    server.connection = connection({ generation: 8 });
+  }
+  page.rerender(<AdsSettingsPage />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(server.sent).toEqual([]);
+});
+
+test("the account picker retains a keyboard destination through failure and retry", async () => {
+  const page = render(<AdsSettingsPage />);
+  press(en.SetAdsChange);
+  accountSwitch(MAIN.name).focus();
+  server.connection = new ConvexError(META_ADS_MESSAGES.unexpected);
+  page.rerender(<AdsSettingsPage />);
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  screen.getByRole("button", { name: en.WorkRetry }).focus();
+  server.connection = connection();
+  press(en.WorkRetry);
+  await screen.findAllByRole("switch");
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  expect(server.sent).toEqual([]);
+});
+
 test("disconnecting asks first, says what stops and what stays, and then it is done once", async () => {
-  render(<AdsSettingsPage />);
+  const page = render(<AdsSettingsPage />);
   press(en.SetAdsDisconnect);
   const dialog = within(screen.getByRole("dialog", { name: en.SetAdsDisconnectAsk }));
   expect(dialog.getByText(en.SetAdsStopsWhat)).toBeTruthy();
@@ -365,7 +443,24 @@ test("disconnecting asks first, says what stops and what stays, and then it is d
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(server.sent).toEqual([["ads/metaConnection:disconnect", { orgId: "org-a" }]]);
   expect(toast.success).toHaveBeenCalledWith(en.SetAdsDisconnected);
+  // Deliver the subscription update explicitly. The fake server has no live notifications.
+  page.rerender(<AdsSettingsPage />);
   expect(shown(en.SetAdsOffTitle)).toBe(true);
+});
+
+test("a disconnect update arriving before the response still reports success once", async () => {
+  const page = render(<AdsSettingsPage />);
+  const answer = server.hold();
+  press(en.SetAdsDisconnect);
+  press(en.SetAdsDisconnectOk);
+  server.connection = OFF;
+  page.rerender(<AdsSettingsPage />);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(shown(en.SetAdsOffTitle)).toBe(true);
+  await answer({ disconnected: true });
+  expect(toast.success).toHaveBeenCalledTimes(1);
+  expect(toast.success).toHaveBeenCalledWith(en.SetAdsDisconnected);
+  expect(server.sent).toEqual([["ads/metaConnection:disconnect", { orgId: "org-a" }]]);
 });
 
 test("a disconnect that failed says we do not know, never the raw words, and the dialog stays", async () => {

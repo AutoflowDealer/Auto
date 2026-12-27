@@ -616,12 +616,11 @@ describe("settlement clears exactly what was recognized", () => {
       runId,
       method: "CASH",
     });
-    // Paying a different number than was authorized is a control failure, so
-    // the run must stop rather than quietly pay 900.
     expect(result.status).toBe("NEEDS_REAPPROVAL");
-
-    await d.asAdmin.mutation(api.payroll.approveRun, { orgId: d.orgId, runId });
-    await d.asAdmin.mutation(api.payroll.payRun, { orgId: d.orgId, runId, method: "CASH" });
+    await expect(d.asAdmin.mutation(api.payroll.approveRun, { orgId: d.orgId, runId })).rejects.toThrow(/changed/);
+    await d.asAdmin.mutation(api.payroll.approveRun, { orgId: d.orgId, runId, reviewed: (await d.asAdmin.query(api.payroll.listRunItems, { orgId: d.orgId, runId })).map(i => i.reviewKey) });
+    await expect(d.asAdmin.mutation(api.payroll.payRun, { orgId:d.orgId, runId, method:"CASH" })).rejects.toThrow(/approval changed/);
+    await d.asAdmin.mutation(api.payroll.payRun, { orgId: d.orgId, runId, approvalRevision: 1, method: "CASH" });
     expect(await commissionPayableMinor(d)).toBe(0);
     expect(await commissionExpenseMinor(d)).toBe(90_000);
   });
