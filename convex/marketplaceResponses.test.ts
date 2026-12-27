@@ -126,6 +126,67 @@ test("a marketplace-only member can reply without gaining inventory visibility",
   expect(await t.run(ctx => ctx.db.get(responseId))).toMatchObject({ orgId, requestId, kind: "NOT_AVAILABLE" });
 });
 
+describe("market reply guards", () => {
+  async function matchedDealer() {
+    const t = convexTestWithComponents(schema, import.meta.glob("./**/*.ts"));
+    const { orgId, asSales } = await seedDealerOrg(t);
+    const requestId = await seedRequest(t);
+    await seedMatch(t, requestId, orgId);
+    const profileId = await t.run(async (ctx) => {
+      const profile = await ctx.db.query("marketplaceDealerProfiles").withIndex("by_org", q => q.eq("orgId", orgId)).unique();
+      if (!profile) throw new Error("Missing fixture dealer");
+      await ctx.db.patch(profile._id, { tier: "LEAD_PACKAGE", leadQuota: 3, leadPeriodStartedAt: Date.now() });
+      return profile._id;
+    });
+    const effects = () => t.run(async (ctx) => {
+      const dealer = await ctx.db.get(profileId);
+      const responses = await ctx.db.query("marketplaceResponses").withIndex("by_request", q => q.eq("requestId", requestId)).collect();
+      const events = await ctx.db.query("marketplaceEvents").collect();
+      return {
+        quotaUsed: dealer?.leadsUsedThisPeriod, counted: dealer?.totalResponses,
+        sent: events.filter(e => e.event === "response.sent").length,
+        replies: responses.map(item => item.kind),
+        status: (await ctx.db.get(requestId))?.status,
+      };
+    });
+    return { t, orgId, requestId, asSales, effects };
+  }
+
+  test("a dealership can use only one lead per request even after a different reply", async () => {
+    for (const kind of ["NOT_AVAILABLE", "CAN_SOURCE"] as const) await checkFirstAnswer(kind);
+  });
+
+  async function checkFirstAnswer(kind: "NOT_AVAILABLE" | "CAN_SOURCE") {
+    const { orgId, requestId, asSales, effects } = await matchedDealer();
+    const first = kind === "NOT_AVAILABLE" ? { kind } : CAN_SOURCE_REPLY;
+    await asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, ...first });
+    await expect(asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, ...CAN_SOURCE_REPLY }))
+      .rejects.toThrow(/already answered/);
+    expect(await effects()).toEqual({
+      quotaUsed: 1, counted: 1, sent: 1, replies: [kind], status: kind === "NOT_AVAILABLE" ? "MATCHED" : "OFFERS_RECEIVED",
+    });
+  }
+
+  test.each(["ACCEPTED", "COMPLETED"] as const)("a draft cannot send after the buyer reaches %s", async status => {
+    const { t, orgId, requestId, asSales, effects } = await matchedDealer();
+    await t.run(ctx => ctx.db.patch(requestId, { status }));
+    await expect(asSales.mutation(api.marketplaceResponses.respond, { orgId, requestId, ...CAN_SOURCE_REPLY }))
+      .rejects.toThrow(/no longer open/);
+    expect(await effects()).toEqual({ quotaUsed: 0, counted: 0, sent: 0, replies: [], status });
+  });
+
+  test.each([
+    { minJod: -1 }, { minJod: 0 }, { maxJod: 0 }, { etaDays: 0 }, { etaDays: -1 }, { etaDays: 1.25 },
+    { etaDays: Number.NaN }, { etaDays: Number.POSITIVE_INFINITY }, { etaDays: Number.MAX_SAFE_INTEGER + 1 },
+  ])("a malformed sourcing estimate %j leaves the buyer and dealer unchanged", async change => {
+    const { orgId, requestId, asSales, effects } = await matchedDealer();
+    await expect(asSales.mutation(api.marketplaceResponses.respond, {
+      orgId, requestId, kind: "CAN_SOURCE", sourcingRange: { ...CAN_SOURCE_REPLY.sourcingRange, ...change },
+    })).rejects.toThrow(/sourcing/i);
+    expect(await effects()).toEqual({ quotaUsed: 0, counted: 0, sent: 0, replies: [], status: "MATCHED" });
+  });
+});
+
 describe("respond", () => {
   test("records the response but creates NO customer or lead (lead now waits for buyer consent)", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.ts"));

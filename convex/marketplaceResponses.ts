@@ -189,7 +189,8 @@ export const respond = mutation({
 
     const request = await ctx.db.get(args.requestId);
     if (!request) throw new ConvexError("Request not found.");
-    if (request.status === "SPAM" || request.status === "EXPIRED") {
+    if (request.status === "SPAM" || request.status === "EXPIRED" ||
+        request.status === "ACCEPTED" || request.status === "COMPLETED") {
       throw new ConvexError("This request is no longer open.");
     }
 
@@ -201,6 +202,16 @@ export const respond = mutation({
       .filter((q) => q.eq(q.field("orgId"), args.orgId))
       .unique();
     if (!match) throw new ConvexError("This request was not routed to your dealership.");
+
+    // Read in the same transaction as the insert and quota charge. Two staff
+    // members can have the same unanswered page open. Other matched dealers
+    // still have their own turn, and legacy duplicate rows only count as present.
+    const previous = await ctx.db
+      .query("marketplaceResponses")
+      .withIndex("by_request", q => q.eq("requestId", args.requestId))
+      .filter(q => q.eq(q.field("orgId"), args.orgId))
+      .first();
+    if (previous) throw new ConvexError("Your dealership already answered this request.");
 
     if (args.offerPriceJod !== undefined) {
       assertFiniteNumber(args.offerPriceJod, "offer price");
@@ -228,7 +239,12 @@ export const respond = mutation({
     if (args.sourcingRange) {
       assertFiniteNumber(args.sourcingRange.minJod, "sourcing range minimum");
       assertFiniteNumber(args.sourcingRange.maxJod, "sourcing range maximum");
-      if (args.sourcingRange.minJod > args.sourcingRange.maxJod) {
+      const { minJod, maxJod, etaDays } = args.sourcingRange;
+      if (minJod <= 0 || maxJod <= 0) throw new ConvexError("Sourcing prices must be positive.");
+      if (!Number.isSafeInteger(etaDays) || etaDays < 1) {
+        throw new ConvexError("Sourcing time must be a positive whole number of days.");
+      }
+      if (minJod > maxJod) {
         throw new ConvexError("Sourcing range minimum can't exceed its maximum.");
       }
     }
