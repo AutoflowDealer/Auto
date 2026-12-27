@@ -326,6 +326,36 @@ test("the note of a status request stays with its own car, and pressing again wh
   expect(sent[1]).toEqual({ orgId: "org1", vehicleId: "car1", requestedStatus: "IN_REPAIR", notes: "The gearbox knocks" });
 });
 
+test.each(["customers:list", "memberships:list"])("a retained drive waits for its %s choice to be visible again", async query => {
+  const { rerender } = render(page());
+  const open = () => {
+    openRow(en.CarRowAsked);
+    press(en.LogTestDrive);
+  };
+  open();
+  for (const [index, name] of ["Rami Saleh", "Dana"].entries()) {
+    fireEvent.click(within(dialog()).getAllByRole("combobox")[index]!);
+    fireEvent.click(within(dialog()).getByRole("option", { name }));
+  }
+  type(dialog().querySelector("textarea")!, "Keep this note");
+  goTo(rerender, "car2");
+  const original = state.answers[query];
+  state.answers[query] = { page: [] };
+  goTo(rerender, "car1");
+  open();
+  await submit();
+  expect(sentAs("test_drives:create")).toHaveLength(0);
+  expect(within(dialog()).getByRole("button", { name: en.StartDrive })).toHaveProperty("disabled", true);
+  expect(within(dialog()).getByText(en.DrivePickerRestore)).toBeTruthy();
+  state.answers[query] = original;
+  rerender(page());
+  expect(dialog().querySelector("textarea")!.value).toBe("Keep this note");
+  await submit();
+  expect(sentAs("test_drives:create")).toEqual([expect.objectContaining({
+    vehicleId: "car1", customerId: "cust1", salespersonId: "user1", notes: "Keep this note",
+  })]);
+});
+
 test("a test drive that is being written stays with its own car, and is recorded once", async () => {
   const { rerender } = render(page());
   const openForm = () => {

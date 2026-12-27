@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
@@ -132,8 +132,19 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive, kept
     );
   }, [testDrive, open, form, draftRef, keptSending]);
 
+  const [customerId, salespersonId] = useWatch({ control: form.control, name: ["customerId", "salespersonId"] });
+
+  // Draft IDs can outlive the page that showed them. A saved drive uses its own stored choices.
+  function missingChoice(customer: string, salesperson: string) {
+    if (testDrive) return false;
+    return (Boolean(customer) && !customers?.some(row => row._id === customer)) ||
+      (Boolean(salesperson) && !memberships?.some(row => row.userId === salesperson));
+  }
+
+  const restoreChoice = missingChoice(customerId, salespersonId);
+
   const onSubmit = async (values: TestDriveFormValues) => {
-    if (!activeOrgId || isSubmitting) return;
+    if (!activeOrgId || isSubmitting || !allowed || missingChoice(values.customerId, values.salespersonId)) return;
     const reason = testDrive ? whyNotComplete?.() : null;
     if (reason) {
       toast.error(reason);
@@ -274,6 +285,9 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive, kept
               )}
             />
 
+            {allowed && restoreChoice && (
+              <p role="status" className="text-sm text-muted-foreground">{t("DrivePickerRestore")}</p>
+            )}
             {!permissionsLoading && !allowed && (
               <p role="status" className="text-sm text-muted-foreground">{t("AccessNotAllowedActionDescription")}</p>
             )}
@@ -282,7 +296,7 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive, kept
               <button type="button" className={outlineButton} onClick={() => onOpenChange(false)}>
                 {t("Cancel" as any)}
               </button>
-              <button type="submit" className={`${mainButton} disabled:opacity-50`} disabled={isSubmitting || !allowed}>
+              <button type="submit" className={`${mainButton} disabled:opacity-50`} disabled={isSubmitting || !allowed || restoreChoice}>
                 {isSubmitting ? (t("Saving" as any)) : testDrive ? (t("CompleteDrive" as any)) : (t("StartDrive" as any))}
               </button>
             </div>

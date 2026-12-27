@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useMutation } from "convex/react";
 import type { Doc } from "@/convex/_generated/dataModel";
-import { isSystemOwnerRole, isUnqualifiedOwnerNamed } from "@/convex/utils/permissions";
+import { isSystemOwnerRole, isUnqualifiedOwnerNamed } from "@/lib/permissions";
 import { api } from "@/convex/_generated/api";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
