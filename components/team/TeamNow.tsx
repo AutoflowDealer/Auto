@@ -4,7 +4,7 @@ import { StatusPanel } from "@/components/page-kit/StatusPanel";
 import { mainButton } from "@/components/page-kit/styles";
 import { peopleInWords, roomOf } from "@/components/settings/plan/planFacts";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { answered, hasLostRole, nameOf, roleOf, type Me, type Person, type SideRead, type Usage } from "./teamFacts";
+import { answered, hasLostRole, nameOf, roleOf, shortNameOf, type Me, type Person, type SideRead, type Usage } from "./teamFacts";
 import { Face } from "./TeamParts";
 
 const FACES = 8;
@@ -16,8 +16,8 @@ function Faces({ people, t }: Readonly<{ people: readonly Person[]; t: Wording["
       {people.slice(0, FACES).map((person) => (
         <div key={person._id} className="w-[84px] text-center text-sm leading-snug">
           <Face name={nameOf(person, t)} className="mx-auto mb-1" />
-          <bdi className="block truncate">{nameOf(person, t).split(" ")[0]}</bdi>
-          <span className="block truncate text-muted-foreground">{roleOf(person, t)}</span>
+          <bdi className="block">{shortNameOf(person, t)}</bdi>
+          <span className="block text-muted-foreground">{roleOf(person, t)}</span>
         </div>
       ))}
     </div>

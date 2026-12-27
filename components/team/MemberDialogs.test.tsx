@@ -71,7 +71,7 @@ describe("the role", () => {
     expect(server.said.map(plain)).toEqual(["Samer Nasser: the role is now Manager."]);
   });
 
-  test("a manager is offered only roles whose permissions he holds, and never the owner's", async () => {
+  test("a manager is offered only roles whose permissions they hold, and never the owner's", async () => {
     as(khaled);
     await openRole();
     expect(choices()).toEqual(["Owner", "Manager"]);
@@ -221,11 +221,13 @@ describe("removing", () => {
     expect(server.sent).toEqual([["memberships:remove", { orgId: "org-a", membershipId: "m-samer" }]]);
   });
 
-  test("a manager who removes himself is told it is his own access", async () => {
+  test("a manager who removes themselves is told it is their own access", async () => {
     as(khaled);
     await openRemove(khaled);
     expect(dialog().getByRole("heading").textContent).toBe(words.CrewRemoveTitleSelf);
     expect(pageText()).toContain(words.CrewRemoveAccessSelf);
+    // Every line speaks to them, not about someone else.
+    expect(dialog().getByRole("list").textContent).not.toMatch(/\b(they|their|them)\b/i);
   });
 
   test.each([
@@ -263,6 +265,51 @@ describe("handing over ownership", () => {
     choose("Manager");
     press(words.CrewHandOpen, dialog());
     await waitFor(() => expect(alert()).toBe(words.CrewRefSupport));
+  });
+});
+
+describe("an action that stops being offered while its window is open", () => {
+  /** Reads the caller's permissions again, as the live query does. */
+  const nowI = (me: typeof rami, permissions?: string[]) => {
+    as(me, permissions);
+    return change({});
+  };
+
+  test.each([
+    ["role", openRole],
+    ["rate", openRate],
+    ["removal", openRemove],
+  ])("the %s window closes, the page says why, and it does not come back by itself", async (_, openIt) => {
+    as(khaled);
+    await openIt(samer);
+    await nowI(khaled, ["view:users"]);
+    await isClosed();
+    expect(screen.getByRole("alert").textContent).toBe(words.CrewRefAllowed);
+    await nowI(khaled);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(server.sent).toEqual([]);
+  });
+
+  test("a person whose role is deleted meanwhile cannot be given another one, and the page says that", async () => {
+    await openRole();
+    await change(teamWith({ roleName: "UNKNOWN" }));
+    await isClosed();
+    expect(screen.getAllByRole("alert").map((one) => one.textContent)).toContain(words.CrewWhyRoleGone);
+  });
+
+  test("ownership handed over ends its own offer, and is still told as done", async () => {
+    const answer = held();
+    server.answers["memberships:transferOwnership"] = answer.answer;
+    await openHand();
+    choose("Sales");
+    press(words.CrewHandOpen, dialog());
+    const wasOwner = person("rami", "Rami Haddad", roles.sales);
+    as(wasOwner);
+    await change({ "memberships:list": [wasOwner, person("khaled", "Khaled Omar", roles.principal), samer] });
+    await answer.give();
+    await isClosed();
+    expect(server.said.map(plain)).toEqual(["Khaled Omar is an owner now. Your role is Sales."]);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

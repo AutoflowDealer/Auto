@@ -21,12 +21,13 @@ import { HandOverDialog, RemoveDialog } from "./LeaveDialogs";
 import { Allowed, LeadSwitch, OpenWork } from "./MemberParts";
 import { percent, RateDialog } from "./RateDialog";
 import { RoleDialog } from "./RoleDialog";
-import { emailOf, hasLostRole, nameOf, offersFor, roleOf, type Me, type Offers, type Person, type Role, type SideRead } from "./teamFacts";
+import {
+  emailLine, hasLostRole, nameOf, offersFor, roleOf, whyEnded, type Me, type MemberWindow, type Offers, type Person, type Role, type SideRead,
+} from "./teamFacts";
 import { BackToTeam, Face, TeamBones, TeamFrame, useLastUse } from "./TeamParts";
 import { useCommissionMode, usePeople, useRoles } from "./useTeamReads";
 
 type OrgId = Id<"organizations">;
-type Window = "role" | "rate" | "remove" | "handOver";
 
 /** One person of the team. `linkValue` is what stood in the address and may be anything. */
 export function MemberPage({ linkValue }: Readonly<{ linkValue: string }>) {
@@ -51,7 +52,8 @@ function OnePerson({ orgId, me, linkValue }: Readonly<{ orgId: OrgId; me: Me; li
   const { t } = useLanguage();
   const { people, whole } = usePeople(orgId);
   const roles = useRoles(orgId);
-  const [opened, setOpened] = useState<Window | null>(null);
+  const [opened, setOpened] = useState<MemberWindow | null>(null);
+  const [ended, setEnded] = useState<ReturnType<typeof whyEnded>>(null);
   const found = people.find((person) => person._id === linkValue);
   // Kept for when they leave while this page, or a window on it, is open.
   const [held, setHeld] = useState(found);
@@ -59,14 +61,30 @@ function OnePerson({ orgId, me, linkValue }: Readonly<{ orgId: OrgId; me: Me; li
   const person = found ?? held;
   if (!person) return whole ? <NotHere orgId={orgId} title={t("CrewUnknown")} note={t("CrewUnknownNote")} /> : <TeamBones rows={3} />;
 
+  const offers = offersFor(me, person);
+  const why = opened && whyEnded(opened, offers);
+  // Closed for good: it must not come back by itself when the action is offered again.
+  if (why) {
+    setOpened(null);
+    setEnded(why);
+  }
+  const open = (next: MemberWindow) => {
+    setEnded(null);
+    setOpened(next);
+  };
   const window = { orgId, person, onClose: () => setOpened(null) };
   const gone = !found && whole;
   return (
     <>
+      {ended && !gone && (
+        <p role="alert" className="font-bold text-(--show-accent-text)">
+          {t(ended)}
+        </p>
+      )}
       {gone ? (
         <NotHere orgId={orgId} title={interpolate(t("CrewLeft"), { name: inText(nameOf(person, t)) })} note={t("CrewLeftNote")} />
       ) : (
-        <Profile orgId={orgId} me={me} person={person} roles={roles} open={setOpened} />
+        <Profile orgId={orgId} me={me} person={person} roles={roles} offers={offers} open={open} />
       )}
       {opened === "role" && <RoleDialog {...window} me={me} roles={roles} />}
       {opened === "rate" && <RateDialog {...window} />}
@@ -94,15 +112,16 @@ type ProfileProps = Readonly<{
   me: Me;
   person: Person;
   roles: SideRead<Role[]>;
-  open: (window: Window) => void;
+  offers: Offers;
+  open: (window: MemberWindow) => void;
 }>;
 
-function Profile({ orgId, me, person, roles, open }: ProfileProps) {
+function Profile({ orgId, me, person, roles, offers, open }: ProfileProps) {
   const { t, locale } = useLanguage();
-  const offers = offersFor(me, person);
   const self = person.userId === me.userId;
   const lost = hasLostRole(person);
   const name = nameOf(person, t);
+  const email = emailLine(person, t);
   const role = typeof roles === "string" ? roles : (roles.find((one) => one._id === person.roleId) ?? "failed");
   return (
     <>
@@ -115,8 +134,12 @@ function Profile({ orgId, me, person, roles, open }: ProfileProps) {
             note={
               <>
                 <bdi>{roleOf(person, t)}</bdi>
-                {locale === "ar" ? "، " : ", "}
-                <bdi>{emailOf(person) ?? t("CrewNoEmail")}</bdi>
+                {email && (
+                  <>
+                    {locale === "ar" ? "، " : ", "}
+                    <bdi>{email}</bdi>
+                  </>
+                )}
               </>
             }
             action={
@@ -156,7 +179,7 @@ function Opens({ open, className, children }: Readonly<{ open: () => void; class
   );
 }
 
-function Rows({ orgId, person, self, offers, open }: Pick<ProfileProps, "orgId" | "person" | "open"> & Readonly<{ self: boolean; offers: Offers }>) {
+function Rows({ orgId, person, self, offers, open }: Omit<ProfileProps, "me" | "roles"> & Readonly<{ self: boolean }>) {
   const { t } = useLanguage();
   const lastUse = useLastUse(useNow())(person.lastSeenAt);
   return (
@@ -172,7 +195,7 @@ function Rows({ orgId, person, self, offers, open }: Pick<ProfileProps, "orgId" 
           {offers.manage && <Opens open={() => open("rate")}>{t("CrewRateChange")}</Opens>}
         </ClosedRow>
       )}
-      <ClosedRow title={t("CrewUse")} summary={lastUse.text}>
+      <ClosedRow title={t("CrewUse")} summary={<span className="inline-block first-letter:uppercase">{lastUse.when}</span>}>
         <p>{t("CrewUseNote")}</p>
       </ClosedRow>
       {offers.handOver && (

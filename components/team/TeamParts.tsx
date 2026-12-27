@@ -88,13 +88,14 @@ const clocks = {
 /** When the workspace was last opened or come back to, in words. Never "online": the time does not prove it. */
 export function useLastUse(now: number) {
   const { t, locale } = useLanguage();
-  return (at: number | undefined): { text: string; recent: boolean } => {
-    if (!at) return { text: t("CrewNeverUsed"), recent: false };
+  /** `text` stands alone; `when` stands under a title that already says what it is. */
+  return (at: number | undefined): { text: string; when: string; recent: boolean } => {
+    if (!at) return { text: t("CrewNeverUsed"), when: t("CrewNeverUsed"), recent: false };
     const ago = Math.max(0, now - at);
-    if (ago < JUST_NOW) return { text: t("CrewUsedNow"), recent: true };
+    const recent = ago < JUST_NOW;
     const [unit, size] = STEPS.find(([, length]) => ago >= length) ?? STEPS[STEPS.length - 1];
-    const when = clocks[locale === "ar" ? "ar" : "en"].format(-Math.floor(ago / size), unit);
-    return { text: interpolate(t("CrewUsed"), { when }), recent: false };
+    const when = recent ? t("CrewUsedNow") : clocks[locale === "ar" ? "ar" : "en"].format(-Math.floor(ago / size), unit);
+    return { text: interpolate(t("CrewUsed"), { when }), when, recent };
   };
 }
 

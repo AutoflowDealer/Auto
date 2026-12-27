@@ -2304,6 +2304,7 @@
         "components/tasks/WorkDialog.tsx",
         "convex/directMessages.ts",
         "convex/memberships.ts",
+        "convex/organizations.ts",
         "convex/orgSettings.ts",
         "convex/roles.ts",
         "convex/subscriptions.ts",

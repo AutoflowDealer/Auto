@@ -114,7 +114,8 @@ function AddForm({ orgId, me, roles, seats, onClose, onTyping }: Props & Readonl
     setTried(true);
     if (!EMAIL.test(email) || !firstName || !lastName || !chosen) return false;
     await createAccount({ orgId, firstName, lastName, email, roleId: chosen._id });
-    return interpolate(t("CrewNewDone"), { name: inText(`${firstName} ${lastName}`) });
+    // A login that exists keeps the name it has, which may not be the typed one.
+    return interpolate(t("CrewNewDone"), { name: inText(hasLogin ? email : `${firstName} ${lastName}`) });
   }
   return (
     <SettingsDialog

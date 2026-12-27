@@ -1,9 +1,9 @@
 /** SCRUM-1207: the Team page. What it may count, and to whom it offers what. */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import TeamPage from "@/app/(dashboard)/[orgId]/team/page";
 import {
-  as, button, change, khaled, pageText, person, plain, rami, role, roles, samer, seats, server, startAgain, team, words,
+  as, button, change, fill, khaled, pageText, person, plain, press, rami, role, roles, samer, seats, server, startAgain, team, words,
 } from "./__fixtures__/teamKit";
 
 vi.mock("convex/react", async () => (await import("./__fixtures__/teamKit")).convexReact);
@@ -100,6 +100,15 @@ describe("who is offered what", () => {
     expect(button(words.EditPermissions)).toBeNull();
     expect(names()).toHaveLength(3);
   });
+
+  test("an owner's sync of the ready roles is sent as before, and says which roles changed", async () => {
+    server.search = "tab=roles";
+    server.answers["memberships:syncRolePermissionsToTemplate"] = () => Promise.resolve({ changes: [{ name: "SALES" }] });
+    render(<TeamPage />);
+    press(words.SyncRolePermissions);
+    await waitFor(() => expect(server.said).toEqual([fill(words.SyncRolePermissionsDone, { count: "1", roles: "SALES" })]));
+    expect(server.sent).toEqual([["memberships:syncRolePermissionsToTemplate", { orgId: "org-a" }]]);
+  });
 });
 
 describe("the seats", () => {
@@ -141,11 +150,35 @@ describe("the list", () => {
     expect(pageText()).not.toContain("UNKNOWN");
   });
 
+  test("who gets no leads by themselves is marked, and nobody else", () => {
+    team(rami, khaled, { ...samer, excludeFromLeadAutoAssignment: true });
+    render(<TeamPage />);
+    expect(row("Samer").textContent).toContain(words.CrewNoLeads);
+    expect(row("Khaled").textContent).not.toContain(words.CrewNoLeads);
+  });
+
   test("a made-up address is not shown as an email", () => {
     team({ ...rami, userEmail: "no-email-user_1@autoflow.local" }, khaled);
     render(<TeamPage />);
     expect(row("Rami").textContent).toContain(words.CrewNoEmail);
     expect(pageText()).not.toContain("autoflow.local");
+  });
+
+  test("a login without a name is listed as that, and nothing about it is said twice", () => {
+    const madeUp = "no-email-user_1@autoflow.local";
+    team(rami, { ...khaled, userName: madeUp, userEmail: madeUp }, { ...samer, userName: "samer@example.test", userEmail: "samer@example.test" });
+    render(<TeamPage />);
+    expect(names()).toEqual(["Rami Haddad", words.CrewNoName, "samer@example.test"]);
+    expect(row(words.CrewNoName).textContent?.split(words.CrewNoEmail)).toHaveLength(2);
+    expect(row("samer@").textContent?.split("samer@example.test")).toHaveLength(2);
+  });
+
+  test("a list of one has nothing to search or order", () => {
+    team(rami);
+    render(<TeamPage />);
+    expect(names()).toEqual(["Rami Haddad"]);
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
   });
 
   test("search and roles narrow it, and nobody found says so with a way back", () => {

@@ -61,9 +61,10 @@ const teamMessages = defineBilingualMessages({
   CrewShowAll: ["Show everyone", "اعرض الكل"],
   CrewYou: ["you", "إنت"],
   CrewNoEmail: ["No email recorded", "ما في إيميل مسجّل"],
+  CrewNoName: ["No name", "بلا اسم"],
   CrewRoleDeleted: ["Role was deleted", "دوره انحذف"],
   CrewNoLeads: ["Gets no leads automatically", "ما بيوصله مهتمين تلقائياً"],
-  CrewUsedNow: ["Last used just now", "آخر استخدام قبل شوي"],
+  CrewUsedNow: ["just now", "قبل شوي"],
   CrewUsed: ["Last used {when}", "آخر استخدام {when}"],
   CrewNeverUsed: ["No use recorded yet", "ما في استخدام مسجّل لسا"],
 
@@ -151,8 +152,8 @@ const teamMessages = defineBilingualMessages({
   CrewRoleNew: ["New role", "الدور الجديد"],
   CrewRoleNeed: ["Choose a role.", "اختار دور."],
   CrewRoleHint: [
-    "Only an owner can give these: {list}. They allow something you are not allowed yourself.",
-    "هدول بس المالك بيقدر يعطيهم: {list}. فيهم صلاحية مش معك.",
+    "You cannot give these: {list}. They allow something you are not allowed yourself. An owner can give them.",
+    "هدول ما بتقدر تعطيهم: {list}. فيهم صلاحية مش معك. المالك بيقدر يعطيهم.",
   ],
   CrewRoleNoneLeft: ["There is no other role you can give.", "ما في دور ثاني بتقدر تعطيه."],
   CrewRolesReading: ["Reading the roles", "عم نقرأ الأدوار"],
@@ -204,6 +205,12 @@ const teamMessages = defineBilingualMessages({
     "المهتمين والمهام والصفقات بتضل باسمه وما بتتحوّل لحدا. حوّل المفتوح منها أول.",
   ],
   CrewRemoveUndo: ["This cannot be undone here. To come back, they have to be added again.", "ما في رجعة من هون. إذا بدك يرجع، لازم تضيفه من جديد."],
+  CrewRemoveWorkSelf: [
+    "Your leads, tasks and deals keep your name and are not handed to anyone. Hand over what is open first.",
+    "المهتمين والمهام والصفقات بتضل باسمك وما بتتحوّل لحدا. حوّل المفتوح منها أول.",
+  ],
+  CrewRemoveLoginSelf: ["If this is your only dealership, your login is deleted too.", "إذا هاد معرضك الوحيد، حسابك بينحذف كمان."],
+  CrewRemoveUndoSelf: ["This cannot be undone here. To come back, someone has to add you again.", "ما في رجعة من هون. إذا بدك ترجع، لازم حدا يضيفك من جديد."],
   CrewRemoveOk: ["Remove", "شيل"],
   CrewRemoved: ["{name} was removed from the team.", "{name} انشال من الفريق."],
 
@@ -237,7 +244,10 @@ const teamMessages = defineBilingualMessages({
   CrewNewEmailNeed: ["Write an email like name@example.com.", "اكتب إيميل مثل name@example.com."],
   CrewNewFirstNeed: ["Write the first name.", "اكتب الاسم الأول."],
   CrewNewLastNeed: ["Write the family name.", "اكتب اسم العائلة."],
-  CrewNewKnown: ["This email already has a login, and it will be used.", "هالإيميل إله حساب من قبل، ورح نستعمله."],
+  CrewNewKnown: [
+    "This email already has a login. We will use it, and a name it already has stays.",
+    "هالإيميل إله حساب من قبل. رح نستعمله، وإذا إله اسم بضل زي ما هو.",
+  ],
   CrewNewOk: ["Add to the team", "ضيفه للفريق"],
   CrewNewDone: ["{name} is on the team now.", "{name} صار بالفريق."],
   CrewNewFull: ["There is no room for another person", "ما في مكان لشخص زيادة"],

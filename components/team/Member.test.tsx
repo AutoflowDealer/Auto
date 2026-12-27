@@ -1,4 +1,4 @@
-/** SCRUM-1207 and SCRUM-674: one person's page. Nobody is offered what the server refuses for him. */
+/** SCRUM-1207 and SCRUM-674: one person's page. Nobody is offered what the server refuses them. */
 import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -53,10 +53,10 @@ describe("who is offered what, by the server's own rules", () => {
   test.each([
     ["an owner, on someone else", rami, khaled, ["message", "role", "rate", "leads", "remove", "handOver"], null],
     ["an owner, on another owner", rami, nada, ["message", "role", "rate", "leads", "remove"], null],
-    ["an owner, on himself", rami, rami, ["rate", "leads"], words.CrewWhyOwnOwner],
+    ["an owner, on themselves",rami, rami, ["rate", "leads"], words.CrewWhyOwnOwner],
     ["a manager, on a seller", khaled, samer, ["message", "role", "rate", "leads", "remove"], null],
     ["a manager, on an owner", khaled, rami, ["message", "rate", "leads"], words.CrewWhyOwner],
-    ["a manager, on himself", khaled, khaled, ["rate", "leads", "remove"], words.CrewWhyOwnRole],
+    ["a manager, on themselves",khaled, khaled, ["rate", "leads", "remove"], words.CrewWhyOwnRole],
   ] as const)("%s", async (_, me, who, actions, why) => {
     team(rami, khaled, samer, nada);
     as(me);
@@ -123,6 +123,13 @@ describe("what the page says about them", () => {
   test("a rate of 0 is said as none, for the server does not tell the two apart", async () => {
     await open("m-khaled");
     expect(pageText()).toContain(words.CrewRateNone);
+  });
+
+  test("the last use is said without its own title again", async () => {
+    team(rami, khaled, { ...samer, lastSeenAt: Date.now() - 3 * 3_600_000 });
+    await open("m-samer");
+    const row = [...document.querySelectorAll("summary")].find((one) => one.textContent?.startsWith(words.CrewUse));
+    expect(row?.textContent).toBe(`${words.CrewUse}3 hours ago`);
   });
 
   test("whether the rate is used is said only when the server tells how commissions are worked out", async () => {

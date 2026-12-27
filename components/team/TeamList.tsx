@@ -7,7 +7,7 @@ import { useNow } from "@/components/page-kit/When";
 import { NativeSelect } from "@/components/tasks/TaskFields";
 import type { Id } from "@/convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
-import { emailOf, hasLostRole, nameOf, roleOf, SORTS, sorted, type Me, type Person, type Sort } from "./teamFacts";
+import { emailLine, emailOf, hasLostRole, nameOf, roleOf, SORTS, sorted, type Me, type Person, type Sort } from "./teamFacts";
 import { Face, useLastUse } from "./TeamParts";
 
 const pressed = "aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-(--show-page)";
@@ -30,7 +30,7 @@ function Dot({ tone }: Readonly<{ tone: "good" | "amber" | "idle" }>) {
 function Row({ orgId, me, person, now, said: { t } }: Readonly<{ orgId: string; me: Me; person: Person; now: number; said: Wording }>) {
   const lastUse = useLastUse(now)(person.lastSeenAt);
   const lost = hasLostRole(person);
-  const email = emailOf(person);
+  const email = emailLine(person, t);
   return (
     <li className="border-b">
       <Link
@@ -44,7 +44,11 @@ function Row({ orgId, me, person, now, said: { t } }: Readonly<{ orgId: string; 
               <bdi>{nameOf(person, t)}</bdi>{" "}
               {person.userId === me.userId && <span className="font-medium text-muted-foreground">({t("CrewYou")})</span>}
             </span>
-            <span className="block text-[0.9375rem] text-muted-foreground">{email ? <bdi>{email}</bdi> : t("CrewNoEmail")}</span>
+            {email && (
+              <span className="block text-[0.9375rem] text-muted-foreground">
+                <bdi>{email}</bdi>
+              </span>
+            )}
           </span>
           <span className="min-w-0 text-[0.9375rem]">
             <span className="block">
@@ -80,7 +84,9 @@ export function TeamList({ orgId, me, people, whole, said }: Readonly<{
   const roles = [...new Map(people.map((person) => [person.roleId, roleOf(person, t)]))];
   // The last person of a role may leave while it is chosen.
   const role = roles.some(([id]) => id === picked) ? picked : null;
-  const wanted = lookedUp(search);
+  const several = people.length > 1;
+  // What was typed stops counting when the field goes: nobody could clear it.
+  const wanted = several ? lookedUp(search) : "";
   const matches = people.filter(
     (person) =>
       (!role || person.roleId === role) &&
@@ -90,44 +96,46 @@ export function TeamList({ orgId, me, people, whole, said }: Readonly<{
   const countOf = (id: Id<"roles"> | null) => (id ? people.filter((person) => person.roleId === id).length : people.length);
   return (
     <section aria-label={t("CrewTitle")}>
-      <div className="mb-4 flex flex-wrap items-center gap-2.5">
-        <input
-          type="search"
-          aria-label={t("CrewSearch")}
-          placeholder={t("CrewSearch")}
-          // "auto" reads an empty field as left to right and puts the Arabic hint on the wrong side.
-          dir={search ? "auto" : undefined}
-          autoComplete="off"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          className="min-h-11 min-w-0 flex-[1_1_230px] rounded-full border border-input bg-(--show-page) px-[18px] py-1.5 placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text) @min-[640px]:max-w-[340px]"
-        />
-        {roles.length > 1 && (
-          <div role="group" aria-label={t("CrewByRole")} className="flex min-w-0 flex-wrap gap-2">
-            {pills.map(([id, label]) => (
-              <button
-                key={id ?? "all"}
-                type="button"
-                aria-pressed={role === id}
-                onClick={() => setPicked(id)}
-                className={cn(outlineButton, pressed, "gap-2 px-4")}
-              >
-                {/* The space is for whoever hears the name: "Sales 2", not "Sales2". */}
-                {label} {whole && <span className="font-medium opacity-70">{countOf(id)}</span>}
-              </button>
-            ))}
-          </div>
-        )}
-        <div className="@min-[720px]:ms-auto">
-          <NativeSelect
-            aria-label={t("CrewSort")}
-            value={sort}
-            onChange={(value) => setSort(SORTS.find((one) => one === value) ?? "joined")}
-            options={SORTS.map((one) => [one, t(`CrewSort_${one}`)] as const)}
-            className="min-h-11 w-full rounded-full border border-(--show-pill) bg-(--show-page) ps-4 py-1 font-bold focus-visible:outline-2 focus-visible:outline-(--show-accent-text) dark:[color-scheme:dark]"
+      {several && (
+        <div className="mb-4 flex flex-wrap items-center gap-2.5">
+          <input
+            type="search"
+            aria-label={t("CrewSearch")}
+            placeholder={t("CrewSearch")}
+            // "auto" reads an empty field as left to right and puts the Arabic hint on the wrong side.
+            dir={search ? "auto" : undefined}
+            autoComplete="off"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            className="min-h-11 min-w-0 flex-[1_1_230px] rounded-full border border-input bg-(--show-page) px-[18px] py-1.5 placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text) @min-[640px]:max-w-[340px]"
           />
+          <div className="@min-[640px]:ms-auto">
+            <NativeSelect
+              aria-label={t("CrewSort")}
+              value={sort}
+              onChange={(value) => setSort(SORTS.find((one) => one === value) ?? "joined")}
+              options={SORTS.map((one) => [one, t(`CrewSort_${one}`)] as const)}
+              className="min-h-11 w-full rounded-full border border-(--show-pill) bg-(--show-page) ps-4 py-1 font-bold focus-visible:outline-2 focus-visible:outline-(--show-accent-text) dark:[color-scheme:dark]"
+            />
+          </div>
+          {roles.length > 1 && (
+            <div role="group" aria-label={t("CrewByRole")} className="flex min-w-0 basis-full flex-wrap gap-2">
+              {pills.map(([id, label]) => (
+                <button
+                  key={id ?? "all"}
+                  type="button"
+                  aria-pressed={role === id}
+                  onClick={() => setPicked(id)}
+                  className={cn(outlineButton, pressed, "gap-2 px-4")}
+                >
+                  {/* The space is for whoever hears the name: "Sales 2", not "Sales2". */}
+                  {label} {whole && <span className="font-medium opacity-70">{countOf(id)}</span>}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
-      </div>
+      )}
       <ul className="border-t">
         {sorted(matches, sort, t, locale).map((person) => (
           <Row key={person._id} orgId={orgId} me={me} person={person} now={now} said={said} />

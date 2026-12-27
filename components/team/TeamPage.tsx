@@ -34,6 +34,8 @@ function Team({ orgId, me }: Pick<Shared, "orgId" | "me">) {
   const [adding, setAdding] = useState(false);
   const manage = me.permissions.includes(P.MANAGE_USERS);
   const seats = useSeats(orgId, manage);
+  // Closed for good: it must not come back by itself when adding is allowed again.
+  if (adding && !manage) setAdding(false);
   return (
     <>
       <TeamFrame title={t("CrewTitle")} failed={t("CrewFailed")}>

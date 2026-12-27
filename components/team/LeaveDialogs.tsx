@@ -33,9 +33,9 @@ export function RemoveDialog({ orgId, person, self, onClose }: Props & Readonly<
     >
       <ul className="list-disc space-y-1.5 ps-5 sm:col-span-full">
         <li>{t(self ? "CrewRemoveAccessSelf" : "CrewRemoveAccess")}</li>
-        <li>{t("CrewRemoveWork")}</li>
-        <li>{t("CrewRemoveLogin")}</li>
-        <li className="font-bold">{t("CrewRemoveUndo")}</li>
+        <li>{t(self ? "CrewRemoveWorkSelf" : "CrewRemoveWork")}</li>
+        <li>{t(self ? "CrewRemoveLoginSelf" : "CrewRemoveLogin")}</li>
+        <li className="font-bold">{t(self ? "CrewRemoveUndoSelf" : "CrewRemoveUndo")}</li>
       </ul>
     </SettingsDialog>
   );

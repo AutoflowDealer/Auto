@@ -103,12 +103,26 @@ test("a team that fills up while someone types keeps what was typed, and says it
   expect(pageText()).toContain(words.CrewNewFilled);
 });
 
-test("a manager is offered no role he could not give", () => {
+test("a manager is offered no role they could not give", () => {
   as(khaled);
   open();
   expect(dialog().getAllByRole("radio").map((radio) => plain(radio.closest("label")?.textContent))).toEqual(["Owner", "Manager"]);
-  // A ready Sales role holds rights to ask for approvals that a ready Manager role does not.
-  expect(pageText()).toContain("Only an owner can give these: Dealer principal, Sales, Cashier.");
+  // A ready Sales role holds rights to ask for approvals that a ready Manager role does not. Someone else who
+  // holds them could give it, so the page does not say that only an owner can.
+  expect(pageText()).toContain("You cannot give these: Dealer principal, Sales, Cashier.");
+  expect(pageText()).not.toContain("Only an owner");
+});
+
+test("the window closes when adding people is no longer allowed, and does not come back by itself", async () => {
+  as(khaled);
+  open();
+  as(khaled, ["view:users"]);
+  await change({});
+  await isClosed();
+  expect(pageText()).toContain(words.CrewViewOnly);
+  as(khaled);
+  await change({});
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("an address that has a login fills the names, but not over a typed one, nor for an address since changed", async () => {
@@ -129,4 +143,15 @@ test("an address that has a login fills the names, but not over a typed one, nor
   expect(field(words.CrewNewFirst).value).toBe("Leen");
   expect(field(words.CrewNewLast).value).toBe("Aziz");
   expect(pageText()).toContain(words.CrewNewKnown);
+});
+
+test("a login that exists keeps its own name, so the result names the address and not the typed name", async () => {
+  vi.useFakeTimers();
+  server.answers["memberships:checkEmailExists"] = async () => ({ exists: true, firstName: "Leen", lastName: "Aziz" });
+  open();
+  fillIn();
+  await act(async () => vi.advanceTimersByTime(700));
+  await act(async () => press(words.CrewNewOk));
+  expect(added()).toEqual([one]);
+  expect(server.said.map(plain)).toEqual(["lina@example.test is on the team now."]);
 });

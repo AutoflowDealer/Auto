@@ -27,8 +27,15 @@ export const roleOf = (person: Person, t: T) => (hasLostRole(person) ? t("CrewRo
 const MADE_UP_EMAIL = /^no-email-.*@autoflow\.local$/i;
 export const emailOf = (person: Person): string | null =>
   !person.userEmail || MADE_UP_EMAIL.test(person.userEmail) ? null : person.userEmail;
-/** A login without a name is listed by its email, which may be the made-up one. */
-export const nameOf = (person: Person, t: T) => (MADE_UP_EMAIL.test(person.userName) ? t("CrewNoEmail") : person.userName);
+/** The server gives a login without a name its email as the name, and that may be the made-up one. */
+export const nameOf = (person: Person, t: T) => (MADE_UP_EMAIL.test(person.userName) ? t("CrewNoName") : person.userName);
+/** The line under the name: the email, unless it already stands as the name. */
+export const emailLine = (person: Person, t: T): string | null => {
+  const email = emailOf(person);
+  return email === person.userName ? null : (email ?? t("CrewNoEmail"));
+};
+/** For the small caption under a face. */
+export const shortNameOf = (person: Person, t: T) => (MADE_UP_EMAIL.test(person.userName) ? t("CrewNoName") : person.userName.trim().split(/\s+/)[0]);
 
 /** The main things a role allows, in the order they are read out. Everything else is on the roles page. */
 const ABILITIES = [
@@ -74,7 +81,7 @@ export const rolesBelowOwner = (roles: readonly Role[]) => roles.filter((role) =
 export type WhyNot = "CrewWhyOwnOwner" | "CrewWhyOwnRole" | "CrewWhyOwner" | "CrewWhyRoleGone";
 /** What the server would let me do to this person. A reason stands in for an action that is not offered. */
 export type Offers = {
-  /** The rate and the leads: anyone who manages the team, for anyone on it. */
+  /** The rate and the leads. */
   manage: boolean;
   role: true | WhyNot | null;
   remove: true | WhyNot | null;
@@ -93,6 +100,17 @@ export function offersFor(me: Me, person: Person): Offers {
   if (theyOwn && !iOwn) return { manage, role: "CrewWhyOwner", remove: "CrewWhyOwner", handOver };
   if (self) return { manage, role: "CrewWhyOwnRole", remove: true, handOver };
   return { manage, role: lost ? "CrewWhyRoleGone" : true, remove: true, handOver };
+}
+
+export type MemberWindow = "role" | "rate" | "remove" | "handOver";
+
+/** Why an open window may not stay: its action stopped being offered. Null while it may. */
+export function whyEnded(opened: MemberWindow, offers: Offers): WhyNot | "CrewRefAllowed" | null {
+  // Handing over ends its own offer by succeeding, so its window waits for the server's answer.
+  if (opened === "handOver") return null;
+  const offer = opened === "rate" ? offers.manage : offers[opened];
+  if (offer === true) return null;
+  return offer || "CrewRefAllowed";
 }
 
 /** A typed rate, or why it is not one. What is stored comes back exactly when its text was left alone. */
