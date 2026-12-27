@@ -11,15 +11,21 @@ import { logMetaAdsFailure } from "./metaConnectionErrors";
 import { findConnection } from "./metaConnectionInternal";
 import { accountReports } from "./metaSpend";
 
-function evidenceFor(reports: Awaited<ReturnType<typeof accountReports>>, signal: Signal): Context {
-  const campaign = reports.flatMap(r => r.report?.campaigns ?? []).find(c => c.id === signal.campaignId);
+type Campaign = NonNullable<Awaited<ReturnType<typeof accountReports>>[number]["report"]>["campaigns"][number];
+type EvidenceReport = { report: { since: string; until: string; campaigns: Pick<Campaign, "id" | "ads" | "conversations" | "attribution">[] } | null };
+export function evidenceFor(reports: EvidenceReport[], signal: Signal): Context {
+  const report = reports.find(r => r.report?.campaigns.some(c => c.id === signal.campaignId))?.report;
+  if (!report || report.until !== signal.until) return {};
+  const campaign = report.campaigns.find(c => c.id === signal.campaignId);
   const ad = campaign?.ads?.length === 1 ? campaign.ads[0] : undefined;
   const enumValue = (value?: string) => value && /^[A-Z_]{2,48}$/.test(value) ? value : undefined;
   return {
     delivery: enumValue(ad?.settings.set_destination_type),
     optimization: enumValue(ad?.settings.set_optimization_goal),
-    impressions: ad?.metrics.impressions, linkClicks: ad?.metrics.inline_link_clicks,
-    conversations: campaign?.conversations ?? undefined,
+    ...(report.since === signal.since ? {
+      impressions: ad?.metrics.impressions, linkClicks: ad?.metrics.inline_link_clicks,
+      conversations: campaign?.conversations ?? undefined,
+    } : {}),
     ...(campaign?.attribution?.since === signal.since ? {
       qualified: campaign.attribution.qualified, leads: campaign.attribution.leads,
     } : {}),

@@ -4,6 +4,7 @@ import type { Id } from "../_generated/dataModel";
 import { adsModules } from "../../test-utils/metaAdsFixtures";
 import { adsGraph, connectedAdsOrg, ours, OUR_PAGE } from "../../test-utils/metaOwnershipFixtures";
 import { campaignSignals, dailyPicks } from "./adSignals";
+import { evidenceFor } from "./dailyAdvice";
 import { explain, writingRequest } from "./adExplanation";
 
 const modules = adsModules(import.meta.glob("../**/*.*s"));
@@ -43,11 +44,21 @@ test("CRM comparisons use only tracked spend and dates, preferring qualification
   expect(new Set(selected.map(s => s.campaignId)).size).toBe(3);
 });
 
+test("AI never compares an incomplete CRM cohort with full-window delivery", () => {
+  const since = "2026-12-18";
+  const campaign = { ...bloom[2], ads: undefined, attribution: {
+    since, leads: 5, qualified: 1, qualificationRate: 20, sales: null, costPerSaleMinor: null, costPerQualifiedMinor: 200,
+  } };
+  const reports = [{ report: { ...window, campaigns: [campaign] } }];
+  expect(evidenceFor(reports, { ...picks[0], kind: "qualification", since })).toEqual({ leads: 5, qualified: 1 });
+  expect(evidenceFor(reports, picks[0])).toEqual({ conversations: 2 });
+});
+
 function modelText() {
   return JSON.stringify(Object.fromEntries(picks.map(({ kind }) => {
     const { vocabulary } = JSON.parse(writingRequest(picks).user).find((s: { kind: string }) => s.kind === kind);
     const copy = (v: { why: string[]; check: string[] }) => ({ why: v.why[0], check: v.check[0], review: "Spend $9000" });
-    return [kind, { experiment: "model", en: copy(vocabulary.en), ar: copy(vocabulary.ar) }];
+    return [kind, { experiment: kind === "expensive" ? "model" : "appointment", en: copy(vocabulary.en), ar: copy(vocabulary.ar) }];
   })));
 }
 
@@ -101,6 +112,7 @@ test("local 08:00 gate, daily claim, one retry, fenced completion and read-time 
   expect(await manual("2026-12-26")).toBeNull();
   vi.setSystemTime(morning);
   expect(first?.items).toHaveLength(2);
+  expect(first?.evidence.map(row => row.conversations)).toEqual([2, 15]);
   expect(await claim()).toBeNull();
   expect(await read()).toHaveLength(2);
   vi.setSystemTime(morning + 3600_000);

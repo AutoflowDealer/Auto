@@ -178,7 +178,9 @@ test("full-period metrics and ad settings are verified separately and never repl
   await s.owner.mutation(api.ads.metaOwnershipCheck.confirmIdentity, { orgId, pageId: OUR_PAGE });
   const rows = [spendRow("9001", "1.20", "2026-12-23", "2"), spendRow("9001", "2.80")];
   let wrong = false;
-  const calls = adsGraph({ "1001": [{ ...ours("9001"), campaign_id: "71" }, theirs("9101")] }, ({ url }) => {
+  let throttle = false;
+  const foreign = { ...theirs("9101"), campaign_id: "72" };
+  const calls = adsGraph({ "1001": [{ ...ours("9001"), campaign_id: "71" }, foreign] }, ({ url }) => {
     if (url.pathname.endsWith("/act_1001")) return { body: { account_id: "1001", currency: "USD", timezone_name: "UTC" } };
     if (url.pathname.endsWith("/9001")) return { body: {
       id: "9001", account_id: "1001", adset_id: "12", campaign_id: "71", effective_status: "ACTIVE",
@@ -190,6 +192,7 @@ test("full-period metrics and ad settings are verified separately and never repl
     } };
     if (!url.pathname.endsWith("/insights")) return;
     if (url.searchParams.has("time_increment")) return { body: { data: rows } };
+    if (throttle && url.searchParams.has("breakdowns")) return { status: 429, body: { error: { code: 4 } } };
     return { body: { data: [{ ...rows[0], ad_id: wrong ? "9101" : "9001", date_start: "2026-11-27",
       date_stop: "2026-12-24", spend: "4.00", impressions: "100", reach: "65", frequency: "1.538462",
       clicks: "20", publisher_platform: "facebook", video_play_actions: [{ value: "18" }] }] } };
@@ -207,6 +210,18 @@ test("full-period metrics and ad settings are verified separately and never repl
     platforms: [{ name: "facebook", spendMinor: 400, impressions: 100, clicks: 20, starts: 2 }] }] });
   expect(JSON.stringify(campaign)).not.toContain("SECRET");
   expect(calls.some(c => c.url.href.includes("9101"))).toBe(false);
+  foreign.campaign_id = "71";
+  vi.setSystemTime(moment + 500);
+  expect(await sync()).toBe(true);
+  expect((await read())?.ads?.[0]).toMatchObject({ settings: {}, metrics: { reach: 65 } });
+  expect((await read())?.ads?.[0].settings).toEqual({});
+  foreign.campaign_id = "72";
+  throttle = true;
+  vi.setSystemTime(moment + 1000);
+  expect(await sync()).toBe(true);
+  expect(calls.at(-1)?.url.searchParams.get("breakdowns")).toBe("publisher_platform");
+  expect((await read())?.ads).toBeUndefined();
+  throttle = false;
   wrong = true;
   vi.setSystemTime(moment + 2000);
   expect(await sync()).toBe(true);

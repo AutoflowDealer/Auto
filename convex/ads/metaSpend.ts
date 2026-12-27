@@ -92,8 +92,9 @@ export const syncAccount = internalAction({
         const campaign = links.get(ad.adId);
         links.set(ad.adId, campaign === undefined || campaign === ad.campaignId ? ad.campaignId : "");
       }
+      const shared = new Set(ads.value.filter(ad => !links.get(ad.adId)).map(ad => ad.campaignId ?? "*"));
       const details = await readAdDetails(opened.token, { accountId: metaAccountId, currency, window }, rows,
-        links, Math.min(deadline, Date.now() + 75_000), canRead).catch(error => {
+        links, shared, Math.min(deadline, Date.now() + 75_000), canRead).catch(error => {
         logMetaAdsFailure("Meta ad details unavailable", error);
         return undefined;
       });

@@ -371,6 +371,7 @@ function platformTotals(rows: NonNullable<ReturnType<typeof periodRow>>[], detai
 
 // Optional enrichment never substitutes account-wide figures. Reach and frequency are read once per full window.
 export async function readAdDetails(token: string, scope: DetailScope, daily: DailySpend[], links: Map<string, string>,
+  shared: Set<string>,
   deadline: number, canRead: () => Promise<boolean>): Promise<AdDetail[] | undefined> {
   const ads = verifiedTotals(daily, links);
   if (!ads.length || ads.length > 20 || !/^\d+$/.test(scope.accountId)) return undefined;
@@ -389,9 +390,12 @@ export async function readAdDetails(token: string, scope: DetailScope, daily: Da
       if (matches.length === 1 && matches[0].minor === ad.spendMinor) readMetrics(matches[0].row, ad);
     }
     const platforms = await read(["impressions", "clicks"], true);
-    if (platforms.kind === "ok") for (const ad of ads) platformTotals(platforms.value, ad);
+    if (platforms.kind === "ok") {
+      for (const ad of ads) platformTotals(platforms.value, ad);
+    } else if (platforms.kind === "lost" || platforms.reasonCode === "throttled") return undefined;
   } else if (result.kind === "lost" || result.reasonCode === "throttled") return undefined;
   for (const ad of ads) {
+    if (shared.has(ad.metaCampaignId) || shared.has("*")) continue;
     if (Date.now() >= deadline || !(await canRead())) return undefined;
     const settings = await getJson(graphUrl("/" + ad.adId, { fields: settingsFields }), token, true);
     if (settings.kind === "ok") adSettings(settings.value, scope.accountId, ad);
