@@ -225,7 +225,7 @@ export const RUNNER_FINGERPRINTS = [
   },
   {
     "name": "NAVIGATION_PERMISSION_UNIVERSE",
-    "hash": "c9a647dbcdd77f73996ea8e7251490b5cb263e009cff9d0ac09f2b56d7d602f1"
+    "hash": "95e7cbc32adb4ba90390014b7cf7fcd110efc3a32a2d1fb2bda63d5acd0ede33"
   },
   {
     "name": "assertAdditionalReceivable",

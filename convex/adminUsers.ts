@@ -3,7 +3,7 @@ import { paginationOptsValidator } from "convex/server";
 import { query, action, internalQuery } from "./_generated/server";
 import { mutation, internalMutation } from "./functions";
 import { internal } from "./_generated/api";
-import { requireSuperAdmin } from "./utils/tenancy";
+import { requireOwnedRow, requireSuperAdmin } from "./utils/tenancy";
 import { throwAppError, AppErrorCode } from "./utils/errors";
 import { logAdminAction } from "./adminAudit";
 import { notifyUser } from "./utils/notifications";
@@ -160,8 +160,8 @@ export const changeUserRole = mutation({
       .unique();
     if (!membership) throwAppError(AppErrorCode.MEMBER_NOT_FOUND, "Membership not found.");
 
-    const newRole = await ctx.db.get(args.roleId);
-    if (!newRole || newRole.orgId !== args.orgId) {
+    const newRole = await requireOwnedRow(ctx, args.orgId, "roles", args.roleId, "Role does not belong to this organization.");
+    if (newRole.isDeleted) {
       throwAppError(AppErrorCode.ROLE_NOT_FOUND, "Role does not belong to this organization.");
     }
 

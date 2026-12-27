@@ -37,6 +37,21 @@ async function seedOrgWithVehicle(t: ReturnType<typeof convexTestWithComponents>
   return { orgId, vehicleId, asAdmin: t.withIdentity({ subject: "dev_1" }), asMember: t.withIdentity({ subject: "member_1" }) };
 }
 
+test("SCRUM-1218: a raw edit to a seeded role records the explicit decision", async () => {
+  const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
+  const { orgId, asAdmin } = await seedOrgWithVehicle(t);
+  const roleId = await t.run(ctx => ctx.db.insert("roles", {
+    orgId, name: "Legacy", permissions: ["manage:test_drives"],
+    appliedRoleMigrations: ["older"],
+  }));
+  await asAdmin.mutation(api.adminData.adminUpdateRecord, {
+    table: "roles", id: roleId, patch: { name: "RECEPTION", isSystemOwnerRole: false, permissions: [] },
+  });
+  expect(await t.run(ctx => ctx.db.get(roleId))).toMatchObject({
+    permissions: [], appliedRoleMigrations: ["older", "test-drive-permission-2026-12-27"],
+  });
+});
+
 test("SCRUM-908: raw role saves preserve migration provenance and refuse marker changes", async () => {
   const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
   const { orgId, asAdmin } = await seedOrgWithVehicle(t);

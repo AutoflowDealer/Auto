@@ -80,6 +80,7 @@ describe("vehicles page reads, by default role", () => {
     ["view:vehicles"],
     ["view:vehicles", "create:sales"],
     ["view:vehicles", "edit:sales"],
+    ["view:vehicles", "manage:test_drives"],
     ["view:vehicles", "view:customers"],
     ["view:vehicles", "view:users"],
   ])("a custom role with %s %s is refused exactly what the table says", async (...permissions) => {

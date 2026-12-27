@@ -1,0 +1,63 @@
+{
+  "id": "reception-test-drive-without-sales-writes",
+  "domain": "permission",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "RECEPTION",
+        "org": "A"
+      },
+      "action": "test_drives.create",
+      "input": {
+        "startTime": 100
+      }
+    },
+    {
+      "actor": {
+        "role": "RECEPTION",
+        "org": "A"
+      },
+      "action": "test_drives.complete",
+      "input": {
+        "endTime": 200
+      }
+    },
+    {
+      "actor": {
+        "role": "RECEPTION",
+        "org": "A"
+      },
+      "action": "test_drives.remove",
+      "input": {}
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step2.endTime",
+      "value": 200
+    },
+    {
+      "observable": "step3.refusalCode",
+      "value": "FORBIDDEN"
+    }
+  ],
+  "matrixRow": "SCRUM1218-drive-reception",
+  "impl": {
+    "file": "convex/test_drives.test.ts",
+    "testName": "reception can log and complete a test drive without any sales write permission"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "drive-reception-1218",
+    "firstSeen": "2026-12-27"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-1218#c28242",
+      "digest": "90b8a6bd72b0d6adb6388170a95d824bbf15348f557cd5d890963b4da5f5a7a0"
+    }
+  ],
+  "fingerprint": "09b982f6013aa9b2e1311aa7ac9e9ff07bc7a0643254ae165aa34af8c573d5c0"
+}

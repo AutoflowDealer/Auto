@@ -1,7 +1,8 @@
-import { v, ConvexError } from "convex/values";
+import { assertActiveRole, isDriveTemplateName, markDriveRoleReviewed } from "./utils/testDriveRoles";
+import { v, ConvexError, type Infer } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
-import { requireTenantAuth, requireOwner } from "./utils/tenancy";
+import { requireOwnedRow, requireTenantAuth, requireOwner } from "./utils/tenancy";
 import {
   PERMISSIONS,
   assertRoleMayBeStored,
@@ -36,7 +37,8 @@ export const list = query({
     orgId: v.id("organizations"),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_USERS]);
+    const auth = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_USERS]);
+    assertActiveRole(auth.role, args.orgId);
 
     const roles = await ctx.db
       .query("roles")
@@ -55,10 +57,11 @@ export const get = query({
     roleId: v.id("roles"),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_USERS]);
+    const auth = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_USERS]);
+    assertActiveRole(auth.role, args.orgId);
 
-    const role = await ctx.db.get(args.roleId);
-    if (!role || role.isDeleted || role.orgId !== args.orgId) {
+    const role = await requireOwnedRow(ctx, args.orgId, "roles", args.roleId, "Role not found in this organization.");
+    if (role.isDeleted) {
       throw new ConvexError("Role not found in this organization.");
     }
 
@@ -79,7 +82,8 @@ export const create = mutation({
     permissions: v.array(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.orgId);
+    const auth = await requireOwner(ctx, args.orgId);
+    assertActiveRole(auth.role, args.orgId);
     await requireFeature(ctx, args.orgId, "customRoles");
 
     const roleName = args.name.trim();
@@ -130,6 +134,25 @@ export const create = mutation({
   },
 });
 
+const roleSnapshot = v.object({ name: v.string(), permissions: v.array(v.string()) });
+
+type RoleSnapshot = Infer<typeof roleSnapshot>;
+
+function assertReviewedRole(role: RoleSnapshot, expected?: RoleSnapshot, next?: string[]) {
+  // Older editors can still round-trip a grant. Only a reviewed edit may change it.
+  const drive = PERMISSIONS.MANAGE_TEST_DRIVES;
+  if (!expected) {
+    if (!next || next.includes(drive) === role.permissions.includes(drive)) return;
+  } else if (
+    expected.name === role.name &&
+    expected.permissions.length === role.permissions.length &&
+    expected.permissions.every((value, index) => value === role.permissions[index])
+  ) {
+    return;
+  }
+  throwAppError(AppErrorCode.ROLE_EDIT_CHANGED, "This role has changed. Close and reopen the editor before saving.");
+}
+
 /**
  * Updates a role's name and/or permissions.
  * Owner-only — role/permission management can't be delegated.
@@ -141,13 +164,15 @@ export const update = mutation({
     roleId: v.id("roles"),
     name: v.optional(v.string()),
     permissions: v.optional(v.array(v.string())),
+    expectedRole: v.optional(roleSnapshot),
   },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.orgId);
+    const auth = await requireOwner(ctx, args.orgId);
+    assertActiveRole(auth.role, args.orgId);
     await requireFeature(ctx, args.orgId, "customRoles");
 
-    const role = await ctx.db.get(args.roleId);
-    if (!role || role.isDeleted || role.orgId !== args.orgId) {
+    const role = await requireOwnedRow(ctx, args.orgId, "roles", args.roleId, "Role not found in this organization.");
+    if (role.isDeleted) {
       throw new ConvexError("Role not found in this organization.");
     }
 
@@ -167,6 +192,7 @@ export const update = mutation({
       throwAppError(AppErrorCode.OWNER_NAMED_ROLE_LOCKED, OWNER_NAMED_ROLE_LOCKED_MESSAGE);
     }
 
+    assertReviewedRole(role, args.expectedRole, args.permissions);
     const patch: Record<string, unknown> = {};
     if (args.name !== undefined) {
       const roleName = args.name.trim();
@@ -218,6 +244,10 @@ export const update = mutation({
     assertRoleMayBeStored(args.permissions ?? role.permissions);
 
     if (Object.keys(patch).length > 0) {
+      // An explicit owner edit takes precedence over a still-running template migration.
+      if (role.isSystemOwnerRole === false && isDriveTemplateName(patch.name ?? role.name)) {
+        patch.appliedRoleMigrations = markDriveRoleReviewed(role.appliedRoleMigrations);
+      }
       await ctx.db.patch(args.roleId, patch);
 
       const actorName = await getActorName(ctx);
@@ -237,11 +267,12 @@ export const remove = mutation({
     roleId: v.id("roles"),
   },
   handler: async (ctx, args) => {
-    await requireOwner(ctx, args.orgId);
+    const auth = await requireOwner(ctx, args.orgId);
+    assertActiveRole(auth.role, args.orgId);
     await requireFeature(ctx, args.orgId, "customRoles");
 
-    const role = await ctx.db.get(args.roleId);
-    if (!role || role.isDeleted || role.orgId !== args.orgId) {
+    const role = await requireOwnedRow(ctx, args.orgId, "roles", args.roleId, "Role not found in this organization.");
+    if (role.isDeleted) {
       throw new ConvexError("Role not found in this organization.");
     }
 

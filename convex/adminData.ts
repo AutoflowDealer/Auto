@@ -9,6 +9,7 @@ import { logAdminAction } from "./adminAudit";
 import { assertAdminMayMutateTable } from "./utils/financialGuards";
 import { VEHICLE_OWNERSHIP_FIELD_KEYS, throwVehicleSourceShape } from "./utils/vehicleSourceShape";
 import { assertRoleMayBeStored } from "./utils/permissions";
+import { isDriveTemplateName, markDriveRoleReviewed } from "./utils/testDriveRoles";
 import { assertRetiredNotDeleted } from "./accounting/scrum1082EstarEvent";
 import { assertNoHeldOpeningDeposits } from "./utils/openingRefundAuthority";
 
@@ -303,7 +304,11 @@ export const adminUpdateRecord = mutation({
       await assertAdminCustomerMayBeDeleted(ctx, before);
     }
 
-    await ctx.db.patch(id, args.patch);
+    // Owner restrictions saved while the deployment walk is running take precedence.
+    const edit = { ...before, ...args.patch };
+    const mark = table === "roles" && edit.isSystemOwnerRole === false && isDriveTemplateName(edit.name);
+    const patch = mark ? { ...args.patch, appliedRoleMigrations: markDriveRoleReviewed(edit.appliedRoleMigrations) } : args.patch;
+    await ctx.db.patch(id, patch);
     const after = await ctx.db.get(id);
 
     await logAdminAction(ctx, admin, {

@@ -196,7 +196,8 @@ export const AUTH_MODULE_INITIALIZERS: readonly { file: string; hashes: readonly
       // SCRUM-974 B2 adds CHEQUE_FACE_NOT_SHOWN to AppErrorCode and drops one history comment line (refusal code only; no authorization helper or decision changes). Superseded 5ebfd584...: re-measured from the analyser at this commit.
       // SCRUM-974 D1 adds CHEQUE_REVIEW_REQUIRED to AppErrorCode (refusal code only; no authorization helper or decision changes). Superseded d64e1f55...: re-measured from the analyser at this commit.
       // SCRUM-1247 adds QUOTE_HAS_LIVE_DEAL to AppErrorCode (refusal code only; no authorization helper or decision changes). Superseded f785fe2b...: re-measured from the analyser at this commit.
-      "89ef33eca751c218d3a89aee57c27dfa0db0e4b866cbd8edb0cfc26e998d3c49"
+      // SCRUM-1218 adds ROLE_EDIT_CHANGED only. The authorization decisions are unchanged.
+      "34ea0d8dbfdc263d3f2b0e9c0dc3ea158d804ae796557c6ac372b5b961cbb685"
     ]
   },
   {
@@ -204,7 +205,7 @@ export const AUTH_MODULE_INITIALIZERS: readonly { file: string; hashes: readonly
     "hashes": [
       "01f99c9e668d4ac697f8cb3a192dd2bc983c6ae1f9d2691cfbb04326ab3f0383",
       "7b167e2fde5073fb500bb8f9a6eb898d9a34811e3fa2c4f2499c0f7fc5ac60ec",
-      "040ebc7e2787b2849fbc044aea38a29414d68e771a683258b177c8304dee6a81",
+      "d8d588bc9dab009dc6e8d634d94ee59e5ceb0631ebcd1e804f4175fcdd29c473",
       "1a9ed4a736bdf8cfdcd319bc666464a93b2d1db976060b0874a2eeb56f3796f4",
       "7282ed2a43092bfe298619a76488ea8cdaa59575c7834046d1ee32dab9781716",
       "8491ae69627ad84858664c9354e53893086d4517ae9eba69765073df15a8d867",
@@ -215,7 +216,7 @@ export const AUTH_MODULE_INITIALIZERS: readonly { file: string; hashes: readonly
       "f51da5c30092bfb655ef96cc23feea645fc0a811520e43949160204dab4a76ef",
       "1ac74a14117e8964cb85da661e647abcadcea1add99887df7a37f9394e6b3792",
       "8f30576c2c9ef5b8783fe584d9ba3ed29da593bf6b04465a81762f98ec87837c",
-      "44e00412fb3710f88fd6da87f5f958878164ef8157d24775a0d068c5bab6557a"
+      "c6ec191ef3cdd5786dc42d0003d2ff69dc24a5a96015e9ea14f68c74147dfc3b"
     ]
   },
   {

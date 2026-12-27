@@ -2244,7 +2244,7 @@ const NAVIGATION_PERMISSION_UNIVERSE: readonly string[] = [
   "view:vehicle_leads",
   "view:vehicle_expenses",
   "view:vehicle_tasks",
-  "view:vehicle_test_drives",
+  "view:vehicle_test_drives", "manage:test_drives",
   "view:vehicle_work_orders",
   "view:vehicle_valuations",
   "edit:vehicle_valuations",

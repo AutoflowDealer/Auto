@@ -1,10 +1,4 @@
-/**
- * AutoFlow Permission System
- *
- * Permissions are fine-grained strings following the pattern "action:resource".
- * Roles are database records containing an array of these permission strings.
- * This decoupling means roles can be customized per-organization without code changes.
- */
+/** Dealership roles store independent action:resource permissions. */
 
 import { isForwardPlanVersion } from "./financedSalePostingPlan";
 import { AppErrorCode, throwAppError } from "./errors";
@@ -33,6 +27,7 @@ export const PERMISSIONS = {
   VIEW_VEHICLE_EXPENSES: "view:vehicle_expenses",
   VIEW_VEHICLE_TASKS: "view:vehicle_tasks",
   VIEW_VEHICLE_TEST_DRIVES: "view:vehicle_test_drives",
+  MANAGE_TEST_DRIVES: "manage:test_drives",
   VIEW_VEHICLE_WORK_ORDERS: "view:vehicle_work_orders",
   VIEW_VEHICLE_VALUATIONS: "view:vehicle_valuations",
   // Writing a finance-company valuation is deliberately separate from
@@ -364,6 +359,7 @@ export const DEFAULT_ROLE_TEMPLATES: { name: string; permissions: Permission[] }
       PERMISSIONS.VIEW_VEHICLE_EXPENSES,
       PERMISSIONS.VIEW_VEHICLE_TASKS,
       PERMISSIONS.VIEW_VEHICLE_TEST_DRIVES,
+      PERMISSIONS.MANAGE_TEST_DRIVES,
       PERMISSIONS.VIEW_VEHICLE_WORK_ORDERS,
       PERMISSIONS.VIEW_VEHICLE_VALUATIONS,
       PERMISSIONS.EDIT_VEHICLE_VALUATIONS,
@@ -425,6 +421,7 @@ export const DEFAULT_ROLE_TEMPLATES: { name: string; permissions: Permission[] }
       PERMISSIONS.VIEW_VEHICLE_INFO,
       PERMISSIONS.VIEW_VEHICLE_LEADS,
       PERMISSIONS.VIEW_VEHICLE_TEST_DRIVES,
+      PERMISSIONS.MANAGE_TEST_DRIVES,
       PERMISSIONS.VIEW_VEHICLE_VALUATIONS,
       PERMISSIONS.EDIT_VEHICLE_VALUATIONS, // Valuations only — writes directly, no approval request
       PERMISSIONS.CREATE_VEHICLES_REQUEST, // Can request creation
@@ -457,6 +454,7 @@ export const DEFAULT_ROLE_TEMPLATES: { name: string; permissions: Permission[] }
       PERMISSIONS.VIEW_VEHICLES,
       PERMISSIONS.VIEW_VEHICLE_INFO,
       PERMISSIONS.VIEW_VEHICLE_TEST_DRIVES,
+      PERMISSIONS.MANAGE_TEST_DRIVES,
       PERMISSIONS.VIEW_CUSTOMERS,
       PERMISSIONS.CREATE_CUSTOMERS,
       PERMISSIONS.EDIT_CUSTOMERS,

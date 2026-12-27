@@ -1,7 +1,8 @@
 import { v, ConvexError } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
-import { requireTenantAuth, requireOrgMember } from "./utils/tenancy";
+import { createOrgUserReader, requireOwnedRow, requireTenantAuth, requireOrgMember, sameOrgOrNull } from "./utils/tenancy";
+import { assertActiveRole, canAssignDrive } from "./utils/testDriveRoles";
 import { PERMISSIONS } from "./utils/permissions";
 import { advanceLeadStageForCustomerVehicle } from "./utils/leadStageHelpers";
 import { notifyUser, getActorName } from "./utils/notifications";
@@ -13,9 +14,12 @@ export const list = query({
     customerId: v.optional(v.id("customers")),
   },
   handler: async (ctx, args) => {
-    // Requires view sales permission as test drives are sales related
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_SALES]);
+    assertActiveRole(role, args.orgId);
 
+    if (args.vehicleId) await requireOwnedRow(ctx, args.orgId, "vehicles", args.vehicleId);
+    if (args.customerId) await requireOwnedRow(ctx, args.orgId, "customers", args.customerId);
+    const readUser = createOrgUserReader(ctx, args.orgId);
     let testDrives = [];
     if (args.vehicleId) {
       testDrives = await ctx.db
@@ -37,9 +41,9 @@ export const list = query({
     // Hydrate
     return await Promise.all(
       testDrives.map(async (td) => {
-        const vehicle = await ctx.db.get(td.vehicleId);
-        const customer = await ctx.db.get(td.customerId);
-        const salesperson = await ctx.db.get(td.salespersonId);
+        const vehicle = sameOrgOrNull(await ctx.db.get(td.vehicleId), args.orgId);
+        const customer = sameOrgOrNull(await ctx.db.get(td.customerId), args.orgId);
+        const salesperson = await readUser(td.salespersonId);
         
         return {
           ...td,
@@ -63,20 +67,19 @@ export const create = mutation({
     notes: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.CREATE_SALES]);
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_TEST_DRIVES]);
+    assertActiveRole(role, args.orgId);
     
-    // Verify vehicle and customer exist
-    const vehicle = await ctx.db.get(args.vehicleId);
-    if (!vehicle || vehicle.isDeleted || vehicle.orgId !== args.orgId) throw new ConvexError("Vehicle not found");
+    if (!Number.isFinite(args.startTime)) throw new ConvexError("Choose a valid start time.");
+    const vehicle = await requireOwnedRow(ctx, args.orgId, "vehicles", args.vehicleId);
+    if (vehicle.isDeleted) throw new ConvexError("Vehicle not found");
     
-    const customer = await ctx.db.get(args.customerId);
-    if (!customer || customer.isDeleted || customer.orgId !== args.orgId) throw new ConvexError("Customer not found");
+    const customer = await requireOwnedRow(ctx, args.orgId, "customers", args.customerId);
+    if (customer.isDeleted) throw new ConvexError("Customer not found");
 
-    // The vehicle and customer above are tied back to the org but the
-    // salesperson was not, and this handler notifies them — so any authenticated
-    // member could push this org's vehicle detail and a link into its dashboard
-    // to an arbitrary user, including one in another dealership.
-    await requireOrgMember(ctx, args.orgId, args.salespersonId);
+    // Notifications may only go to an active colleague in this dealership.
+    const seller = await requireOrgMember(ctx, args.orgId, args.salespersonId);
+    if (!await canAssignDrive(ctx, seller)) throw new ConvexError("Salesperson is not a member of this organization.");
 
     const testDriveId = await ctx.db.insert("test_drives", {
       orgId: args.orgId,
@@ -117,17 +120,25 @@ export const complete = mutation({
     notes: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.EDIT_SALES]);
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_TEST_DRIVES]);
+    assertActiveRole(role, args.orgId);
     
-    const td = await ctx.db.get(args.testDriveId);
-    if (!td || td.isDeleted || td.orgId !== args.orgId) throw new ConvexError("Test drive not found");
+    const td = await requireOwnedRow(ctx, args.orgId, "test_drives", args.testDriveId);
+    if (td.isDeleted) throw new ConvexError("Test drive not found");
 
+    if (td.endTime !== undefined) {
+      if (td.endTime === args.endTime && (args.notes === undefined || args.notes === td.notes)) return;
+      throw new ConvexError("This test drive has already been completed.");
+    }
+    if (!Number.isFinite(args.endTime) || args.endTime < td.startTime) {
+      throw new ConvexError("Choose a valid return time.");
+    }
     await ctx.db.patch(args.testDriveId, {
       endTime: args.endTime,
       notes: args.notes !== undefined ? args.notes : td.notes,
     });
 
-    const vehicle = await ctx.db.get(td.vehicleId);
+    const vehicle = sameOrgOrNull(await ctx.db.get(td.vehicleId), args.orgId);
     // `create` now validates the salesperson, but rows written before it did may
     // still carry a foreign user id — and this notifies whoever is stored. Skip
     // the notification rather than throw: the completion itself is legitimate and
@@ -136,14 +147,13 @@ export const complete = mutation({
       .query("memberships")
       .withIndex("by_org_user", (q) => q.eq("orgId", args.orgId).eq("userId", td.salespersonId))
       .unique();
-    // Offboarded counts as gone, matching requireOrgMember on the write path.
-    if (!salespersonMembership || salespersonMembership.offboardingStatus) return;
+    if (!vehicle || vehicle.isDeleted || !await canAssignDrive(ctx, salespersonMembership)) return;
     await notifyUser(
       ctx,
       args.orgId,
       td.salespersonId,
       "test_drive.completed",
-      { vehicleLabel: vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : "the vehicle" },
+      { vehicleLabel: `${vehicle.year} ${vehicle.make} ${vehicle.model}` },
       { link: `/${args.orgId}/vehicles?highlightId=${td.vehicleId}` }
     );
   },
@@ -156,10 +166,11 @@ export const remove = mutation({
     testDriveId: v.id("test_drives"),
   },
   handler: async (ctx, args) => {
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.DELETE_SALES]);
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.DELETE_SALES]);
+    assertActiveRole(role, args.orgId);
     
-    const td = await ctx.db.get(args.testDriveId);
-    if (!td || td.isDeleted || td.orgId !== args.orgId) throw new ConvexError("Test drive not found");
+    const td = await requireOwnedRow(ctx, args.orgId, "test_drives", args.testDriveId);
+    if (td.isDeleted) throw new ConvexError("Test drive not found");
 
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new ConvexError("Unauthenticated");
