@@ -225,7 +225,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       );
       return true;
     }
-    const name = /^(?:open|go to|افتح|روح على)\s+(.+)$/u.exec(command)?.[1];
+    const name = /^(?:open|go to|افتح|روح على)\s+(\S.*)$/u.exec(command)?.[1];
     if (
       !name ||
       ((command.startsWith("open ") || command.startsWith("افتح ")) &&

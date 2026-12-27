@@ -9,6 +9,11 @@ export function words(text: string): string {
     .replace(/\s+/gu, " ")
     .trim();
 }
+export function stripCommandStops(text: string) {
+  let end = text.length;
+  while (end > 0 && ".۔。!؟،".includes(text[end - 1])) end--;
+  return text.slice(0, end).trimEnd();
+}
 export function cancelsReview(input: string) {
-  return ["cancel", "الغاء", "الغي", "الغ"].includes(words(input).replace(/[.۔。!؟،]+$/u, "").trim());
+  return ["cancel", "الغاء", "الغي", "الغ"].includes(stripCommandStops(words(input)));
 }

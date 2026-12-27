@@ -1,4 +1,4 @@
-import { cancelsReview } from "@/lib/assistantLanguage";
+import { cancelsReview, stripCommandStops } from "@/lib/assistantLanguage";
 
 /** Local-only recognition. Older engines may silently process speech on the
  * network so support for both the local flag and available() is mandatory. */
@@ -105,7 +105,7 @@ const spokenNumbers = [
 ];
 export function spokenCommand(raw: string) {
   const text = raw.trim();
-  if (cancelsReview(text)) return text.replace(/[.۔。!؟،]+$/u, "").trim();
+  if (cancelsReview(text)) return stripCommandStops(text);
   if (
     /^(?:confirm all|اعتمد الكل|تأكيد الكل|اعتمد الجميع|confirm|cancel|اعتمد|إلغاء|الغاء|controls|screen|fields|chat|move|more|pages|help|الأزرار|الازرار|الشاشة|الصفحات|المزيد|مساعدة|محادثة|حرّك|حرك)\.$/iu.test(
       text,
@@ -113,11 +113,13 @@ export function spokenCommand(raw: string) {
   )
     return text.slice(0, -1);
   const parts =
-    /^(use|press|choose|اختر|اختار|اضغط|fill|set|عبّي|عبي|اكتب|complete task|cancel task|archive notification|mark read notification|أنجز مهمة|انجز مهمة|أرشف إشعار|ارشف اشعار)\s+(?:(?:number|رقم)\s+)?([\p{L}\d٠-٩]+)(.*)$/iu.exec(
+    /^(use|press|choose|اختر|اختار|اضغط|fill|set|عبّي|عبي|اكتب|complete task|cancel task|archive notification|mark read notification|أنجز مهمة|انجز مهمة|أرشف إشعار|ارشف اشعار)\s+(?:(?:number|رقم)\s+)?([\p{L}\d٠-٩]+)/iu.exec(
       text,
     );
   if (!parts) return text;
-  const [, verb, word, tail] = parts;
+  const [, verb, word] = parts;
+  const tail = text.slice(parts[0].length);
+  if (/[\r\n\u2028\u2029]/u.test(tail)) return text;
   const field = /^(?:fill|set|عبّي|عبي|اكتب)$/iu.test(verb);
   if (field ? !/^(?:\s*=| with | to | بقيمة )/iu.test(tail) : !/^\.?$/u.test(tail)) return text;
   const number = word.toLowerCase().replace(/[أإآ]/gu, "ا");

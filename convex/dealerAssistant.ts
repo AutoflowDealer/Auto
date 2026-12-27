@@ -173,10 +173,16 @@ const names: Record<Field, string> = {
   payment: "الدفع",
 };
 function correction(input: string, intent: AssistantIntent) {
-  const change = /^(?:change|edit|عدل|غير)\s+(.+?)\s*(?:=| to | الى | إلى )\s*(.+)$/iu.exec(input.trim());
-  if (!change) return;
-  const field = capabilities[intent].fields.find((k) => [words(k), words(names[k])].includes(words(change[1])));
-  if (field && !["category", "payment"].includes(field)) return { field, answer: change[2] };
+  const text = input.trim();
+  const prefix = /^(?:change|edit|عدل|غير)\s+/iu.exec(text);
+  if (!prefix) return;
+  const body = text.slice(prefix[0].length);
+  const separator = /=| to | الى | إلى /iu.exec(body);
+  if (!separator || /[\r\n\u2028\u2029]/u.test(body)) return;
+  const key = words(body.slice(0, separator.index));
+  const answer = body.slice(separator.index + separator[0].length).trim();
+  const field = capabilities[intent].fields.find((k) => [words(k), words(names[k])].includes(key));
+  if (field && answer && !["category", "payment"].includes(field)) return { field, answer };
 }
 export const confirm = mutation({
   returns: replyValidator,

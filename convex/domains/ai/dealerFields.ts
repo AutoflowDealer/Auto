@@ -87,7 +87,7 @@ function sourcedNumbers(fields: Fields, message: string) {
     .replace(/(\d)[,٬](?=\d{3}(?:[^\d]|$))/gu, "$1")
     .replace(/٫/gu, ".")
     .replace(/الفين/gu, "2000")
-    .replace(/(\d+)\s*(?:الف|thousand)/gu, (_, n: string) => String(Number(n) * 1000));
+    .replace(/(?<!\d)(\d+) ?(?:الف|thousand)/gu, (_, n: string) => String(Number(n) * 1000));
   const values = Array.from(normalized.matchAll(/\d+(?:\.\d+)?/gu), (m) => Number(m[0]));
   for (const key of ["price", "deposit", "rate", "approval", "amount", "months"] as const) {
     const value = fields[key];
@@ -95,12 +95,12 @@ function sourcedNumbers(fields: Fields, message: string) {
   }
   // A financing amount, a VIN or a year cannot silently turn into a sale price.
   const prices = Array.from(
-    normalized.matchAll(/(?:سعر(?: البيع)?|السعر|price)(?: is| هو)?\s*[:=]?\s*(\d+(?:\.\d+)?)/gu),
+    normalized.matchAll(/(?:سعر(?: البيع)?|السعر|price)(?: is| هو)? ?(?:[:=] ?)?(\d+(?:\.\d+)?)/gu),
     (m) => Number(m[1]),
   );
   if (prices.length !== 1 || prices[0] !== fields.price) delete fields.price;
   const deposits = Array.from(
-    normalized.matchAll(/(?:down payment|deposit|دفع[ةه](?: اولى)?|الدفع[ةه])\s*[:=]?\s*(\d+(?:\.\d+)?)/gu),
+    normalized.matchAll(/(?:down payment|deposit|دفع[ةه](?: اولى)?|الدفع[ةه]) ?(?:[:=] ?)?(\d+(?:\.\d+)?)/gu),
     (m) => Number(m[1]),
   );
   if (fields.deposit != null && (deposits.length !== 1 || deposits[0] !== fields.deposit)) fields.deposit = null;

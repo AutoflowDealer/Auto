@@ -33,13 +33,14 @@ export type Item =
   | { type: "info"; number: number }
   | { type: "receipt" | "paid" | "pending"; title: string; amount: number; date: string;
       category: NonPrepaidExpenseCategory | null; categoryAr: string; method: "CASH" | "BANK_TRANSFER" | "CARD" | null; bank?: string };
-const info = /^(?:show deal|deal info|deal status|status of deal|معلومات (?:عن |بخصوص )?(?:ال)?صفق[ةه]|حالة (?:ال)?صفق[ةه]|اعرض (?:ال)?صفق[ةه])\s+(?:رقم )?((?:d-?|#)?\s*\d{1,15})[؟?]?$/u;
+const info = /^(?:show deal|deal info|deal status|status of deal|معلومات (?:عن |بخصوص )?(?:ال)?صفق[ةه]|حالة (?:ال)?صفق[ةه]|اعرض (?:ال)?صفق[ةه]) (?:رقم )?((?:(?:d-?|#) ?)?\d{1,15})[؟?]?$/u;
 
 // Split only explicit separators and connectors followed by an operation.
 // A failure to parse even one clause rejects the whole request.
 export function clauses(input: string): string[] | null {
   const clean = words(input.replace(/\r?\n/gu, ";")).replace(/[.。]$/u, "");
-  const parts = clean.split(/\s*(?:[;؛،]|,(?=\s)|\s+then\s+|\s+ثم\s+|\s+(?:and\s+|و\s*)(?=(?:\d|قبض|استلم|صرف|دفعت|مصروف|معلومات|حالة |سجل |paid |spent |pending |unpaid |expense |receive|collect|deal info|show deal)))(?:\s*(?:and |و(?=قبض|صرف|مصروف|دفعت|\d)|ثم ))?\s*/u);
+  // words() collapses every run of whitespace to one space.
+  const parts = clean.split(/(?:[;؛،]|,(?= )| then | ثم | (?:and |و ?)(?=(?:\d|قبض|استلم|صرف|دفعت|مصروف|معلومات|حالة |سجل |paid |spent |pending |unpaid |expense |receive|collect|deal info|show deal)))(?: ?(?:and |و(?=قبض|صرف|مصروف|دفعت|\d)|ثم ))?/u);
   if (parts.length === 1 && !info.test(clean) && !/^(?:قبض|استلمت|صرف|receive|received|collect|collected)\s/u.test(clean)) return null;
   return parts.map(s => s.trim().replace(/[.]$/u, ""));
 }

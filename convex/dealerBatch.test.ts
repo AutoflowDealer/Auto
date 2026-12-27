@@ -210,6 +210,15 @@ test("a batch request id cannot be recycled for a different list or a single ope
   expect(await expenses()).toHaveLength(3);
 });
 
+test("normalized separators preserve every operation and reject empty items", async () => {
+  const { clauses, parseItem } = await import("./domains/ai/dealerBatchInput");
+  const items = clauses("معلومات   بخصوص صفقة رقم D-  ١٢٣؟،   ثم  صرف ٥ بنزين نقدا   and   2 fuel");
+  expect(items).toEqual(["معلومات بخصوص صفقة رقم d- 123؟", "صرف 5 بنزين نقدا", "2 fuel"]);
+  expect(parseItem(items?.[0] ?? "", "JOD", "2026-12-27")).toEqual({ type: "info", number: 123 });
+  expect(clauses("paid 1 fuel cash; ; 2 rent")).toEqual(["paid 1 fuel cash", "", "2 rent"]);
+  expect(clauses("قبض ١ على عقد نقدا وصرف ٢ بنزين نقدا")).toEqual(["قبض 1 على عقد نقدا", "صرف 2 بنزين نقدا"]);
+});
+
 test("the full bank name is never shortened to another account", async () => {
   const {parseItem} = await import("./domains/ai/dealerBatchInput");
   for (const raw of ["paid 5 fuel card first yesterday","صرف 5 بنزين بطاقة البنك امس","paid 5 fuel bank transfer first 2026-12-22"]) {

@@ -24,7 +24,7 @@ interface Props {
 export function DealerChat(props: Readonly<Props>) {
   // A live change of authorization also ends the visibility of prior reads,
   // transcripts and pending reviews. Ignore ordering-only permission refreshes.
-  const scope = JSON.stringify([props.orgId, props.owner, [...props.permissions].sort()]);
+  const scope = JSON.stringify([props.orgId, props.owner, [...props.permissions].sort((a, b) => a.localeCompare(b, "en"))]);
   return <ChatSession key={scope} {...props} />;
 }
 

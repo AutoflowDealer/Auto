@@ -43,7 +43,7 @@ export function screenCommand(message: string, access: PageAccess, ar: boolean, 
   if (!p) return { text: l("This page is unavailable.", "الصفحة مش متاحة.") };
   const input = message.trim();
   const command = normalized(input);
-  const contents = /^(?:controls|fields|الازرار|الحقول|العناصر)(?:\s+(.+))?$/u.exec(command);
+  const contents = /^(?:controls|fields|الازرار|الحقول|العناصر)(?: (.+))?$/u.exec(command);
   const step = ["more", "next", "التالي", "المزيد"].includes(command)
     ? 1
     : ["back", "previous", "السابق"].includes(command)
@@ -91,7 +91,7 @@ export function screenCommand(message: string, access: PageAccess, ar: boolean, 
         .join("\n"),
     };
   }
-  const body = /^(?:fill|set|عبي|عبّي|املأ|اكتب)\s+(.+)$/iu.exec(input)?.[1];
+  const body = /^(?:fill|set|عبي|عبّي|املأ|اكتب)\s+(\S.*)$/iu.exec(input)?.[1];
   // A separator can occur in either the label or the new value. Accept
   // exactly one interpretation against the controls currently available.
   const choices = body
@@ -109,9 +109,9 @@ export function screenCommand(message: string, access: PageAccess, ar: boolean, 
       )
     : [];
   const fill = choices.length === 1 ? choices[0] : undefined;
-  const clear = /^(?:clear|امسح)\s+(.+)$/iu.exec(input);
-  const open = /^(?:open|افتح)\s+(.+)$/iu.exec(input);
-  const use = /^(?:use|choose|press|اختر|اختار|اضغط)\s+(.+)$/iu.exec(input);
+  const clear = /^(?:clear|امسح)\s+(\S.*)$/iu.exec(input);
+  const open = /^(?:open|افتح)\s+(\S.*)$/iu.exec(input);
+  const use = /^(?:use|choose|press|اختر|اختار|اضغط)\s+(\S.*)$/iu.exec(input);
   const name = fill?.key ?? open?.[1] ?? use?.[1] ?? clear?.[1];
   if (!name) return { text: help };
   const n = normalized(name);

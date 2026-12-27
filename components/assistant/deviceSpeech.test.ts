@@ -56,6 +56,10 @@ test("legacy recognizers cannot start", async () => {
 });
 test.each([
   ["Use number two.", "Use 2"],
+  ["Fill   number   two with Sam  O.", "Fill 2 with Sam  O."],
+  ["إلغاء ؟!!", "إلغاء"],
+  ["cancel" + ".".repeat(950), "cancel"],
+  ["Use two. Cancel", "Use two. Cancel"],
   ["اختر رقم ثلاثة.", "اختر 3"],
   ["عبّي اثنين بقيمة علي", "عبّي 2 بقيمة علي"],
   ["Fill one with One Co.", "Fill 1 with One Co."],

@@ -112,11 +112,11 @@ async function deal(ctx: MutationCtx, orgId: Id<"organizations">, input: string)
       .replace(/[،,;؛!?؟]/gu, " ")
       .replace(/\s+/gu, " ") +
     " ";
-  const price = amount(phrase, /(?:سعر(?: البيع)?|السعر|price)(?: is| هو)?\s*[:=]?\s*(\d+(?:\.\d+)?)/gu);
-  const approval = amount(phrase, /(?:approval|approved|موافق[ةه])(?: is| على| بقيم[ةه])?\s*[:=]?\s*(\d+(?:\.\d+)?)/gu);
-  const deposit = amount(phrase, /(?:down payment|deposit|دفع[ةه](?: اولى)?)\s*[:=]?\s*(\d+(?:\.\d+)?)/gu);
-  const months = amount(phrase, /(\d+)\s*(?:months?|شهر|اشهر)/gu);
-  const rate = amount(phrase, /(\d+(?:\.\d+)?)\s*(?:%|٪|percent|بالمية)/gu);
+  const price = amount(phrase, /(?:سعر(?: البيع)?|السعر|price)(?: is| هو)? ?(?:[:=] ?)?(\d+(?:\.\d+)?)/gu);
+  const approval = amount(phrase, /(?:approval|approved|موافق[ةه])(?: is| على| بقيم[ةه])? ?(?:[:=] ?)?(\d+(?:\.\d+)?)/gu);
+  const deposit = amount(phrase, /(?:down payment|deposit|دفع[ةه](?: اولى)?) ?(?:[:=] ?)?(\d+(?:\.\d+)?)/gu);
+  const months = amount(phrase, /(?<!\d)(\d+) ?(?:months?|شهر|اشهر)/gu);
+  const rate = amount(phrase, /(?<!\d)(\d+(?:\.\d+)?) ?(?:%|٪|percent|بالمية)/gu);
   const financed = /(?:finance|approved|approval|تمويل|موافق[ةه]|تقسيط|اقساط|%|٪)/u.test(phrase);
   const cash = /(?: cash | كاش | نقدي | نقدا )/u.test(phrase);
   const employee = /(?: salesperson | employee | through | الموظف | عن طريق | بواسطة | البائع )([\p{L}'-]+)/u.exec(
