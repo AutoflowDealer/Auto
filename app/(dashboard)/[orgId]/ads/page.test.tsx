@@ -148,3 +148,54 @@ test.each([["en", en], ["ar", ar]] as const)("opens verified conversations with 
   ]);
   expect(server.sent).toHaveLength(0);
 });
+
+function dailyReport(advice: unknown, syncFailed = false) {
+  server.reset();
+  server.membership = { isSystemOwnerRole: false };
+  Object.assign(server.membership ?? {}, { permissions: [PERMISSIONS.VIEW_ADS_PERFORMANCE] });
+  reportCampaigns();
+  if (!Array.isArray(server.spend)) throw new Error("Expected spend fixture");
+  Object.assign(server.spend[0], { advice, syncFailed });
+}
+
+const daily = {
+  campaignId: "campaign-a", kind: "efficient", value: 175, average: 420, count: 16,
+  since: "2026-11-27", until: "2026-12-24",
+  copy: { en: "Check buyer interest.", ar: "تحقق من اهتمام المشترين." },
+};
+
+test.each([["en", en], ["ar", ar]] as const)("opens and focuses only the suggested campaign in %s", (locale, words) => {
+  dailyReport([daily]);
+  server.locale = locale;
+  render(<AdsPage />);
+  const button = screen.getByRole("button", { name: words.AdsReviewCampaign + " Bloom Campaign" });
+  const suggestion = button.closest("li");
+  expect(suggestion?.textContent).toContain(words.AdsPaidAverage);
+  expect(suggestion?.textContent).toContain(daily.copy[locale]);
+  expect(suggestion?.textContent).toContain("2026-11-27 – 2026-12-24");
+  expect(suggestion?.querySelector("bdi")?.textContent).toBe("Bloom Campaign");
+  if (locale === "en") expect(suggestion?.textContent).toContain("$4.20");
+  fireEvent.click(button);
+  const details = document.getElementById("ads-campaign-campaign-a");
+  expect(details?.hasAttribute("open")).toBe(true);
+  expect(document.activeElement).toBe(details?.querySelector("summary"));
+  expect(document.getElementById("ads-campaign-campaign-b")?.hasAttribute("open")).toBe(false);
+  expect(screen.queryByText(words.AdsViewCampaignLeads)).toBeNull();
+  expect(server.sent).toEqual([]);
+});
+
+test("AI off, a failed sync and a rules-only review stay distinct", () => {
+  dailyReport([]);
+  const { rerender } = render(<AdsPage />);
+  expect(screen.getByText(en.AdsSuggestionsEmpty)).not.toBeNull();
+  dailyReport(null);
+  rerender(<AdsPage />);
+  expect(screen.getByText(en.AdsSuggestionsOff)).not.toBeNull();
+  dailyReport([daily], true);
+  rerender(<AdsPage />);
+  expect(screen.getByText(en.AdsSuggestionsUnavailable)).not.toBeNull();
+  dailyReport([{ ...daily, kind: "qualification", copy: undefined, value: 150, average: 400 }]);
+  rerender(<AdsPage />);
+  expect(screen.getByText("15%")).not.toBeNull();
+  expect(screen.queryByText(en.AdsAiExplanation)).toBeNull();
+});
