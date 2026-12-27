@@ -211,3 +211,15 @@ test("AI off, a failed sync and a rules-only review stay distinct", () => {
   expect(screen.getByText("15%")).not.toBeNull();
   expect(screen.queryByText(en.AdsAiExplanation)).toBeNull();
 });
+
+test.each(["ar", "en"] as const)("shows the call comparison with a phone case study in %s", locale => {
+  dailyReport([]);
+  server.locale = locale;
+  if (!Array.isArray(server.spend)) throw new Error("Expected spend fixture");
+  Object.assign(server.spend[0], { callAdvice: [{ ...daily, experiment: "appointment" }] });
+  render(<AdsPage />);
+  const labels = adDetails[locale];
+  expect(screen.getByText(labels.callCost)).toBeTruthy();
+  expect(screen.getByText(labels.callBenchmark)).toBeTruthy();
+  expect(screen.getByText(labels.phoneSource).getAttribute("href")).toContain("invoca.com/customers");
+});

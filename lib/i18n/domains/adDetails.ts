@@ -1,6 +1,11 @@
 import { defineBilingualMessages } from "../defineBilingualMessages";
 
 export const adDetails = defineBilingualMessages({
+  callCost: ["Cost per 60s+ call", "تكلفة المكالمة التي استمرت دقيقة فأكثر"],
+  callBenchmark: ["Average across call campaigns", "متوسط حملات الاتصال"],
+  testPhone: ["Change only the suggested step. Compare similar shifts and record how many calls turn into booked test drives. A longer call alone is not the goal.", "غيّر الخطوة المقترحة فقط. قارن فترات دوام متشابهة وسجّل كم مكالمة تحوّلت إلى حجز تجربة قيادة. إطالة المكالمة وحدها ليست الهدف."],
+  invoca: ["Christian Brothers Automotive checked how staff greet callers and whether they offer an appointment.", "تابعت شركة كريستيان براذرز لخدمات السيارات طريقة استقبال المكالمات وما إذا كان الموظف يعرض حجز موعد."],
+  phoneSource: ["Read the Invoca case study", "اقرأ دراسة الحالة من إنفوكا"],
   phone: ["Phone calls", "المكالمات الهاتفية"],
   phoneNote: ["Duration groups overlap. A long call alone does not establish a qualified lead.", "المكالمة الطويلة تُحتسب أيضًا ضمن المدة الأقصر. مدة الاتصال وحدها لا تكفي لتأهيل العميل."],
   click_to_call_native_call_placed: ["Calls placed", "مكالمات أُجريت"],

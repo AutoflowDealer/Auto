@@ -20,6 +20,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { PERMISSIONS } from "@/convex/utils/permissions";
 import { fromMinorUnits, supportedCurrencyScale } from "@/convex/utils/money";
 import { formatInCurrency } from "@/lib/currencyFormat";
+import { adDetails } from "@/lib/i18n/domains/adDetails";
 import { cn } from "@/lib/utils";
 
 export default function AdsPage() {
@@ -138,11 +139,15 @@ function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
   const accounts = Array.isArray(result) ? result : [];
   const published = accounts.flatMap((account) => account.report ? [{ ...account, report: account.report }] : []);
   const failed = accounts.some((account) => account.syncFailed);
-  const suggestions = published.flatMap(({ name, currency, report, advice, syncFailed }) => {
+  const words = isRtl ? adDetails.ar : adDetails.en;
+  const suggestions = published.flatMap(account => {
+    const { name, currency, report, advice, syncFailed } = account;
     if (!connected || syncFailed || !Array.isArray(advice)) return [];
-    return advice.flatMap(item => {
+    const calls = "callAdvice" in account ? account.callAdvice : undefined;
+    const phone: typeof advice = Array.isArray(calls) ? calls : [];
+    return [...advice, ...phone].flatMap(item => {
       const campaign = report.campaigns?.find(row => row.id === item.campaignId);
-      return campaign ? [{ item, campaign, currency, accountName: name }] : [];
+      return campaign ? [{ item, campaign, currency, accountName: name, phone: phone.includes(item) }] : [];
     });
   });
   const aiOff = published.some(account => account.advice === null);
@@ -166,7 +171,7 @@ function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
             <p className="text-muted-foreground">{t(suggestionStatus(published.length, failed, aiOff))}</p>
           ) : (
             <ul className="divide-y">
-              {suggestions.map(({ item, campaign, currency, accountName }) => {
+              {suggestions.map(({ item, campaign, currency, accountName, phone }) => {
                 const [metric, sample] = suggestionLabels[item.kind];
                 const amount = (value: number) => item.kind === "qualification"
                   ? percent.format(value / 1000) : displayed(value, currency);
@@ -178,11 +183,11 @@ function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
                       <bdi>{campaign.name}</bdi>
                     </h3>
                     <p className="flex flex-wrap gap-x-3 gap-y-1">
-                      <span>{t(metric)} <bdi className="font-bold">{amount(item.value)}</bdi></span>
-                      <span>{t("AdsPaidAverage")} <bdi>{amount(item.average)}</bdi></span>
+                      <span>{phone ? words.callCost : t(metric)} <bdi className="font-bold">{amount(item.value)}</bdi></span>
+                      <span>{phone ? words.callBenchmark : t("AdsPaidAverage")} <bdi>{amount(item.average)}</bdi></span>
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {t(sample)} <bdi>{item.count}</bdi> · <bdi>{item.since} – {item.until}</bdi>
+                      {phone ? words.click_to_call_native_60s_call_connect : t(sample)} <bdi>{item.count}</bdi> · <bdi>{item.since} – {item.until}</bdi>
                     </p>
                     {explanation && <p><span className="text-muted-foreground">{t("AdsAiExplanation")} · </span>{explanation}</p>}
                     <button type="button" className={outlineButton} aria-controls={"ads-campaign-" + campaign.id}
@@ -255,7 +260,7 @@ function AdsFigures({ orgId, connected, canReadLeads }: Readonly<{
                       </dl>
                       <MetaDetails ads={connected && !syncFailed ? ads : undefined} currency={currency} fetchedAt={report.fetchedAt}
                         money={minor => displayed(minor, currency)}
-                        advice={suggestions.find(s => s.item.campaignId === id)?.item} />
+                        suggestion={suggestions.find(s => s.item.campaignId === id)} />
                       {connected && canReadLeads && (
                         <div className="pb-3 ps-6">
                           <Link href={`/${orgId}/ads/campaigns/${id}/leads`} className={outlineButton}>

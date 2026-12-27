@@ -26,20 +26,23 @@ function Facts({ rows, words }: Readonly<{ rows: [string, string][]; words: Word
   );
 }
 
-function Trial({ item, words, ar }: Readonly<{ item: Advice; words: Words; ar: boolean }>) {
+function Trial({ item, phone, words, ar }: Readonly<{ item: Advice; phone: boolean; words: Words; ar: boolean }>) {
   if (!item.experiment || !item.copy) return null;
   const model = item.experiment === "model";
   const example = model ? "arabian-automobiles-company-bm-success-story" : "kia-italy-bm-success-story";
-  const method = model ? words.testModel : item.experiment === "appointment" ? words.testAppointment : words.testQuote;
+  const messaging = model ? words.testModel : item.experiment === "appointment" ? words.testAppointment : words.testQuote;
+  const method = phone ? words.testPhone : messaging;
+  const source = phone ? "https://www.invoca.com/customers/christian-brothers-automotive" :
+    "https://business.facebook.com/business/success/" + example;
   return (
     <section className="space-y-2 border-t py-3">
       <h4 className="font-bold">{words.experiment}</h4>
       <p>{ar ? item.copy.ar : item.copy.en}</p>
       <p>{method}</p>
       <p className="font-medium">{words.caution}</p>
-      <p className="text-muted-foreground">{model ? words.nissan : words.kia}{" "}
+      <p className="text-muted-foreground">{phone ? words.invoca : model ? words.nissan : words.kia}{" "}
         <a className="underline underline-offset-4" target="_blank" rel="noopener noreferrer"
-          href={"https://business.facebook.com/business/success/" + example}>{words.example}</a>
+          href={source}>{phone ? words.phoneSource : words.example}</a>
       </p>
     </section>
   );
@@ -109,15 +112,15 @@ function AdResults({ ad, currency, words, locale, money }: Readonly<{
   );
 }
 
-export function MetaDetails({ ads, advice, currency, money, fetchedAt }: Readonly<{
-  ads?: Detail[]; advice?: Advice; currency: string; money: Money; fetchedAt: number;
+export function MetaDetails({ ads, suggestion, currency, money, fetchedAt }: Readonly<{
+  ads?: Detail[]; suggestion?: { item: Advice; phone: boolean }; currency: string; money: Money; fetchedAt: number;
 }>) {
   const { isRtl } = useLanguage();
   const locale = isRtl ? "ar" : "en-US";
   const words = isRtl ? adDetails.ar : adDetails.en;
   return (
     <div className="min-w-0 space-y-2 pb-3 ps-6 text-sm">
-      {advice && <Trial item={advice} words={words} ar={isRtl} />}
+      {suggestion && <Trial item={suggestion.item} phone={suggestion.phone} words={words} ar={isRtl} />}
       {Array.isArray(ads) && ads.length ? <>
         {Number.isFinite(fetchedAt) && <p className="text-xs text-muted-foreground">{words.timeline} <bdi>{new Date(fetchedAt).toLocaleString(locale)}</bdi></p>}
         {ads.map(ad => <AdResults key={ad.adId} ad={ad} currency={currency} words={words} locale={locale} money={money} />)}
