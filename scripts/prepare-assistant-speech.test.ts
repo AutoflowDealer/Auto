@@ -27,8 +27,21 @@ afterEach(async () => {
 
 test("every runtime, model and license has a unique destination and a pinned digest", () => {
   const names = speechFiles.map((file) => file.name);
-  expect(names).toHaveLength(13);
-  expect(new Set(names).size).toBe(13);
+  expect(names.sort()).toEqual([
+    "onnxruntime-LICENSE.txt",
+    "ort-wasm-simd-threaded.jsep.mjs",
+    "ort-wasm-simd-threaded.jsep.wasm",
+    "transformers-LICENSE.txt",
+    "transformers.min.js",
+    "whisper-LICENSE.txt",
+    "whisper-base/config.json",
+    "whisper-base/generation_config.json",
+    "whisper-base/onnx/decoder_model_merged_quantized.onnx",
+    "whisper-base/onnx/encoder_model_quantized.onnx",
+    "whisper-base/preprocessor_config.json",
+    "whisper-base/tokenizer.json",
+    "whisper-base/tokenizer_config.json",
+  ]);
   for (const { name, sha256: digest, url } of speechFiles) {
     expect(digest).toMatch(/^[a-f0-9]{64}$/);
     expect(new URL(url).protocol).toBe("https:");
