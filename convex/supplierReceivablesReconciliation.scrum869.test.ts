@@ -34,6 +34,7 @@ import { DEFAULT_ROLE_TEMPLATES } from "./utils/permissions";
 import { getControlAccountBalancesAsOf, getCumulativeBalancesAsOf } from "./accounting/accountSnapshots";
 import { resetOrgToCompletion } from "../test-utils/orgResetFixtures";
 import { supplierIdInCtx, supplierIdFor } from "../test-utils/supplierFixture";
+import { openSaleYears } from "../test-utils/supplierReconciliationPeriods";
 
 vi.mock("./rateLimit", () => ({
   rateLimiter: {
@@ -97,7 +98,7 @@ afterEach(async () => {
   }
 });
 
-async function seed(tag: string, options: { transactionLimits?: boolean } = {}) {
+async function seed(tag: string, { saleOffset = 0, ...options }: { transactionLimits?: boolean; saleOffset?: number } = {}) {
   const t = convexTestWithComponents(schema, MODULE_GLOB, options);
   seededConvexes.push(t);
   const orgId = await t.run((ctx) => ctx.db.insert("organizations", { name: `S2 ${tag}`, createdAt: Date.now() }));
@@ -112,14 +113,9 @@ async function seed(tag: string, options: { transactionLimits?: boolean } = {}) 
   );
   const asUser = t.withIdentity({ subject: `${tag}_u`, clerkId: `${tag}_u` });
   await asUser.mutation(api.chartOfAccounts.initialize, { orgId });
-  const fiscalYear = new Date().getUTCFullYear();
-  await asUser.mutation(api.accountingPeriods.create, {
-    orgId, startDate: Date.UTC(fiscalYear, 0, 1), endDate: Date.UTC(fiscalYear, 11, 31, 23, 59, 59, 999), fiscalYear, periodNumber: 1,
-  });
-  const period = (await asUser.query(api.accountingPeriods.list, { orgId }))[0];
-  await asUser.mutation(api.accountingPeriods.open, { orgId, periodId: period._id });
+  const saleDate = await openSaleYears(asUser, orgId, saleOffset);
   const customerId = await t.run((ctx) => ctx.db.insert("customers", { orgId, firstName: "Buyer", lastName: tag }));
-  return { t, orgId, userId, asUser, customerId };
+  return { t, orgId, userId, asUser, customerId, saleDate };
 }
 type Seed = Awaited<ReturnType<typeof seed>>;
 
@@ -522,10 +518,11 @@ const addZeroSnapshots = (s: Seed, accountId: Id<"chartOfAccounts">, periodId: I
  */
 describe("SCRUM-858 F1 - no mixed-cutoff comparison", () => {
   test("a real 3,000 error is not reported reconciled at a past toDate", async () => {
-    const s = await seed("f1hide");
+    const s = await seed("f1hide", { saleOffset: -10 * DAY });
     // Sale A is dated ten days ago, so its 3,000 is in the GL at the cutoff. Its receivable row is then lost
     // (the real error). Sale B is made now: its row is created after the cutoff and its GL entry is later too.
-    const a = await directSale(s, "f1hideA", Date.now() - 10 * DAY);
+    const a = await directSale(s, "f1hideA", s.saleDate);
+    expect((await recon(s)).byCurrency.JOD).toMatchObject({ glBalanceMinor: MARGIN * SCALE, isReconciled: true });
     await s.t.run((ctx) => ctx.db.delete(a.receivable._id));
     await directSale(s, "f1hideB");
     const r = await s.asUser.query(api.accountingReports.supplierReceivablesReconciliation, {
@@ -630,8 +627,8 @@ describe("SCRUM-858 F2 - the GL read is bounded", () => {
   });
 
   test("the scoped read returns what the full read returns for the control account", async () => {
-    const s = await seed("f2parity");
-    await directSale(s, "f2par1", Date.now() - 10 * DAY);
+    const s = await seed("f2parity", { saleOffset: -10 * DAY });
+    await directSale(s, "f2par1", s.saleDate);
     await directSale(s, "f2par2");
     const ar = await accountOf(s, "RECEIVABLE_FROM_SUPPLIERS");
     const period = await periodOf(s);
@@ -1559,10 +1556,10 @@ describe("SCRUM-869 r3 H1 - activity dated after the cutoff", () => {
   });
 
   test("a post-dated sale cannot hide a lost row behind it", async () => {
-    const s = await seed("h1hide");
+    const s = await seed("h1hide", { saleOffset: POST_DATED });
     const a = await directSale(s, "h1hideA");
     await s.t.run((ctx) => ctx.db.delete(a.receivable._id)); // the real error: 3,000 in the GL, no row
-    await directSale(s, "h1hideB", Date.now() + POST_DATED); // its row exists now, its GL line is dated in the future
+    await directSale(s, "h1hideB", s.saleDate); // its row exists now, its GL line is dated in the future
     const ar = await accountOf(s, "RECEIVABLE_FROM_SUPPLIERS");
     const future = await s.t.run((ctx) =>
       ctx.db.query("journalLines").withIndex("by_org_account_date", (q) => q.eq("orgId", s.orgId).eq("accountId", ar._id).gt("accountingDate", Date.now())).collect()
@@ -1577,8 +1574,8 @@ describe("SCRUM-869 r3 H1 - activity dated after the cutoff", () => {
   });
 
   test("a post-dated sale alone is UNAVAILABLE, not a manufactured difference", async () => {
-    const s = await seed("h1alone");
-    await directSale(s, "h1alone", Date.now() + POST_DATED);
+    const s = await seed("h1alone", { saleOffset: POST_DATED });
+    await directSale(s, "h1alone", s.saleDate);
     const r = await recon(s);
     expect(r.status).toBe("UNAVAILABLE");
     expect(r.unavailableReason).toBe("ACTIVITY_AFTER_CUTOFF");
@@ -1587,8 +1584,8 @@ describe("SCRUM-869 r3 H1 - activity dated after the cutoff", () => {
   });
 
   test("a future toDate that still ends before the post-dated sale is UNAVAILABLE; one that covers it reconciles", async () => {
-    const s = await seed("h1future");
-    await directSale(s, "h1future", Date.now() + POST_DATED);
+    const s = await seed("h1future", { saleOffset: POST_DATED });
+    await directSale(s, "h1future", s.saleDate);
     const short = await reconAt(s, Date.now() + DAY);
     expect(short.status).toBe("UNAVAILABLE");
     expect(short.unavailableReason).toBe("ACTIVITY_AFTER_CUTOFF");
