@@ -13,11 +13,12 @@ interface Options {
   orgId: Id<"organizations">;
   ar: boolean;
   voice: boolean;
+  standalone: boolean;
   setText: Dispatch<SetStateAction<string>>;
   setNote: (note: string) => void;
 }
 
-export function useDealerVoice({ orgId, ar, voice, setText, setNote }: Readonly<Options>) {
+export function useDealerVoice({ orgId, ar, voice, standalone, setText, setNote }: Readonly<Options>) {
   const l = (en: string, arabic: string) => ar ? arabic : en;
   const transcribe = useAction(api.aiAssistant.transcribeVoiceNote);
   const [chosenLanguage, setSpeechLanguage] = useState<"ar" | "en" | "service">();
@@ -33,6 +34,10 @@ export function useDealerVoice({ orgId, ar, voice, setText, setNote }: Readonly<
       decoding.current?.abort();
     };
   }, []);
+  function appendTranscript(transcript: string) {
+    setText((old) => [old.trim(), spokenCommand(transcript, standalone && !old.trim())].filter(Boolean).join(" "));
+    setNote(l("Check the transcript before sending.", "راجع النص قبل الإرسال."));
+  }
   const voiceError = l(
     "Couldn’t transcribe. Try keyboard dictation or type instead.",
     "تعذّر تحويل الصوت. جرّب إملاء لوحة المفاتيح أو اكتب الرسالة.",
@@ -60,8 +65,7 @@ export function useDealerVoice({ orgId, ar, voice, setText, setNote }: Readonly<
         });
       }
       if (!alive.current) return;
-      setText((old) => [old.trim(), spokenCommand(transcript)].filter(Boolean).join(" "));
-      setNote(l("Check the transcript before sending.", "راجع النص قبل الإرسال."));
+      appendTranscript(transcript);
     } catch {
       if (alive.current) setNote(voiceError);
     } finally {
@@ -132,8 +136,7 @@ export function useDealerVoice({ orgId, ar, voice, setText, setNote }: Readonly<
           setNote(voiceError);
           return;
         }
-        setText((old) => [old.trim(), spokenCommand(transcript)].filter(Boolean).join(" "));
-        setNote(l("Check the transcript before sending.", "راجع النص قبل الإرسال."));
+        appendTranscript(transcript);
       });
       localSpeech.current = local;
       setListening(true);

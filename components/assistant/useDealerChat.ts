@@ -122,7 +122,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
     const entry = { id: ++seq.current, user, text: value };
     setEntries((old) => [...old, entry].slice(-40));
   }
-  const speech = useDealerVoice({ orgId, ar, voice, setText, setNote });
+  const speech = useDealerVoice({ orgId, ar, voice, standalone: !pending && !screen && !review, setText, setNote });
   const locked = busy || speech.locked;
   function navigate(message: string) {
     const command = message.toLowerCase().trim();
