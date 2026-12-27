@@ -138,17 +138,24 @@ async function verifyJournal(
   }
 }
 
-/** A return reverses a posted journal, cancels a queued forward, or does both.
- * An absent forward cannot justify retiring either the payment or the debt. */
-async function proveForward(
-  ctx: MutationCtx, movement: Doc<"receiptMovements">, app?: Application,
-) {
-  const { orgId, currency } = movement;
-  const tuple = !app ? movement.occurrence : "occurrence" in app ? app.occurrence : {
-    eventType: "RECEIPT_CREDIT_APPLIED", sourceType: "invoiceReceiptApplications", sourceId: app._id, eventVersion: 1,
+function forwardIdentity(movement: Doc<"receiptMovements">, app?: Application) {
+  if (!app) {
+    const tuple = movement.occurrence;
+    const key = occurrenceIdempotencyKey(rehydrateReceiptOccurrence({ orgId: movement.orgId, snapshot: tuple }));
+    return { tuple, key };
+  }
+  if ("occurrence" in app) return { tuple: app.occurrence, key: app.eventIdempotencyKey };
+  return {
+    tuple: {
+      eventType: "RECEIPT_CREDIT_APPLIED", sourceType: "invoiceReceiptApplications", sourceId: app._id, eventVersion: 1,
+    },
+    key: `invoice_receipt_applied_${app._id}`,
   };
-  const key = !app ? occurrenceIdempotencyKey(rehydrateReceiptOccurrence({ orgId, snapshot: movement.occurrence }))
-    : "occurrence" in app ? app.eventIdempotencyKey : `invoice_receipt_applied_${app._id}`;
+}
+
+async function readForward(ctx: MutationCtx, movement: Doc<"receiptMovements">, app?: Application) {
+  const { orgId, currency } = movement;
+  const { tuple, key } = forwardIdentity(movement, app);
   const siblings = await ctx.db.query("pendingAccountingEvents")
     .withIndex("by_org_source", q => q.eq("orgId", orgId).eq("sourceType", tuple.sourceType)
       .eq("sourceId", tuple.sourceId)).take(3);
@@ -167,6 +174,16 @@ async function proveForward(
   if (pending && (pending.kind !== "POST" || pending.eventType !== tuple.eventType ||
     pending.sourceId !== tuple.sourceId || pending.sourceType !== tuple.sourceType ||
     pending.eventVersion !== tuple.eventVersion || pending.currency !== currency)) refuseLineage();
+  return { event, pending };
+}
+
+/** A return reverses a posted journal, cancels a queued forward, or does both.
+ * An absent forward cannot justify retiring either the payment or the debt. */
+async function proveForward(
+  ctx: MutationCtx, movement: Doc<"receiptMovements">, app?: Application,
+) {
+  const { orgId, currency } = movement;
+  const { event, pending } = await readForward(ctx, movement, app);
 
   function verifyPayload(data: unknown) {
     if (!data || typeof data !== "object" || !("customerId" in data) ||
@@ -198,11 +215,8 @@ async function proveForward(
   if (event) await verifyJournal(ctx, movement, event, app, bank);
 }
 
-/** Compare the complete active payment allocation set with both reversal plans. */
-export async function proveChequeReopenings(
-  ctx: MutationCtx, cheque: Cheque, plan: ReceiptRevocationPlan, invoices: Invoices,
-) {
-  const { movement, position, applications, initialAllocationIds, initialAppliedMinor } = plan;
+function verifyRetainedCredit(cheque: Cheque, plan: ReceiptRevocationPlan, invoices: Invoices) {
+  const { movement, position } = plan;
   const retained = movement.initialUnappliedMinor;
   if (retained > 0) {
     if (!position || position.customerId !== cheque.customerId || position.currency !== movement.currency ||
@@ -210,7 +224,36 @@ export async function proveChequeReopenings(
       position.initialUnappliedMinor !== retained || movement.liabilityTreatment !== "UNAPPLIED_CUSTOMER_RECEIPTS" ||
       position.remainingUnappliedMinor !== retained - plan.totalApplicationMinor - invoices.totalMinor) refuseLineage();
   } else if (position || movement.liabilityTreatment !== "NONE") refuseLineage();
+}
 
+async function verifyInvoiceReopenings(
+  ctx: MutationCtx, cheque: Cheque, movement: Doc<"receiptMovements">, invoices: Invoices,
+  takeAllocation: (id: Id<"paymentAllocations">) => Doc<"paymentAllocations">,
+) {
+  const sales = new Set<Id<"sales">>();
+  for (const { application, allocationId } of invoices.applications) {
+    const row = takeAllocation(allocationId);
+    if (row.receivableDocumentId !== application.receivableDocumentId || row.amountMinor !== application.amountMinor) {
+      refuseLineage();
+    }
+    await proveForward(ctx, movement, application);
+    if (sales.has(application.saleId)) continue;
+    const invoice = await ctx.db.get(application.receivableDocumentId);
+    if (!invoice || invoice.orgId !== cheque.orgId || invoice.sourceType !== "sales" ||
+      invoice.sourceId !== application.saleId || invoice.customerId !== cheque.customerId) refuseLineage();
+    await currentBalance(ctx, invoice);
+    const sale = await ctx.db.get(application.saleId);
+    if (!sale || sale.orgId !== cheque.orgId || sale.status !== "COMPLETED" || await paidCommissionBlocksInvoiceReopen(ctx, sale)) refuseLineage();
+    sales.add(application.saleId);
+  }
+}
+
+/** Compare the complete active payment allocation set with both reversal plans. */
+export async function proveChequeReopenings(
+  ctx: MutationCtx, cheque: Cheque, plan: ReceiptRevocationPlan, invoices: Invoices,
+) {
+  const { movement, applications, initialAllocationIds, initialAppliedMinor } = plan;
+  verifyRetainedCredit(cheque, plan, invoices);
   await proveForward(ctx, movement);
   const history = await ctx.db.query("paymentAllocations")
     .withIndex("by_payment", q => q.eq("paymentId", movement.canonicalPaymentId))
@@ -253,22 +296,7 @@ export async function proveChequeReopenings(
     include(app.receivableId, row);
   }
 
-  const sales = new Set<Id<"sales">>();
-  for (const { application, allocationId } of invoices.applications) {
-    const row = takeAllocation(allocationId);
-    if (row.receivableDocumentId !== application.receivableDocumentId || row.amountMinor !== application.amountMinor) {
-      refuseLineage();
-    }
-    await proveForward(ctx, movement, application);
-    if (sales.has(application.saleId)) continue;
-    const invoice = await ctx.db.get(application.receivableDocumentId);
-    if (!invoice || invoice.orgId !== cheque.orgId || invoice.sourceType !== "sales" ||
-      invoice.sourceId !== application.saleId || invoice.customerId !== cheque.customerId) refuseLineage();
-    await currentBalance(ctx, invoice);
-    const sale = await ctx.db.get(application.saleId);
-    if (!sale || sale.orgId !== cheque.orgId || sale.status !== "COMPLETED" || await paidCommissionBlocksInvoiceReopen(ctx, sale)) refuseLineage();
-    sales.add(application.saleId);
-  }
+  await verifyInvoiceReopenings(ctx, cheque, movement, invoices, takeAllocation);
   if (active.size) refuseLineage();
   for (const [id, debt] of debts) await checkDebt(ctx, movement, id, debt.documentId, debt.amount);
 }
