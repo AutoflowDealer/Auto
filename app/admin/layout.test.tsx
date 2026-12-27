@@ -1,10 +1,11 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import AdminLayout from "./layout";
 
 const state = vi.hoisted(() => ({
   pathname: "/admin/organizations/org-a/lead-agent",
+  language: "en" as "en" | "ar",
   authenticated: true,
   superAdmin: false,
   replace: vi.fn(),
@@ -20,7 +21,7 @@ vi.mock("convex/react", () => ({
 }));
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({
-    t: (key: string) => (dictionaries.en as Record<string, string>)[key] ?? key,
+    t: (key: string) => (dictionaries[state.language] as Record<string, string>)[key] ?? key,
   }),
 }));
 vi.mock("@/components/admin/AdminShell", () => ({
@@ -30,6 +31,7 @@ vi.mock("@/components/ui/sonner", () => ({ Toaster: () => null }));
 
 beforeEach(() => {
   state.pathname = "/admin/organizations/org-a/lead-agent";
+  state.language = "en";
   state.authenticated = true;
   state.superAdmin = false;
   state.replace.mockReset();
@@ -41,6 +43,17 @@ const show = () => render(<AdminLayout><p>Private lead review</p></AdminLayout>)
 test("a signed-in dealership member sees the lead review refusal without seeing private content", () => {
   show();
   expect(screen.getByRole("heading", { name: "Access Not Allowed" })).toBeTruthy();
+  expect(screen.queryByText("Private lead review")).toBeNull();
+  expect(state.replace).not.toHaveBeenCalled();
+});
+
+test.each(["en", "ar"] as const)("the refused staff page has a safe dashboard exit in %s", (language) => {
+  state.language = language;
+  show();
+  const words = dictionaries[language];
+  const link = within(screen.getByRole("banner")).getByRole("link", { name: words.GoToDashboard });
+  expect(link.getAttribute("href")).toBe("/dashboard");
+  expect(screen.getByRole("heading", { name: words.AccessNotAllowedTitle })).toBeTruthy();
   expect(screen.queryByText("Private lead review")).toBeNull();
   expect(state.replace).not.toHaveBeenCalled();
 });
