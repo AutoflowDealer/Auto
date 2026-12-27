@@ -824,10 +824,6 @@ const accountingWorkspaceMessages = defineBilingualMessages({
     "اتُّفق على الدفعة الأولى للعميل في هذه الصفقة اعتمادًا على عربون حجز لا يُطبَّق عليها، فستكون الدفعة الأولى بلا أي مصدر تمويل. طبّق العربون على تسوية المعاملة، أو أعد فتح الموافقة وعدّل الدفعة الأولى، قبل إتمام الصفقة.",
   ],
   // SCRUM-413 S413B-4/L-2
-  ServerError_ROLE_EDIT_CHANGED: [
-    "This role has changed. Close and reopen the editor before saving.",
-    "تغيّر هذا الدور. أغلق نافذة التعديل وافتحها من جديد قبل الحفظ.",
-  ],
   ServerError_OWNER_NAMED_ROLE_LOCKED: [
     "This role is named OWNER but is not the system owner role, so its permissions cannot be edited. Rename it to a different name first.",
     "هذا الدور يحمل الاسم المحجوز OWNER لكنه ليس دور المالك الأساسي في النظام، لذا لا يمكن تعديل صلاحياته. غيّر اسمه إلى اسم آخر أولاً.",

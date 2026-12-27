@@ -196,7 +196,8 @@ export const AUTH_MODULE_INITIALIZERS: readonly { file: string; hashes: readonly
       // SCRUM-974 B2 adds CHEQUE_FACE_NOT_SHOWN to AppErrorCode and drops one history comment line (refusal code only; no authorization helper or decision changes). Superseded 5ebfd584...: re-measured from the analyser at this commit.
       // SCRUM-974 D1 adds CHEQUE_REVIEW_REQUIRED to AppErrorCode (refusal code only; no authorization helper or decision changes). Superseded d64e1f55...: re-measured from the analyser at this commit.
       // SCRUM-1247 adds QUOTE_HAS_LIVE_DEAL to AppErrorCode (refusal code only; no authorization helper or decision changes). Superseded f785fe2b...: re-measured from the analyser at this commit.
-      "89ef33eca751c218d3a89aee57c27dfa0db0e4b866cbd8edb0cfc26e998d3c49"
+      // SCRUM-1218 adds ROLE_EDIT_CHANGED only. The authorization decisions are unchanged.
+      "34ea0d8dbfdc263d3f2b0e9c0dc3ea158d804ae796557c6ac372b5b961cbb685"
     ]
   },
   {
