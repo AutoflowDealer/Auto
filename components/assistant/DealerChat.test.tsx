@@ -236,6 +236,8 @@ test("a recorded Arabic command on an English screen stays editable until Send",
   fireEvent.click(screen.getByRole("button", { name: "Record" }));
   const stop = await screen.findByRole("button", { name: "Stop" });
   expect(language.hasAttribute("disabled")).toBe(true);
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  expect(api.send).not.toHaveBeenCalled();
   fireEvent.click(stop);
   await screen.findByDisplayValue("مهامي");
   expect(transcribed).toHaveBeenCalledExactlyOnceWith("ar");

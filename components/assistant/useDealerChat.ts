@@ -14,7 +14,9 @@ import { api } from "@/convex/_generated/api";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 
 import { assistantNavigation, resolvePage } from "./assistantNavigation";
-import { useDealerVoice } from "./useDealerVoice";
+import { deviceRecognizer, dictation, spokenCommand, type Dictation } from "./deviceSpeech";
+import { useVoiceNoteRecorder, type RecordedVoiceNote } from "./useVoiceNoteRecorder";
+import { MAX_VOICE_NOTE_BYTES } from "./voiceNote";
 import { closeExpenseAssistant, useExpenseAssistantState } from "./expenseAssistantStore";
 type Entry = { id: number; user: boolean; text: string };
 type Pending = {
@@ -35,6 +37,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
   const router = useRouter();
   const send = useAction(api.dealerAssistant.send);
   const confirm = useMutation(api.dealerAssistant.confirm);
+  const transcribe = useAction(api.aiAssistant.transcribeVoiceNote);
   const [text, setText] = useState("");
   const [entries, setEntries] = useState<Entry[]>([]);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -122,8 +125,92 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
     const entry = { id: ++seq.current, user, text: value };
     setEntries((old) => [...old, entry].slice(-40));
   }
-  const speech = useDealerVoice({ orgId, ar, voice, standalone: !pending && !screen && !review, setText, setNote });
-  const locked = busy || speech.locked;
+  const voiceError = l(
+    "Couldn’t transcribe. Try keyboard dictation or type instead.",
+    "تعذّر تحويل الصوت. جرّب إملاء لوحة المفاتيح أو اكتب الرسالة.",
+  );
+  async function receive({ blob, mimeType }: RecordedVoiceNote) {
+    if (!alive.current || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      if (!blob.size || blob.size > MAX_VOICE_NOTE_BYTES) throw Error();
+      const audio = await blob.arrayBuffer();
+      if (!alive.current) return;
+      const response = await transcribe({ orgId, audio, mimeType });
+      if (!alive.current) return;
+      if (response?.status !== "ready" || !response.text.trim()) throw Error();
+      setText((old) => [old.trim(), spokenCommand(response.text)].filter(Boolean).join(" "));
+      setNote(l("Check the transcript before sending.", "راجع النص قبل الإرسال."));
+    } catch {
+      if (alive.current) setNote(voiceError);
+    } finally {
+      inFlight.current = false;
+      if (alive.current) setBusy(false);
+    }
+  }
+  const recorder = useVoiceNoteRecorder({
+    onRecorded: (note) => void receive(note),
+    onError: () => setNote(voiceError),
+  });
+  const lang = ar ? "ar-JO" : "en-US";
+  const localSpeech = useRef<Dictation | null>(null);
+  const [listening, setListening] = useState(false);
+  const [device, setDevice] = useState<{
+    lang: string;
+    engine: Awaited<ReturnType<typeof deviceRecognizer>>;
+  } | null>(null);
+  useEffect(() => {
+    let active = true;
+    void deviceRecognizer(lang).then((engine) => {
+      if (active) {
+        setListening(false);
+        setDevice({ lang, engine });
+      }
+    });
+    return () => {
+      active = false;
+      localSpeech.current?.cancel();
+      localSpeech.current = null;
+    };
+  }, [lang]);
+  const engine = device?.lang === lang ? device.engine : null;
+  const recording = recorder.state === "recording" || (listening && !!engine);
+  const locked = busy || recorder.state !== "idle" || recording;
+  function record() {
+    setNote("");
+    if (localSpeech.current) {
+      localSpeech.current.stop();
+      return;
+    }
+    if (recorder.state === "recording") {
+      recorder.stop();
+      return;
+    }
+    if (!engine) {
+      if (voice) void recorder.start();
+      return;
+    }
+    try {
+      const local = dictation(engine, lang, (transcript) => {
+        localSpeech.current = null;
+        if (!alive.current) return;
+        setListening(false);
+        if (!transcript) {
+          setNote(voiceError);
+          return;
+        }
+        setText((old) => [old.trim(), spokenCommand(transcript)].filter(Boolean).join(" "));
+        setNote(l("Check the transcript before sending.", "راجع النص قبل الإرسال."));
+      });
+      localSpeech.current = local;
+      setListening(true);
+      local.start();
+    } catch {
+      setListening(false);
+      setNote(voiceError);
+    }
+  }
   function navigate(message: string) {
     const command = message.toLowerCase().trim();
     if (["pages", "الصفحات", "help", "مساعدة"].includes(command)) {
@@ -312,5 +399,5 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       }
     }
   }
-  return { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, setAbove, surface, closePanel, busy, note, current, box, l, allowed, examples, ...speech, locked, submit };
+  return { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, setAbove, surface, closePanel, busy, note, current, box, l, allowed, examples, recorder, listening, engine, recording, locked, record, submit };
 }

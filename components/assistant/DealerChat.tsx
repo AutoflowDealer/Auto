@@ -1,5 +1,6 @@
 "use client";
 import { useDealerChat } from "./useDealerChat";
+import { useDealerVoice } from "./useDealerVoice";
 
 import { ChatLayer } from "./ChatLayer";
 import { ChatSuggestions } from "./ChatSuggestions";
@@ -29,7 +30,9 @@ export function DealerChat(props: Readonly<Props>) {
 }
 
 function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readonly<Props>) {
-  const { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, setAbove, surface, closePanel, busy, note, current, box, l, allowed, examples, recorder, listening, canCapture, transcribing, speechLanguage, setSpeechLanguage, recording, locked, record, submit } = useDealerChat({ orgId, permissions, owner, voice, onExpenseForm });
+  const chat = useDealerChat({ orgId, permissions, owner, voice, onExpenseForm });
+  const { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, setAbove, surface, closePanel, busy, current, box, l, allowed, examples, listening } = chat;
+  const { note, recorder, canCapture, transcribing, speechLanguage, setSpeechLanguage, allowService, recording, locked, record, submit } = useDealerVoice(chat, voice);
   const accept = pending?.batch ? l("Confirm all", "اعتمد الكل") : l("Confirm", "اعتمد");
   const cancel = l("Cancel", "إلغاء");
   const approving = !cancelOnly && (!!review || pending?.kind === "review");
@@ -171,7 +174,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
             >
               <option value="ar">العربية</option>
               <option value="en">English</option>
-              {voice && <option value="service">{l("Server transcription", "تحويل عبر الخادم")}</option>}
+              {allowService && <option value="service">{l("Server transcription", "تحويل عبر الخادم")}</option>}
             </select>
           </div>
           {(pending || review) && (

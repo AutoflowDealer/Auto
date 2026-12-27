@@ -116,7 +116,7 @@ const readPhrases = new Set([
   "sales", "المبيعات", "expenses", "المصاريف", "المصروفات", "notifications", "اشعاراتي", "الاشعارات",
 ]);
 
-export function spokenCommand(raw: string, standalone = true) {
+export function spokenCommand(raw: string, standalone = false) {
   const text = raw.trim();
   if (cancelsReview(text)) return stripCommandStops(text);
   if (standalone && /[.؟?۔。!]$/u.test(text)) {

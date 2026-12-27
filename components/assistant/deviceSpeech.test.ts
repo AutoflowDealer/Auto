@@ -77,7 +77,7 @@ test.each([
   ["Complete task one.", "Complete task 1"],
   ["add task Buy two tires.", "add task Buy two tires."],
 ])("spoken command %s preserves employee data and never submits", (input, expected) => {
-  expect(spokenCommand(input)).toBe(expected);
+  expect(spokenCommand(input, true)).toBe(expected);
 });
 
 test("standalone punctuated list approvals retain the whole command", () => {
