@@ -4,14 +4,35 @@ import { internalAction } from "../_generated/server";
 import { internalMutation } from "../functions";
 import { writeDailyAdvice, readSealedProviderKey, type SealedProviderKey } from "../domains/ai";
 import { sinkEgress } from "../utils/egressSink";
-import { explain, writingInstructions, writingRequest } from "./adExplanation";
+import { type Context, explain, writingInstructions, writingRequest } from "./adExplanation";
 import { dailyPicks, type Signal } from "./adSignals";
 import { adviceClock, today } from "./adviceState";
 import { logMetaAdsFailure } from "./metaConnectionErrors";
 import { findConnection } from "./metaConnectionInternal";
 import { accountReports } from "./metaSpend";
 
-type Job = { startedAt: number; items: Signal[]; sealed: SealedProviderKey };
+type Campaign = NonNullable<Awaited<ReturnType<typeof accountReports>>[number]["report"]>["campaigns"][number];
+type EvidenceReport = { report: { since: string; until: string; campaigns: Pick<Campaign, "id" | "ads" | "conversations" | "attribution">[] } | null };
+export function evidenceFor(reports: EvidenceReport[], signal: Signal): Context {
+  const report = reports.find(r => r.report?.campaigns.some(c => c.id === signal.campaignId))?.report;
+  if (!report || report.until !== signal.until) return {};
+  const campaign = report.campaigns.find(c => c.id === signal.campaignId);
+  const ad = campaign?.ads?.length === 1 ? campaign.ads[0] : undefined;
+  const enumValue = (value?: string) => value && /^[A-Z_]{2,48}$/.test(value) ? value : undefined;
+  return {
+    delivery: enumValue(ad?.settings.set_destination_type),
+    optimization: enumValue(ad?.settings.set_optimization_goal),
+    ...(report.since === signal.since ? {
+      impressions: ad?.metrics.impressions, linkClicks: ad?.metrics.inline_link_clicks,
+      conversations: campaign?.conversations ?? undefined,
+    } : {}),
+    ...(campaign?.attribution?.since === signal.since ? {
+      qualified: campaign.attribution.qualified, leads: campaign.attribution.leads,
+    } : {}),
+  };
+}
+
+type Job = { evidence: Context[]; startedAt: number; items: Signal[]; sealed: SealedProviderKey };
 const scope = { orgId: v.id("organizations"), manualDay: v.optional(v.string()) };
 
 // Reserve in a single mutation before external I/O. A worker that crashes leaves useful rule
@@ -32,7 +53,7 @@ export const claim = internalMutation({
     if (manualDay === undefined ? !clock.due : manualDay !== clock.day) return null;
     const startedAt = Date.now();
     const prior = today(connection, clock.day);
-    if (prior && (prior.items.every(s => s.copy) || prior.attempts >= 2 ||
+    if (prior && (prior.items.every(s => s.copy && (manualDay === undefined || s.experiment)) || prior.attempts >= 2 ||
       startedAt - prior.startedAt < 15 * 60_000)) return null;
     const reports = await accountReports(ctx, connection);
     const items = dailyPicks(reports.flatMap(r => r.candidates));
@@ -43,7 +64,7 @@ export const claim = internalMutation({
       day: clock.day, generation: connection.generation, identityVersion: connection.identityVersion,
       startedAt, items, attempts: (prior?.attempts ?? 0) + 1,
     } });
-    return { startedAt, items, sealed };
+    return { startedAt, items, sealed, evidence: items.map(item => evidenceFor(reports, item)) };
   },
 });
 
@@ -69,7 +90,7 @@ export const generate = internalAction({
       if (sinkEgress("ai", "ads.dailyAdvice.generate")) return "preview";
       const job: Job | null = await ctx.runMutation(internal.ads.dailyAdvice.claim, args);
       if (!job) return "skipped";
-      const { user, schema } = writingRequest(job.items);
+      const { user, schema } = writingRequest(job.items, job.evidence);
       const result = await writeDailyAdvice(job.sealed, writingInstructions, user, schema);
       if (!result.ok) return "rules_only";
       const saved: boolean = await ctx.runMutation(internal.ads.dailyAdvice.finish,

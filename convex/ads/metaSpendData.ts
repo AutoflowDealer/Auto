@@ -1,4 +1,5 @@
-import { v } from "convex/values";
+import type { adDetail } from "../schema/ads.schema";
+import { v, type Infer } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import { supportedCurrencyScale } from "../utils/money";
 import { calendarDateInTimeZone } from "../utils/orgBusinessDay";
@@ -32,7 +33,7 @@ export function reportingWindow(timeZone: string, now: number): SpendWindow {
   return { since: dayKey(-28), until: dayKey(-1) };
 }
 
-function decimalToMinor(value: unknown, currency: string): number | null {
+export function decimalToMinor(value: unknown, currency: string): number | null {
   const scale = supportedCurrencyScale(currency);
   if (scale === null || typeof value !== "string" || !/^\d{1,16}(?:\.\d{1,6})?$/.test(value)) return null;
   const [whole, fraction = ""] = value.split(".");
@@ -98,4 +99,81 @@ export function groupCampaignDays(rows: readonly DailySpend[]): CampaignDay[] | 
       conversations: prior ? sumConversations(prior.conversations, conversations) : conversations });
   }
   return grouped.size <= MAX_SPEND_ROWS ? [...grouped.values()] : null;
+}
+
+export type AdDetail = Infer<typeof adDetail>;
+type Row = Record<string, unknown>;
+export function objectRow(raw: unknown): Row {
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Row : {};
+}
+
+function metric(value: unknown) {
+  if (typeof value !== "string" || !/^\d{1,15}(?:\.\d{1,12})?$/.test(value)) return undefined;
+  return Number(value);
+}
+
+export const deliveryFields = [
+  "impressions", "reach", "frequency", "clicks", "unique_clicks", "ctr", "cpc", "cpm", "cpp",
+  "inline_link_clicks", "inline_link_click_ctr", "cost_per_inline_link_click", "inline_post_engagement",
+  "unique_ctr", "cost_per_unique_click", "social_spend", "unique_inline_link_clicks",
+];
+export const videoFields = ["video_play_actions", "video_p25_watched_actions", "video_p50_watched_actions",
+  "video_p75_watched_actions", "video_p95_watched_actions", "video_p100_watched_actions",
+  "video_thruplay_watched_actions", "video_avg_time_watched_actions", "outbound_clicks"];
+
+export function readMetrics(row: Row, detail: AdDetail) {
+  for (const key of deliveryFields) {
+    const n = metric(row[key]);
+    if (n !== undefined) detail.metrics[key] = n;
+  }
+  for (const key of videoFields) {
+    const list = row[key];
+    if (!Array.isArray(list) || list.length !== 1) continue;
+    const n = metric(objectRow(list[0]).value);
+    if (n !== undefined) detail.metrics[key] = n;
+  }
+  if (!Array.isArray(row.actions)) return;
+  for (const action of row.actions.slice(0, 65)) {
+    const { action_type: key, value } = objectRow(action);
+    const n = metric(value);
+    if (typeof key === "string" && /^[a-z][a-z0-9_.]{0,75}$/.test(key) && !(key in detail.events) && n !== undefined) {
+      detail.events[key] = n;
+    }
+  }
+}
+
+function pickSettings(out: AdDetail["settings"], data: Row, fields: string[], prefix = "") {
+  for (const field of fields) {
+    const value = data[field];
+    const list = Array.isArray(value) ? value : [value];
+    const parts = list.filter(x => typeof x === "string" || typeof x === "number" || typeof x === "boolean");
+    if (parts.length) out[prefix + field] = parts.join(", ").slice(0, 180);
+  }
+}
+
+// Only explicit display fields. No audience identifiers, custom coordinates, creative URLs or free-form targeting.
+export function adSettings(raw: unknown, accountId: string, detail: AdDetail) {
+  const row = objectRow(raw);
+  const campaign = objectRow(row.campaign);
+  const set = objectRow(row.adset);
+  if (row.id !== detail.adId || row.account_id !== accountId || row.campaign_id !== detail.metaCampaignId ||
+    campaign.id !== detail.metaCampaignId || !row.adset_id || row.adset_id !== set.id ||
+    set.campaign_id !== detail.metaCampaignId) return;
+  const out = detail.settings;
+  pickSettings(out, row, ["name", "status", "effective_status", "created_time", "updated_time", "adset_id"]);
+  pickSettings(out, objectRow(row.creative), ["call_to_action_type", "object_type"]);
+  const shared = ["status", "effective_status", "daily_budget", "lifetime_budget", "bid_strategy"];
+  pickSettings(out, campaign, [...shared, "objective", "buying_type", "special_ad_categories"], "campaign_");
+  pickSettings(out, set, [...shared, "name", "optimization_goal", "billing_event", "destination_type",
+    "start_time", "end_time", "bid_amount"], "set_");
+  const target = objectRow(set.targeting);
+  pickSettings(out, target, ["age_min", "age_max", "genders", "publisher_platforms", "device_platforms",
+    "facebook_positions", "instagram_positions", "messenger_positions", "audience_network_positions"]);
+  pickSettings(out, objectRow(target.targeting_automation), ["advantage_audience"]);
+  const geo = objectRow(target.geo_locations);
+  pickSettings(out, geo, ["countries", "location_types"]);
+  for (const key of ["cities", "regions"]) {
+    const locations = geo[key];
+    if (Array.isArray(locations)) pickSettings(out, { [key]: locations.map(x => objectRow(x).name) }, [key]);
+  }
 }

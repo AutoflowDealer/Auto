@@ -7,46 +7,54 @@ type Parts = { why: string[]; check: string[] };
 const phrases: Record<Signal["kind"], Record<Language, Parts>> = {
   expensive: {
     en: { why: ["The cost per conversation is above average.", "Conversations cost more here than across your paid campaigns."],
-      check: ["Check how clearly the ad describes the offer.", "Compare the offer with ads that start conversations for less.", "Check whether the price and terms are easy to find."] },
+      check: ["Test a headline naming the exact model against the current headline.", "Test a model-specific opening question against the current greeting.", "Test showing the model and price together in the opening line."] },
     ar: { why: ["تكلفة المحادثة أعلى من المتوسط.", "تكلفة المحادثة هنا أعلى من متوسط حملاتكم المدفوعة."],
-      check: ["راجع وضوح العرض في الإعلان.", "قارن العرض بإعلانات تبدأ منها محادثات بتكلفة أقل.", "تأكد أن السعر والشروط واضحان."] },
+      check: ["جرّب عنوانًا يذكر طراز السيارة بالاسم وقارنه بالعنوان الحالي.", "جرّب سؤالًا عن الطراز المطلوب بدل التحية الحالية.", "جرّب ذكر الطراز والسعر معًا في أول سطر."] },
   },
   efficient: {
     en: { why: ["Conversations here cost less than average.", "This offer draws conversations at a lower cost."],
-      check: ["Check whether these inquiries lead to test drives.", "Compare buyer interest across your campaigns.", "Check whether the inquiries turn into qualified leads."] },
+      check: ["Test offering two test drive times after answering the buyer’s question.", "Test ending the first helpful reply with a test drive invitation.", "Test asking buyers which day suits them for a test drive."] },
     ar: { why: ["تكلفة المحادثة أقل من المتوسط.", "هذا العرض يجذب استفسارات بتكلفة أقل."],
-      check: ["راقب كم استفسارًا يصل إلى تجربة قيادة.", "قارن جدية المشترين بين حملاتكم.", "تحقق من تحوّل الاستفسارات إلى عملاء مؤهلين."] },
+      check: ["جرّب عرض موعدين لتجربة القيادة بعد إجابة سؤال العميل.", "جرّب إنهاء أول رد مفيد بدعوة لتجربة القيادة.", "اسأل العميل عن اليوم الذي يناسبه لتجربة القيادة."] },
   },
   qualification: {
     en: { why: ["A smaller share of leads qualify here.", "This campaign trails the average qualification rate."],
-      check: ["Check what buyers ask before a test drive.", "Compare the advertised terms with what buyers expect."] },
+      check: ["Offer two test drive times to interested buyers.", "Ask which day works for a test drive after answering the first question."] },
     ar: { why: ["نسبة العملاء المؤهلين أقل من المتوسط.", "تصل نسبة أقل من عملاء هذه الحملة إلى التأهيل."],
-      check: ["راجع أسئلة المشترين قبل تجربة القيادة.", "قارن شروط العرض بتوقعات المشترين."] },
+      check: ["اعرض على المهتمين موعدين لتجربة القيادة.", "اسأل عن يوم مناسب لتجربة القيادة بعد إجابة السؤال الأول."] },
   },
   qualifiedCost: {
     en: { why: ["Qualified leads cost more here.", "The cost per qualified lead is above average."],
-      check: ["Check where inquiries stop progressing.", "Compare the offer and the follow-up with stronger campaigns."] },
+      check: ["Test offering an itemized quote before arranging a visit.", "Ask whether the buyer wants a written quote including fees."] },
     ar: { why: ["تكلفة العميل المؤهل أعلى هنا.", "تكلفة تأهيل العميل تتجاوز المتوسط."],
-      check: ["راجع المرحلة التي يتوقف عندها العملاء.", "قارن العرض والمتابعة بالحملات الأفضل في التأهيل."] },
+      check: ["جرّب تقديم عرض سعر مفصّل قبل ترتيب الزيارة.", "اسأل العميل إن كان يرغب في عرض سعر مكتوب يشمل الرسوم."] },
   },
 };
 
-export const writingInstructions = "Compose a short explanation in English and natural Arabic for each supplied comparison. Select the factual why and a safe fallback check. Write your own short review instruction in review, starting with the first word of a check and using only words from the checks for that language and signal, ending with a period. Tailor it to the sample size and magnitude. Avoid claims or budget advice. Keep the same intent in both languages. A conversation is not necessarily a lead. No other text.";
+export const writingInstructions = "Compose a short explanation in English and natural Arabic for each supplied comparison. Select the factual why and a safe fallback check. Write your own short review instruction in review, starting with the first word of a check and using only words from the checks for that language and signal, ending with a period. Tailor it to the sample size and magnitude. Avoid claims or budget advice. Keep the same intent in both languages. A conversation is not necessarily a lead. Explain the assigned experiment using only the supplied comparison. Consider the current setup when wording the check. The model option tests a model-specific opener like Arabian Automobiles did for Nissan on WhatsApp. The appointment and quote options adapt Kia Italy’s WhatsApp handoff for test drives or quotes. Never assume current settings were used for the whole period. Treat these as hypotheses, never infer causation. No other text.";
 
 function languageSchema({ why, check }: Parts) {
   return { type: "object", additionalProperties: false, required: ["why", "check", "review"],
     properties: { review: { type: "string" }, why: { type: "string", enum: why }, check: { type: "string", enum: check } } };
 }
 
-export function writingRequest(items: Signal[]) {
+// The rule selects the test, the model explains it. A lower cost is never permission to scale.
+function testFor(kind: Signal["kind"]): NonNullable<Signal["experiment"]> {
+  if (kind === "expensive") return "model";
+  return kind === "qualifiedCost" ? "quote" : "appointment";
+}
+
+export type Context = { delivery?: string; optimization?: string; impressions?: number; linkClicks?: number;
+  conversations?: number; qualified?: number; leads?: number };
+export function writingRequest(items: Signal[], evidence: Context[] = []) {
   const properties = Object.fromEntries(items.map(({ kind }) => [kind, {
-    type: "object", additionalProperties: false, required: ["en", "ar"],
-    properties: { en: languageSchema(phrases[kind].en), ar: languageSchema(phrases[kind].ar) },
+    type: "object", additionalProperties: false, required: ["en", "ar", "experiment"],
+    properties: { experiment: { type: "string", enum: [testFor(kind)] }, en: languageSchema(phrases[kind].en), ar: languageSchema(phrases[kind].ar) },
   }]));
   return {
     schema: { type: "object", properties, additionalProperties: false, required: Object.keys(properties) },
-    user: JSON.stringify(items.map(({ kind, value, average, count }) => ({
-      kind, relativeToAverage: Math.round(100 * value / average) / 100,
+    user: JSON.stringify(items.map(({ kind, value, average, count }, index) => ({
+      experiment: testFor(kind), evidence: evidence[index], kind, relativeToAverage: Math.round(100 * value / average) / 100,
       sample: count >= 10 ? "larger" : "small", vocabulary: phrases[kind],
     }))),
   };
@@ -85,7 +93,9 @@ export function explain(items: Signal[], text: string) {
     const en = sentence(property(pair, "en"), phrases[item.kind].en);
     const ar = sentence(property(pair, "ar"), phrases[item.kind].ar);
     if (!en || !ar) return null;
-    explained.push({ ...item, copy: { en, ar } });
+    const experiment = testFor(item.kind);
+    if (property(pair, "experiment") !== experiment) return null;
+    explained.push({ ...item, experiment, copy: { en, ar } });
   }
   return explained;
 }
