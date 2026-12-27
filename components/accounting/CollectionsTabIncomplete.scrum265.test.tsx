@@ -27,7 +27,6 @@ vi.mock("@/hooks/useCurrencyFormatter", () => ({
 vi.mock("@/hooks/useCommandIdentity", () => ({
   useCommandIdentity: () => ({ for: (k: string) => k, retire: () => {} }),
 }));
-vi.mock("@/components/accounting/collections/CashDrawerPanel", () => ({ CashDrawerPanel: () => null }));
 vi.mock("@/components/accounting/collections/PaymentLinksPanel", () => ({ PaymentLinksPanel: () => null }));
 vi.mock("@/components/accounting/collections/InstallmentCalendar", () => ({ InstallmentCalendar: () => null }));
 vi.mock("convex/react", async () => {

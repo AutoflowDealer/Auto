@@ -136,9 +136,6 @@ const accountingFrontMessages = defineBilingualMessages({
   BooksDoorLate: ["{amount}, of which {late} is late", "{amount}، منها {late} متأخرة"],
   BooksDoorSetup: ["All the basic accounts are ready", "كل الحسابات الأساسية جاهزة"],
   BooksDoorNoCheques: ["None is dated within a week", "ما في شيك موعده خلال أسبوع"],
-
-  // On the bank page
-  BooksCountElsewhere: ["Counting the cash is on its own page:", "عدّ الصندوق إله صفحة لحاله:"],
 });
 
 export const accountingFrontEn = accountingFrontMessages.en;

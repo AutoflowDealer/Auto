@@ -52,7 +52,6 @@ vi.mock("@/hooks/useCommandIdentity", () => ({
     retire: (intent: string) => stubs.commandKeys.delete(intent),
   }),
 }));
-vi.mock("@/components/accounting/collections/CashDrawerPanel", () => ({ CashDrawerPanel: () => null }));
 vi.mock("@/components/accounting/collections/PaymentLinksPanel", () => ({ PaymentLinksPanel: () => null }));
 vi.mock("@/components/accounting/collections/InstallmentCalendar", () => ({ InstallmentCalendar: () => null }));
 vi.mock("convex/react", async () => {

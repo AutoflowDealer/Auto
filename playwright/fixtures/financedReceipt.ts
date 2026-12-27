@@ -15,12 +15,13 @@ export async function createReceivingBank(page: Page, orgId: Id<"organizations">
   if (!currency) throw new Error("The test organization needs a configured currency.");
   const name = `QA TEST Deal Receipt ${testDataSuffix()}`;
 
-  await page.getByRole("button", { name: copy.CreateBankAccount, exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: copy.CreateBankAccount });
-  await dialog.getByPlaceholder("e.g. Main Operating Account").fill(name);
-  await expect(dialog.locator("input[maxlength='3']")).toHaveValue(currency);
-  await expect(dialog.getByRole("spinbutton")).toHaveValue("0");
-  await dialog.getByRole("button", { name: copy.CreateBankAccount }).click();
+  await page.getByRole("button", { name: copy.CashPageAdd, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: copy.CashPageAdd });
+  await dialog.getByLabel(copy.CashPageName).fill(name);
+  await expect(dialog.getByLabel(copy.CashPageCurrency)).toHaveValue(currency);
+  await expect(dialog.getByLabel(copy.CashPageStatement)).toHaveValue("0");
+  await dialog.getByRole("button", { name: copy.CashPageAddDo, exact: true }).click();
+  await expect(dialog).toBeHidden();
   await expect(page.getByText(name, { exact: true })).toBeVisible();
 
   const accounts = await client.query(api.bankAccounts.list, { orgId });

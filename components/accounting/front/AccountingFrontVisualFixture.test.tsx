@@ -172,8 +172,6 @@ test.each(CASES)("%s %s is whole: every text exists, in its own language", async
 test.each([
   ["en", "cheques"],
   ["ar", "cheques"],
-  ["en", "cash"],
-  ["ar", "cash"],
 ] as const)("%s /accounting/%s, inside the same bars", { timeout: 30_000 }, async (locale, part) => {
   state.locale = locale;
   state.pathname = `/org-a/accounting/${part}`;

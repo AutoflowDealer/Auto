@@ -10,10 +10,13 @@ export const ACCOUNTING_GROUPS = {
   setup: ["setup"],
 } as const;
 
-export type AccountingGroup = keyof typeof ACCOUNTING_GROUPS;
-export type AccountingPart = (typeof ACCOUNTING_GROUPS)[AccountingGroup][number];
+/** Reached from the page of cash and banks, and not from the front page. Their words are in accountingCash.ts. */
+export const CASH_PARTS = ["match"] as const;
 
-const PARTS: readonly string[] = Object.values(ACCOUNTING_GROUPS).flat();
+export type AccountingGroup = keyof typeof ACCOUNTING_GROUPS;
+export type AccountingPart = (typeof ACCOUNTING_GROUPS)[AccountingGroup][number] | (typeof CASH_PARTS)[number];
+
+const PARTS: readonly string[] = [...Object.values(ACCOUNTING_GROUPS).flat(), ...CASH_PARTS];
 
 export const isAccountingPart = (value: string): value is AccountingPart => PARTS.includes(value);
 

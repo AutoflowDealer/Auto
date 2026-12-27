@@ -1,10 +1,9 @@
 "use client";
 
+import type { ReactNode } from "react";
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { AccountingTableFrame } from "../AccountingTabShared";
 
 type OpeningReconciliation = FunctionReturnType<typeof api.bankAccounts.openingReconciliation>;
 
@@ -13,6 +12,21 @@ type Props = {
   /** Formats a minor-unit amount in the given currency. */
   formatMinor: (minor: number, currency: string) => string;
 };
+
+const HEADS = ["OpeningBankPosted", "OpeningBankStated", "OpeningBankDifference"] as const;
+
+/** On a phone a bank is a small block, and each figure carries the name its column has on a wide screen. */
+function Figure({ name, children }: Readonly<{ name: string; children: ReactNode }>) {
+  return (
+    <td
+      role="cell"
+      data-label={name}
+      className="flex items-baseline justify-between gap-4 py-0.5 text-end font-semibold before:text-start before:text-[0.9375rem] before:font-medium before:text-muted-foreground before:content-[attr(data-label)] @min-[640px]:table-cell @min-[640px]:py-2.5 @min-[640px]:ps-4 @min-[640px]:before:hidden"
+    >
+      {children}
+    </td>
+  );
+}
 
 /**
  * SCRUM-858 S5 (owner ruling SCRUM-858#c23884): each bank's posted opening beside the balance the dealership
@@ -25,8 +39,8 @@ export function BankOpeningReconciliationPanel({ reconciliation, formatMinor }: 
 
   if (reconciliation.status === "OPENING_PROOF_UNAVAILABLE") {
     return (
-      <p className="rounded-md border border-border bg-muted/50 p-4 text-sm text-foreground" role="status" data-testid="opening-bank-unavailable">
-        {t("OpeningBankProofUnavailable" as any)}
+      <p role="status" className="font-bold text-(--show-amber-text)" data-testid="opening-bank-unavailable">
+        {t("OpeningBankProofUnavailable")}
       </p>
     );
   }
@@ -35,56 +49,62 @@ export function BankOpeningReconciliationPanel({ reconciliation, formatMinor }: 
   const unattributed = reconciliation.unattributedOpeningMinor ?? 0;
   const openingCurrency = reconciliation.currency ?? "";
   return (
-    <section className="space-y-3" data-testid="opening-bank-panel">
-      <h3 className="text-base font-semibold text-foreground">{t("OpeningBankPanelTitle" as any)}</h3>
-      <AccountingTableFrame>
-        <Table>
-          <TableHeader className="bg-muted/50">
-            <TableRow>
-              <TableHead>{t("BankAccountName" as any)}</TableHead>
-              <TableHead className="text-end">{t("OpeningBankPosted" as any)}</TableHead>
-              <TableHead className="text-end">{t("OpeningBankStated" as any)}</TableHead>
-              <TableHead className="text-end">{t("OpeningBankDifference" as any)}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {reconciliation.banks.map((bank) => (
-              <TableRow key={bank.bankAccountId} data-testid={`opening-bank-row-${bank.bankAccountId}`}>
-                <TableCell className="font-medium">{bank.name}</TableCell>
-                <TableCell className="text-end tabular-nums">
-                  {bank.openingLineMinor === null ? "—" : formatMinor(bank.openingLineMinor, bank.currency)}
-                </TableCell>
-                <TableCell className="text-end tabular-nums">{formatMinor(bank.referenceOpeningMinor, bank.currency)}</TableCell>
-                <TableCell className="text-end tabular-nums">
-                  {bank.lateOpeningPosted ? t("BankLateOpeningPostedAfterCutover")
-                    : bank.referenceAfterOpening ? t("BankStatementAfterOpening")
-                    : bank.referenceNotComparable ? t("BankStatementNotComparable")
-                    : bank.differenceMinor === null || bank.differenceMinor === 0 ? "—" : formatMinor(bank.differenceMinor, bank.currency)}
-                </TableCell>
-              </TableRow>
+    <div className="space-y-4" data-testid="opening-bank-panel">
+      {/* The roles are written out: a table that is laid out as blocks loses its own in some browsers. */}
+      <table role="table" className="block w-full @min-[640px]:table">
+        <caption className="sr-only">{t("OpeningBankPanelTitle")}</caption>
+        <thead role="rowgroup" className="sr-only @min-[640px]:not-sr-only @min-[640px]:table-header-group">
+          <tr role="row" className="text-[0.9375rem] text-muted-foreground">
+            <th role="columnheader" scope="col" className="py-2 text-start font-medium">{t("BankLateOpeningBank")}</th>
+            {HEADS.map((head) => (
+              <th key={head} role="columnheader" scope="col" className="py-2 text-end font-medium @min-[640px]:ps-4">{t(head)}</th>
             ))}
-          </TableBody>
-        </Table>
-      </AccountingTableFrame>
+          </tr>
+        </thead>
+        <tbody role="rowgroup" className="block @min-[640px]:table-row-group">
+          {(reconciliation.banks ?? []).map((bank) => (
+            <tr
+              key={bank.bankAccountId}
+              role="row"
+              className="block border-t py-3 @min-[640px]:table-row @min-[640px]:py-0"
+              data-testid={`opening-bank-row-${bank.bankAccountId}`}
+            >
+              <td role="cell" className="block pb-1 font-extrabold @min-[640px]:table-cell @min-[640px]:py-2.5">
+                <bdi>{bank.name}</bdi>
+              </td>
+              <Figure name={t("OpeningBankPosted")}>
+                {bank.openingLineMinor === null ? "—" : formatMinor(bank.openingLineMinor, bank.currency)}
+              </Figure>
+              <Figure name={t("OpeningBankStated")}>{formatMinor(bank.referenceOpeningMinor, bank.currency)}</Figure>
+              <Figure name={t("OpeningBankDifference")}>
+                {bank.lateOpeningPosted ? t("BankLateOpeningPostedAfterCutover")
+                  : bank.referenceAfterOpening ? t("BankStatementAfterOpening")
+                  : bank.referenceNotComparable ? t("BankStatementNotComparable")
+                  : bank.differenceMinor === null || bank.differenceMinor === 0 ? "—" : formatMinor(bank.differenceMinor, bank.currency)}
+              </Figure>
+            </tr>
+          ))}
+        </tbody>
+      </table>
       {unattributed !== 0 && (
-        <p className="text-sm text-amber-700 dark:text-amber-500" role="note" data-testid="opening-bank-unattributed">
-          {t("OpeningBankUnattributed" as any)}: {formatMinor(unattributed, openingCurrency)}
+        <p className="font-semibold text-(--show-amber-text)" role="note" data-testid="opening-bank-unattributed">
+          {t("OpeningBankUnattributed")}: {formatMinor(unattributed, openingCurrency)}
         </p>
       )}
       {difference && (
-        <div className="rounded-md border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200" role="note" data-testid="opening-bank-difference">
-          <p className="font-semibold">{isRtl ? difference.label.ar : difference.label.en}</p>
-          <ul className="mt-1 space-y-0.5">
+        <div className="rounded-[18px] bg-(--show-panel) px-[18px] py-4" role="note" data-testid="opening-bank-difference">
+          <p className="font-bold">{isRtl ? difference.label.ar : difference.label.en}</p>
+          <ul>
             {difference.currencies.map((entry) => (
-              <li key={entry.currency} className="tabular-nums">
-                {t("OpeningBankNet" as any)}: {formatMinor(entry.differenceMinor, entry.currency)} · {t("OpeningBankAbsolute" as any)}:{" "}
+              <li key={entry.currency}>
+                {t("OpeningBankNet")}: {formatMinor(entry.differenceMinor, entry.currency)} · {t("OpeningBankAbsolute")}:{" "}
                 {formatMinor(entry.absoluteDifferenceMinor, entry.currency)}
               </li>
             ))}
           </ul>
-          <p className="mt-1 text-xs">{t("OpeningBankReportOnly" as any)}</p>
+          <p className="text-[0.9375rem] text-muted-foreground">{t("OpeningBankReportOnly")}</p>
         </div>
       )}
-    </section>
+    </div>
   );
 }

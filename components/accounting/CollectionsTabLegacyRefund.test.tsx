@@ -30,7 +30,6 @@ vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.
 vi.mock("@/hooks/use-permissions", () => ({ usePermissions: () => ({ hasPermission: () => true }) }));
 vi.mock("@/hooks/useCurrencyFormatter", () => ({ useCurrencyFormatter: () => (n: number) => `${n} JOD` }));
 vi.mock("@/hooks/useCommandIdentity", () => ({ useCommandIdentity: () => ({ for: (i: string) => i, retire: () => {} }) }));
-vi.mock("@/components/accounting/collections/CashDrawerPanel", () => ({ CashDrawerPanel: () => null }));
 vi.mock("@/components/accounting/collections/PaymentLinksPanel", () => ({ PaymentLinksPanel: () => null }));
 vi.mock("@/components/accounting/collections/InstallmentCalendar", () => ({ InstallmentCalendar: () => null }));
 vi.mock("@/components/accounting/RetainedCreditRefundsSection", () => ({ RetainedCreditRefundsSection: () => null }));

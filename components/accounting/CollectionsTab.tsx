@@ -33,7 +33,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { toast } from "@/components/ui/sonner";
 import { ClearChequeBankDialog } from "./ClearChequeBankDialog";
 import { ChequeRowActions } from "./collections/ChequeRowActions";
-import { CashDrawerPanel } from "./collections/CashDrawerPanel";
 import { PaymentLinksPanel } from "./collections/PaymentLinksPanel";
 import { InstallmentCalendar } from "./collections/InstallmentCalendar";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
@@ -74,7 +73,7 @@ type ApprovalRow = Doc<"collectionApprovalRequests"> & {
 
 const weekFromNowInput = daysFromTodayDateInput(7);
 
-export function CollectionsTab({ tab }: { tab?: "cheques" | "cashDrawer" }) {
+export function CollectionsTab({ tab }: { tab?: "cheques" }) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
   const formatCurrency = useCurrencyFormatter();
@@ -223,7 +222,6 @@ export function CollectionsTab({ tab }: { tab?: "cheques" | "cashDrawer" }) {
           <TabsTrigger value="receivables">{t("Receivables" as any)}</TabsTrigger>
           <TabsTrigger value="cheques">{t("Cheques" as any)}</TabsTrigger>
           <TabsTrigger value="paymentLinks">{t("PaymentLinks" as any)}</TabsTrigger>
-          <TabsTrigger value="cashDrawer">{t("CashDrawer" as any)}</TabsTrigger>
           <TabsTrigger value="payments">{t("Payments" as any)}</TabsTrigger>
           <TabsTrigger value="reports">{t("Reports" as any)}</TabsTrigger>
           {(canApprove || canManage) && <TabsTrigger value="approvals">{t("Approvals" as any)}</TabsTrigger>}
@@ -411,10 +409,6 @@ export function CollectionsTab({ tab }: { tab?: "cheques" | "cashDrawer" }) {
 
         <TabsContent value="paymentLinks">
           <PaymentLinksPanel />
-        </TabsContent>
-
-        <TabsContent value="cashDrawer">
-          <CashDrawerPanel />
         </TabsContent>
 
         <TabsContent value="payments" className="space-y-3">

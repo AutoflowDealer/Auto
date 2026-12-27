@@ -8,7 +8,7 @@
  * never from the raw `sourceType: sourceId` key. Text that a person typed, bank
  * names, entry numbers and any stored English sentence are wrapped in `<bdi>` so
  * they keep their own direction inside Arabic, right-to-left prose — the same
- * isolation BankTransfersPanel and ChartOfAccountsManagement already use.
+ * isolation ChartOfAccountsManagement already uses.
  */
 import type { ReactNode } from "react";
 import type { JournalEntryDisplay, JournalLineDisplay, TransferEndpoint } from "@/convex/accounting/journalDisplay";

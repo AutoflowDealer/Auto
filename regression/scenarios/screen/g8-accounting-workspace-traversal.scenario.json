@@ -23,6 +23,7 @@
           "cheques",
           "drawer",
           "cash",
+          "match",
           "journal",
           "manual",
           "close",
@@ -36,7 +37,6 @@
           "receivables",
           "cheques",
           "paymentLinks",
-          "cashDrawer",
           "payments",
           "reports",
           "approvals",
@@ -67,7 +67,7 @@
     "file": "playwright/tests/audit-role-access.spec.ts",
     "testName": "pilot Accounting traversal paints every section and nested reader"
   },
-  "fingerprint": "3404cc305b097a8f3b3f8d53a3b04fe8b3475951286986d44e16e9ae5776fac5",
+  "fingerprint": "759d6a24001f0533ff7a602e3ab6f3a40b32cc21a5ad4b20d18eebb9525d97ba",
   "sourceGlobs": [
     "app/**/accounting/**",
     "components/accounting/**",

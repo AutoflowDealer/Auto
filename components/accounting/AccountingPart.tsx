@@ -19,7 +19,9 @@ function Loading() {
 // written out in each call: the build reads them there and refuses a variable.
 const Collections = dynamic(() => import("./CollectionsTab").then((file) => file.CollectionsTab), { loading: Loading });
 const Claims = dynamic(() => import("./ClaimsTab").then((file) => file.ClaimsTab), { loading: Loading });
-const Banks = dynamic(() => import("./BankAccountsTab").then((file) => file.BankAccountsTab), { loading: Loading });
+const Cash = dynamic(() => import("./cash/CashPage").then((file) => file.CashPage), { loading: Loading });
+const Drawer = dynamic(() => import("./drawer/DrawerPage").then((file) => file.DrawerPage), { loading: Loading });
+const Match = dynamic(() => import("./bankAccounts/MatchTab").then((file) => file.MatchTab), { loading: Loading });
 const Ledger = dynamic(() => import("./GeneralLedgerTab").then((file) => file.GeneralLedgerTab), { loading: Loading });
 const ManualJournal = dynamic(() => import("./ManualJournalTab").then((file) => file.ManualJournalTab), { loading: Loading });
 const Setup = dynamic(() => import("./AccountingSetupTab").then((file) => file.AccountingSetupTab), { loading: Loading });
@@ -28,12 +30,12 @@ const FixedAssets = dynamic(() => import("./FixedAssetsTab").then((file) => file
 const Prepaid = dynamic(() => import("./PrepaidExpensesTab").then((file) => file.PrepaidExpensesTab), { loading: Loading });
 const Partners = dynamic(() => import("./PartnerEquityTab").then((file) => file.PartnerEquityTab), { loading: Loading });
 
-const SCREENS: Record<Part, () => ReactNode> = {
+/** The page of cash and banks and the cash count are not here: each has a frame, a way back and a title of its own. */
+const SCREENS: Record<Exclude<Part, "cash" | "drawer">, () => ReactNode> = {
   dues: () => <Collections />,
   cheques: () => <Collections tab="cheques" />,
-  drawer: () => <Collections tab="cashDrawer" />,
   "finance-dues": () => <Claims />,
-  cash: () => <Banks />,
+  match: () => <Match />,
   journal: () => <Ledger />,
   manual: () => <ManualJournal />,
   close: () => <Setup view="close" />,
@@ -44,23 +46,26 @@ const SCREENS: Record<Part, () => ReactNode> = {
   partners: () => <Partners />,
 };
 /** As wide as they were: a few cards spread over a wide screen are hard to read across. */
-const NARROW: ReadonlySet<Part> = new Set(["cash", "setup"]);
+const NARROW: ReadonlySet<Part> = new Set(["match", "setup"]);
 
-/** One accounting page at its own address: a way back, its name, and the screen it has always been. */
+/** One accounting page at its own address: a way back, its name, and its screen. */
 export function AccountingPart({ part }: Readonly<{ part: Part }>) {
   const { t } = useLanguage();
   const { activeOrgId } = useOrg();
   if (!activeOrgId) return null;
+  if (part === "cash") return <Cash />;
+  if (part === "drawer") return <Drawer />;
+  const fromCash = part === "match";
   return (
     <div key={part} className={cn("mx-auto w-full max-w-[1600px]", NARROW.has(part) && "max-w-5xl")}>
       <div className="warm-shell">
         <Link
           prefetch={false}
-          href={accountingHref(activeOrgId)}
+          href={accountingHref(activeOrgId, fromCash ? "cash" : undefined)}
           className="inline-flex min-h-11 items-center gap-2 rounded-lg text-[0.9375rem] font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
-          {t("BooksBack")}
+          {t(fromCash ? "BooksBackCash" : "BooksBack")}
         </Link>
         <h1 className="text-[1.375rem] font-extrabold leading-snug md:text-[1.625rem]">{t(`Books_${part}`)}</h1>
         <p className="mb-4 text-[0.9375rem] text-muted-foreground">{t(`Books_${part}_hint`)}</p>
@@ -69,14 +74,6 @@ export function AccountingPart({ part }: Readonly<{ part: Part }>) {
       <div data-accounting-page={part} className="rounded-xl border border-border bg-card shadow-sm">
         {SCREENS[part]()}
       </div>
-      {part === "cash" && (
-        <p className="mt-3 px-1 text-sm text-muted-foreground">
-          {t("BooksCountElsewhere")}{" "}
-          <Link prefetch={false} href={accountingHref(activeOrgId, "drawer")} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">
-            {t("Books_drawer")}
-          </Link>
-        </p>
-      )}
     </div>
   );
 }
