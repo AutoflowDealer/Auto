@@ -56,12 +56,19 @@ function displaySetting(key: string, value: string, words: Words, money: Money) 
 const costs = new Set(["cpc", "cpm", "cpp", "social_spend", "cost_per_inline_link_click", "cost_per_unique_click"]);
 const rates = new Set(["ctr", "unique_ctr", "inline_link_click_ctr"]);
 
+const callKeys = ["click_to_call_native_call_placed", "click_to_call_native_20s_call_connect",
+  "click_to_call_native_60s_call_connect"];
+
 function AdResults({ ad, currency, words, locale, money }: Readonly<{
   ad: Detail; currency: string; words: Words; locale: string; money: Money;
 }>) {
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 });
   const price = new Intl.NumberFormat(locale, { style: "currency", currency, maximumFractionDigits: 5 });
   const format = (key: string, n: number) => costs.has(key) ? price.format(n) : number.format(n) + (rates.has(key) ? "%" : "");
+  const events = Object.entries(ad.events ?? {});
+  const calls = callKeys.filter(k => ad.events?.[k] != null);
+  const actions = events.filter(([key]) => !callKeys.includes(key) && Object.hasOwn(words, key));
+  const codes = events.filter(([key]) => !Object.hasOwn(words, key));
   const platforms = Array.isArray(ad.platforms) ? ad.platforms : [];
   return (
     <section className="space-y-3 border-t py-4 [overflow-wrap:anywhere]">
@@ -69,6 +76,11 @@ function AdResults({ ad, currency, words, locale, money }: Readonly<{
         <bdi>{ad.settings?.name || words.ad + " " + ad.adId}</bdi><bdi>{money(ad.spendMinor)}</bdi>
       </h4>
       <div className="text-xs text-muted-foreground">{words.campaign} <bdi>{ad.metaCampaignId}</bdi> · {words.ad} <bdi>{ad.adId}</bdi></div>
+      {calls.length > 0 && <>
+        <h5 className="font-bold">{words.phone}</h5>
+        <Facts words={words} rows={calls.map(k => [k, number.format(ad.events[k])])} />
+        <p className="text-xs text-muted-foreground">{words.phoneNote}</p>
+      </>}
       <h5 className="font-bold">{words.results}</h5>
       <Facts words={words} rows={Object.entries(ad.metrics ?? {}).map(([key, n]) => [key, format(key, n)])} />
       {platforms.length > 0 && <h5 className="font-bold">{words.platform}</h5>}
@@ -83,11 +95,16 @@ function AdResults({ ad, currency, words, locale, money }: Readonly<{
       <p className="text-xs text-muted-foreground">{words.change}</p>
       <Facts words={words} rows={Object.entries(ad.settings ?? {}).filter(([k]) => k !== "name")
         .map(([k, value]) => [k, displaySetting(k, value, words, money)])} />
-      {Object.keys(ad.events ?? {}).length > 0 && <>
+      {actions.length > 0 && <>
         <h5 className="font-bold">{words.events}</h5>
         <p className="text-xs text-muted-foreground">{words.note}</p>
-        <Facts words={words} rows={Object.entries(ad.events).map(([key, n]) => [key, number.format(n)])} />
+        <Facts words={words} rows={actions.map(([key, n]) => [key, number.format(n)])} />
       </>}
+      {codes.length > 0 && <details>
+        <summary className="cursor-pointer py-2 font-medium">{words.more}</summary>
+        <p className="pb-2 text-xs text-muted-foreground">{words.alias}</p>
+        <Facts words={words} rows={codes.map(([key, n]) => [key, number.format(n)])} />
+      </details>}
     </section>
   );
 }

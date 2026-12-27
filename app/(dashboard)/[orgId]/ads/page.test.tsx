@@ -34,7 +34,7 @@ function reportCampaigns() {
       campaigns: [
         { id: "campaign-a", name: "Bloom Campaign", spendMinor: 700,
             ads: [{ adId: "711", metaCampaignId: "77", spendMinor: 700, settings: { name: "Nano Box", set_daily_budget: "500",
-              set_optimization_goal: "CONVERSATIONS" }, metrics: { reach: 146, ctr: 1.75, clicks: 7 }, events: { comment: 0 },
+              set_optimization_goal: "CONVERSATIONS" }, metrics: { reach: 146, ctr: 1.75, clicks: 7 }, events: { comment: 0, click_to_call_native_60s_call_connect: 52, offsite_purchase_add_20_s_calls: 78 },
               platforms: [{ name: "facebook", spendMinor: 700, clicks: 7, starts: 4 }] }], conversations: 4, costPerConversationMinor: 175,
           attribution: { since: "2026-12-20", leads: 3, qualified: 2, costPerQualifiedMinor: 350,
             qualificationRate: 66.7, sales: 1, costPerSaleMinor: 499 } },
@@ -187,7 +187,7 @@ test.each([["en", en], ["ar", ar]] as const)("opens and focuses only the suggest
   expect(details?.textContent).toContain("Nano Box");
   const labels = adDetails[locale];
   for (const word of [labels.reach, labels.facebook, labels.comment, labels.setup, labels.CONVERSATIONS,
-    labels.testAppointment, labels.kia, labels.set_daily_budget]) expect(details?.textContent).toContain(word);
+    labels.phone, labels.click_to_call_native_60s_call_connect, labels.more, labels.testAppointment, labels.kia, labels.set_daily_budget]) expect(details?.textContent).toContain(word);
   expect(details?.querySelector("a")?.getAttribute("href")).toContain("kia-italy");
   if (locale === "en") expect(details?.textContent).toContain("$5.00");
   expect(document.getElementById("ads-campaign-campaign-b")?.hasAttribute("open")).toBe(false);
