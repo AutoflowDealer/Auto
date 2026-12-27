@@ -373,6 +373,7 @@ import type * as scrum1083NovemberClose from "../scrum1083NovemberClose.js";
 import type * as scrum987CancelledDealReversal from "../scrum987CancelledDealReversal.js";
 import type * as search from "../search.js";
 import type * as seedDocuments from "../seedDocuments.js";
+import type * as showroomVisits from "../showroomVisits.js";
 import type * as siteVisitors from "../siteVisitors.js";
 import type * as smartReply from "../smartReply.js";
 import type * as socialAutoReplyRetry from "../socialAutoReplyRetry.js";
@@ -1221,6 +1222,7 @@ declare const fullApi: ApiFromModules<{
   scrum987CancelledDealReversal: typeof scrum987CancelledDealReversal;
   search: typeof search;
   seedDocuments: typeof seedDocuments;
+  showroomVisits: typeof showroomVisits;
   siteVisitors: typeof siteVisitors;
   smartReply: typeof smartReply;
   socialAutoReplyRetry: typeof socialAutoReplyRetry;

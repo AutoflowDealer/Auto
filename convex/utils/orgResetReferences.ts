@@ -4,6 +4,7 @@ type SurvivingReferenceDisposition = { required: boolean; detail?: string } | { 
 
 // Rows that point at parents deleted later in the manifest, drained first, in this order.
 export const PRE_DRAIN_TABLES = [
+  "showroomVisits",
   "payrollItems",
   "openingPayablePayments",
   "vehicleSupplierPayables",

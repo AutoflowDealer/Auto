@@ -89,6 +89,7 @@ export const NOTIFICATION_TYPES = {
   "vehicle.update_requested": { category: "inventory", priority: "normal", criticalDefault: false },
   "vehicle.status_request_created": { category: "inventory", priority: "urgent", criticalDefault: true },
   "vehicle.status_request_resolved": { category: "inventory", priority: "urgent", criticalDefault: true },
+  "showroom.reminder": { category: "inventory", priority: "normal", criticalDefault: false },
   "test_drive.scheduled": { category: "inventory", priority: "normal", criticalDefault: false },
   "test_drive.completed": { category: "inventory", priority: "low", criticalDefault: false },
   "document.status_changed": { category: "inventory", priority: "normal", criticalDefault: false },

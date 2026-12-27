@@ -260,8 +260,8 @@ export const ORGANIZATION_DELETION_STEPS: DeletionStep[] = [
   { kind: "orgRows", table: "metaAdAccounts", index: "by_org" },
   { kind: "orgRows", table: "leadAgentShadowReplies", index: "by_org" },
   { kind: "orgRows", table: "metaAdConnections", index: "by_org" },
-  // Keep the last step as a retention marker. Task alarm delivery history must survive org deletion.
-  { kind: "retainTaskAlarmHistory" },
+  { kind: "orgRows", table: "showroomVisits", index: "by_org" },
+  { kind: "retainTaskAlarmHistory" }, // Keep the retention marker last.
 ];
 
 /**

@@ -107,6 +107,7 @@ export default defineSchema({
   changelogEntries: notificationsTables.changelogEntries,
   mobileAppReleases: notificationsTables.mobileAppReleases,
   mobilePushTokens: notificationsTables.mobilePushTokens,
+  showroomVisits: inventoryTables.showroomVisits,
   test_drives: inventoryTables.test_drives,
   workOrders: inventoryTables.workOrders,
   financeCompanies: financingIntakeTables.financeCompanies,

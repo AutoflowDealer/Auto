@@ -288,6 +288,43 @@ export const inventoryTables = {
     .index("by_org_vehicle", ["orgId", "vehicleId"])
     .index("by_org_resolvedAt", ["orgId", "resolvedAt"]),
 
+  showroomVisits: defineTable({
+    orgId: v.id("organizations"),
+    bookingKey: v.string(),
+    testDriveId: v.optional(v.id("test_drives")),
+    reminderAt: v.optional(v.number()),
+    reminderJob: v.optional(v.id("_scheduled_functions")),
+    remindedAt: v.optional(v.number()),
+    taskId: v.optional(v.id("tasks")),
+    quoteId: v.optional(v.id("quotes")),
+    outcome: v.optional(v.string()),
+    customerId: v.id("customers"),
+    leadId: v.optional(v.id("leads")),
+    vehicleId: v.id("vehicles"),
+    salespersonId: v.id("users"),
+    createdBy: v.id("users"),
+    walkIn: v.boolean(),
+    startAt: v.number(),
+    endAt: v.number(),
+    // Present only while the slot reserves both resources. Historical times never move.
+    reservedFrom: v.optional(v.number()),
+    previousId: v.optional(v.id("showroomVisits")),
+    nextId: v.optional(v.id("showroomVisits")),
+    arrivedAt: v.optional(v.number()),
+    arrivedBy: v.optional(v.id("users")),
+    closedAt: v.optional(v.number()),
+    closedBy: v.optional(v.id("users")),
+    status: v.union(
+      v.literal("BOOKED"), v.literal("ARRIVED"), v.literal("RESCHEDULED"),
+      v.literal("CANCELLED"), v.literal("MISSED"), v.literal("COMPLETED"),
+    ),
+  })
+    .index("by_org", ["orgId"])
+    .index("by_org_key", ["orgId", "bookingKey"])
+    .index("by_org_start", ["orgId", "startAt"])
+    .index("by_org_car_slot", ["orgId", "vehicleId", "reservedFrom"])
+    .index("by_org_staff_slot", ["orgId", "salespersonId", "reservedFrom"]),
+
   test_drives: defineTable({
     orgId: v.id("organizations"),
     vehicleId: v.id("vehicles"),

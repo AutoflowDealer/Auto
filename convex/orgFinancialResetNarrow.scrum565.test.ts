@@ -90,7 +90,7 @@ const five = ["vehicleCommitmentClaims", "commitmentRoots", "depositApplications
   "financeCompanyForwards", "financeCompanyForwardSlices"];
 const vehicleChildren = ["vehicleLandedCosts", "vehicleCostCorrections", "consignedSaleCorrections",
   "vehicleSupplierReceivables", "vehicleSupplierPayables", "vehiclePriceHistory", "vehicleOwnershipConversions",
-  "vehicleReservations", "vehicleStatusRequests", "vehicleEdits", "test_drives", "workOrders", "vehicleValuations",
+  "vehicleReservations", "vehicleStatusRequests", "vehicleEdits", "showroomVisits", "test_drives", "workOrders", "vehicleValuations",
   "depositRequests", "depositVehicleHolds", "socialPosts", "profitApprovalRequests"];
 
 describe("SCRUM-565 narrow reset", () => {
