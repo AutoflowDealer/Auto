@@ -25,13 +25,7 @@ import {
   occurrenceIdempotencyKey,
 } from "../receiptOccurrence";
 
-export async function getOrgCurrency(ctx: QueryCtx | MutationCtx, orgId: Id<"organizations">): Promise<string> {
-  const settings = await ctx.db
-    .query("orgSettings")
-    .withIndex("by_org", (q) => q.eq("orgId", orgId))
-    .unique();
-  return settings?.currency ?? "JOD";
-}
+export { getOrgCurrency } from "../../utils/orgCurrency";
 
 /**
  * Whether an event dated here would post now or queue to the outbox.

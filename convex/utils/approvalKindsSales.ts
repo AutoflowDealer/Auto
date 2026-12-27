@@ -32,6 +32,8 @@ const profit = tableKind<Doc<"profitApprovalRequests">>({
       vehicleId: vehicle?._id,
       vehicleLabel: vehicleTitle(vehicle),
       approvalBlocked: unavailable || ownPriceRequest ? true : undefined,
+      ...(row.cash ? { cashPrice: true } : {}),
+      ...(row.cash && env.has(PERMISSIONS.VIEW_CUSTOMERS) ? await env.customer(row.cash.customerId) : {}),
       ownPriceRequest: !unavailable && ownPriceRequest ? true : undefined,
       ...(row.salePriceMinor !== undefined && row.currency
         ? { amount: fromMinorUnits(row.salePriceMinor, row.currency), currency: row.currency }

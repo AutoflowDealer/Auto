@@ -22,7 +22,7 @@ import type { WizardData } from "./wizard/types";
 
 const stubs = vi.hoisted(() => ({ cash: false, locale: "en" as "en" | "ar" }));
 
-vi.mock("@/convex/utils/cashPricePolicy", () => ({ cashPriceEnabled: () => stubs.cash }));
+vi.mock("@/lib/cashPricePolicy", () => ({ cashPriceEnabled: () => stubs.cash }));
 vi.mock("convex/react", async () => (await import("@/test-utils/saleWizardServer")).convexReact);
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org_1" }) }));
 vi.mock("@/components/providers/LanguageProvider", () => ({

@@ -1,4 +1,5 @@
 "use client";
+import { WithdrawCashPrice } from "../../WithdrawCashPrice";
 import { useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
@@ -36,6 +37,9 @@ export function PriceApproval({ verdict, draft, note, cashLine }: Readonly<{
   if (!verdict || (verdict.livenessOnly && !cashLine) || (cashLine && !verdict.cashIntent)) return null;
   const label = cashLine ? interpolate(t("WizardCashPriceLine"), { line: String(cashLine), price: money.format(verdict.salePrice) }) : null;
 
+  if (cashLine && ["UNREADABLE", "INVALID", "NOT_FOUND", "VEHICLE_DELETED"].includes(verdict.status)) {
+    return <p role="alert" className={warnPanel}>{label} · {t("CashPriceUnavailable")}</p>;
+  }
   const figures = {
     margin: verdict.margin === undefined ? "" : money.format(verdict.margin),
     minimum: verdict.minimumProfit === undefined ? "" : money.format(verdict.minimumProfit),
@@ -88,7 +92,10 @@ export function PriceApproval({ verdict, draft, note, cashLine }: Readonly<{
       <p className="mt-1">{label ? t("WizardCashPriceReview") : interpolate(t("WizardProfitApprovalRequiredBody"), figures)}</p>
       {note && <p className="mt-1 text-muted-foreground">{note}</p>}
       {verdict.status === "PENDING" ? (
-        <p className="mt-3 font-bold">{t("WizardProfitApprovalPending")}</p>
+        <div className="mt-3 space-y-3">
+          <p className="font-bold">{t("WizardProfitApprovalPending")}</p>
+          {cashLine && verdict.requestId && <WithdrawCashPrice requestId={verdict.requestId} />}
+        </div>
       ) : (
         <>
           {verdict.status === "REJECTED" && <p className="mt-3 font-bold">{t("WizardProfitApprovalRejected")}</p>}

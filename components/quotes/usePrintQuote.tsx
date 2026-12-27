@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { cashPriceEnabled } from "@/convex/utils/cashPricePolicy";
+import { cashPriceEnabled } from "@/lib/cashPricePolicy";
 import { useConvex } from "convex/react";
 import { customerQuotePaymentType, customerQuoteTotalAmount } from "@/components/customers/customerQuotePresentation";
 import type { Wording } from "@/components/dashboard/showroom/wording";

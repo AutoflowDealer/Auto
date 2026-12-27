@@ -398,6 +398,9 @@ export const PURGE_SCANNED_BY_GET: ReadonlySet<string> = new Set(["organizations
  * reference is scanned (the schema walk in `scripts/purgeImpactMapCensus.test.ts` proves it, key = `table.path->target`).
  */
 export const PURGE_REFERENCE_COVERAGE: Readonly<Record<string, string>> = {
+  // Immutable request history. A missing draft fails ownership and a sale marker permanently consumes the grant.
+  "profitApprovalRequests.cash.draftId->sales": "Audit only after purge. Draft verification refuses a missing record.",
+  "profitApprovalRequests.cash.saleId->sales": "Consumed decision remains spent after purge. No financial posting depends on the pointer.",
   // SCRUM-1207: a team message may point at a deal. It is chat history, not financial evidence: after a purge the
   // only reader (utils/messageView.ts) finds no row and returns the message with no record.
   "dmMessages.record.id->sales": "Optional pointer from chat history; the reader drops it when the deal is gone.",

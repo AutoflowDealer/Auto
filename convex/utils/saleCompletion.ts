@@ -71,9 +71,7 @@ import { isChartInitialized } from "../chartOfAccounts";
 import { toMinorUnits, fromMinorUnits, denominationOf, isValidMinorAmount } from "./money";
 import { requireSupplierAmountMinor, requireTradeInValueMinor } from "./supplierPaymentAmounts";
 import { effectiveCommissionMode } from "./commissionMode";
-import { checkCashLine } from "./cashPriceApproval";
-import { cashPriceEnabled } from "./cashPricePolicy";
-import { assertProfitApproved, saleRequiresMinimumProfit } from "./profitApproval";
+import { verifyCompletionPrice } from "./cashPriceApproval";
 import { assertVehicleNotDeleted, assertVehicleReadyForSale } from "./vehicleLiveness";
 import { computeVehicleCapitalizedCost, vehicleHasCostBasis } from "./vehicleCost";
 import { actorMayReadVehicleCost } from "./vehicleCostVisibility";
@@ -215,7 +213,7 @@ export function financedMarginOf(
 }
 
 type PreparedSaleCompletion = {
-  cashGrant?: Awaited<ReturnType<typeof checkCashLine>>;
+  cashGrant?: Awaited<ReturnType<typeof verifyCompletionPrice>>;
   vehicle: Doc<"vehicles">;
   customer: Doc<"customers">;
   quote: Doc<"quotes"> | null;
@@ -664,17 +662,8 @@ async function prepareSaleCompletion(
     // Here it cannot be bypassed: every completion path reaches this
     // function, and `intent` is a required argument.
     //
-    // ⚠️ POSITION IS LOAD-BEARING, AND NOT ONLY FOR SAFETY. Everything above
-    // is authorization, input validation and quote/org/mismatch validation;
-    // everything below is the first irreversible business write. Placed any
-    // EARLIER it answered "committed to another deal" for a deal whose quote
-    // simply did not exist or did not match — replacing a precise validation
-    // failure with a misleading one and hiding the real defect. Placed any
-    // LATER a refused sale would already have written a row.
-    //
-    // A FREE vehicle passes: a walk-in sale is ordinary business. A sale with
-    // NO lineage on a committed car refuses, because naming no evidence
-    // against a held car proves nothing.
+    // Check after quote and tenant validation so precise errors survive, before any writes.
+    // A walk-in may use a free vehicle. A committed vehicle needs matching lineage.
     await assertSaleMayCompleteForVehicle(ctx, {
       orgId: args.orgId,
       vehicleId: args.vehicleId,
@@ -683,16 +672,7 @@ async function prepareSaleCompletion(
       vehicle,
     });
 
-    // Judge each actual line after commitment checks. Uncommitted drafts can still be saved.
-    if (saleRequiresMinimumProfit({ financingType: args.financingType, quote })) {
-      if (args.cashPriceRequestId) throw new ConvexError("Use a financing approval for this sale.");
-      await assertProfitApproved(ctx, { orgId: args.orgId, vehicle, salePrice: args.salePrice, currency, subject: "sale" });
-    } else if (cashPriceEnabled()) {
-      cashGrant = await checkCashLine(ctx, {
-        vehicle, price: args.salePrice, currency, customerId: args.customerId, actorId: args.actorId,
-        application: financeApplication, quoteId: args.quoteId, draftId: args.cashDraftId, requestId: args.cashPriceRequestId,
-      });
-    } else if (args.cashPriceRequestId) throw new ConvexError("Cash price approval is not available.");
+    cashGrant = await verifyCompletionPrice(ctx, args, vehicle, quote, financeApplication, currency);
   }
 
   return {

@@ -684,17 +684,10 @@ export const create = mutation({
           gapCost: args.gapCost ?? null,
           gapTermMonths: args.gapTermMonths ?? null,
           supplierSettlementRoute: args.supplierSettlementRoute ?? null,
-          // Decides whether a held deposit is refunded, forfeited or applied.
-          // Omitting it let two economically DIFFERENT sales share one
-          // fingerprint, so a reused identity would replay the first and apply
-          // the wrong treatment to the customer's money. Found in review.
+          // A different refund treatment must never replay an earlier command.
           depositResolution: args.depositResolution ?? null,
         }),
-        // `orgId` is part of the lookup key rather than the fingerprint, and
-        // `status` is the literal "COMPLETED" for this door — every other
-        // accepted argument is material and is hashed above. A field added to
-        // the validator without being added here silently widens what counts
-        // as "the same command".
+        // Every nonconstant argument outside the identity must be fingerprinted.
       },
       async () => {
         // Shared completion owns commitment, approval and consumption for walk-ins and linked sales.

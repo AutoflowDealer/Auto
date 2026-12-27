@@ -33,6 +33,14 @@ export const quoteWizardQaMessages = defineBilingualMessages({
   // SCRUM-656: the wizard's own profit-approval alerts. The English wording is
   // bound by playwright/tests/profit-approval.spec.ts — keep it.
   WizardCashPriceLine: ["Car {line} · {price}", "السيارة {line} · {price}"],
+  ServerError_CASH_PRICE_REVIEW: [
+    "Check the price approval for this customer and vehicle before continuing.",
+    "راجع موافقة السعر لهذا العميل وهذه السيارة قبل المتابعة.",
+  ],
+  CashPriceUnavailable: [
+    "This price could not be checked. Reopen the sale and check the buyer and vehicle.",
+    "تعذّر التحقق من السعر. افتح البيع من جديد وراجع بيانات المشتري والسيارة.",
+  ],
   CashPriceSaveDraft: [
     "Save your changes as pending, then reopen the sale to check this price.",
     "احفظ التغييرات بحالة معلّق، ثم افتح البيع من جديد للتحقق من السعر.",

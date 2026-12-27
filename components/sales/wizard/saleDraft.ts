@@ -79,7 +79,7 @@ export function toStored(draft: SaleDraft) {
     manualIncludesCommissionInDebt: draft.manualIncludesCommissionInDebt,
     recipientName: draft.recipientName,
     customerStatuses: draft.customerStatuses,
-    cashLines: draft.cashLines?.map(({ vehicleId, lineKey }) => ({ vehicleId, lineKey })),
+    cashLines: draft.cashLines?.filter(item => item.vehicleId).map(({ vehicleId, lineKey }) => ({ vehicleId, lineKey })),
     leadId: draft.leadId,
     vehicleItems: isMulti
       ? draft.lines.map((line) => ({ vehicleId: line.vehicleId, unitPrice: line.unitPrice }))

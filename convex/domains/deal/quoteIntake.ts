@@ -7,7 +7,6 @@ import { notifyManagers, getActorName } from "../../utils/notifications";
 import { assertReservationAdoptableWithoutDeposit } from "../../utils/depositRequestGuards";
 import { assertOperatedDealMode } from "../../utils/dealModes";
 import { refuseCashDealOnSourcedVehicle, refuseQuoteIntake } from "../../utils/quoteIntakeRefusals";
-import { checkCashQuote } from "../../utils/cashPriceApproval";
 import { documentRuleAppliesToDeal, isCashDealApplication, refuseFinancierStepOnCashDeal } from "../../utils/cashDealApplication";
 import { allocateQuotedApplicationIdentity } from "../../utils/quotedCommercialDeal";
 import { getOrgCurrency } from "../../accounting/workflowHooks";
@@ -134,7 +133,6 @@ export async function executeCreateFromQuote(
   // confirmed financier quotation is refused before anything is written (and a cash deal gets no document rows below).
   const cashDeal = isCashDealApplication({ companyId: quote.companyId }, quote.mode);
   if (confirmedQuotation && cashDeal) refuseFinancierStepOnCashDeal();
-  await checkCashQuote(ctx, quote);
   const customer = await ctx.db.get(quote.customerId);
   if (!customer || customer.orgId !== args.orgId) {
     throw new ConvexError("Quote customer not found in this organization.");

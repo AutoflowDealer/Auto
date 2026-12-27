@@ -1,8 +1,11 @@
+import { trackVehiclePrice, trackCashHandover } from "./cashPriceApproval";
 import type { Triggers } from "convex-helpers/server/triggers";
 import type { DataModel, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 
 export function registerCashCloseoutTriggers<Ctx extends MutationCtx>(triggers: Triggers<DataModel, Ctx>) {
+  triggers.register("vehicles", trackVehiclePrice);
+  triggers.register("financeApplications", trackCashHandover);
   for (const table of ["financeDealFees", "financeDealCustody"] as const) {
     triggers.register(table, async (ctx, change) => {
       const { oldDoc, newDoc } = change;

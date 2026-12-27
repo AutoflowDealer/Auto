@@ -153,8 +153,9 @@ export function factsOf(say: Say, item: Told, rest: Rest): Fact[] {
   add("ApvBoxCustomer", item.customerName);
   add("ApvBoxCar", item.vehicleLabel);
   if (kind === "PROFIT") {
+    if (item.cashPrice) add("ApvBoxHow", t("MethodCash") + " · " + item.id.slice(-8));
     add("ApvBoxVin", rest.price?.vehicleVin);
-    sum("ApvBoxListPrice", rest.price?.listPrice ?? undefined);
+    if (!item.withheld?.includes("PROFIT")) sum("ApvBoxListPrice", rest.price?.listPrice ?? undefined);
     sum("ApvBoxAskedPrice", item.amount);
     sum("ApvBoxAboveList", item.requestedProfit);
     sum("ApvBoxLowestAbove", item.minimumProfit);

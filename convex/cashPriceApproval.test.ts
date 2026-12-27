@@ -1,9 +1,11 @@
+import { convexToJson } from "convex/values";
 import { expect, test, vi } from "vitest";
 import { convexTestWithComponents, registerRateLimiter } from "../test-utils/convexTest";
 import { financedQuote, seedOrg } from "../test-utils/profitApprovalFixture";
 import { api } from "./_generated/api";
 import schema from "./schema";
-import { checkCashLine, checkCashQuote, freezeCashPrice } from "./utils/cashPriceApproval";
+import { projectFinanceApplication } from "./utils/financeApplicationProjection";
+import { checkCashLine, checkCashQuote } from "./utils/cashPriceApproval";
 import { profitDecision } from "./utils/profitApproval";
 
 // Separate from profitApprovalEnforcement, which pins the shipped pilot behavior.
@@ -134,12 +136,16 @@ test("a replay returns the same quote after a price change, new offers refuse, d
     const appId = await ctx.db.insert("financeApplications", {
       orgId, quoteId, customerId, vehicleId, salespersonId: userId, status: "DRAFT", createdAt: 1, updatedAt: 1,
     });
+    await ctx.db.patch(appId, { vehicleHandoverAt: Date.now(), handoverStatus: "HANDED_OVER" });
     const app = await ctx.db.get(appId);
     if (!app) throw new Error("Missing deal");
-    const cashPriceProof = await freezeCashPrice(ctx, app);
+    const { cashPriceProof } = app;
+    const role = await ctx.db.query("roles").first();
+    if (!role) throw new Error("Missing role");
+    expect(convexToJson(projectFinanceApplication(app, role))).not.toHaveProperty("cashPriceProof");
     expect(cashPriceProof?.lines).toMatchObject([{ vehicleId, requestId, priceMinor: 20999999 }]);
     await ctx.db.patch(vehicleId, { minimumProfit: 2000 });
-    return { ...app, cashPriceProof, vehicleHandoverAt: Date.now() };
+    return app;
   });
   expect(await save()).toBe(quoteId);
   await t.run(async ctx => {
@@ -250,6 +256,58 @@ test("a sourced car uses the list uplift and still requires independent approval
   await t.run(ctx => ctx.db.patch(ids.vehicleId, { sourceCost: 17500 }));
   await expect(ids.asOwner.query(api.quotes.get, { orgId: ids.orgId, quoteId, forIssue: true })).rejects.toThrow();
   await ids.asOwner.mutation(api.quotes.updateQuoteStatus, { orgId: ids.orgId, quoteId, status: "EXPIRED" });
+});
+
+test("a deleted buyer cannot receive a new price, and a stale query stays readable", async () => {
+  const { ids, t, quote, approve, price, intent } = await fixture();
+  const { asOwner, customerId } = ids;
+  const cashPriceRequests = [await approve()];
+  await t.run(ctx => ctx.db.patch(customerId, { isDeleted: true }));
+  expect(await asOwner.query(api.approvals.profitApprovalStatus, { ...price, cashIntent: intent })).toEqual({ status: "INVALID" });
+  await expect(asOwner.mutation(api.quotes.saveQuote, { ...quote, cashPriceRequests })).rejects.toThrow();
+  await expect(asOwner.mutation(api.quotes.saveQuote, { ...quote, vehiclePrice: 21000 })).rejects.toThrow();
+  expect(await t.run(ctx => ctx.db.query("quotes").take(1))).toEqual([]);
+});
+
+test.each(["buyer", "sold", "archived"])("after issue, removing the %s still permits replay and expiry", async state => {
+  const { ids, t, quote, approve } = await fixture();
+  const { asOwner, orgId, customerId, vehicleId } = ids;
+  const cashPriceRequests = [await approve()];
+  const save = () => asOwner.mutation(api.quotes.saveQuote, { ...quote, cashPriceRequests });
+  const quoteId = await save();
+  await t.run(ctx => state === "buyer" ? ctx.db.patch(customerId, { isDeleted: true }) :
+    ctx.db.patch(vehicleId, { status: state === "sold" ? "SOLD" : "ARCHIVED" }));
+  expect(await save()).toBe(quoteId);
+  await expect(asOwner.query(api.quotes.get, { orgId, quoteId, forIssue: true })).rejects.toThrow();
+  await expect(asOwner.mutation(api.quotes.updateQuoteStatus, { orgId, quoteId, status: "SHARED" })).rejects.toThrow();
+  await asOwner.mutation(api.quotes.updateQuoteStatus, { orgId, quoteId, status: "EXPIRED" });
+});
+
+test("the cash desk shows the authorized buyer, masks the figures and still permits withdrawal", async () => {
+  const { t, ids, request, price, intent } = await fixture();
+  const { orgId, asOwner, asApprover, approverId } = ids;
+  const requestId = await request();
+  const read = () => asApprover.query(api.approvalFeed.waiting, { orgId });
+  expect((await read()).items.find(i => i.id === requestId)).toMatchObject({ cashPrice: true, customerName: "Sam Buyer" });
+  await t.run(async ctx => {
+    const roleId = await ctx.db.insert("roles", { orgId, name: "Approver", permissions: ["approve:requests"] });
+    const m = await ctx.db.query("memberships").withIndex("by_org_user",
+      q => q.eq("orgId", orgId).eq("userId", approverId)).unique();
+    if (!m) throw new Error("Missing approver");
+    await ctx.db.patch(m._id, { roleId });
+  });
+  const masked = (await read()).items.find(i => i.id === requestId);
+  expect(masked).toMatchObject({ cashPrice: true, withheld: ["PROFIT"] });
+  const rows = await asApprover.query(api.approvals.listPendingApprovals, { orgId });
+  expect(rows[0]).toMatchObject({ _id: requestId, salePrice: price.salePrice });
+  for (const name of ["customerId", "customerName", "cash", "requestedProfit", "minimumProfit", "minimumProfitMinor",
+    "listPriceMinor", "listPrice", "wizardSnapshot"]) {
+    expect(rows[0]).not.toHaveProperty(name);
+    expect(masked).not.toHaveProperty(name);
+  }
+  await asOwner.mutation(api.approvals.cancelMyApproval, { orgId, requestId });
+  expect(await asOwner.query(api.approvals.profitApprovalStatus, { ...price, cashIntent: intent })).toEqual({ status: "REQUIRED" });
+  expect(await request()).not.toBe(requestId);
 });
 
 test("price decisions compare exact currency units and reject malformed minimums", () => {

@@ -1,7 +1,8 @@
 import { v, ConvexError } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
-import type { Doc } from "./_generated/dataModel";
+import { requestedSalePrice, sameSnapshot, pendingPriceDetails } from "./utils/approvalPriceDetails";
+import { canReadVehicleCost } from "./utils/vehicleCostVisibility";
 import { cashPriceEnabled } from "./utils/cashPricePolicy";
 import { cashIntent, cashTerms, checkCashDecision, sameCashTerms } from "./utils/cashPriceApproval";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
@@ -31,31 +32,6 @@ export const wizardSnapshotValidator = v.optional(v.object({
   manualExecutionFees: v.optional(v.number()),
   manualIncludesCommissionInDebt: v.optional(v.boolean()),
 }));
-
-/**
- * The price a request asks approval for. `salePrice` is the SCRUM-260 argument.
- * Clients released before it send only the profit they computed, which both the
- * web and mobile wizards derive as `price − base`, with the base carried in the
- * snapshot — so `base + profit` reconstructs the price they will later quote.
- * Without a snapshot the base can only have been the list price.
- */
-function requestedSalePrice(
-  args: { salePrice?: number; requestedProfit?: number; wizardSnapshot?: { vehiclePrice: number } },
-  listPrice: number
-): number {
-  if (args.salePrice !== undefined) return args.salePrice;
-  if (args.requestedProfit === undefined) {
-    throw new ConvexError("Enter the sale price you want approved.");
-  }
-  return (args.wizardSnapshot?.vehiclePrice ?? listPrice) + args.requestedProfit;
-}
-
-/** Key-order-independent comparison of two resume snapshots. */
-function sameSnapshot(a: object | undefined, b: object | undefined): boolean {
-  const canonical = (value: object | undefined) =>
-    value === undefined ? "" : JSON.stringify(Object.entries(value).sort(([x], [y]) => x.localeCompare(y)));
-  return canonical(a) === canonical(b);
-}
 
 export const requestProfitApproval = mutation({
   args: {
@@ -88,37 +64,7 @@ export const requestProfitApproval = mutation({
       throw new ConvexError("Request a cash price for one vehicle.");
     }
     const cash = args.cashIntent ? await cashTerms(ctx, vehicle, args.cashIntent, decision) : undefined;
-    // Existing pending requests for this vehicle and user.
-    //
-    // ⚠️ This is a dedup lookup whose result is PATCHED, so an unscoped read
-    // here is a cross-tenant WRITE rather than a leak. `by_vehicle` keys on the
-    // global vehicle id; narrowing by salesperson and status left the request's
-    // org unconstrained, so another dealership's PENDING row for this same
-    // vehicle id satisfied it and received this org's requested profit and
-    // wizard snapshot — while this org got no approval record at all. Both
-    // tenants end up wrong, and the org whose data was overwritten has no way
-    // to see it happened.
-    //
-    // Demonstrated before fixing: Org B's row came back reading 555 instead of
-    // 4242. Note the verification above proves the VEHICLE is in this org and
-    // is no help — the row being written is the request, not the vehicle.
-    //
-    // ⚠️ REACHABILITY, stated honestly because the first version of this
-    // comment did not. Triggering it needs a request whose `orgId` disagrees
-    // with its vehicle's, and no user-facing path can produce one: this
-    // mutation is the only writer and validates the correspondence above,
-    // nothing repoints a vehicle's `orgId`, and vehicles are hard-deleted only
-    // by superadmin teardown or the raw-JSON admin editor. The demonstration
-    // seeds that state directly. So this is DEFENCE-IN-DEPTH against an admin
-    // edit or a future writer that skips validation — not a live exploit. The
-    // confirmed user-reachable defect on this ticket is the READ leak in
-    // `listMyPendingApprovals`, which needs only ordinary two-org membership.
-    //
-    // SCRUM-260: a pending row is never edited. A manager approves a request
-    // by id, so rewriting its terms after the manager opened it would approve a
-    // price they never saw. An identical re-request returns the same row; any
-    // other replaces it, and the replaced row is closed as superseded — with no
-    // rejection notice, because nobody rejected it.
+    // Match only this tenant, salesperson and intent. Never edit terms a manager may already have seen.
     const candidates = (
       await ctx.db
         .query("profitApprovalRequests")
@@ -184,15 +130,7 @@ export const checkPendingApproval = query({
       return null;
     }
 
-    // We only care about PENDING or APPROVED requests for this salesperson and vehicle.
-    //
-    // `orgId` leads the index for the same reason it does in the queries below,
-    // and the check above is not a substitute: proving the VEHICLE belongs to
-    // this org says nothing about the org of a REQUEST that references it. The
-    // old read used `by_vehicle` — a global vehicle key — and narrowed only by
-    // salesperson, so a request another dealership had written against this
-    // vehicle id came back with its margins and wizard snapshot attached, and
-    // won outright whenever it was the more recent one.
+    // The vehicle and the approval must independently belong to the requesting org.
     const requests = await ctx.db
       .query("profitApprovalRequests")
       .withIndex("by_org_vehicle_salesperson", (q) =>
@@ -246,7 +184,13 @@ export const profitApprovalStatus = query({
     if (!decision.required || ((args.livenessOnly || args.cashIntent) && !(args.cashIntent && cashPriceEnabled()))) return { status: "NOT_REQUIRED" as const, ...figures };
 
     if (args.cashIntent) {
-      const terms = await cashTerms(ctx, vehicle, args.cashIntent, decision);
+      let terms;
+      try {
+        terms = await cashTerms(ctx, vehicle, args.cashIntent, decision);
+      } catch (error) {
+        if (!(error instanceof ConvexError)) console.error("Cash terms read failed", error);
+        return { status: "INVALID" as const };
+      }
       const latest = await ctx.db.query("profitApprovalRequests")
         .withIndex("by_cash_line", q => q.eq("orgId", args.orgId).eq("vehicleId", args.vehicleId)
           .eq("salespersonId", user._id).eq("cash.lineKey", terms.lineKey)).order("desc").first();
@@ -362,8 +306,7 @@ export const listPendingApprovals = query({
     orgId: v.id("organizations"),
   },
   handler: async (ctx, args) => {
-    // Only users with APPROVE_REQUESTS can see all pending approvals
-    await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.APPROVE_REQUESTS]);
+    const { role } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.APPROVE_REQUESTS]);
 
     // SCRUM-100: bound on the index rather than a post-read filter.
     const requests = await ctx.db
@@ -371,49 +314,14 @@ export const listPendingApprovals = query({
       .withIndex("by_org_status", (q) => q.eq("orgId", args.orgId).eq("status", "PENDING"))
       .collect();
 
-    // SCRUM-260: the priced state an approval authorizes, in major units.
-    const terms = (req: Doc<"profitApprovalRequests">) =>
-      req.salePriceMinor !== undefined && req.listPriceMinor !== undefined && req.currency
-        ? {
-            salePrice: fromMinorUnits(req.salePriceMinor, req.currency),
-            listPrice: fromMinorUnits(req.listPriceMinor, req.currency),
-          }
-        : {};
-
+    const disclose = canReadVehicleCost(role);
     // Map to include salesperson details and vehicle details
     const enriched = await Promise.all(
-      requests.map(async ({ cash: _cash, ...req }) => {
+      requests.map(async (row) => {
+        const req = pendingPriceDetails(row, disclose);
         const salesperson = await ctx.db.get(req.salespersonId);
         const vehicle = await ctx.db.get(req.vehicleId);
-        // Same fail-closed rule as `listMyPendingApprovals`, and this one has
-        // more to lose: it returns the VIN as well, so an unchecked foreign
-        // reference discloses strictly more.
-        //
-        // ⚠️ SANITISED, not dropped — and the asymmetry with
-        // `listMyPendingApprovals` is deliberate. This is the MANAGER's queue,
-        // and `countPending` counts the same PENDING rows for the navigation
-        // badge. Dropping here produced a phantom queue: a permanent nonzero
-        // badge over a page with nothing on it, and no way for anyone to clear
-        // the row, because rejecting it needs the `_id` that was dropped with
-        // it. That is a workflow dead-end, and it was strictly worse than the
-        // cosmetic relabelling it replaced — the manager could at least reject
-        // the row before.
-        //
-        // So the row survives with its `_id` intact and every foreign
-        // reference removed: no `vehicleId` to act on, no VIN, no description.
-        // The manager can reject it; nothing crosses the tenant boundary.
-        //
-        // `listMyPendingApprovals` still drops, because its consumer feeds
-        // `vehicleId` straight into the resume wizard and there is nothing
-        // useful a salesperson can do with a car this dealership does not have.
-        //
-        // ⚠️ `salespersonId` is still NOT proven in-org. Doing so needs a
-        // membership lookup per row, and unlike a VIN or a margin the exposure
-        // is a display name. Tracked on SCRUM-102 — and note both independent
-        // reviews raised a sharper version than "latent": a salesperson
-        // offboarded from this org but still employed elsewhere keeps a live
-        // global user row, so the name shown here can drift to their CURRENT
-        // employer's profile.
+        // A foreign vehicle is never described or actionable. Keep the pending id so the manager can refuse it.
         if (!vehicle || vehicle.orgId !== args.orgId) {
           console.error(
             `[approvals] sanitising approval ${req._id}: vehicle ${req.vehicleId} is not in org ${args.orgId}`
@@ -421,7 +329,6 @@ export const listPendingApprovals = query({
           const { vehicleId: _foreign, ...safe } = req;
           return {
             ...safe,
-            ...terms(req),
             salespersonName: salesperson?.name || salesperson?.email || "Unknown",
             vehicleMakeModel: "Unknown Vehicle",
             vehicleVin: "N/A",
@@ -429,7 +336,6 @@ export const listPendingApprovals = query({
         }
         return {
           ...req,
-          ...terms(req),
           salespersonName: salesperson?.name || salesperson?.email || "Unknown",
           vehicleMakeModel: `${vehicle.make} ${vehicle.model} ${vehicle.year}`,
           vehicleVin: vehicle.vin,
@@ -461,7 +367,7 @@ export const cancelMyApproval = mutation({
       throw new ConvexError("Only pending requests can be cancelled.");
     }
 
-    await ctx.db.patch(args.requestId, { status: "REJECTED" });
+    await ctx.db.patch(args.requestId, { status: "REJECTED", ...(request.cash ? { supersededAt: Date.now() } : {}) });
   },
 });
 

@@ -134,6 +134,7 @@ const FIELD_VISIBILITY: Record<
   finalizedSaleId: "OPEN",
   disbursedAt: "OPEN",
   vehicleHandoverAt: "OPEN",
+  cashPriceProof: "INTERNAL",
   firstPaymentEvidenceChecked: "INTERNAL",
   pendingFirstPaymentEvidenceCorrectionId: "INTERNAL",
   pendingLenderCorrectionId: "INTERNAL",

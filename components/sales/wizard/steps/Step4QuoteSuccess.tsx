@@ -17,12 +17,11 @@ import { PERMISSIONS } from "@/convex/utils/permissions";
 import { ConsignedSettlementSection } from "../../ConsignedSettlementSection";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
-import { cashPriceEnabled } from "@/convex/utils/cashPricePolicy";
-import { useQuery, useMutation, useConvex } from "convex/react";
+import { useQuoteDownload } from "../hooks/useQuoteDownload";
+import { useQuery, useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { toast } from "@/components/ui/sonner";
-import { downloadElementAsPdf } from "@/lib/htmlToPdf";
 import { getLocalizedErrorMessage } from "@/lib/errors";
 import { decideDepositSubmission } from "@/lib/depositSettlementSubmission";
 import { supportedCurrencyScale } from "@/convex/utils/money";
@@ -120,8 +119,6 @@ export function Step4QuoteSuccess({
   const isCompletingSale = completion.busy === "SALE";
   const completeSaleIdempotencyKeyRef = useRef<string | null>(null);
   const completeFromQuote = useMutation(api.sales.completeFromQuote);
-  const convex = useConvex();
-  const markQuoteShared = useMutation(api.quotes.updateQuoteStatus);
   const quote = useQuery(
     api.quotes.get,
     activeOrgId ? { orgId: activeOrgId, quoteId } : "skip"
@@ -260,23 +257,8 @@ export function Step4QuoteSuccess({
     quote?.vehicleItems ?? (quote ? [{ vehicleId: quote.vehicleId }] : [])
   ).map((item) => item.vehicleId);
 
-  /**
-   * Each completed sale paired with the car it was completed for.
-   *
-   * The pairing is POSITIONAL, and that is safe here for a specific reason
-   * rather than by luck: `completeSalesForLineItems` pushes one sale id per
-   * iteration of the quote's `vehicleItems` (`convex/utils/saleCompletion.ts`),
-   * and the server builds that array with exactly the expression used for
-   * `quoteVehicleIds` above — `quote.vehicleItems ?? [the single legacy line]`
-   * (`convex/sales.ts`). Same source array, same order, so index i is the same
-   * car on both sides.
-   *
-   * `saleCompletion.test.ts` pins that order contract, because a link that opens
-   * a different car's deal than the one it names is worse than no label at all.
-   *
-   * `label` is null when the car is not among the props — the link still works
-   * and falls back to the generic wording rather than inventing a name.
-   */
+  // completeSalesForLineItems returns sale ids in quote order. Look up labels by vehicle id,
+  // never by the potentially different order in which the wizard fetched its vehicle records.
   const completedDeals = saleIds.map((id, index) => {
     const vehicleId = quoteVehicleIds[index];
     const vehicle =
@@ -311,25 +293,7 @@ export function Step4QuoteSuccess({
     currencySymbol: orgSettings?.currencySymbol,
   };
 
-  const handleDownload = async () => {
-    if (cashPriceEnabled() && paymentType === "CASH") {
-      if (!activeOrgId) return;
-      try {
-        await convex.query(api.quotes.get, { orgId: activeOrgId, quoteId, forIssue: true });
-      } catch (error) {
-        toast.error(getLocalizedErrorMessage(error, t));
-        return;
-      }
-    }
-    const saved = await downloadElementAsPdf("pdf-quote-content", `Quote_${selectedCustomer.firstName}.pdf`);
-
-    // Downloading the quote means it's being handed to the customer — mark it
-    // SHARED so the originating lead (if any) advances to NEGOTIATION. The PDF
-    // already saved successfully, so a failure here shouldn't surface as an error.
-    if (saved && activeOrgId) {
-      markQuoteShared({ orgId: activeOrgId, quoteId, status: "SHARED" }).catch(() => {});
-    }
-  };
+  const handleDownload = useQuoteDownload(quoteId, paymentType, selectedCustomer.firstName);
 
   const next = applicationId || saleSubmitted
     ? "WizOpenNext"

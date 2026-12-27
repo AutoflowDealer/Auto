@@ -2,11 +2,11 @@ import { ConvexError, v, type Infer } from "convex/values";
 import type { Change } from "convex-helpers/server/triggers";
 import type { DataModel, Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { getOrgCurrency } from "../accounting/workflowHooks";
+import { getOrgCurrency } from "./orgCurrency";
 import { requireOwnedRow } from "./tenancy";
 import { cashPriceEnabled } from "./cashPricePolicy";
-import { priceApproved, profitDecision, requestMatchesTerms, type ProfitDecision } from "./profitApproval";
-import { assertVehicleNotDeleted } from "./vehicleLiveness";
+import { saleRequiresMinimumProfit, assertProfitApproved, priceApproved, profitDecision, requestMatchesTerms, type ProfitDecision } from "./profitApproval";
+import { assertVehicleNotDeleted, assertQuotableVehicle } from "./vehicleLiveness";
 import type { AppErrorData } from "./errors";
 import { assertMajorAmountRepresentable, toMinorUnits, fromMinorUnits } from "./money";
 
@@ -42,11 +42,16 @@ export async function trackVehiclePrice(ctx: MutationCtx, change: Change<DataMod
   await ctx.db.patch(change.id, { priceRevision });
 }
 
+async function currentBuyer(ctx: Ctx, orgId: Id<"organizations">, customerId: Id<"customers">) {
+  const buyer = await requireOwnedRow(ctx, orgId, "customers", customerId);
+  if (buyer.isDeleted) refuse();
+  return buyer;
+}
+
 export async function cashTerms(ctx: Ctx, vehicle: Vehicle, intent: Intent, decision: ProfitDecision): Promise<Cash> {
   if (!cashPriceEnabled() || !intent.lineKey.trim() || intent.lineKey.length > 100 || decision.salePriceMinor <= 0) refuse();
   const { orgId } = vehicle;
-  const buyer = await requireOwnedRow(ctx, orgId, "customers", intent.customerId);
-  if (buyer.isDeleted) refuse();
+  const buyer = await currentBuyer(ctx, orgId, intent.customerId);
   const cash: Cash = { customerId: buyer._id, lineKey: intent.lineKey, revision: vehicle.priceRevision ?? 0 };
   if (intent.draftId) {
     const sale = await requireOwnedRow(ctx, orgId, "sales", intent.draftId);
@@ -98,6 +103,7 @@ export async function prepareCashQuote(ctx: Ctx, args: {
   orgId: Id<"organizations">; customerId: Id<"customers">; actorId: Id<"users">; currency: string;
   lines: Line[]; requests?: GrantId[];
 }) {
+  await currentBuyer(ctx, args.orgId, args.customerId);
   const grants = new Map<Vehicle["_id"], Request>();
   if ((args.requests?.length ?? 0) > args.lines.length) refuse();
   for (const id of args.requests ?? []) {
@@ -136,12 +142,27 @@ export async function checkCashLine(ctx: Ctx, args: {
   if (app && (app.vehicleHandoverAt !== undefined || app.handoverStatus === "HANDED_OVER" || app.cashPriceProof)) {
     return frozenGrant(app, args.vehicle, args.price, args.currency, args.customerId, args.quoteId, request);
   }
+  await currentBuyer(ctx, args.vehicle.orgId, args.customerId);
   return await verifyLine(ctx, args, args.customerId, args.currency, request, args);
 }
 
 
 type Application = Doc<"financeApplications">;
 type Proof = NonNullable<Application["cashPriceProof"]>;
+
+// Both standard and deferred writers pass through the same cash closeout triggers.
+// A failed check throws out of the mutation, so intake and handover remain atomic.
+export async function trackCashHandover(ctx: MutationCtx, change: Change<DataModel, "financeApplications">) {
+  if (!cashPriceEnabled() || !change.newDoc) return;
+  const { oldDoc, newDoc } = change;
+  if (!oldDoc) {
+    const quote = await requireOwnedRow(ctx, newDoc.orgId, "quotes", newDoc.quoteId);
+    await checkCashQuote(ctx, quote);
+  }
+  if (newDoc.vehicleHandoverAt === undefined || oldDoc?.vehicleHandoverAt !== undefined) return;
+  const cashPriceProof = await freezeCashPrice(ctx, newDoc);
+  if (cashPriceProof) await ctx.db.patch(newDoc._id, { cashPriceProof });
+}
 
 export async function freezeCashPrice(ctx: Ctx, app: Application): Promise<Proof | undefined> {
   if (!cashPriceEnabled()) return;
@@ -159,6 +180,7 @@ export async function freezeCashPrice(ctx: Ctx, app: Application): Promise<Proof
     if (!actual.some(l => l.vehicleId === line.vehicleId && l.unitPrice === line.unitPrice) ||
       proof.lines.some(l => l.vehicleId === line.vehicleId)) refuse();
     const vehicle = await requireOwnedRow(ctx, orgId, "vehicles", line.vehicleId);
+    assertQuotableVehicle(vehicle);
     const grant = await checkCashLine(ctx, { vehicle, price: line.unitPrice, currency, customerId, quoteId, actorId: quote.createdBy });
     proof.lines.push({
       vehicleId: line.vehicleId, priceMinor: toMinorUnits(line.unitPrice, currency),
@@ -195,8 +217,30 @@ export async function checkCashQuote(ctx: Ctx, quote: Doc<"quotes">) {
   if (!lines.length) refuse();
   for (const line of lines) {
     const vehicle = await requireOwnedRow(ctx, orgId, "vehicles", line.vehicleId);
+    assertQuotableVehicle(vehicle);
     await checkCashLine(ctx, {
       quoteId: quote._id, vehicle, price: line.unitPrice, customerId, actorId: quote.createdBy, currency,
     });
   }
+}
+
+export async function verifyCompletionPrice(
+  ctx: MutationCtx,
+  args: {
+    orgId: Id<"organizations">; customerId: Id<"customers">; actorId: Id<"users">;
+    financingType?: "CASH" | "FINANCED" | "LEASE"; salePrice: number; quoteId?: Id<"quotes">;
+    cashPriceRequestId?: GrantId; cashDraftId?: Id<"sales">;
+  },
+  vehicle: Vehicle, quote: Doc<"quotes"> | null, financeApplication: Application | null, currency: string,
+) {
+  // Judge each actual line after commitment checks. Uncommitted drafts can still be saved.
+  if (saleRequiresMinimumProfit({ financingType: args.financingType, quote })) {
+    if (args.cashPriceRequestId) throw new ConvexError("Use a financing approval for this sale.");
+    await assertProfitApproved(ctx, { orgId: args.orgId, vehicle, salePrice: args.salePrice, currency, subject: "sale" });
+  } else if (cashPriceEnabled()) {
+    return await checkCashLine(ctx, {
+      vehicle, price: args.salePrice, currency, customerId: args.customerId, actorId: args.actorId,
+      application: financeApplication, quoteId: args.quoteId, draftId: args.cashDraftId, requestId: args.cashPriceRequestId,
+    });
+  } else if (args.cashPriceRequestId) throw new ConvexError("Cash price approval is not available.");
 }

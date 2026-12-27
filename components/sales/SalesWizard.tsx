@@ -10,7 +10,7 @@ import { CustomerRecordRead } from "@/components/sales/wizard/components/Custome
 import { StepFooter, WizardFrame } from "@/components/sales/wizard/components/WizardFrame";
 import { draftWords } from "@/components/sales/wizard/draftWords";
 import { useDraftCleanup, type DraftRevision, type HeldRevision } from "@/components/sales/wizard/hooks/useDraftCleanup";
-import { cashPriceEnabled } from "@/convex/utils/cashPricePolicy";
+import { newSale, useSaleCustomer, useCashLines, type Seed } from "./wizard/hooks/useSaleOpening";
 import { PriceApproval } from "./wizard/components/PriceApproval";
 import { useSaleFacts } from "@/components/sales/wizard/hooks/useSaleFacts";
 import {
@@ -20,12 +20,11 @@ import {
   openStored,
   readiness,
   storedSale,
-  type LiveFacts,
   type SaleState,
   type StoredSale,
   type WizardStep,
 } from "@/components/sales/wizard/readiness";
-import { DEFAULT_TERM_MONTHS, fromStored, saleDraftReducer, type SaleDraftAction } from "@/components/sales/wizard/saleDraft";
+import { saleDraftReducer, type SaleDraftAction } from "@/components/sales/wizard/saleDraft";
 import { CarStep } from "@/components/sales/wizard/steps/CarStep";
 import { CustomerStep } from "@/components/sales/wizard/steps/CustomerStep";
 import { FinanceStep, PaymentChoice } from "@/components/sales/wizard/steps/PaymentStep";
@@ -45,32 +44,7 @@ export interface WizardDraft extends StoredSale, DraftRevision {
   currentStep: number;
 }
 
-type Seed = Partial<WizardData> & WizardLaunchSeed;
-
 const AUTOSAVE_DELAY_MS = 1500;
-
-/** A sale that was not saved before: empty, from a link, or from an approved request. */
-function newSale(payment: PaymentType | null, seed: Seed | undefined, customerId: string | undefined): SaleState {
-  const draft = fromStored({
-    vehicleId: seed?.vehicleId ?? "",
-    vehiclePrice: seed?.vehiclePrice ?? 0,
-    desiredProfit: seed?.desiredProfit ?? 0,
-    downPayment: seed?.downPayment ?? 0,
-    termMonths: seed?.termMonths ?? DEFAULT_TERM_MONTHS,
-    selectedCompanyId: seed?.selectedCompanyId,
-    manualProfitRate: seed?.manualProfitRate,
-    manualInsuranceRate: seed?.manualInsuranceRate,
-    manualExecutionCommission: seed?.manualExecutionCommission,
-    manualExecutionFees: seed?.manualExecutionFees,
-    manualIncludesCommissionInDebt: seed?.manualIncludesCommissionInDebt,
-    leadId: seed?.leadId,
-  });
-  return {
-    draft: payment === "CASH" ? saleDraftReducer(draft, { type: "clearFinance" }) : draft,
-    payment,
-    customerId: customerId ?? null,
-  };
-}
 
 /**
  * The new sale, in four steps. A person has one saved sale, so whatever opened
@@ -169,34 +143,6 @@ type ReadyQuote = FinishedQuote & {
   revision: HeldRevision;
 };
 
-/** The customer is held by id and the record is read. An id that cannot be read selects nobody. */
-function useSaleCustomer(openedWith: string | null) {
-  const [customerId, setCustomerId] = useState(openedWith);
-  const [record, setRecord] = useState<Doc<"customers"> | null>(null);
-  // The id stays on the sale, so the saved draft keeps it: the cause is not known here and may pass.
-  const [unreadableId, setUnreadableId] = useState<string | null>(null);
-  const unavailable = !!customerId && customerId === unreadableId;
-  const customer = !unavailable && record && record._id === customerId ? record : null;
-  const markUnreadable = useCallback(() => setUnreadableId(customerId), [customerId]);
-  let state: LiveFacts["customer"] = "none";
-  if (customer) state = "ready";
-  else if (unavailable) state = "unavailable";
-  else if (customerId) state = "pending";
-  return {
-    customerId,
-    customer,
-    state,
-    setRecord,
-    select: (chosen: Doc<"customers"> | null) => {
-      if ((chosen?._id ?? null) === customerId && !unavailable) return;
-      setRecord(null);
-      setCustomerId(chosen?._id ?? null);
-      setUnreadableId(null);
-    },
-    markUnreadable,
-  };
-}
-
 function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLink, onClose }: Readonly<{
   opening: SaleState;
   openedRevision: DraftRevision | undefined;
@@ -211,13 +157,7 @@ function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLin
 
   const [draft, dispatch] = useReducer(saleDraftReducer, opening.draft);
   const [payment, setPayment] = useState(opening.payment);
-  // Keys locate requests on resume. Only a server-verified grant authorizes a price.
-  const [lines, setLines] = useState(() => cashPriceEnabled() ? opening.draft.lines.map(({ vehicleId }) => ({
-    vehicleId, lineKey: opening.draft.cashLines?.find(l => l.vehicleId === vehicleId)?.lineKey ?? crypto.randomUUID(),
-  })) : undefined);
-  function renewLines() {
-    if (lines) setLines(draft.lines.map(({ vehicleId }) => ({ vehicleId, lineKey: crypto.randomUUID() })));
-  }
+  const { lines, renewLines, updateLines } = useCashLines(opening, draft);
   const { customerId, customer, state: customerState, setRecord, select, markUnreadable } = useSaleCustomer(opening.customerId);
   const [seed, setSeed] = useState(openedSeed);
   const [unpricedVehicleId, setUnpricedVehicleId] = useState(unpricedLink);
@@ -289,16 +229,7 @@ function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLin
     if ((action.type === "setLine" && action.index === 0) || (action.type === "setPrice" && action.vehicleId === unpricedVehicleId)) {
       setUnpricedVehicleId(undefined);
     }
-    if (lines) {
-      const next = saleDraftReducer(draft, action);
-      if (next.lines !== draft.lines) {
-        setLines(next.lines.map(({ vehicleId, unitPrice }) => {
-          const same = draft.lines.some(line => line.vehicleId === vehicleId && line.unitPrice === unitPrice);
-          const previous = same && lines.find(line => line.vehicleId === vehicleId);
-          return previous || { vehicleId, lineKey: crypto.randomUUID() };
-        }));
-      }
-    }
+    updateLines(action);
     setTouched(true);
     dispatch(action);
   }
@@ -312,7 +243,7 @@ function SaleInProgress({ opening, openedRevision, seed: openedSeed, unpricedLin
   }
   function choose(chosen: PaymentType) {
     edit({ type: chosen === "CASH" ? "clearFinance" : "startFinance" });
-    if (chosen !== pays) renewLines();
+    if (chosen !== pays && !(chosen === "CASH" && isSeveralCars(draft) && !pays)) renewLines();
     setPayment(chosen);
     setAsking(false);
     if (chosen === "CASH") setStep(3);

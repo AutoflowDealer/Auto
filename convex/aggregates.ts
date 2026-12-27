@@ -1,7 +1,6 @@
 import { compareValues } from "convex/values";
 import { TableAggregate } from "@convex-dev/aggregate";
 import { customMutation } from "convex-helpers/server/customFunctions";
-import { trackVehiclePrice } from "./utils/cashPriceApproval";
 import { Triggers } from "convex-helpers/server/triggers";
 import { maintainExpenseSummary } from "./utils/dashboardExpenseSummary";
 import { registerCashCloseoutTriggers } from "./utils/cashCloseoutTriggers";
@@ -409,6 +408,8 @@ export const socialContactsByOrg = new TableAggregate<{
 export const aggregateTriggers = new Triggers<DataModel>();
 
 /**
+ * Every trigger except the conversation recompute.
+ *
  * Shared by both writers below so that adding an aggregate cannot arm one and
  * not the other — the failure that would produce is a tree that drifts only
  * during bulk operations, which is precisely the kind nothing surfaces.
@@ -420,7 +421,6 @@ function registerCountingTriggers<Ctx extends MutationCtx>(
   triggers.register("journalEntries", invalidateJournalParentEligibility);
   triggers.register("vehicles", vehiclesByOrg.idempotentTrigger());
   triggers.register("vehicles", vehicleQualityByOrg.idempotentTrigger());
-  triggers.register("vehicles", trackVehiclePrice);
   triggers.register("customers", customersByOrg.idempotentTrigger());
   triggers.register("leads", leadsByOrg.idempotentTrigger());
   triggers.register("memberships", membershipsByOrg.idempotentTrigger());

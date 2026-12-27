@@ -50,6 +50,7 @@ export const VEHICLE_READ_TIER = {
   purchasePrice: "COST",
   landedCostTotal: "COST",
   minimumProfit: "COST",
+  priceRevision: "COST",
   sellingPrice: "OPEN",
   status: "OPEN",
   preHoldStatus: "OPEN",

@@ -42,9 +42,9 @@ import { createSaleFormDefaults, saleSchema, SaleFormValues, SaleDialogProps } f
 import Link from "next/link";
 import { getLocalizedErrorMessage } from "@/lib/errors";
 import { ConsignedSettlementSection } from "./ConsignedSettlementSection";
-import { cashPriceEnabled } from "@/convex/utils/cashPricePolicy";
+import { cashPriceEnabled } from "@/lib/cashPricePolicy";
 import { ProfitApprovalNotice, useProfitApproval } from "./ProfitApprovalNotice";
-import { estimateSalePayment } from "./estimateSalePayment";
+import { SaleExtras } from "./SaleExtras";
 
 export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
   const { activeOrgId } = useOrg();
@@ -81,7 +81,6 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
   });
 
   const watchAll = form.watch();
-  const estimatedPayment = estimateSalePayment(watchAll);
 
   // The stored value (never mapped to CASH), for the reset below and for the changed-check on save.
   const initialFinancingType = sale?.financingType || "CASH";
@@ -579,136 +578,7 @@ export function SaleDialog({ open, onOpenChange, sale }: SaleDialogProps) {
               </div>
             </div>
 
-            {watchAll.financingType === "FINANCED" && (
-              <div className="bg-muted p-4 rounded-lg space-y-4">
-                <h4 className="font-semibold">{t("DealStructuring" as any)}</h4>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="apr"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t("APR" as any)}</FormLabel>
-                        <FormControl>
-                          <Input type="number" step="0.1" {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="termMonths"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t("TermMonths" as any)}</FormLabel>
-                        <FormControl>
-                          <Input type="number" {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-                <div className="mt-4 flex items-center justify-between border-t pt-4 border-primary/20">
-                  <span className="font-semibold text-lg">{t("EstMonthlyPayment" as any)}</span>
-                  <span className="font-bold text-2xl text-primary">{money.amount(estimatedPayment)} {money.label} / mo</span>
-                </div>
-              </div>
-            )}
-
-            {/* SCRUM-504: warranty and GAP are billed on any sale, not only a financed one, so their
-                inputs do not live inside the FINANCED block (FINANCED is no longer freely selectable). */}
-            <div className="bg-muted p-4 rounded-lg space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <FormField
-                  control={form.control}
-                  name="warrantySold"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t("Warranty" as any)}</FormLabel>
-                      <FormControl>
-                        <Input type="number" {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                {!!Number(watchAll.warrantySold) && (
-                  <>
-                    <FormField
-                      control={form.control}
-                      name="warrantyCost"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t("WarrantyCost" as any)}</FormLabel>
-                          <FormControl>
-                            <Input type="number" {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name="warrantyTermMonths"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t("WarrantyTermMonths" as any)}</FormLabel>
-                          <FormControl>
-                            <Input type="number" {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </>
-                )}
-                <FormField
-                  control={form.control}
-                  name="gapSold"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t("GAPInsurance" as any)}</FormLabel>
-                      <FormControl>
-                        <Input type="number" {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                {!!Number(watchAll.gapSold) && (
-                  <>
-                    <FormField
-                      control={form.control}
-                      name="gapCost"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t("GAPCost" as any)}</FormLabel>
-                          <FormControl>
-                            <Input type="number" {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                    <FormField
-                      control={form.control}
-                      name="gapTermMonths"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t("GAPTermMonths" as any)}</FormLabel>
-                          <FormControl>
-                            <Input type="number" {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </>
-                )}
-              </div>
-            </div>
+            <SaleExtras control={form.control} values={watchAll} />
 
             <div className="flex justify-end gap-2 pt-4">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

@@ -1,5 +1,6 @@
 "use client";
 
+import { WithdrawCashPrice } from "./WithdrawCashPrice";
 import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { CheckCircle2, Clock, ShieldAlert } from "lucide-react";
@@ -77,6 +78,9 @@ export function ProfitApprovalNotice({ approval }: { approval: ProfitApproval })
   const requestApproval = useMutation(api.approvals.requestProfitApproval);
   const [isRequesting, setIsRequesting] = useState(false);
 
+  if (request?.cashIntent && (verdict === null || verdict?.status === "INVALID")) {
+    return <p role="alert" className="warm-shell showroom text-(--show-amber-text)">{t("CashPriceUnavailable")}</p>;
+  }
   if (!verdict || !request || verdict.status === "NOT_REQUIRED" || verdict.status === "INVALID") return null;
 
   if (verdict.status === "VEHICLE_DELETED") {
@@ -130,6 +134,8 @@ export function ProfitApprovalNotice({ approval }: { approval: ProfitApproval })
           .replace("{margin}", currency.format(verdict.margin))
           .replace("{minimum}", currency.format(verdict.minimumProfit))}
       </p>
+      {request.cashIntent && verdict.status === "PENDING" && "requestId" in verdict && verdict.requestId &&
+        <WithdrawCashPrice requestId={verdict.requestId} />}
       {verdict.status === "PENDING" ? (
         <p className="flex items-center gap-2 font-medium text-(--show-amber-text)">
           <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />

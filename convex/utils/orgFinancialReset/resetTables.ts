@@ -188,6 +188,8 @@ export const RESET_TABLES = [
   "financeDealCustody",
   "applicationStatusLog",
   "financeApplications",
+  // Handover proof references the decision. The decision can reference both a sale and its quote.
+  "profitApprovalRequests",
   // Sales, then receivable documents, then quotes — LAST, because they are
   // referenced by rows above.
   //
@@ -216,7 +218,6 @@ export const RESET_TABLES = [
   "test_drives",
   "vehicleValuations",
   "socialPosts",
-  "profitApprovalRequests",
   "vehicles",
   // SCRUM-571 D-8: `unmatchedProviderFunds` is deliberately NOT listed. A held
   // provider payment is evidence that money moved at the provider with no
@@ -346,7 +347,8 @@ export const CHILD_TABLES: Partial<Record<ResetTable, readonly string[]>> = {
   // SCRUM-534: drain optional and required sale, deal and quote references before deleting their parents.
   // Required references include financeApplications.quoteId and payrollItems.commissionSaleIds.
   // SCRUM-549: preflight refuses a reset while mandatory commitmentAuthorityWork.saleId references exist.
-  sales: ["cashSaleBalanceApprovals", "consignedSaleCorrections", "depositApplications", "depositVehicleHolds", "commitmentRoots", "vehicleCommitmentClaims", "vehicleSupplierPayables", "vehicleSupplierReceivables",
+  profitApprovalRequests: ["financeApplications"],
+  sales: ["profitApprovalRequests", "cashSaleBalanceApprovals", "consignedSaleCorrections", "depositApplications", "depositVehicleHolds", "commitmentRoots", "vehicleCommitmentClaims", "vehicleSupplierPayables", "vehicleSupplierReceivables",
     "invoiceReceiptApplications",
     "financeApplications",
     "deposits",
@@ -362,7 +364,7 @@ export const CHILD_TABLES: Partial<Record<ResetTable, readonly string[]>> = {
     "receiptRetainedPositions",
   ],
   commercialDeals: ["cashSaleBalanceApprovals", "sales", "financeApplications"],
-  quotes: ["cashSaleBalanceApprovals", "depositApplications", "depositRequests", "commitmentRoots", "vehicleCommitmentClaims", "sales", "financeApplications", "deposits", "receivables", "commercialDeals"],
+  quotes: ["profitApprovalRequests", "cashSaleBalanceApprovals", "depositApplications", "depositRequests", "commitmentRoots", "vehicleCommitmentClaims", "sales", "financeApplications", "deposits", "receivables", "commercialDeals"],
   transactions: ["consignedSaleCorrections"],
   openingCommissionLiabilities: ["payrollItems"],
   payrollRuns: ["payrollItems"],

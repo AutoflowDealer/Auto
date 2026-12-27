@@ -306,3 +306,11 @@ export const dealerConfigurationTables = {
     .index("by_org_vehicle_salesperson", ["orgId", "vehicleId", "salespersonId"])
     .index("by_org_respondedAt", ["orgId", "respondedAt"]),
 };
+
+export const cashPriceProof = v.optional(v.object({
+      currency: v.string(), quoteId: v.id("quotes"), customerId: v.id("customers"),
+      lines: v.array(v.object({
+        vehicleId: v.id("vehicles"), priceMinor: v.number(), revision: v.number(),
+        requestId: v.optional(v.id("profitApprovalRequests")),
+      })),
+    }));

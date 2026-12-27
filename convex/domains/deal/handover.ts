@@ -4,7 +4,6 @@ import { type Doc, type Id } from "../../_generated/dataModel";
 import { projectFinanceApplication } from "../../utils/financeApplicationProjection";
 import { denominationOf } from "../../utils/money";
 import { handoverFitnessRefusals, handoverMoneyRefusals } from "./handoverRefusals";
-import { freezeCashPrice } from "../../utils/cashPriceApproval";
 import { throwFirstRefusal } from "./refusals";
 
 export type FinancedHandoverEvidence = {
@@ -199,9 +198,7 @@ export async function executeRegisterVehicleHandover(
 
   const now = Date.now();
   await throwFirstRefusal(handoverMoneyRefusals(ctx, { orgId: args.orgId, app, now }));
-  const proof = await freezeCashPrice(ctx, app);
   await ctx.db.patch(args.applicationId, {
-    ...(proof ? { cashPriceProof: proof } : {}),
     vehicleHandoverAt: now,
     firstPaymentEvidenceChecked: true,
     vehicleHandoverBy: user._id,

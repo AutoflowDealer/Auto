@@ -32,6 +32,16 @@ export const saveDraft = mutation({
       if (!id) throw new ConvexError("Record not found in this organization.");
       await requireOwnedRow(ctx, args.orgId, "vehicles", id);
     }
+    const intents = args.wizardData.cashLines ?? [];
+    const owned = new Set(vehicleReferences);
+    const keys = new Set<string>();
+    for (const { vehicleId, lineKey } of intents) {
+      // Only the references authorized above can have a key. Match each once.
+      if (!owned.delete(vehicleId) || !lineKey.trim() || lineKey.length > 100 || keys.has(lineKey)) {
+        throw new ConvexError("Record not found in this organization.");
+      }
+      keys.add(lineKey);
+    }
     if (args.wizardData.leadId) {
       const id = ctx.db.normalizeId("leads", args.wizardData.leadId);
       if (!id) throw new ConvexError("Record not found in this organization.");

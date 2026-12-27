@@ -34,6 +34,7 @@ export const requestDetails = {
   currency: v.optional(v.string()),
   invoiceAmount: v.optional(v.number()),
   paidAmount: v.optional(v.number()),
+  cashPrice: v.optional(v.boolean()),
   requestedProfit: v.optional(v.number()),
   minimumProfit: v.optional(v.number()),
   purchaseCost: v.optional(v.number()),

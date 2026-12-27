@@ -52,7 +52,7 @@ describe("wizardDrafts", () => {
     expect(quote.vehicleItems).toEqual(wizardData.vehicleItems);
   });
 
-  test.each(["vehicleId", "vehicleItems", "leadId", "selectedCustomerId", "selectedCompanyId", "status", "wrong-table-status", "wrong-table", "malformed"] as const)(
+  test.each(["cashLines", "vehicleId", "vehicleItems", "leadId", "selectedCustomerId", "selectedCompanyId", "status", "wrong-table-status", "wrong-table", "malformed"] as const)(
     "SCRUM-862: refuses %s reference without altering an existing draft", async field => {
       const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
       const { orgId, asUser } = await seedMember(t, "draft_owner");
@@ -67,6 +67,7 @@ describe("wizardDrafts", () => {
       await asUser.mutation(api.wizardDrafts.saveDraft, args);
       const before = await asUser.query(api.wizardDrafts.getMyDraft, { orgId });
       const invalid = { ...args, currentStep: 3, wizardData: { ...args.wizardData } };
+      if (field === "cashLines") invalid.wizardData.cashLines = [{ vehicleId: foreignRefs.vehicleIds[0], lineKey: "x" }];
       if (field === "vehicleId") invalid.wizardData.vehicleId = foreignRefs.vehicleIds[0];
       if (field === "vehicleItems") invalid.wizardData.vehicleItems = [{ vehicleId: localRefs.vehicleIds[0], unitPrice: 15000 },
         { vehicleId: foreignRefs.vehicleIds[1], unitPrice: 17000 }];
