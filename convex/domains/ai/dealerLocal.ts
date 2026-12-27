@@ -39,16 +39,22 @@ async function task(ctx: MutationCtx, orgId: Id<"organizations">, input: string)
     input,
     /^(?:(?:add|create|new|assign) (?:a )?task|remind me(?: to)?|(?:اضف|سجل|ضيف|انشئ) مهم[ةه]|ذكرني|مهم[ةه]) /u,
   );
+  // Dictation commonly places the day before the action. Preserve the
+  // original title spelling, and never silently choose between two days.
+  const leading = /^(today|tomorrow|اليوم|بكرا|بكره|بكرة|غدا) (?:to )?(.+)$/iu.exec(title);
+  if (leading) title = leading[2];
   const assignment = /(?:^| )(?:(?:assigned to|assign to|للموظف|للموظفة) )([\p{L}\p{M} '-]+)$/iu.exec(title);
   if (assignment) title = title.slice(0, assignment.index).trim();
-  const when =
-    /(?:^| )(?:(?:on|due|بتاريخ) )?(today|tomorrow|اليوم|بكره|بكرة|غدا|[\d٠-٩]{4}-[\d٠-٩]{2}-[\d٠-٩]{2})$/iu.exec(
+  const trailing =
+    /(?:^| )(?:(?:on|due|بتاريخ) )?(today|tomorrow|اليوم|بكرا|بكره|بكرة|غدا|[\d٠-٩]{4}-[\d٠-٩]{2}-[\d٠-٩]{2})$/iu.exec(
       title,
     );
+  if (leading && trailing) return null;
+  const when = leading ?? trailing;
   let date: string | undefined;
   if (when) {
     const term = words(when[1]);
-    title = title.slice(0, when.index).trim();
+    if (trailing) title = title.slice(0, trailing.index).trim();
     const today = await dealershipToday(ctx, orgId, Date.now());
     date = /^\d/.test(term)
       ? term

@@ -14,6 +14,7 @@ export function chatExamples(allowed: Allowed, l: Translate) {
       l("Reschedule task 1 to YYYY-MM-DD", "أجّل مهمة ١ إلى YYYY-MM-DD"),
     allowed("view:vehicles") && l("Available cars", "السيارات المتاحة"),
     allowed("create:customers") && l("Add customer Ali Saleh", "أضف عميل علي صالح"),
+    allowed("view:tasks") && l("What tasks do I have today?", "شو عندي مهام اليوم؟"),
     allowed("create:tasks") && l("Remind me to call Omar tomorrow", "ذكرني أتصل بعمر بكرة"),
     allowed("create:sales") &&
       allowed("view:sales") &&

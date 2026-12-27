@@ -73,7 +73,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
       return l("Recordings go to your configured transcription server.", "التسجيلات تُرسل لخادم تحويل الصوت المخصّص للمعرض.");
     }
     if (canCapture && !entries.length) {
-      return l("On-device speech · About 102 MB on first use", "التعرّف على جهازك · حوالي ١٠٢ ميغابايت عند أول استخدام");
+      return l("On-device speech · About 274 MB on first use", "التعرّف على جهازك · حوالي ٢٧٤ ميغابايت عند أول استخدام");
     }
     return null;
   }
