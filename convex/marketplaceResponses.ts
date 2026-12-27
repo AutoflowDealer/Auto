@@ -4,7 +4,7 @@ import { mutation } from "./functions";
 import { internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
 import { PERMISSIONS } from "./utils/permissions";
-import { requireTenantAuth } from "./utils/tenancy";
+import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { refreshDealerBadges, checkMarketplaceQuota, consumeMarketplaceLead, getOwnProfile } from "./marketplaceDealers";
 import { calculateUnifiedMurabaha } from "../lib/financing";
 import { assertFiniteNumber } from "./utils/money";
@@ -33,6 +33,11 @@ const responseKindValidator = v.union(
 const FULFILLING_KINDS = new Set(["HAVE_MATCH", "HAVE_SIMILAR", "CAN_SOURCE"]);
 const OFFERABLE_FROM = new Set(["OPEN", "MATCHED"]);
 
+/** Same strict cutoff as expireStaleRequests, including the interval before its daily sweep. */
+function statusAt(request: Doc<"marketplaceRequests">, now: number) {
+  return OFFERABLE_FROM.has(request.status) && request.expiresAt < now ? "EXPIRED" : request.status;
+}
+
 type FinanceOffer = NonNullable<Doc<"marketplaceResponses">["financeOffer"]>;
 
 /**
@@ -47,8 +52,8 @@ async function buildFinanceOffer(
   orgId: Id<"organizations">,
   args: { vehiclePrice: number; downPayment: number; termMonths: number; financeCompanyId: Id<"financeCompanies">; expiresAt?: number }
 ): Promise<FinanceOffer> {
-  const company = await ctx.db.get(args.financeCompanyId);
-  if (!company || company.orgId !== orgId || !company.isActive) {
+  const company = await requireOwnedRow(ctx, orgId, "financeCompanies", args.financeCompanyId, "Finance company not found.");
+  if (!company.isActive) {
     throw new ConvexError("Finance company not found.");
   }
   const orgCurrency = await getOrgCurrency(ctx, orgId);
@@ -125,6 +130,7 @@ export const listForOrg = query({
       else responsesByRequest.set(response.requestId, [response]);
     }
 
+    const now = Date.now();
     const rows = await Promise.all(
       matches.map(async (match) => {
         const request = await ctx.db.get(match.requestId);
@@ -135,7 +141,7 @@ export const listForOrg = query({
 
         return {
           requestId: request._id,
-          status: request.status,
+          status: statusAt(request, now),
           buyerFirstName: request.buyerFirstName,
           buyerCity: request.buyerCity,
           make: request.make,
@@ -185,22 +191,35 @@ export const respond = mutation({
     note: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MARKETPLACE_RESPOND]);
-
-    const request = await ctx.db.get(args.requestId);
-    if (!request) throw new ConvexError("Request not found.");
-    if (request.status === "SPAM" || request.status === "EXPIRED") {
-      throw new ConvexError("This request is no longer open.");
-    }
+    const { user } = await requireTenantAuth(ctx, args.orgId, args.vehicleId
+      ? [PERMISSIONS.MARKETPLACE_RESPOND, PERMISSIONS.VIEW_VEHICLES]
+      : [PERMISSIONS.MARKETPLACE_RESPOND]);
 
     // A dealer may only respond to requests actually routed to them — never
     // the full request pool. See master plan A9.
     const match = await ctx.db
       .query("marketplaceRequestMatches")
-      .withIndex("by_request", (q) => q.eq("requestId", args.requestId))
-      .filter((q) => q.eq(q.field("orgId"), args.orgId))
+      .withIndex("by_request_org", q => q.eq("requestId", args.requestId).eq("orgId", args.orgId))
       .unique();
-    if (!match) throw new ConvexError("This request was not routed to your dealership.");
+    const notRouted = "This request was not routed to your dealership.";
+    if (!match) throw new ConvexError(notRouted);
+
+    const request = await ctx.db.get(args.requestId);
+    if (!request) throw new ConvexError(notRouted);
+    const now = Date.now();
+    const status = statusAt(request, now);
+    if (status === "SPAM" || status === "EXPIRED" || status === "ACCEPTED" || status === "COMPLETED") {
+      throw new ConvexError("This request is no longer open.");
+    }
+
+    // Read in the same transaction as the insert and quota charge. Two staff
+    // members can have the same unanswered page open. Other matched dealers
+    // still have their own turn, and legacy duplicate rows only count as present.
+    const previous = await ctx.db
+      .query("marketplaceResponses")
+      .withIndex("by_request_org", q => q.eq("requestId", args.requestId).eq("orgId", args.orgId))
+      .first();
+    if (previous) throw new ConvexError("Your dealership already answered this request.");
 
     if (args.offerPriceJod !== undefined) {
       assertFiniteNumber(args.offerPriceJod, "offer price");
@@ -219,8 +238,9 @@ export const respond = mutation({
     }
 
     if (args.vehicleId) {
-      const vehicle = await ctx.db.get(args.vehicleId);
-      if (!vehicle || vehicle.orgId !== args.orgId || vehicle.isDeleted) {
+      // The inventory may change after review. Check stock before using a lead.
+      const vehicle = await requireOwnedRow(ctx, args.orgId, "vehicles", args.vehicleId, "Vehicle not found.");
+      if (vehicle.isDeleted || vehicle.status !== "AVAILABLE") {
         throw new ConvexError("Vehicle not found.");
       }
     }
@@ -228,7 +248,12 @@ export const respond = mutation({
     if (args.sourcingRange) {
       assertFiniteNumber(args.sourcingRange.minJod, "sourcing range minimum");
       assertFiniteNumber(args.sourcingRange.maxJod, "sourcing range maximum");
-      if (args.sourcingRange.minJod > args.sourcingRange.maxJod) {
+      const { minJod, maxJod, etaDays } = args.sourcingRange;
+      if (minJod <= 0 || maxJod <= 0) throw new ConvexError("Sourcing prices must be positive.");
+      if (!Number.isSafeInteger(etaDays) || etaDays < 1) {
+        throw new ConvexError("Sourcing time must be a positive whole number of days.");
+      }
+      if (minJod > maxJod) {
         throw new ConvexError("Sourcing range minimum can't exceed its maximum.");
       }
     }
@@ -248,8 +273,6 @@ export const respond = mutation({
         expiresAt: args.offerExpiresAt,
       });
     }
-
-    const now = Date.now();
 
     // Phase 63 monetization gate — a FREE_FOUNDING dealer past their window,
     // or a LEAD_PACKAGE dealer who's exhausted this period's quota, can't
