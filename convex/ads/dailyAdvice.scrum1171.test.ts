@@ -54,11 +54,25 @@ test("AI never compares an incomplete CRM cohort with full-window delivery", () 
   expect(evidenceFor(reports, picks[0])).toEqual({ conversations: 2 });
 });
 
-function modelText() {
-  return JSON.stringify(Object.fromEntries(picks.map(({ kind }) => {
-    const { vocabulary } = JSON.parse(writingRequest(picks).user).find((s: { kind: string }) => s.kind === kind);
+test.each([
+  ["expensive", "model", "model", "طراز"],
+  ["efficient", "appointment", "test drive", "تجربة القيادة"],
+  ["qualification", "appointment", "test drive", "تجربة القيادة"],
+  ["qualifiedCost", "quote", "quote", "عرض سعر"],
+] as const)("keeps %s checks aligned with the assigned experiment", (kind, expected, en, ar) => {
+  const items = [{ ...picks[0], kind }];
+  const [request] = JSON.parse(writingRequest(items).user);
+  expect(request.experiment).toBe(expected);
+  for (const text of request.vocabulary.en.check) expect(text).toContain(en);
+  for (const text of request.vocabulary.ar.check) expect(text).toContain(ar);
+  expect(explain(items, modelText(items))?.[0].experiment).toBe(expected);
+});
+
+function modelText(items = picks) {
+  return JSON.stringify(Object.fromEntries(items.map(({ kind }) => {
+    const { vocabulary, experiment } = JSON.parse(writingRequest(items).user).find((s: { kind: string }) => s.kind === kind);
     const copy = (v: { why: string[]; check: string[] }) => ({ why: v.why[0], check: v.check[0], review: "Spend $9000" });
-    return [kind, { experiment: kind === "expensive" ? "model" : "appointment", en: copy(vocabulary.en), ar: copy(vocabulary.ar) }];
+    return [kind, { experiment, en: copy(vocabulary.en), ar: copy(vocabulary.ar) }];
   })));
 }
 

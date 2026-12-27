@@ -19,15 +19,15 @@ const phrases: Record<Signal["kind"], Record<Language, Parts>> = {
   },
   qualification: {
     en: { why: ["A smaller share of leads qualify here.", "This campaign trails the average qualification rate."],
-      check: ["Check what buyers ask before a test drive.", "Compare the advertised terms with what buyers expect."] },
+      check: ["Offer two test drive times to interested buyers.", "Ask which day works for a test drive after answering the first question."] },
     ar: { why: ["نسبة العملاء المؤهلين أقل من المتوسط.", "تصل نسبة أقل من عملاء هذه الحملة إلى التأهيل."],
-      check: ["راجع أسئلة المشترين قبل تجربة القيادة.", "قارن شروط العرض بتوقعات المشترين."] },
+      check: ["اعرض على المهتمين موعدين لتجربة القيادة.", "اسأل عن يوم مناسب لتجربة القيادة بعد إجابة السؤال الأول."] },
   },
   qualifiedCost: {
     en: { why: ["Qualified leads cost more here.", "The cost per qualified lead is above average."],
-      check: ["Check where inquiries stop progressing.", "Compare the offer and the follow-up with stronger campaigns."] },
+      check: ["Test offering an itemized quote before arranging a visit.", "Ask whether the buyer wants a written quote including fees."] },
     ar: { why: ["تكلفة العميل المؤهل أعلى هنا.", "تكلفة تأهيل العميل تتجاوز المتوسط."],
-      check: ["راجع المرحلة التي يتوقف عندها العملاء.", "قارن العرض والمتابعة بالحملات الأفضل في التأهيل."] },
+      check: ["جرّب تقديم عرض سعر مفصّل قبل ترتيب الزيارة.", "اسأل العميل إن كان يرغب في عرض سعر مكتوب يشمل الرسوم."] },
   },
 };
 
