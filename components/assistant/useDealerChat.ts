@@ -134,7 +134,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
     inFlight.current = true;
     setBusy(true);
     try {
-      if (!blob.size || blob.size > MAX_VOICE_NOTE_BYTES) throw Error();
+      if (!voice || !blob.size || blob.size > MAX_VOICE_NOTE_BYTES) throw Error();
       const audio = await blob.arrayBuffer();
       if (!alive.current) return;
       const response = await transcribe({ orgId, audio, mimeType });
@@ -177,7 +177,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
   const engine = device?.lang === lang ? device.engine : null;
   const recording = recorder.state === "recording" || (listening && !!engine);
   const locked = busy || recorder.state !== "idle" || recording;
-  function record() {
+  function record(mode: "native" | "service" = "native") {
     setNote("");
     if (localSpeech.current) {
       localSpeech.current.stop();
@@ -187,8 +187,8 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       recorder.stop();
       return;
     }
-    if (!engine) {
-      if (voice) void recorder.start();
+    if (!engine || mode === "service") {
+      if (mode === "service" && voice) void recorder.start();
       return;
     }
     try {

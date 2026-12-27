@@ -13,8 +13,8 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
   const { ar, l, setText } = chat;
   const uiLanguage = ar ? "ar" : "en";
   const [chosen, setSpeechLanguage] = useState<"ar" | "en" | "service">();
-  // Discovery can finish after Record. Keep the actual server mode visible until transcription ends.
-  const allowService = (voice && !chat.engine) || (chosen === "service" && chat.locked);
+  // Browser language discovery must never change an explicit server choice, or vice versa.
+  const allowService = voice || chat.recorder.state !== "idle";
   const speechLanguage = chosen === "service" && !allowService ? uiLanguage : chosen ?? uiLanguage;
   const captureLanguage = useRef<"ar" | "en">(uiLanguage);
   const [transcribing, setTranscribing] = useState(false);
@@ -68,7 +68,7 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
     if (chat.recording) return chat.record();
     if (locked) return;
     setNote("");
-    if (speechLanguage === "service" && allowService && browserCanRecordVoice()) return chat.record();
+    if (speechLanguage === "service" && voice && browserCanRecordVoice()) return chat.record("service");
     if (speechLanguage !== "service" && canCapture) {
       captureLanguage.current = speechLanguage;
       void recorder.start();

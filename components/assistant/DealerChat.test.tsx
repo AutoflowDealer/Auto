@@ -274,12 +274,18 @@ function stubRecorder(release: () => void) {
 test("late native discovery keeps the selected server label through Stop and both paths review spoken reads", async () => {
   let ready!: (value: string) => void;
   const discovery = new Promise<string>((resolve) => { ready = resolve; });
+  let attempts = 0;
   vi.stubGlobal("SpeechRecognition", class {
     static available() { return discovery; }
     get processLocally() { return true; }
     set processLocally(_local: boolean) { /* already local */ }
     onresult?: (event: {results: {transcript: string}[][]}) => void;
-    start() { this.onresult?.({results: [[{transcript: "My tasks."}]]}); }
+    onerror?: () => void;
+    start() { attempts++; }
+    stop() {
+      if (attempts === 1) this.onerror?.();
+      else this.onresult?.({results: [[{transcript: "My tasks."}]]});
+    }
     abort() {}
   });
   stubRecorder(vi.fn());
@@ -297,9 +303,24 @@ test("late native discovery keeps the selected server label through Stop and bot
   const draft = await screen.findByDisplayValue("Tasks");
   expect(api.send).toHaveBeenCalledOnce();
   expect(api.send.mock.calls[0][0].mimeType).toBe("audio/webm");
+  expect(screen.getByDisplayValue("Server transcription")).toBe(language);
+  fireEvent.change(language, {target: {value: "en"}});
   fireEvent.change(draft, {target: {value: ""}});
-  fireEvent.click(screen.getByRole("button", {name: "Record"}));
+  for (const attempt of [1, 2]) {
+    fireEvent.click(screen.getByRole("button", {name: "Record"}));
+    expect(screen.getByDisplayValue("English")).toBe(language);
+    fireEvent.click(await screen.findByRole("button", {name: "Stop"}));
+    if (attempt === 1) await screen.findByText(/Couldn’t transcribe/);
+  }
   await screen.findByDisplayValue("My tasks");
   expect(api.send).toHaveBeenCalledOnce();
+  fireEvent.change(language, {target: {value: "service"}});
+  api.send.mockResolvedValueOnce({status: "ready", text: "Tasks."});
+  fireEvent.click(screen.getByRole("button", {name: "Record"}));
+  fireEvent.keyDown(draft, {key: "Enter"});
+  expect(api.send).toHaveBeenCalledOnce();
+  fireEvent.click(await screen.findByRole("button", {name: "Stop"}));
+  await screen.findByDisplayValue("My tasks Tasks.");
+  expect(api.send).toHaveBeenCalledTimes(2);
   expect(api.confirm).not.toHaveBeenCalled();
 });
