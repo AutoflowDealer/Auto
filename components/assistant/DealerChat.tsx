@@ -68,6 +68,15 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
       <bdi dir="auto">{entry.text}</bdi>
     </div>
   );
+  function voiceHint() {
+    if (speechLanguage === "service") {
+      return l("Recordings go to your configured transcription server.", "التسجيلات تُرسل لخادم تحويل الصوت المخصّص للمعرض.");
+    }
+    if (canCapture && !entries.length) {
+      return l("On-device speech · About 102 MB on first use", "التعرّف على جهازك · حوالي ١٠٢ ميغابايت عند أول استخدام");
+    }
+    return null;
+  }
   const contents = (
     <>
       {screen ? (
@@ -209,11 +218,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
                   ? pending.batch
                     ? l("Review every item. Confirm all together or cancel the list.", "راجع كل بند. أكّد القائمة كاملة أو ألغِها.")
                     : l("Check the details. Cancel to start over.", "راجع التفاصيل. لإعادة الطلب، اختار إلغاء.")
-                  : speechLanguage === "service"
-                    ? l("Recordings go to your configured transcription server.", "التسجيلات تُرسل لخادم تحويل الصوت المخصّص للمعرض.")
-                  : canCapture && !entries.length
-                    ? l("On-device speech · About 102 MB on first use", "التعرّف على جهازك · حوالي ١٠٢ ميغابايت عند أول استخدام")
-                    : null)}
+                  : voiceHint())}
         </p>
       </div>
       {!pending && !screen && (

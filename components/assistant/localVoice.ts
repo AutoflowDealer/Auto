@@ -10,7 +10,7 @@ export async function localTranscript(
   signal.throwIfAborted();
   const samples = decoded.getChannelData(0);
   if (decoded.duration < 0.25 || decoded.duration > 65 || !samples.some(value => Math.abs(value) > 0.005)) {
-    throw Error("No usable audio");
+    throw new Error("No usable audio");
   }
   const worker = new Worker("/assistant-speech.js", { type: "module" });
   let timer: number | undefined;

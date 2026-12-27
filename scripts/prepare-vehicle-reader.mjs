@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { prepareAssistantSpeech } from "./prepare-assistant-speech.mjs";
 import { isRunDirectly } from "./contractSkew/runDirectly.mjs";
 
 export function prepareVehicleReader(output = join(process.cwd(), "public", "vehicle-reader")) {
@@ -60,5 +61,5 @@ export function prepareVehicleReader(output = join(process.cwd(), "public", "veh
 // Shared predev/prebuild entry point for browser recognition assets.
 if (isRunDirectly(import.meta.url)) {
   prepareVehicleReader();
-  await import("./prepare-assistant-speech.mjs");
+  await prepareAssistantSpeech();
 }

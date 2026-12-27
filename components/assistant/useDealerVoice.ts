@@ -12,10 +12,10 @@ import { localTranscript } from "./localVoice";
 export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: boolean) {
   const { ar, l, setText } = chat;
   const uiLanguage = ar ? "ar" : "en";
-  const [chosen, setSpeechLanguage] = useState<"ar" | "en" | "service">();
+  const [chosen, setChosen] = useState<"ar" | "en" | "service">();
   // Browser language discovery must never change an explicit server choice, or vice versa.
   const allowService = voice;
-  if (!allowService && chosen === "service") setSpeechLanguage(undefined);
+  if (!allowService && chosen === "service") setChosen(undefined);
   const cancelService = chat.recorder.cancel;
   useLayoutEffect(() => {
     if (!voice) cancelService();
@@ -38,7 +38,7 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
     if (!alive.current) return;
     setTranscribing(true);
     try {
-      if (!blob.size || blob.size > MAX_VOICE_NOTE_BYTES) throw Error();
+      if (!blob.size || blob.size > MAX_VOICE_NOTE_BYTES) throw new Error("Invalid recording size");
       const audio = await blob.arrayBuffer();
       if (!alive.current) return;
       const controller = new AbortController();
@@ -91,6 +91,6 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
     recorder: recorder.state === "idle" ? chat.recorder : recorder,
     recording: chat.recording || recorder.state === "recording",
     note: note || chat.note,
-    canCapture, speechLanguage, setSpeechLanguage, allowService, locked, record, transcribing, submit,
+    canCapture, speechLanguage, setSpeechLanguage: setChosen, allowService, locked, record, transcribing, submit,
   };
 }
