@@ -16,7 +16,8 @@ import { getActorName, notifyManagers } from "../utils/notifications";
 import { PERMISSIONS } from "../utils/permissions";
 import { assertClearedChequeReturnAllowed } from "../utils/postDeliveryDoorContainment";
 import { RETAINED_CREDIT_MESSAGES } from "../utils/retainedCreditMessages";
-import { requireTenantAuth } from "../utils/tenancy";
+import { proveChequeReopenings, readChequeReceipt } from "./chequeReturnEvidence";
+import { requireOwnedRow, requireTenantAuth } from "../utils/tenancy";
 import { reopenLegacyReceivableDebt } from "./receivableState";
 
 export async function returnClearedChequeHandler(
@@ -69,8 +70,15 @@ export async function returnClearedChequeHandler(
         throwAppError(AppErrorCode.CHEQUE_RETURN_KEY_CONFLICT, FC_RETURN_MESSAGES.CHEQUE_RETURN_KEY_CONFLICT),
     },
     async () => {
-      const cheque = await ctx.db.get(args.chequeId);
-      if (!cheque || cheque.orgId !== args.orgId || cheque.isDeleted) {
+      const cheque = await requireOwnedRow(
+        ctx, args.orgId, "postDatedCheques", args.chequeId, FC_RETURN_MESSAGES.CHEQUE_NOT_FOUND
+      ).catch((error: unknown) => {
+        if (error instanceof ConvexError && error.data === FC_RETURN_MESSAGES.CHEQUE_NOT_FOUND) {
+          throwAppError(AppErrorCode.CHEQUE_NOT_FOUND, FC_RETURN_MESSAGES.CHEQUE_NOT_FOUND);
+        }
+        throw error;
+      });
+      if (cheque.isDeleted) {
         throwAppError(AppErrorCode.CHEQUE_NOT_FOUND, FC_RETURN_MESSAGES.CHEQUE_NOT_FOUND);
       }
       if (cheque.status !== "CLEARED") {
@@ -108,16 +116,9 @@ export async function returnClearedChequeHandler(
         throwAppError(AppErrorCode.FINANCE_CHEQUE_RETURN_FROM_DEAL, FC_RETURN_MESSAGES.FINANCE_CHEQUE_RETURN_FROM_DEAL);
       }
 
-      // Find the collection payment created when this cheque cleared
-      // SCRUM-555: index read + in-memory narrowing (convex-lint cleanup, behaviour-preserving).
-      const chequePayments = await ctx.db
-        .query("collectionPayments")
-        .withIndex("by_cheque", (q) => q.eq("chequeId", args.chequeId))
-        .collect();
-      const clearedPayment = chequePayments.find((payment) => payment.status === "POSTED") ?? null;
-
       const reason = args.returnReason ?? "Cheque returned after clearing";
       const currency = await getOrgCurrency(ctx, args.orgId);
+      const { clearedPayment, movement, ledger } = await readChequeReceipt(ctx, cheque, currency);
       const feeBankAccountId = args.bankFeeMinor && args.bankFeeMinor > 0
         ? await requireActiveBankInCurrency(ctx, {
             orgId: args.orgId,
@@ -183,173 +184,135 @@ export async function returnClearedChequeHandler(
       const reopenLegacyReceivable = (receivableId: Id<"receivables">, amountMinor: number) =>
         reopenLegacyReceivableDebt(ctx, { orgId: args.orgId, receivableId, amountMinor, currency, now });
 
-      if (clearedPayment) {
-        // ── 1. PROVE THE WHOLE UNWIND BEFORE WRITING ANY OF IT ──────────────
-        //
-        // A cheque cleared through `clearCheque` always seals a movement
-        // (SCRUM-218-C), so an absent one means a lineage this code cannot
-        // enumerate — pre-218-C data, or something that wrote a mirror row
-        // without one. Refusing is the only safe answer: the alternative is the
-        // guard asymmetry this ticket exists to remove, where the reversal is
-        // conditional and the debt reopens anyway.
-        const movement = await ctx.db
-          .query("receiptMovements")
-          .withIndex("by_org_payment", (q) =>
-            q.eq("orgId", args.orgId).eq("collectionPaymentId", clearedPayment._id)
-          )
-          .unique();
-        if (!movement) {
-          throwAppError(
-            AppErrorCode.CHEQUE_RETURN_NO_RECEIPT_LINEAGE,
-            FC_RETURN_MESSAGES.CHEQUE_RETURN_NO_RECEIPT_LINEAGE
-          );
-        }
-
-        // SCRUM-724 (DA-01): credit already paid back to the customer through a
-        // standalone refund cannot be unwound by returning the cheque - the
-        // payout would be left unrecovered. Refused before the first write;
-        // refund reversal / payout recovery is out of scope and handled by an
-        // accountant.
-        // Status-precise: an EXECUTED row is found however many other requests
-        // the movement has, so the guard cannot be outrun by the request cap.
-        const executedRefund = await ctx.db
-          .query("retainedCreditRefundRequests")
-          .withIndex("by_org_movement_status", (q) =>
-            q.eq("orgId", args.orgId).eq("receiptMovementId", movement._id).eq("status", "EXECUTED")
-          )
-          .first();
-        if (executedRefund) {
-          throwAppError(
-            AppErrorCode.CHEQUE_RETURN_AFTER_CREDIT_REFUND,
-            RETAINED_CREDIT_MESSAGES.CHEQUE_RETURN_AFTER_CREDIT_REFUND
-          );
-        }
-
-        // SCRUM-724 Sol 6 Q3: an OPEN (PENDING/APPROVED) refund request holds
-        // credit from a source that is about to be reversed. Invalidate it with
-        // an audited reason BEFORE the source reversal so no approved payout can
-        // outlive its money. Same transaction: any later refusal rolls it back.
-        await cancelOpenRefundRequestsForMovement(ctx, {
-          orgId: args.orgId,
-          receiptMovementId: movement._id,
-          actorId: user._id,
-          reason: "Cancelled automatically: the source cheque was returned by the bank.",
-        });
-
-        // Throws the named refusals — refund interaction, missing allocation,
-        // conservation violation — and writes nothing.
-        const plan = await planReceiptRevocation(ctx, { orgId: args.orgId, movement });
-        const invoicePlan = await planActiveInvoiceReceiptReversal(ctx, args.orgId, movement);
-        if (
-          plan.applications.length + invoicePlan.applications.length > 100 ||
-          plan.totalApplicationMinor + invoicePlan.totalMinor > movement.initialUnappliedMinor
-        ) {
-          throw new ConvexError("This receipt has more applied credit than one return can safely unwind.");
-        }
-
-        // ── 2. EVERY LATER APPLICATION, NEWEST FIRST ───────────────────────
-        //
-        // Each application is its own accounting occurrence with its own
-        // identity, its own allocation and its own debt. `c17522` R2-01: a
-        // truth table that stops at the initial receipt is not exhaustive over
-        // the actual return.
-        for (const unwind of plan.applications) {
-          await revokeReceiptApplicationOccurrence(ctx, {
-            orgId: args.orgId,
-            application: unwind.application,
-            reason,
-            actorId: user._id,
-            reversalDate: now,
-          });
-          await reverseAllocation(ctx, {
-            orgId: args.orgId,
-            allocationId: unwind.allocationId,
-            actorId: user._id,
-          });
-          await reopenLegacyReceivable(unwind.receivableId, unwind.amountMinor);
-        }
-
-        await reverseActiveInvoiceReceiptApplications(ctx, {
-          orgId: args.orgId,
-          applications: invoicePlan.applications,
-          actorId: user._id,
-          reason,
-          reversalDate: now,
-        });
-
-        // ── 3. THE INITIAL RECEIPT OCCURRENCE ──────────────────────────────
-        //
-        // Through the sanctioned facade, which derives the forward key, the
-        // reversal key and the exact row address from ONE rehydrated identity.
-        // The ad-hoc `cheque_return_after_clear_<chequeId>` reversal this
-        // handler used before is what `reversals.ts` records as "an open
-        // boundary belonging to SCRUM-130": it addressed the event with
-        // `by_org_source` + `.first()` — no `eventType`, no `eventVersion`, no
-        // cardinality refusal — and reversed it under a key outside SCRUM-249's
-        // reserved namespace.
-        //
-        // ⚠️ `revokeReceiptOccurrence`, NOT `reverseReceiptOccurrence`. The
-        // cancel of the canonical forward obligation must happen whether or not
-        // a posted row was found — `c17763`. Reversing a posted sibling while
-        // leaving the canonical PENDING row alive is exactly how a stale drain
-        // resurrects receipt GL for a returned tender.
-        const identity = rehydrateReceiptOccurrence({
-          orgId: args.orgId,
-          snapshot: movement.occurrence,
-        });
-        await revokeReceiptOccurrence(ctx, {
-          identity,
-          reversalDate: now,
-          reason,
-          actorId: user._id,
-        });
-
-        // ── 4. THE RECEIPT'S OWN ALLOCATIONS AND ITS OWN DEBT ──────────────
-        //
-        // Driven by the sealed lineage, not by `clearedPayment.paymentAllocationId`
-        // — the mirror row holds a single stale snapshot, and `c17504` R3 is
-        // explicit that the persisted movement is the authority.
-        for (const allocationId of plan.initialAllocationIds) {
-          await reverseAllocation(ctx, {
-            orgId: args.orgId,
-            allocationId,
-            actorId: user._id,
-          });
-        }
-        if (cheque.receivableId && plan.initialAppliedMinor > 0) {
-          await reopenLegacyReceivable(cheque.receivableId, plan.initialAppliedMinor);
-        }
-
-        // ── 5. RETIRE THE PERSISTED STATE ──────────────────────────────────
-        //
-        // Applications marked REVERSED and the retained position taken to zero,
-        // together, so no 2110 residue survives a tender that no longer exists
-        // and no future application can be drawn from it.
-        await cancelPendingInvoiceReceiptsForMovement(ctx, args.orgId, movement._id);
-        await retireReceiptRevocationState(ctx, { orgId: args.orgId, plan });
-
-        if (clearedPayment.canonicalPaymentId) {
-          await ctx.db.patch(clearedPayment.canonicalPaymentId, { status: "VOIDED" });
-        }
-        // Mark the payment as voided
-        await ctx.db.patch(clearedPayment._id, { status: "VOIDED" });
-      } else if (cheque.receivableId) {
-        // No mirror row at all. The pre-existing code reopened the debt here
-        // ANYWAY, outside the reversal guard — the ticket's Defect 1, where a
-        // reopening outlives its reversal and the same money is simultaneously
-        // owed on one row and collected on its canonical twin. The reversal and
-        // the reopening are two halves of one movement: either both happen or
-        // the mutation fails closed.
+      // SCRUM-724 (DA-01): credit already paid back to the customer through a
+      // standalone refund cannot be unwound by returning the cheque - the
+      // payout would be left unrecovered. Refused before the first write;
+      // refund reversal / payout recovery is out of scope and handled by an
+      // accountant.
+      // Status-precise: an EXECUTED row is found however many other requests
+      // the movement has, so the guard cannot be outrun by the request cap.
+      const executedRefund = await ctx.db
+        .query("retainedCreditRefundRequests")
+        .withIndex("by_org_movement_status", (q) =>
+          q.eq("orgId", args.orgId).eq("receiptMovementId", movement._id).eq("status", "EXECUTED")
+        )
+        .first();
+      if (executedRefund) {
         throwAppError(
-          AppErrorCode.CHEQUE_RETURN_NO_PAYMENT_TO_REVERSE,
-          FC_RETURN_MESSAGES.CHEQUE_RETURN_NO_PAYMENT_TO_REVERSE
+          AppErrorCode.CHEQUE_RETURN_AFTER_CREDIT_REFUND,
+          RETAINED_CREDIT_MESSAGES.CHEQUE_RETURN_AFTER_CREDIT_REFUND
         );
       }
 
-      // Post bank fee as expense if provided. Convert minor→major units with
-      // the central currency-aware helper (the old `JOD ? 3 : 2` was wrong for
-      // KWD/BHD/OMR/JPY) and route it through the posting engine so it hits the
-      // GL (DR Professional Fees / CR Bank) instead of only the legacy tables.
+      // Throws the named refusals — refund interaction, missing allocation,
+      // conservation violation — and writes nothing.
+      const plan = await planReceiptRevocation(ctx, { orgId: args.orgId, movement });
+      const invoicePlan = await planActiveInvoiceReceiptReversal(ctx, args.orgId, movement);
+      if (
+        plan.applications.length + invoicePlan.applications.length > 100 ||
+        plan.totalApplicationMinor + invoicePlan.totalMinor > movement.initialUnappliedMinor
+      ) {
+        throw new ConvexError("This receipt has more applied credit than one return can safely unwind.");
+      }
+
+      await proveChequeReopenings(ctx, cheque, plan, invoicePlan);
+
+      // SCRUM-724 Sol 6 Q3: an OPEN (PENDING/APPROVED) refund request holds
+      // credit from a source that is about to be reversed. Invalidate it with
+      // an audited reason BEFORE the source reversal so no approved payout can
+      // outlive its money. Same transaction: any later refusal rolls it back.
+      await cancelOpenRefundRequestsForMovement(ctx, {
+        orgId: args.orgId,
+        receiptMovementId: movement._id,
+        actorId: user._id,
+        reason: "Cancelled automatically: the source cheque was returned by the bank.",
+      });
+
+      // ── 2. EVERY LATER APPLICATION, NEWEST FIRST ───────────────────────
+      //
+      // Each application is its own accounting occurrence with its own
+      // identity, its own allocation and its own debt. `c17522` R2-01: a
+      // truth table that stops at the initial receipt is not exhaustive over
+      // the actual return.
+      for (const unwind of plan.applications) {
+        await revokeReceiptApplicationOccurrence(ctx, {
+          orgId: args.orgId,
+          application: unwind.application,
+          reason,
+          actorId: user._id,
+          reversalDate: now,
+        });
+        await reverseAllocation(ctx, {
+          orgId: args.orgId,
+          allocationId: unwind.allocationId,
+          actorId: user._id,
+        });
+        await reopenLegacyReceivable(unwind.receivableId, unwind.amountMinor);
+      }
+
+      await reverseActiveInvoiceReceiptApplications(ctx, {
+        orgId: args.orgId,
+        applications: invoicePlan.applications,
+        actorId: user._id,
+        reason,
+        reversalDate: now,
+      });
+
+      // ── 3. THE INITIAL RECEIPT OCCURRENCE ──────────────────────────────
+      //
+      // Through the sanctioned facade, which derives the forward key, the
+      // reversal key and the exact row address from ONE rehydrated identity.
+      // The ad-hoc `cheque_return_after_clear_<chequeId>` reversal this
+      // handler used before is what `reversals.ts` records as "an open
+      // boundary belonging to SCRUM-130": it addressed the event with
+      // `by_org_source` + `.first()` — no `eventType`, no `eventVersion`, no
+      // cardinality refusal — and reversed it under a key outside SCRUM-249's
+      // reserved namespace.
+      //
+      // ⚠️ `revokeReceiptOccurrence`, NOT `reverseReceiptOccurrence`. The
+      // cancel of the canonical forward obligation must happen whether or not
+      // a posted row was found — `c17763`. Reversing a posted sibling while
+      // leaving the canonical PENDING row alive is exactly how a stale drain
+      // resurrects receipt GL for a returned tender.
+      const identity = rehydrateReceiptOccurrence({
+        orgId: args.orgId,
+        snapshot: movement.occurrence,
+      });
+      await revokeReceiptOccurrence(ctx, {
+        identity,
+        reversalDate: now,
+        reason,
+        actorId: user._id,
+      });
+
+      // ── 4. THE RECEIPT'S OWN ALLOCATIONS AND ITS OWN DEBT ──────────────
+      //
+      // Driven by the sealed lineage, not by `clearedPayment.paymentAllocationId`
+      // — the mirror row holds a single stale snapshot, and `c17504` R3 is
+      // explicit that the persisted movement is the authority.
+      for (const allocationId of plan.initialAllocationIds) {
+        await reverseAllocation(ctx, {
+          orgId: args.orgId,
+          allocationId,
+          actorId: user._id,
+        });
+      }
+      if (cheque.receivableId && plan.initialAppliedMinor > 0) {
+        await reopenLegacyReceivable(cheque.receivableId, plan.initialAppliedMinor);
+      }
+
+      // ── 5. RETIRE THE PERSISTED STATE ──────────────────────────────────
+      //
+      // Applications marked REVERSED and the retained position taken to zero,
+      // together, so no 2110 residue survives a tender that no longer exists
+      // and no future application can be drawn from it.
+      await cancelPendingInvoiceReceiptsForMovement(ctx, args.orgId, movement._id);
+      await retireReceiptRevocationState(ctx, { orgId: args.orgId, plan });
+
+      await ctx.db.patch(movement.canonicalPaymentId, { status: "VOIDED" });
+      await ctx.db.patch(ledger._id, { isDeleted: true, deletedAt: now, deletedBy: user._id });
+      await ctx.db.patch(clearedPayment._id, { status: "VOIDED", voidedAt: now, voidedBy: user._id });
+
       if (args.bankFeeMinor && args.bankFeeMinor > 0) {
         const currency = await getOrgCurrency(ctx, args.orgId);
         const feeAmount = fromMinorUnits(args.bankFeeMinor, currency);
@@ -387,7 +350,7 @@ export async function returnClearedChequeHandler(
       await ctx.db.patch(args.chequeId, {
         status: "RETURNED",
         returnedAt: now,
-        returnReason: args.returnReason,
+        returnReason: reason,
         returnedAfterClearing: true,
         bankFeeMinor: args.bankFeeMinor,
         updatedAt: now,

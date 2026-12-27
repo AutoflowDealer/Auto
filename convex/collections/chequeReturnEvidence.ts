@@ -1,0 +1,221 @@
+import type { Doc, Id } from "../_generated/dataModel";
+import type { MutationCtx } from "../_generated/server";
+import type { planActiveInvoiceReceiptReversal } from "../accounting/invoiceReceiptActivation";
+import {
+  RECEIPT_APPLICATION_EVENT_TYPE, RECEIPT_APPLICATION_SOURCE_TYPE,
+  receiptApplicationIdempotencyKey, receiptApplicationSourceId, type ReceiptRevocationPlan,
+} from "../accounting/receiptMovement";
+import { occurrenceIdempotencyKey, rehydrateReceiptOccurrence, RECEIPT_EVENT_TYPE, RECEIPT_SOURCE_TYPE } from "../accounting/receiptOccurrence";
+import { paidCommissionBlocksInvoiceReopen } from "../utils/commissionBalanceHold";
+import { AppErrorCode, throwAppError } from "../utils/errors";
+import { FC_RETURN_MESSAGES } from "../utils/fcCheque";
+import { findLegacyLedgerRow } from "../utils/receiptVoidEligibility";
+import { toMinorUnits } from "../utils/money";
+import { receivableOutstandingFromRows } from "../utils/subledgerAllocations";
+import { ALLOCATION_HISTORY_PROBE_LIMIT } from "./canonicalReceivables";
+
+type Cheque = Doc<"postDatedCheques">;
+type Invoices = Awaited<ReturnType<typeof planActiveInvoiceReceiptReversal>>;
+
+function refuseLineage(): never {
+  throwAppError(AppErrorCode.CHEQUE_RETURN_NO_RECEIPT_LINEAGE, FC_RETURN_MESSAGES.CHEQUE_RETURN_NO_RECEIPT_LINEAGE);
+}
+
+/** Match the clearing writer, including a receipt that went entirely to customer credit. */
+export async function readChequeReceipt(ctx: MutationCtx, cheque: Cheque, currency: string) {
+  const rows = await ctx.db.query("collectionPayments")
+    .withIndex("by_cheque", q => q.eq("chequeId", cheque._id))
+    .take(ALLOCATION_HISTORY_PROBE_LIMIT + 1);
+  const posted = rows.filter(row => row.status === "POSTED");
+  if (rows.length > ALLOCATION_HISTORY_PROBE_LIMIT || posted.length !== 1 || posted[0].orgId !== cheque.orgId) {
+    throwAppError(AppErrorCode.CHEQUE_RETURN_NO_PAYMENT_TO_REVERSE, FC_RETURN_MESSAGES.CHEQUE_RETURN_NO_PAYMENT_TO_REVERSE);
+  }
+  const payment = posted[0];
+  const amount = toMinorUnits(cheque.amount, currency);
+  if (!payment.canonicalPaymentId || payment.method !== "CHEQUE" || payment.direction !== "IN" ||
+    payment.customerId !== cheque.customerId || payment.receivableId !== cheque.receivableId ||
+    payment.amount !== cheque.amount || !Number.isSafeInteger(amount) || amount <= 0) refuseLineage();
+
+  const canonical = await ctx.db.get(payment.canonicalPaymentId);
+  if (!canonical || canonical.orgId !== cheque.orgId || canonical.customerId !== cheque.customerId ||
+    canonical.payerType !== "CUSTOMER" || canonical.direction !== "IN" || canonical.method !== "CHEQUE" ||
+    canonical.status !== "SETTLED" || canonical.amountMinor !== amount || canonical.currency !== currency ||
+    canonical.idempotencyKey !== `collection_payment_${payment._id}`) refuseLineage();
+
+  const movements = await ctx.db.query("receiptMovements")
+    .withIndex("by_org_payment", q => q.eq("orgId", cheque.orgId).eq("collectionPaymentId", payment._id))
+    .take(2);
+  const movement = movements[0];
+  if (movements.length !== 1 || movement.canonicalPaymentId !== canonical._id ||
+    movement.customerId !== cheque.customerId || movement.currency !== currency ||
+    movement.receivedMinor !== amount || movement.occurrence.sourceId !== payment._id ||
+    movement.occurrence.eventType !== RECEIPT_EVENT_TYPE || movement.occurrence.sourceType !== RECEIPT_SOURCE_TYPE ||
+    movement.occurrence.eventVersion !== 1 ||
+    !Number.isSafeInteger(movement.initialAppliedMinor) || movement.initialAppliedMinor < 0 ||
+    !Number.isSafeInteger(movement.initialUnappliedMinor) || movement.initialUnappliedMinor < 0 ||
+    movement.initialAppliedMinor + movement.initialUnappliedMinor !== amount) refuseLineage();
+  const ledger = await findLegacyLedgerRow(ctx, cheque.orgId, payment);
+  if (!ledger || ledger.vehicleId !== payment.vehicleId || ledger.userId !== payment.cashierId) refuseLineage();
+  return { clearedPayment: payment, movement, ledger };
+}
+
+/** Check the allocation's two debt projections before either can be reopened. */
+async function checkDebt(
+  ctx: MutationCtx, movement: Doc<"receiptMovements">, debtId: Id<"receivables">,
+  documentId: Id<"receivableDocuments">, reopening: number,
+) {
+  const debt = await ctx.db.get(debtId);
+  const doc = await ctx.db.get(documentId);
+  if (!debt || debt.orgId !== movement.orgId || debt.customerId !== movement.customerId || debt.isDeleted ||
+    debt.status === "CANCELLED" || debt.status === "REFUNDED" ||
+    !doc || doc.orgId !== movement.orgId || doc.customerId !== movement.customerId ||
+    doc.payerType !== "CUSTOMER" || doc.currency !== movement.currency ||
+    doc.sourceType !== "legacy_receivable" || doc.sourceId !== debt._id ||
+    (debt.canonicalReceivableDocumentId && debt.canonicalReceivableDocumentId !== doc._id) ||
+    doc.status === "CANCELLED" || doc.status === "REVERSED" || doc.status === "WRITTEN_OFF" ||
+    doc.originalAmountMinor !== toMinorUnits(debt.originalAmount, movement.currency)) refuseLineage();
+
+  const rows = await ctx.db.query("paymentAllocations")
+    .withIndex("by_receivable", q => q.eq("receivableDocumentId", documentId))
+    .take(ALLOCATION_HISTORY_PROBE_LIMIT + 1);
+  const balance = toMinorUnits(debt.outstandingAmount, movement.currency);
+  if (rows.length > ALLOCATION_HISTORY_PROBE_LIMIT || balance < 0 ||
+    rows.some(row => row.orgId !== movement.orgId || row.currency !== movement.currency) ||
+    receivableOutstandingFromRows(doc, rows) !== balance ||
+    balance + reopening > doc.originalAmountMinor) refuseLineage();
+}
+
+
+/** A return reverses a posted journal, cancels a queued forward, or does both.
+ * An absent forward cannot justify retiring either the payment or the debt. */
+async function proveForward(
+  ctx: MutationCtx, movement: Doc<"receiptMovements">, app?: Doc<"receiptApplications">,
+) {
+  const { orgId, currency } = movement;
+  const tuple = app?.occurrence ?? movement.occurrence;
+  const key = app?.eventIdempotencyKey ?? occurrenceIdempotencyKey(
+    rehydrateReceiptOccurrence({ orgId, snapshot: movement.occurrence })
+  );
+  const posted = await ctx.db.query("accountingEvents")
+    .withIndex("by_org_event_source_version", q => q.eq("orgId", orgId).eq("eventType", tuple.eventType)
+      .eq("sourceType", tuple.sourceType).eq("sourceId", tuple.sourceId).eq("eventVersion", tuple.eventVersion))
+    .take(2);
+  const queued = await ctx.db.query("pendingAccountingEvents")
+    .withIndex("by_org_idempotency", q => q.eq("orgId", orgId).eq("idempotencyKey", key)).take(2);
+  if (posted.length > 1 || queued.length > 1) refuseLineage();
+  const event = posted[0];
+  const pending = queued[0];
+  if (!event && (!pending || pending.status === "POSTED")) refuseLineage();
+  if (pending && (pending.kind !== "POST" || pending.eventType !== tuple.eventType ||
+    pending.sourceId !== tuple.sourceId || pending.sourceType !== tuple.sourceType ||
+    pending.eventVersion !== tuple.eventVersion || pending.currency !== currency)) refuseLineage();
+
+  function verifyPayload(data: unknown) {
+    if (!data || typeof data !== "object" || !("customerId" in data) ||
+      data.customerId !== movement.customerId || !("currency" in data) || data.currency !== currency) refuseLineage();
+    if (app) {
+      if (!("applicationId" in data) || data.applicationId !== app._id ||
+        !("receiptMovementId" in data) || data.receiptMovementId !== movement._id ||
+        !("amountMinor" in data) || data.amountMinor !== app.amountMinor ||
+        !("receivableDocumentId" in data) || data.receivableDocumentId !== app.receivableDocumentId) refuseLineage();
+      return;
+    }
+    if (!("paymentId" in data) || data.paymentId !== movement.collectionPaymentId ||
+      !("receivedMinor" in data) || data.receivedMinor !== movement.receivedMinor ||
+      !("appliedMinor" in data) || data.appliedMinor !== movement.initialAppliedMinor ||
+      !("unappliedMinor" in data) || data.unappliedMinor !== movement.initialUnappliedMinor ||
+      !("bankAccountId" in data) || typeof data.bankAccountId !== "string" || !data.bankAccountId) refuseLineage();
+    return data.bankAccountId;
+  }
+
+  const pendingBank = pending && verifyPayload(pending.payload);
+  const bank = event && verifyPayload(event.payload);
+  if (pendingBank && bank && pendingBank !== bank) refuseLineage();
+  if (bank || pendingBank) {
+    const bankId = ctx.db.normalizeId("bankAccounts", bank ?? pendingBank!);
+    const account = bankId && await ctx.db.get(bankId);
+    if (!account || account.orgId !== orgId || account.currency !== currency) refuseLineage();
+  }
+  if (!event) return;
+  if (event.status !== "POSTED" || event.currency !== currency || !event.journalEntryId) refuseLineage();
+  const journal = await ctx.db.get(event.journalEntryId);
+  if (!journal || journal.orgId !== orgId || journal.accountingEventId !== event._id ||
+    journal.status !== "POSTED" || journal.reversedByJournalEntryId) refuseLineage();
+  const lines = await ctx.db.query("journalLines")
+    .withIndex("by_journal_entry", q => q.eq("journalEntryId", journal._id)).take(5);
+  const amount = app?.amountMinor ?? movement.receivedMinor;
+  if (lines.length < 2 || lines.length > 4 || lines.some(line => line.orgId !== orgId || line.currency !== currency) ||
+    lines.reduce((sum, line) => sum + line.debitMinor, 0) !== amount ||
+    lines.reduce((sum, line) => sum + line.creditMinor, 0) !== amount) refuseLineage();
+  if (bank && !lines.some(line => line.bankAccountId === bank && line.debitMinor === amount)) refuseLineage();
+}
+
+/** Compare the complete active payment allocation set with both reversal plans. */
+export async function proveChequeReopenings(
+  ctx: MutationCtx, cheque: Cheque, plan: ReceiptRevocationPlan, invoices: Invoices,
+) {
+  const { movement, position, applications, initialAllocationIds, initialAppliedMinor } = plan;
+  const retained = movement.initialUnappliedMinor;
+  if (retained > 0) {
+    if (!position || position.customerId !== cheque.customerId || position.currency !== movement.currency ||
+      (position.sourceChequeId && position.sourceChequeId !== cheque._id) ||
+      position.initialUnappliedMinor !== retained || movement.liabilityTreatment !== "UNAPPLIED_CUSTOMER_RECEIPTS" ||
+      position.remainingUnappliedMinor !== retained - plan.totalApplicationMinor - invoices.totalMinor) refuseLineage();
+  } else if (position || movement.liabilityTreatment !== "NONE") refuseLineage();
+
+  await proveForward(ctx, movement);
+  const history = await ctx.db.query("paymentAllocations")
+    .withIndex("by_payment", q => q.eq("paymentId", movement.canonicalPaymentId))
+    .take(ALLOCATION_HISTORY_PROBE_LIMIT + 1);
+  if (history.length > ALLOCATION_HISTORY_PROBE_LIMIT) refuseLineage();
+  const active = new Map(history.filter(row => row.status === "ACTIVE").map(row => [row._id, row]));
+  const takeAllocation = (id: Id<"paymentAllocations">) => {
+    const row = active.get(id);
+    if (!row || row.orgId !== cheque.orgId || row.currency !== movement.currency ||
+      !Number.isSafeInteger(row.amountMinor) || row.amountMinor <= 0) refuseLineage();
+    active.delete(id);
+    return row;
+  };
+  const debts = new Map<Id<"receivables">, { documentId: Id<"receivableDocuments">; amount: number }>();
+  function include(debt: Id<"receivables">, allocation: Doc<"paymentAllocations">) {
+    const prior = debts.get(debt);
+    const documentId = allocation.receivableDocumentId;
+    if (prior && prior.documentId !== documentId) refuseLineage();
+    debts.set(debt, { documentId, amount: (prior?.amount ?? 0) + allocation.amountMinor });
+  }
+
+  if (initialAppliedMinor > 0) {
+    if (!cheque.receivableId) refuseLineage();
+    for (const id of initialAllocationIds) include(cheque.receivableId, takeAllocation(id));
+    if (debts.get(cheque.receivableId)?.amount !== initialAppliedMinor) refuseLineage();
+  } else if (initialAllocationIds.length || cheque.receivableId) refuseLineage();
+
+  const sequences = new Set<number>();
+  for (const { application: app } of applications) {
+    const row = takeAllocation(app.allocationId);
+    if (app.customerId !== cheque.customerId || app.currency !== movement.currency ||
+      app.receivableDocumentId !== row.receivableDocumentId || app.amountMinor !== row.amountMinor ||
+      sequences.has(app.sequence) || !Number.isSafeInteger(app.sequence) || app.sequence < 1 ||
+      app.occurrence.eventVersion !== 1 || app.occurrence.sourceType !== RECEIPT_APPLICATION_SOURCE_TYPE ||
+      app.occurrence.eventType !== RECEIPT_APPLICATION_EVENT_TYPE ||
+      app.occurrence.sourceId !== receiptApplicationSourceId(movement._id, app.sequence) ||
+      app.eventIdempotencyKey !== receiptApplicationIdempotencyKey(movement._id, app.sequence)) refuseLineage();
+    await proveForward(ctx, movement, app);
+    sequences.add(app.sequence);
+    include(app.receivableId, row);
+  }
+
+  const sales = new Set<Id<"sales">>();
+  for (const { application, allocationId } of invoices.applications) {
+    const row = takeAllocation(allocationId);
+    if (row.receivableDocumentId !== application.receivableDocumentId || row.amountMinor !== application.amountMinor) {
+      refuseLineage();
+    }
+    if (sales.has(application.saleId)) continue;
+    const sale = await ctx.db.get(application.saleId);
+    if (!sale || sale.orgId !== cheque.orgId || await paidCommissionBlocksInvoiceReopen(ctx, sale)) refuseLineage();
+    sales.add(application.saleId);
+  }
+  if (active.size) refuseLineage();
+  for (const [id, debt] of debts) await checkDebt(ctx, movement, id, debt.documentId, debt.amount);
+}
