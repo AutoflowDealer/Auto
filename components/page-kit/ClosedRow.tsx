@@ -28,7 +28,7 @@ export function ClosedRow({ title, summary, startOpen = false, keepOnceOpened = 
     if (now) setWasOpened(true);
   }
   return (
-    <details open={open} onToggle={(event) => toggle(event.currentTarget.open)} className="group/row border-b">
+    <details open={open} onToggle={(event) => toggle(event.currentTarget.open)} className="border-b">
       <summary className="flex min-h-14 cursor-pointer list-none items-center gap-3 rounded-lg px-1 py-3 focus-visible:outline-2 focus-visible:outline-(--show-accent-text) [&::-webkit-details-marker]:hidden">
         <span className="grid min-w-0 flex-1 gap-x-4 [overflow-wrap:anywhere] @min-[640px]:grid-cols-[13.5rem_minmax(0,1fr)]">
           <span className="text-[1.0625rem] font-extrabold">{title}</span>
@@ -36,7 +36,7 @@ export function ClosedRow({ title, summary, startOpen = false, keepOnceOpened = 
         </span>
         <ChevronDown
           aria-hidden
-          className="size-5 shrink-0 text-muted-foreground transition-transform group-open/row:rotate-180 motion-reduce:transition-none"
+          className={cn("size-5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-180")}
         />
       </summary>
       {(open || (keepOnceOpened && wasOpened)) && <div className="space-y-4 px-1 pb-6 pt-1 [overflow-wrap:anywhere]">{children}</div>}
