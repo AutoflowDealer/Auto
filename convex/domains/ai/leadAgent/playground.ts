@@ -7,6 +7,7 @@ import { isBeingDeleted, readMasterSwitch } from "../settings";
 import { requireAuth, isSuperAdminUser, requireOwnedRow, requireTenantAuth } from "../../../utils/tenancy";
 import { isSystemOwnerRole, PERMISSIONS } from "../../../utils/permissions";
 import { AppErrorCode, throwAppError } from "../../../utils/errors";
+import { hasCurrentTenantRole } from "../../../utils/impersonationEligibility";
 import { readOrgSettings } from "../../../utils/socialDmAccess";
 import { requirePlanFeature } from "../../../utils/subscriptionFeatures";
 import { supplierVehicleLabel } from "../../../utils/supplierNavigation";
@@ -45,10 +46,12 @@ async function requirePlaygroundAccess(ctx: QueryCtx | MutationCtx, orgId: Id<"o
     throwAppError(AppErrorCode.FORBIDDEN, "The test chat is unavailable for this dealership.");
   }
   if (isSuperAdminUser(user)) return true;
-  const { role } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.EDIT_LEADS], {
-    revalidateRoleAndGrant: true,
-  });
+  const auth = await requireTenantAuth(ctx, orgId, [PERMISSIONS.EDIT_LEADS]);
+  if (!await hasCurrentTenantRole(ctx, auth)) {
+    throwAppError(AppErrorCode.FORBIDDEN, "The test chat is unavailable for this dealership.");
+  }
   await requirePlanFeature(ctx, orgId, "socialInbox");
+  const { role } = auth;
   return isSystemOwnerRole(role) || role.permissions.includes(PERMISSIONS.VIEW_VEHICLES);
 }
 

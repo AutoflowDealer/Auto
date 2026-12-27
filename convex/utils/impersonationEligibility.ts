@@ -1,5 +1,6 @@
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { isSuperAdminUser, type TenantAuthContext } from "./tenancy";
 
 export function isEligibleImpersonationTarget(
   membership: Doc<"memberships">,
@@ -11,7 +12,20 @@ export function isEligibleImpersonationTarget(
     !membership.offboardingStatus && !membership.impersonationGrantId;
 }
 
-export async function grantStillMatchesTarget(
+/** Recheck role and grant eligibility after standard tenant authorization. */
+export async function hasCurrentTenantRole(
+  ctx: QueryCtx | MutationCtx,
+  { user, membership, role }: TenantAuthContext,
+): Promise<boolean> {
+  if (role.orgId !== membership.orgId || role.isDeleted) return false;
+  if (!membership.impersonationGrantId) return true;
+  if (!isSuperAdminUser(user)) return false;
+  const grant = await ctx.db.get(membership.impersonationGrantId);
+  return grant !== null && !grant.revokedAt && grant.expiresAt > Date.now() &&
+    await grantStillMatchesTarget(ctx, grant, membership, role);
+}
+
+async function grantStillMatchesTarget(
   ctx: QueryCtx | MutationCtx,
   grant: Doc<"impersonationGrants">,
   membership: Doc<"memberships">,

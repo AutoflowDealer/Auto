@@ -9,6 +9,7 @@ import type { MutationCtx, QueryCtx } from "../../../_generated/server";
 import { aiTables, leadShadowVerdictValidator } from "../../../schema/ai.schema";
 import { writeAuditLog } from "../../../utils/auditLog";
 import { AppErrorCode, throwAppError } from "../../../utils/errors";
+import { hasCurrentTenantRole } from "../../../utils/impersonationEligibility";
 import { boundedCount } from "../../../utils/paginationBounds";
 import { PERMISSIONS } from "../../../utils/permissions";
 import { requirePlanFeature } from "../../../utils/subscriptionFeatures";
@@ -23,10 +24,8 @@ export const leadShadowFilterValidator = v.union(v.literal("unrated"), ...leadSh
 
 export async function canReadReviewMessages(ctx: QueryCtx | MutationCtx, orgId: Id<"organizations">): Promise<boolean> {
   try {
-    const { membership } = await requireTenantAuth(ctx, orgId, [PERMISSIONS.VIEW_LEADS], {
-      revalidateRoleAndGrant: true,
-    });
-    if (!membership.impersonationGrantId) return false;
+    const auth = await requireTenantAuth(ctx, orgId, [PERMISSIONS.VIEW_LEADS]);
+    if (!auth.membership.impersonationGrantId || !await hasCurrentTenantRole(ctx, auth)) return false;
     await requirePlanFeature(ctx, orgId, "socialInbox");
     return true;
   } catch {
