@@ -217,3 +217,21 @@ test.each([["What tasks do I have due by closing?", "tasksOverdue"], ["شو عن
     expect((await caller.action(api.dealerAssistant.send, args)).kind).toBe("blocked");
     expect(net.anthropic).toHaveLength(1);
   });
+
+test("Arabic definitions and English definitions do not reserve a read", async () => {
+  const { t, net, ask } = await setup({ operation: "sales" }, ALL_PERMISSIONS);
+  for (const input of ["احكيلي شو هي المبيعات؟", "احكيلي شو هي المصاريف؟", "احكيلي شو هي الذمم المستحقة؟",
+    "شو هي السيارات", "What are sales?", "Show me what customers are"])
+    expect((await ask(input)).kind).toBe("blocked");
+  expect(net.anthropic).toHaveLength(0);
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+});
+
+test.each([["What are my tasks?", "tasks"], ["What are our customers?", "customers"], ["What's our inventory value?", "inventoryValue"],
+  ["What have I got to do today?", "tasksToday"], ["شو ضايل علي اليوم؟", "tasksToday"],
+  ["شو ضايل عندي من مهام بكرا؟", "tasksTomorrow"], ["What tasks do I have left today?", "tasksToday"],
+  ["Which cars are available now?", "cars"], ["شو علي اليوم؟", "tasksToday"]])("personal dealership question %s", async (input, operation) => {
+  const { net, ask } = await setup({ operation }, ALL_PERMISSIONS);
+  expect((await ask(input)).kind).toBe("done");
+  expect(net.anthropic).toHaveLength(1);
+});

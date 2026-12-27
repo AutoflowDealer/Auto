@@ -69,9 +69,9 @@ export function periodFollowUp(message: string, listing?: string) {
 function taskQuestion(phrase: string): Read | undefined {
   if (/^(?:my )?(?:overdue|past due) tasks$/u.test(phrase)) return "tasksOverdue";
   if (/^(?:today's|tomorrow's) tasks$/u.test(phrase)) return phrase.startsWith("today") ? "tasksToday" : "tasksTomorrow";
-  const subject = /^(?:(?:my )?(?:pending |open )?tasks(?: assigned to me)?|(?:what|which) tasks (?:do i have|are assigned to me|are)|مهام|مهامي|المهام|مهمات|مهماتي|شغل|شغلي)(?: (?:due )?(.+))?$/u.exec(phrase);
+  const subject = /^(?:(?:my )?(?:pending |open )?tasks(?: assigned to me)?|(?:what|which) tasks (?:do i have(?: left)?|have i got|are assigned to me|are)|مهام|مهامي|المهام|مهمات|مهماتي|شغل|شغلي|شغلات|مهام عندي|عندي مهام|المهام اللي علي|المهام اللي عندي)(?: (?:due )?(.+))?$/u.exec(phrase);
   if (subject) return subject[1] ? matchPhrase(periodNames, subject[1]) : "tasks";
-  const idiom = /^(?:what(?:'s| is) on my plate|what do i (?:have|need) to do|(?:شو|ايش) (?:علي|عندي|لازم اعمل|لازم اسوي)) (.+)$/u.exec(phrase);
+  const idiom = /^(?:what(?:'s| is) on my plate|what do i (?:have|need) to do|what have i got to do|what(?:'s| is) left (?:for me|to do)|what do i have left(?: to do)?|(?:شو|ايش) (?:(?:ضايل|ضال|باقي|متبقي|لسا) )?(?:علي|عندي|الي|لازم اعمل|لازم اسوي|لازم اخلص|علي اعمل|عندي اعمل|وراى|وراي)) (.+)$/u.exec(phrase);
   return idiom ? matchPhrase(periodNames, idiom[1]) : undefined;
 }
 
@@ -79,9 +79,9 @@ export function eligible(message: string): Read[] {
   if (message.length > 180 || /[\p{C}]/u.test(message)) return [];
   const clean = words(message).replace(/[.?!؟]+$/u, "").replace(/’/gu, "'").trim()
     .replace(/^(?:please|لو سمحت|هلا)[،,]? /u, "").replace(/[،,]? (?:please|لو سمحت)$/u, "")
-    .replace(/^(?:(?:can|could|would) you (?:please )?|(?:can|could) i (?=see )|ممكن |بتقدر )/u, "");
-  const phrase = clean.replace(/^(?:show me|show|list|check|pull up|give me|see|i want to see|i'd like to see|اعرض|اعرضلي|فرجيني|ورجيني|وريني|تورجيني|تفرجيني|شوفلي|طلعلي|بدي اشوف|بدي اعرف|اعطيني|عطيني|احكيلي) /u, "");
-  const subject = phrase.replace(/^(?:(?:شو|ايش) (?:في )?(?:علي|عندي|عنا|عندنا)(?: من)?|(?:شو|ايش) هي|what are (?=my |our )|what is (?=our )|what's (?=my |our )) /u, "");
+    .replace(/^(?:(?:can|could|would) you (?:please )?|(?:can|could) i (?=see )|ممكن (?:لو سمحت )?|بتقدر )/u, "");
+  const phrase = clean.replace(/^(?:show me|show|list|check|pull up|give me|see|i want to see|i'd like to see|اعرض|اعرضلي|فرجيني|ورجيني|وريني|تورجيني|توريني|تفرجيني|شوفلي|طلعلي|بدي اشوف|بدي اعرف|اعطيني|عطيني|احكيلي) /u, "");
+  const subject = phrase.replace(/^(?:(?:شو|ايش) (?:في |ضايل |باقي |ضال )?(?:علي|عندي|عنا|عندنا)(?: من)? |(?:what are|what is|what's) (?=my |our ))/u, "");
   const report = matchPhrase(reportsByPhrase, subject);
   if (report) return [report];
   const task = taskQuestion(subject) ?? taskQuestion(phrase);
