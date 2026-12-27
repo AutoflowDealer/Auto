@@ -15,7 +15,7 @@ import { isMetaAdsEncryptionConfigured, sealMetaAdsToken } from "./metaAdsCrypto
 import { META_ADS_MESSAGES, rethrowFixed, throwBadSelection } from "./metaConnectionErrors";
 import { ownershipStatus, ownershipStatusFields, accountOwnership, accountOwnershipFields } from "./metaOwnershipStatus";
 import { MAX_ACCOUNT_ROWS, auditConnection, findConnection, orgAccounts, toPendingAccounts } from "./metaConnectionInternal";
-import { requireMetaAdsPilotOrg } from "./metaPilot";
+import { isMetaAdsPilotOrg, requireMetaAdsPilotOrg } from "./metaPilot";
 import { isCurrentSpendFence } from "./metaSpendData";
 
 /**
@@ -190,6 +190,21 @@ export const disconnect = mutation({
       return { disconnected: true };
     } catch (error) {
       return rethrowFixed("Meta ads disconnect failed", error);
+    }
+  },
+});
+
+/** The page can explain a closed pilot without requesting any account data.
+ * This is only a display hint. Status reads and writes keep their own pilot checks. */
+export const getAvailability = query({
+  args: { orgId: v.id("organizations") },
+  returns: v.boolean(),
+  handler: async (ctx, { orgId }) => {
+    try {
+      await requireTenantAuth(ctx, orgId, [PERMISSIONS.VIEW_ADS_PERFORMANCE]);
+      return isMetaAdsPilotOrg(orgId);
+    } catch (error) {
+      return rethrowFixed("Meta ads availability read failed", error);
     }
   },
 });
