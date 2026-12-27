@@ -97,7 +97,7 @@ function mountDebts() {
   onAct.mockClear();
   stubs.paginated.set("collections:listReceivables", [receivable]);
   const today = { asOf: Date.UTC(2026, 9, 12), timeZone: "Asia/Amman" };
-  render(<RecordedDebts orgId={"org1" as Id<"organizations">} said={{ t: stubs.t, locale: "en", currency: "JOD", today }} onAct={onAct} seesCustomers />);
+  render(<RecordedDebts orgId={"org1" as Id<"organizations">} said={{ t: stubs.t, locale: "en", currency: "JOD", today }} onAct={onAct} onMoved={vi.fn()} seesCustomers />);
 }
 const refunds = () => screen.queryAllByRole("button", { name: /^(DuesDo_refund|Ask for a refund|اطلب ترجيع المبلغ)/ });
 
