@@ -400,6 +400,8 @@ allowBuilds:
   esbuild: true
   playwright: true
   sharp: true
+  # The reader uses the published assets; postinstall only prints a sponsorship message.
+  tesseract.js: false
   unrs-resolver: true
   utf-8-validate: false
 patchedDependencies:
