@@ -347,8 +347,8 @@ describe("keyboard focus after a rated reply leaves the list", () => {
 
   describe("when Load More is pressed", () => {
     /** Presses the button with the focus on it, then lets the server answer as Convex does. */
-    function pressLoadMore() {
-      stubs.pages.set("unrated", { results: [first, second], status: "CanLoadMore" });
+    function pressLoadMore(previous = [first, second]) {
+      stubs.pages.set("unrated", { results: previous, status: "CanLoadMore" });
       const { rerender } = show();
       const more = button("Load More");
       more.focus();
@@ -357,7 +357,7 @@ describe("keyboard focus after a rated reply leaves the list", () => {
         stubs.pages.set("unrated", page);
         rerender(<LeadShadowReplies orgId={ORG_ID} />);
       };
-      answer({ results: [first, second], status: "LoadingMore" });
+      answer({ results: previous, status: "LoadingMore" });
       return { more, answer };
     }
 
@@ -373,6 +373,13 @@ describe("keyboard focus after a rated reply leaves the list", () => {
       const { answer } = pressLoadMore();
       answer(done(first, second));
       expect(document.activeElement).toBe(cardWith("Text of r2"));
+    });
+
+    test("the final page focuses the new reply when it joins an earlier customer group", () => {
+      const otherCustomer = { ...second, customerKey: "customer-2" };
+      const { answer } = pressLoadMore([first, otherCustomer]);
+      answer(done(first, otherCustomer, third));
+      expect(document.activeElement).toBe(cardWith("Text of r3"));
     });
 
     test("the focus stays away after a click on empty space", () => {

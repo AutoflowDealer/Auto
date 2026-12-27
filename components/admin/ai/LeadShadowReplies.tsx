@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { Inbox, Loader2 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
 import { LeadShadowReplyCard } from "@/components/admin/ai/LeadShadowReplyCard";
-import { LeadReviewAccess } from "@/components/admin/ai/LeadReviewAccess";
+import { LeadReviewAccess, ReviewAccessLoadError } from "@/components/admin/ai/LeadReviewAccess";
 import { VERDICT_ORDER, VERDICTS, type ShadowReply, type ShadowVerdict } from "@/components/admin/ai/leadShadowLabels";
 import { EmptyState, SectionCard } from "@/components/admin/ui";
 import { useLanguage } from "@/components/providers/LanguageProvider";
@@ -65,8 +65,9 @@ function EmptyList({ orgId, filter }: OrgProps & Readonly<{ filter: Filter }>) {
  * One filter's replies, newest first. The list is live: a reply that no longer matches the filter
  * leaves it as soon as the rating is saved. A failed read throws to the boundary around it.
  */
-function ReplyList({ orgId, filter, showOriginal }: OrgProps & Readonly<{ filter: Filter; showOriginal: boolean }>) {
+function ReplyList({ orgId, filter, accessUntil }: OrgProps & Readonly<{ filter: Filter; accessUntil?: number }>) {
   const { t } = useLanguage();
+  const showOriginal = accessUntil !== undefined;
   const { results, status, loadMore } = usePaginatedQuery(
     api.aiAdmin.listLeadAgentShadowReplies,
     { orgId, filter: filter === "all" ? undefined : filter, ...(showOriginal && { includeOriginalMessages: true }) },
@@ -99,7 +100,9 @@ function ReplyList({ orgId, filter, showOriginal }: OrgProps & Readonly<{ filter
     focusedId.current = null;
     if (document.activeElement !== document.body) return;
     const at = before.indexOf(gone);
-    const next = before.slice(at + 1).find((id) => ids.includes(id));
+    const next = gone === LOAD_MORE
+      ? ids.find((id) => !before.includes(id))
+      : before.slice(at + 1).find((id) => ids.includes(id));
     const afterEarlier = Math.max(-1, ...before.slice(0, at).map((id) => ids.indexOf(id))) + 1;
     const card = cards[next ? ids.indexOf(next) : Math.min(afterEarlier, ids.length - 1)];
     (card ?? regionRef.current)?.focus();
@@ -144,6 +147,7 @@ function ReplyList({ orgId, filter, showOriginal }: OrgProps & Readonly<{ filter
                     onBlur={forgetFocus}
                   >
                     <LeadShadowReplyCard
+                      key={reply.originalMessage === undefined ? "restricted" : accessUntil ?? "restricted"}
                       reply={reply}
                       showOriginal={showOriginal}
                       onRate={(verdict, correctionText) => rate(reply._id, verdict, correctionText)}
@@ -195,58 +199,102 @@ function RatingGuide() {
   );
 }
 
+/** Recheck a wall-clock deadline on render and when a suspended browser becomes active. */
+function useLiveReviewDeadline(expiresAt: number | undefined): boolean {
+  const subscribe = useCallback((refresh: () => void) => {
+    if (expiresAt === undefined) return () => {};
+    const timeout = setTimeout(refresh, Math.max(0, expiresAt - Date.now()));
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", refresh);
+    return () => {
+      clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("pageshow", refresh);
+    };
+  }, [expiresAt]);
+  return useSyncExternalStore(subscribe, () => expiresAt !== undefined && Date.now() < expiresAt, () => false);
+}
+
+function ReviewAccessState({ orgId, children }: OrgProps & Readonly<{ children: (accessUntil?: number) => ReactNode }>) {
+  const access = useQuery(api.adminImpersonation.getMyActiveImpersonation, { orgId });
+  const [endedAt, setEndedAt] = useState<number>();
+  const expiresAt = access?.expiresAt;
+  const deadlineOpen = useLiveReviewDeadline(expiresAt);
+  const accessUntil = deadlineOpen && expiresAt !== endedAt ? expiresAt : undefined;
+
+  return (
+    <>
+      <LeadReviewAccess
+        orgId={orgId}
+        active={accessUntil !== undefined}
+        loading={access === undefined}
+        onEnded={() => setEndedAt(expiresAt)}
+      />
+      {children(accessUntil)}
+    </>
+  );
+}
+
 /** SCRUM-1181: a super admin rates one dealership's shadow replies. The server owns every rule. */
 export function LeadShadowReplies({ orgId }: OrgProps) {
   const { t } = useLanguage();
   const [filter, setFilter] = useState<Filter>("unrated");
   const [attempt, setAttempt] = useState(0);
-  const access = useQuery(api.adminImpersonation.getMyActiveImpersonation, { orgId });
-  const [expiredAccess, setExpiredAccess] = useState<number>();
-  const expiresAt = access?.expiresAt;
-  useEffect(() => {
-    if (!expiresAt) return;
-    const timeout = setTimeout(() => setExpiredAccess(expiresAt), Math.max(0, expiresAt - Date.now()));
-    return () => clearTimeout(timeout);
-  }, [expiresAt]);
-  const showOriginal = expiresAt !== undefined && expiresAt !== expiredAccess;
+  const [accessAttempt, setAccessAttempt] = useState(0);
 
   function filterLabel(value: Filter): string {
     if (value === "unrated") return t("AiAdminShadowFilterUnrated");
     return value === "all" ? t("All") : t(VERDICTS[value].label);
   }
 
+  function renderReplies(accessUntil?: number) {
+    return (
+      <>
+        <div role="group" aria-label={t("AiAdminShadowFilterLabel")} className="flex flex-wrap gap-2">
+          {FILTERS.map((value) => (
+            <Button
+              key={value}
+              size="sm"
+              variant={value === filter ? "default" : "outline"}
+              aria-pressed={value === filter}
+              onClick={() => setFilter(value)}
+            >
+              {filterLabel(value)}
+            </Button>
+          ))}
+        </div>
+        <MoneySurfaceErrorBoundary
+          key={`${filter}:${attempt}`}
+          fallback={
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5 text-sm"
+            >
+              {t("AiAdminShadowLoadFailed")}
+              <Button variant="outline" onClick={() => setAttempt(attempt + 1)}>
+                {t("QueueRetry")}
+              </Button>
+            </div>
+          }
+        >
+          <ReplyList orgId={orgId} filter={filter} accessUntil={accessUntil} />
+        </MoneySurfaceErrorBoundary>
+      </>
+    );
+  }
+
   return (
     <div className="space-y-4">
       <RatingGuide />
-      <LeadReviewAccess orgId={orgId} active={showOriginal} loading={access === undefined} />
-      <div role="group" aria-label={t("AiAdminShadowFilterLabel")} className="flex flex-wrap gap-2">
-        {FILTERS.map((value) => (
-          <Button
-            key={value}
-            size="sm"
-            variant={value === filter ? "default" : "outline"}
-            aria-pressed={value === filter}
-            onClick={() => setFilter(value)}
-          >
-            {filterLabel(value)}
-          </Button>
-        ))}
-      </div>
-      <MoneySurfaceErrorBoundary
-        key={`${filter}:${attempt}`}
-        fallback={
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-5 text-sm"
-          >
-            {t("AiAdminShadowLoadFailed")}
-            <Button variant="outline" onClick={() => setAttempt(attempt + 1)}>
-              {t("QueueRetry")}
-            </Button>
-          </div>
-        }
-      >
-        <ReplyList orgId={orgId} filter={filter} showOriginal={showOriginal} />
+      <MoneySurfaceErrorBoundary key={`${orgId}:${accessAttempt}`} fallback={
+        <>
+          <ReviewAccessLoadError onRetry={() => setAccessAttempt((previous) => previous + 1)} />
+          {renderReplies()}
+        </>
+      }>
+        <ReviewAccessState orgId={orgId}>{renderReplies}</ReviewAccessState>
       </MoneySurfaceErrorBoundary>
     </div>
   );

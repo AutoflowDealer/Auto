@@ -10,6 +10,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/sonner";
 import { getCodedErrorMessage } from "@/lib/errors";
+import { MoneySurfaceErrorBoundary } from "@/components/accounting/MoneySurfaceErrorBoundary";
+
+export function ReviewAccessLoadError({ onRetry }: Readonly<{ onRetry: () => void }>) {
+  const { t } = useLanguage();
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+      <p>{t("AiAdminShadowAccessLoadFailed")}</p>
+      <Button size="sm" variant="outline" onClick={onRetry}>{t("QueueRetry")}</Button>
+    </div>
+  );
+}
 
 function AccessForm({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { t } = useLanguage();
@@ -59,13 +70,15 @@ function AccessForm({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   );
 }
 
-export function LeadReviewAccess({ orgId, active, loading }: Readonly<{
+export function LeadReviewAccess({ orgId, active, loading, onEnded }: Readonly<{
   orgId: Id<"organizations">;
   active: boolean;
   loading: boolean;
+  onEnded: () => void;
 }>) {
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const end = useMutation(api.adminImpersonation.endImpersonation);
   const [pending, setPending] = useState(false);
 
@@ -73,6 +86,7 @@ export function LeadReviewAccess({ orgId, active, loading }: Readonly<{
     setPending(true);
     try {
       await end();
+      onEnded();
       setOpen(false);
     } catch (error: unknown) {
       toast.error(getCodedErrorMessage(error, t) ?? t("AiAdminShadowAccessFailed"));
@@ -96,7 +110,11 @@ export function LeadReviewAccess({ orgId, active, loading }: Readonly<{
       {open && !active && (
         <>
           <p className="text-muted-foreground">{t("AiAdminShadowAccessScope")}</p>
-          <AccessForm orgId={orgId} />
+          <MoneySurfaceErrorBoundary key={`${orgId}:${attempt}`} fallback={
+            <ReviewAccessLoadError onRetry={() => setAttempt((previous) => previous + 1)} />
+          }>
+            <AccessForm orgId={orgId} />
+          </MoneySurfaceErrorBoundary>
         </>
       )}
     </SectionCard>

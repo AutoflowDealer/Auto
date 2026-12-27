@@ -193,7 +193,8 @@ export function LeadShadowReplyCard({ reply, showOriginal, onRate }: Readonly<{
                     onClick={() => {
                       if (saving) return;
                       if (verdict === "wrong_reply") {
-                        setDraft(reply.correctionText ?? reply.replyText ?? "");
+                        if (editing) return;
+                        setDraft(canCorrect ? reply.correctionText ?? reply.replyText ?? "" : "");
                         setEditing(true);
                       } else {
                         void rate(verdict);
@@ -224,7 +225,8 @@ export function LeadShadowReplyCard({ reply, showOriginal, onRate }: Readonly<{
               {canCorrect ? (
                 <>
                   <label htmlFor={editId} className="text-sm font-medium">{t("AiAdminShadowCorrection")}</label>
-                  <Textarea id={editId} dir="auto" maxLength={2000} value={draft} onChange={(event) => setDraft(event.target.value)} />
+                  <Textarea id={editId} dir="auto" maxLength={2000} value={draft} disabled={saving !== null}
+                    onChange={(event) => setDraft(event.target.value)} />
                   <p className="text-xs text-muted-foreground">{t("AiAdminShadowCorrectionHint")}</p>
                 </>
               ) : (
@@ -237,7 +239,9 @@ export function LeadShadowReplyCard({ reply, showOriginal, onRate }: Readonly<{
                     {t("AiAdminShadowRateOnly")}
                   </Button>
                 )}
-                <Button type="button" variant="ghost" onClick={() => setEditing(false)}>{t("Cancel")}</Button>
+                <Button type="button" variant="ghost" disabled={saving !== null} onClick={() => setEditing(false)}>
+                  {t("Cancel")}
+                </Button>
               </div>
             </form>
           ) : canCorrect && reply.correctionText && (

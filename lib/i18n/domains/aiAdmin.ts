@@ -188,6 +188,7 @@ const aiAdminMessages = defineBilingualMessages({
   AiAdminShadowAccessReason: ["Reason for access", "سبب الاطلاع"],
   AiAdminShadowAccessChoose: ["Choose a member", "اختر موظفًا"],
   AiAdminShadowAccessFailed: ["Could not change message access. Try again.", "تعذّر تغيير صلاحية عرض الرسائل. حاول مرة أخرى."],
+  AiAdminShadowAccessLoadFailed: ["Could not load review access.", "تعذّر تحميل صلاحية المراجعة."],
   AiAdminShadowCorrection: ["Suggested reply", "الرد المقترح"],
   AiAdminShadowCorrectionHint: ["Saved with the rating for review and future assistant improvements.", "يُحفظ مع التقييم للمراجعة وتحسين المساعد لاحقًا."],
   AiAdminShadowCorrectionAccess: [
