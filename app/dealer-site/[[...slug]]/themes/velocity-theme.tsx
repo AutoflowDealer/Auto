@@ -1,5 +1,6 @@
 "use client";
 
+import { InventorySearch } from "./inventory-search-field";
 import { RequestAlternative } from "./request-alternative";
 import Link, { DealerAnchor } from "../dealer-link";
 import { ArrowRight, Car, CheckCircle2, Globe2, Mail, MapPin, Menu, Phone, ShieldCheck, X } from "lucide-react";
@@ -66,9 +67,9 @@ export function VelocityTheme(props: ThemeProps) {
           </div>
         )}
         <div style={{ maxWidth: 1280, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "0 24px", height: 68 }}>
-          <Link href="/" style={{ display: "flex", alignItems: "center", gap: 12, textDecoration: "none" }}>
+          <Link href="/" style={{ display: "flex", minWidth: 0, overflowWrap: "anywhere", alignItems: "center", gap: 12, textDecoration: "none" }}>
             {profile.logoUrl ? (
-              <img src={profile.logoUrl} alt={profile.dealershipName} style={{ height: 38, width: "auto", maxWidth: 150, objectFit: "contain" }} />
+              <img src={profile.logoUrl} alt={profile.dealershipName} style={{ height: 38, width: "auto", minWidth: 0, maxWidth: 150, objectFit: "contain" }} />
             ) : (
               <>
                 <div style={{ width: 38, height: 38, background: primary, borderRadius: 8, display: "grid", placeItems: "center" }}>
@@ -92,7 +93,7 @@ export function VelocityTheme(props: ThemeProps) {
                 {lang === "en" ? "العربية" : "English"}
               </button>
             )}
-            <Link href="/contact" className="vl-btn vl-btn-primary" style={{ padding: "8px 20px", fontSize: 13 }}>
+            <Link href="/contact" data-header-contact="" className="vl-btn vl-btn-primary" style={{ padding: "8px 20px", fontSize: 13 }}>
               {t.nav.contact}
             </Link>
             <button aria-label={isArabic ? "القائمة" : "Menu"} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(!mobileNavOpen)} className="vl-mobile-toggle" style={{ display: "none", background: "none", border: "1px solid #e2e8f0", borderRadius: 6, padding: "7px 9px", cursor: "pointer", color: "#475569" }}>
@@ -102,6 +103,7 @@ export function VelocityTheme(props: ThemeProps) {
         </div>
 
         <style>{`
+          @media (max-width: 480px) { [data-header-contact] { display: none !important; } }
           @media (max-width: 1023px) { .vl-desktop-nav { display: none !important; } .vl-mobile-toggle { display: flex !important; } }
         `}</style>
 
@@ -122,7 +124,7 @@ export function VelocityTheme(props: ThemeProps) {
         <>
           {/* Hero — split layout */}
           <section style={{ overflow: "hidden", background: "#f8fafc" }}>
-            <div style={{ maxWidth: 1280, margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", minHeight: 540 }}>
+            <div style={{ maxWidth: 1280, margin: "0 auto", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", minHeight: 540 }}>
               <div style={{ display: "flex", flexDirection: "column", justifyContent: "center", padding: "60px 24px 60px 24px" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
                   <div style={{ width: 28, height: 3, background: primary, borderRadius: 2 }} />
@@ -210,14 +212,16 @@ export function VelocityTheme(props: ThemeProps) {
           <div className="vl-accent-bar" />
           <h1 style={{ fontSize: "clamp(28px, 4vw, 48px)", fontWeight: 800, marginBottom: 8 }}>{t.inventoryTitle}</h1>
           <p style={{ fontSize: 15, color: "#64748b", marginBottom: 48 }}>{t.inventorySub}</p>
-          <VelocityVehicleGrid isArabic={isArabic} vehicles={vehicles} primary={primary} secondary={secondary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
+          <InventorySearch vehicles={vehicles} ar={isArabic} emptyLabel={t.noVehicles}>
+            {(matches, label) => <VelocityVehicleGrid isArabic={isArabic} vehicles={matches} primary={primary} secondary={secondary} formatPrice={formatPrice} noVehiclesLabel={label} />}
+          </InventorySearch>
         </section>
       )}
 
       {/* VEHICLE DETAIL */}
       {page === "inventory" && detailVehicle && (
         <section style={{ padding: "56px 24px 72px", maxWidth: 1280, margin: "0 auto" }}>
-          <div style={{ display: "grid", gap: 48, gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
+          <div style={{ display: "grid", gap: 48, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))" }}>
             <div style={{ borderRadius: 12, overflow: "hidden", background: "#f1f5f9", aspectRatio: "4/3" }}>
               {detailVehicle.imageUrls?.[0] ? (
                 <img src={detailVehicle.imageUrls?.[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />

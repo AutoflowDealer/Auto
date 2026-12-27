@@ -1,5 +1,6 @@
 "use client";
 
+import { InventorySearch } from "./inventory-search-field";
 import { RequestAlternative } from "./request-alternative";
 import Link, { DealerAnchor } from "../dealer-link";
 import { ArrowRight, Car, CheckCircle2, Globe2, Mail, MapPin, Menu, Phone, ShieldCheck, X } from "lucide-react";
@@ -70,9 +71,9 @@ export function AvantTheme(props: ThemeProps) {
           </div>
         )}
         <div style={{ maxWidth: 1280, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "0 24px", height: 64 }}>
-          <Link href="/" style={{ display: "flex", alignItems: "center", gap: 12, textDecoration: "none" }}>
+          <Link href="/" style={{ display: "flex", minWidth: 0, overflowWrap: "anywhere", alignItems: "center", gap: 12, textDecoration: "none" }}>
             {profile.logoUrl ? (
-              <img src={profile.logoUrl} alt={profile.dealershipName} style={{ height: 36, width: "auto", maxWidth: 140, objectFit: "contain", filter: "brightness(0) invert(1)" }} />
+              <img src={profile.logoUrl} alt={profile.dealershipName} style={{ height: 36, width: "auto", minWidth: 0, maxWidth: 140, objectFit: "contain", filter: "brightness(0) invert(1)" }} />
             ) : (
               <>
                 <div style={{ width: 36, height: 36, background: "rgba(255,255,255,0.2)", borderRadius: 8, display: "grid", placeItems: "center" }}>
@@ -96,7 +97,7 @@ export function AvantTheme(props: ThemeProps) {
                 {lang === "en" ? "العربية" : "English"}
               </button>
             )}
-            <Link href="/contact" style={{ background: "#fff", color: primary, borderRadius: 8, padding: "8px 18px", fontSize: 13, fontWeight: 700, textDecoration: "none" }}>
+            <Link href="/contact" data-header-contact="" style={{ background: "#fff", color: primary, borderRadius: 8, padding: "8px 18px", fontSize: 13, fontWeight: 700, textDecoration: "none" }}>
               {t.nav.contact}
             </Link>
             <button aria-label={isArabic ? "القائمة" : "Menu"} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(!mobileNavOpen)} className="av-mobile-toggle" style={{ display: "none", background: "rgba(255,255,255,0.15)", border: "1px solid rgba(255,255,255,0.2)", borderRadius: 6, padding: "7px 9px", cursor: "pointer", color: "#fff" }}>
@@ -106,6 +107,7 @@ export function AvantTheme(props: ThemeProps) {
         </div>
 
         <style>{`
+          @media (max-width: 480px) { [data-header-contact] { display: none !important; } }
           @media (max-width: 1023px) { .av-desktop-nav { display: none !important; } .av-mobile-toggle { display: flex !important; } }
         `}</style>
 
@@ -126,7 +128,7 @@ export function AvantTheme(props: ThemeProps) {
         <>
           {/* Hero — gradient with diagonal cutout */}
           <section className="av-hero" style={{ minHeight: 580, display: "flex", alignItems: "center", paddingBottom: 80 }}>
-            <div style={{ maxWidth: 1280, margin: "0 auto", padding: "64px 24px 40px", display: "grid", gap: 40, gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", alignItems: "center", width: "100%", position: "relative", zIndex: 1 }}>
+            <div style={{ maxWidth: 1280, margin: "0 auto", padding: "64px 24px 40px", display: "grid", gap: 40, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", alignItems: "center", width: "100%", position: "relative", zIndex: 1 }}>
               <div style={{ color: "#fff" }}>
                 <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.2em", textTransform: "uppercase", color: "rgba(255,255,255,0.7)", display: "block", marginBottom: 14 }}>
                   {profile.dealershipName}
@@ -200,14 +202,16 @@ export function AvantTheme(props: ThemeProps) {
             <h1 className="av-section-title">{t.inventoryTitle}</h1>
             <p className="av-section-sub">{t.inventorySub}</p>
           </div>
-          <AvantVehicleGrid isArabic={isArabic} vehicles={vehicles} primary={primary} secondary={secondary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
+          <InventorySearch vehicles={vehicles} ar={isArabic} emptyLabel={t.noVehicles}>
+            {(matches, label) => <AvantVehicleGrid isArabic={isArabic} vehicles={matches} primary={primary} secondary={secondary} formatPrice={formatPrice} noVehiclesLabel={label} />}
+          </InventorySearch>
         </section>
       )}
 
       {/* VEHICLE DETAIL */}
       {page === "inventory" && detailVehicle && (
         <section style={{ padding: "56px 24px 72px", maxWidth: 1280, margin: "0 auto" }}>
-          <div style={{ display: "grid", gap: 48, gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
+          <div style={{ display: "grid", gap: 48, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))" }}>
             <div style={{ borderRadius: 20, overflow: "hidden", boxShadow: "0 8px 32px rgba(0,0,0,0.12)", aspectRatio: "4/3", background: "#f1f5f9" }}>
               {detailVehicle.imageUrls?.[0] ? (
                 <img src={detailVehicle.imageUrls?.[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />

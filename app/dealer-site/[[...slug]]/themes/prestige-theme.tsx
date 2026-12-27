@@ -1,5 +1,6 @@
 "use client";
 
+import { InventorySearch } from "./inventory-search-field";
 import { RequestAlternative } from "./request-alternative";
 import Link, { DealerAnchor } from "../dealer-link";
 import { ArrowRight, Car, CheckCircle2, Globe2, Mail, MapPin, Menu, Phone, ShieldCheck, X } from "lucide-react";
@@ -65,9 +66,9 @@ export function PrestigeTheme(props: ThemeProps) {
           </div>
         )}
         <div style={{ maxWidth: 1280, margin: "0 auto", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, padding: "0 24px", height: 64 }}>
-          <Link href="/" style={{ display: "flex", alignItems: "center", gap: 12, textDecoration: "none" }}>
+          <Link href="/" style={{ display: "flex", minWidth: 0, overflowWrap: "anywhere", alignItems: "center", gap: 12, textDecoration: "none" }}>
             {profile.logoUrl ? (
-              <img src={profile.logoUrl} alt={profile.dealershipName} style={{ height: 36, width: "auto", maxWidth: 140, objectFit: "contain" }} />
+              <img src={profile.logoUrl} alt={profile.dealershipName} style={{ height: 36, width: "auto", minWidth: 0, maxWidth: 140, objectFit: "contain" }} />
             ) : (
               <>
                 <div style={{ width: 36, height: 36, background: primary, borderRadius: 4, display: "grid", placeItems: "center" }}>
@@ -91,7 +92,7 @@ export function PrestigeTheme(props: ThemeProps) {
                 {lang === "en" ? "عربي" : "EN"}
               </button>
             )}
-            <Link href="/contact" className="pt-btn-primary" style={{ padding: "8px 20px", fontSize: 11 }}>
+            <Link href="/contact" data-header-contact="" className="pt-btn-primary" style={{ padding: "8px 20px", fontSize: 11 }}>
               {t.nav.contact}
             </Link>
             <button
@@ -105,6 +106,7 @@ export function PrestigeTheme(props: ThemeProps) {
         </div>
 
         <style>{`
+          @media (max-width: 480px) { [data-header-contact] { display: none !important; } }
           @media (max-width: 1023px) { .hidden-mobile { display: none !important; } .show-mobile { display: block !important; } }
           @media (min-width: 1024px) { .show-mobile { display: none !important; } }
         `}</style>
@@ -220,14 +222,16 @@ export function PrestigeTheme(props: ThemeProps) {
           <p className="pt-label" style={{ marginBottom: 12 }}>{profile.dealershipName}</p>
           <h1 style={{ fontSize: "clamp(32px, 4.5vw, 56px)", fontWeight: 900, color: "#fff", marginBottom: 10 }}>{t.inventoryTitle}</h1>
           <p className="pt-muted" style={{ fontSize: 15, marginBottom: 48 }}>{t.inventorySub}</p>
-          <PrestigeVehicleGrid isArabic={isArabic} vehicles={vehicles} primary={primary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
+          <InventorySearch vehicles={vehicles} ar={isArabic} emptyLabel={t.noVehicles}>
+            {(matches, label) => <PrestigeVehicleGrid isArabic={isArabic} vehicles={matches} primary={primary} formatPrice={formatPrice} noVehiclesLabel={label} />}
+          </InventorySearch>
         </section>
       )}
 
       {/* VEHICLE DETAIL */}
       {page === "inventory" && detailVehicle && (
         <section style={{ paddingTop: 96, paddingBottom: 80, maxWidth: 1280, margin: "0 auto", padding: "96px 24px 80px" }}>
-          <div style={{ display: "grid", gap: 48, gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
+          <div style={{ display: "grid", gap: 48, gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))" }}>
             <div style={{ borderRadius: 4, overflow: "hidden", background: "#111", aspectRatio: "4/3" }}>
               {detailVehicle.imageUrls?.[0] ? (
                 <img src={detailVehicle.imageUrls?.[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />

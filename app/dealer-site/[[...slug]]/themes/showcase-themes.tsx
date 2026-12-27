@@ -1,5 +1,6 @@
 "use client";
 
+import { inventorySearchText } from "./inventory-search";
 import { useMemo, useState } from "react";
 import type { CSSProperties, FormEvent, ReactNode } from "react";
 import { RequestAlternative } from "./request-alternative";
@@ -555,7 +556,7 @@ function uniqueVehicleValues(
 }
 
 function searchableVehicleText(vehicle: PublicVehicle) {
-  return [
+  return inventorySearchText([
     vehicle.make,
     vehicle.model,
     vehicle.year,
@@ -569,8 +570,7 @@ function searchableVehicleText(vehicle: PublicVehicle) {
     vehicle.price,
   ]
     .filter((value): value is string | number => value !== null && value !== undefined)
-    .join(" ")
-    .toLocaleLowerCase();
+    .join(" "));
 }
 
 function sortableNumber(value: number | null, fallback: number) {
@@ -590,7 +590,7 @@ function filterAndSortVehicles({
   status: string;
   sort: InventorySort;
 }) {
-  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const normalizedQuery = inventorySearchText(query);
   const filtered = vehicles.filter((vehicle) => {
     const matchesQuery = normalizedQuery ? searchableVehicleText(vehicle).includes(normalizedQuery) : true;
     const matchesMake = make === "all" ? true : vehicle.make === make;

@@ -34,9 +34,9 @@ export function KineticSalesHome(props: ThemeProps) {
         <div className="bg-secondary px-4 py-2 text-center text-sm font-bold text-white">{t.previewBanner}</div>
       )}
       <nav className="bg-surface/90 backdrop-blur-xl docked full-width top-0 sticky z-50 shadow-sm">
-        <div className="flex justify-between items-center px-gutter py-3 w-full max-w-screen-2xl mx-auto">
-          <div className="flex items-center gap-10">
-            <Link href="/">
+        <div className="flex justify-between items-center gap-3 px-gutter py-3 w-full max-w-screen-2xl mx-auto">
+          <div className="flex min-w-0 items-center gap-10">
+            <Link href="/" className="min-w-0 [&>*]:max-w-full">
               <KineticBrand profile={profile} size="lg" />
             </Link>
             <div className="hidden lg:flex items-center gap-8">
@@ -45,7 +45,7 @@ export function KineticSalesHome(props: ThemeProps) {
               <Link className="text-on-surface-variant hover:text-primary transition-colors font-label-caps text-sm" href="/contact">{t.nav.contact}</Link>
             </div>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex shrink-0 items-center gap-4">
             {profile.phone && (
               <a className="hidden md:flex items-center gap-2 px-4 py-2 bg-whatsapp-green text-white rounded-lg font-bold hover:scale-95 transition-transform active:scale-90"
                 href={waLink(profile.phone, `Hi ${profile.dealershipName}, I'd like to know more about your cars.`)} target="_blank" rel="noopener noreferrer">
@@ -55,7 +55,7 @@ export function KineticSalesHome(props: ThemeProps) {
             )}
             {showLangToggle && (
               <button onClick={onToggleLang} className="flex items-center gap-3">
-                <span className="material-symbols-outlined text-primary cursor-pointer p-2 hover:bg-surface-container-highest/50 rounded-full transition-colors">language</span>
+                <span aria-hidden="true" className="material-symbols-outlined hidden sm:inline-flex text-primary cursor-pointer p-2 hover:bg-surface-container-highest/50 rounded-full transition-colors">language</span>
                 <span className="font-arabic-ui text-arabic-ui text-primary font-bold" lang={lang === "en" ? "ar" : "en"}>{lang === "en" ? "العربية" : "English"}</span>
               </button>
             )}

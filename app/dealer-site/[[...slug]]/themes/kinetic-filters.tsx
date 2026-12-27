@@ -1,5 +1,6 @@
 import type { PublicVehicle } from "./theme-props";
 import type { useKineticStrings } from "./kinetic-shared";
+import { inventorySearchText } from "./inventory-search";
 
 type Filters = {
   ceiling: number;
@@ -18,7 +19,7 @@ type SearchableVehicle = Pick<PublicVehicle, "year" | "make" | "model" | "trim" 
 export function filterKineticInventory<T extends SearchableVehicle>(
   vehicles: T[], search: string, make: string, maxPrice: number | null,
 ) {
-  const query = search.trim().toLowerCase();
+  const query = inventorySearchText(search);
   const makes = Array.from(new Set(vehicles.map(v => v.make))).sort((a, b) => a.localeCompare(b));
   const ceiling = Math.ceil(Math.max(0, ...vehicles.map(v => v.price ?? 0)));
   const selectedMake = makes.includes(make) ? make : "all";
@@ -26,7 +27,7 @@ export function filterKineticInventory<T extends SearchableVehicle>(
   const results = vehicles.filter(v => {
     if (selectedMake !== "all" && v.make !== selectedMake) return false;
     if (priceLimit != null && (v.price == null || v.price > priceLimit)) return false;
-    return !query || `${v.make} ${v.model} ${v.trim ?? ""} ${v.year}`.toLowerCase().includes(query);
+    return !query || inventorySearchText([v.make, v.model, v.trim, v.year].join(" ")).includes(query);
   });
   return { results, controls: {makes, ceiling, make: selectedMake, maxPrice: priceLimit} };
 }
