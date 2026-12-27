@@ -19,7 +19,7 @@ import {
   mirrorCollectionPaymentToCanonical,
 } from "./canonicalReceivables";
 import { customerName } from "./collectionReads";
-import { assertOpeningReceivableChangeAllowed, nextStatus, type ReceivableStatus } from "./receivableState";
+import { assertOpeningReceivableChangeAllowed, nextDebtRevision, nextStatus, type ReceivableStatus } from "./receivableState";
 import { assertRefundDoesNotReallocateToSaleLinkedDoc, reverseAllocationsForRefund } from "./refundAllocations";
 import type { disbursementMethodValidator } from "./validators";
 import { ConvexError, type Infer } from "convex/values";
@@ -231,6 +231,7 @@ export async function respondToApprovalHandler(
         if (request.requestType === "RESCHEDULE") {
           if (!request.requestedDueDate) throw new ConvexError("Requested due date is missing.");
           await ctx.db.patch(receivable._id, {
+            reviewRevision: nextDebtRevision(receivable),
             dueDate: request.requestedDueDate,
             status: request.requestedDueDate < now ? "OVERDUE" : "RESCHEDULED",
             updatedAt: now,
@@ -293,6 +294,7 @@ export async function respondToApprovalHandler(
           }
 
           await ctx.db.patch(receivable._id, {
+            reviewRevision: nextDebtRevision(receivable),
             outstandingAmount: 0,
             status: "CANCELLED",
             updatedAt: now,
@@ -414,6 +416,7 @@ export async function respondToApprovalHandler(
 
           const newOutstanding = roundMoney(receivable.outstandingAmount + refundAmount, currency);
           await ctx.db.patch(receivable._id, {
+            reviewRevision: nextDebtRevision(receivable),
             outstandingAmount: newOutstanding,
             status: refundAmount >= paidAmount ? "REFUNDED" : nextStatus(newOutstanding, receivable.dueDate),
             updatedAt: now,

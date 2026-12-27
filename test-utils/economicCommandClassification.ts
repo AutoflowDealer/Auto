@@ -2,6 +2,8 @@ import type { Bucket } from "../scripts/economicCommandCensus";
 
 /** SCRUM-313 classification of every economic public mutation; split out of the census test under the file-size ratchet (SCRUM-961 follow-up). */
 export const CLASSIFICATION: Record<string, { bucket: Bucket; mechanism: string }> = {
+  "dealerAssistant.send": { bucket: "NON_ECONOMIC", mechanism: "SCRUM-1039: prepares a private review or looks up its result. It never executes a payment or posts a journal. An explicit confirmation is a separate mutation." },
+  "dealerAssistant.confirm": { bucket: "STATE_GUARDED", mechanism: "SCRUM-1039: a requester-owned proposal identifies one review. Confirmation rechecks the current terms and permissions, uses per-item identities, and commits the receipt and native writes in one transaction. A completed proposal returns its stored outcome." },
   "accountingCutover.editOpeningBalanceDraft": { bucket: "NON_ECONOMIC", mechanism: "SCRUM-850: preparer-only replacement of a pending draft, with the posting preflight repeated; updates draft content and audit history without posting a journal" },
   "openingBalanceMaintenance.requestVoid": { bucket: "STATE_GUARDED", mechanism: "SCRUM-850: the posted draft is the stable command identity; the first request fixes requester and reason, and retries do not replace it or emit another audit entry" },
   "openingBalanceMaintenance.approveVoid": { bucket: "STATE_GUARDED", mechanism: "SCRUM-850: one transaction checks the posted draft, unwinds native rows and journals, and marks VOIDED; replay verifies the linked journal pair and returns it without writes" },

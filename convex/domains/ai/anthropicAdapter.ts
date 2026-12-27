@@ -189,3 +189,6 @@ export async function testAnthropicConnection(args: { apiKey: string }): Promise
     return { ok: false, code: "PROVIDER_UNREACHABLE" };
   }
 }
+export async function extractAssistantFields(request: DraftProviderRequest, schema: Record<string, unknown>) {
+  return await callStructured(request, schema, { ...DRAFT_CALL, maxRetries: 0, maxTokens: 2048 });
+}

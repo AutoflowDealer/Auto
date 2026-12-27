@@ -37,5 +37,5 @@ export const expenseJobValidator = v.union(
 /** What the requester may read. No tokens, no model, no failure reason, no message. */
 export const expenseProposalViewValidator = v.union(
   v.null(),
-  v.object({ status: aiExpenseProposalStatusValidator, proposal: v.optional(expenseProposalValidator) })
+  v.object({ status: aiExpenseProposalStatusValidator, requestCurrency: v.optional(v.string()), proposal: v.optional(expenseProposalValidator) })
 );

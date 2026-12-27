@@ -88,6 +88,7 @@ export {
   completePendingProposal,
   expirePendingProposal,
   readExpenseProposalForStaff,
+  proposalCurrency,
   requestExpenseProposalForStaff,
 } from "./expenseProposalRequest";
 export { loadExpenseJobData, runGenerateExpenseProposal } from "./expenseProposalJob";
@@ -98,7 +99,20 @@ export {
 } from "./expenseProposalValidators";
 
 export { openSealedKey } from "./draftLifecycle";
-export { createClient, ANTHROPIC_LEAD_READING_MODEL } from "./anthropicAdapter";
+export { clauses } from "./dealerBatchInput";
+export { batchPlan, BATCH_MODEL, presentBatch } from "./dealerBatch";
+export { activeEmployee, assistantIntent, cancelsReview, currencyMatches, permitsPaidExtraction, words, type AssistantIntent } from "./assistantScope";
+export { capabilities, extract, parseFields, validCorrection, type Field } from "./dealerFields";
+export { localFields } from "./dealerLocal";
+export { readRecords } from "./dealerReads";
+export { prepare } from "./dealerReview";
+export { type ExpenseJob } from "./expenseProposalJob";
+export { createClient, ANTHROPIC_DRAFT_MODEL, ANTHROPIC_LEAD_READING_MODEL } from "./anthropicAdapter";
+export { isTranscriberConfigured } from "./voiceTranscriptHttpAdapter";
+export { authorizeVoiceNoteForStaff } from "./voiceTranscriptRequest";
+export { runTranscribeVoiceNote } from "./voiceTranscriptRun";
+export { voiceNoteResultValidator } from "./voiceTranscriptProvider";
+export { beginReview, replayReview, privateRow, present, expired, reviewWindow, receipts, blocked, unavailable, type Start, type Reply, type Proposal } from "./dealerIntake";
 export {
   beginPlaygroundTurn,
   listPlaygroundCars,

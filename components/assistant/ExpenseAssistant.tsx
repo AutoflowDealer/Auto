@@ -1,5 +1,8 @@
 "use client";
 
+import { pageColours, mainButton } from "@/components/page-kit/styles";
+import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
+import { DealerChat } from "./DealerChat";
 import { useId, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { useMutation, useQuery } from "convex/react";
@@ -35,7 +38,7 @@ type OutcomeKey =
 
 type ProposalView =
   | null
-  | { status: "pending" | "ready" | "not_expense" | "not_understood" | "failed"; proposal?: ExpenseProposalValues };
+  | { status: "pending" | "ready" | "not_expense" | "not_understood" | "failed"; requestCurrency?: string; proposal?: ExpenseProposalValues };
 
 /**
  * What a refused request says. Only the two assistant refusals have their own
@@ -72,8 +75,9 @@ function outcomeKeyOf(view: ProposalView): OutcomeKey {
  *   `failed` on the server after two minutes, so there is no client timer.
  * - Closing the panel drops the request it was waiting on; a late answer is ignored.
  */
-export function ExpenseAssistant() {
-  const { t } = useLanguage();
+export function ExpenseFormAssistant() {
+  const { t, locale } = useLanguage();
+  const { code } = useMoneyDisplay();
   const { activeOrgId } = useOrg();
   const { open, returnFocusTo, session } = useExpenseAssistantState();
   const requestProposal = useMutation(api.aiAssistant.requestExpenseProposal);
@@ -88,8 +92,14 @@ export function ExpenseAssistant() {
   const [proposalId, setProposalId] = useState<ProposalId | null>(null);
   const [outcome, setOutcome] = useState<OutcomeKey | null>(null);
   // A ready proposal waits here while this panel closes, then becomes the open form.
-  const [queued, setQueued] = useState<ExpenseProposalValues | null>(null);
-  const [handover, setHandover] = useState<ExpenseProposalValues | null>(null);
+  type Handover = ExpenseProposalValues & { requestCurrency?: string };
+  const [queued, setQueued] = useState<Handover | null>(null);
+  const [handover, setHandover] = useState<Handover | null>(null);
+  const [currencyMismatch, setCurrencyMismatch] = useState(false);
+  if (handover?.requestCurrency && handover.requestCurrency !== code) {
+    setHandover(null);
+    setCurrencyMismatch(true);
+  }
   // Synchronous guard: two Enter presses in one tick both see `busy === false`.
   const inFlight = useRef(false);
 
@@ -114,7 +124,7 @@ export function ExpenseAssistant() {
   if (proposalId !== null && view !== undefined && view?.status !== "pending") {
     setProposalId(null);
     if (view?.status === "ready" && view.proposal) {
-      setQueued(view.proposal);
+      setQueued({ ...view.proposal, requestCurrency: view.requestCurrency });
       setText("");
       setOutcome(null);
     } else {
@@ -160,6 +170,7 @@ export function ExpenseAssistant() {
 
   function closeForm() {
     setHandover(null);
+    setCurrencyMismatch(false);
     // The form is unmounted, not animated out; give focus back to what opened the assistant.
     const target = returnFocusTo;
     window.setTimeout(() => {
@@ -171,7 +182,9 @@ export function ExpenseAssistant() {
     <>
       <Dialog open={panelOpen} onOpenChange={(next) => { if (!next) closeExpenseAssistant(); }}>
         <DialogContent
-          className="max-w-md"
+          tall
+          closeLabel={t("WorkClose")}
+          className={cn(pageColours,"max-w-xl rounded-[18px] border-none p-5 text-base sm:rounded-[22px] sm:p-7")}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             boxRef.current?.focus();
@@ -233,7 +246,7 @@ export function ExpenseAssistant() {
             <Button
               type="button"
               aria-disabled={!canSubmit}
-              className={cn(!canSubmit && "cursor-not-allowed opacity-50")}
+              className={cn(mainButton,!canSubmit && "cursor-not-allowed opacity-50")}
               onClick={() => void submit()}
             >
               {t("ExpenseAssistantSubmit")}
@@ -242,6 +255,19 @@ export function ExpenseAssistant() {
         </DialogContent>
       </Dialog>
 
+      {currencyMismatch && (
+        <Dialog open onOpenChange={next => { if (!next) closeForm(); }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{locale === "ar" ? "تغيّرت العملة" : "Currency changed"}</DialogTitle>
+              <DialogDescription>{locale === "ar"
+                ? "تحقق من عملة المعرض وأعد الطلب. لم يُحفظ شيء."
+                : "Check the dealership currency and try again. Nothing was saved."}</DialogDescription>
+            </DialogHeader>
+            <Button onClick={closeForm}>{t("WorkClose")}</Button>
+          </DialogContent>
+        </Dialog>
+      )}
       {handover && (
         <ExpenseDialog
           open
@@ -251,4 +277,18 @@ export function ExpenseAssistant() {
       )}
     </>
   );
+}
+
+export function ExpenseAssistant() {
+  const { activeOrgId } = useOrg();
+  const { open, session } = useExpenseAssistantState();
+  const [formSession, setFormSession] = useState<number | null>(null);
+  const member = useQuery(api.memberships.getMyMembership, activeOrgId && open ? { orgId: activeOrgId } : "skip");
+  const availability = useQuery(api.aiAssistant.getAvailability, activeOrgId && open ? { orgId: activeOrgId } : "skip");
+  if (!activeOrgId) return null;
+  if (formSession !== null && (!open || formSession === session)) return <ExpenseFormAssistant key={activeOrgId} />;
+  if (!open || !availability?.enabled || !member) return null;
+  return <DealerChat key={activeOrgId + ":" + member.userId + ":" + session} orgId={activeOrgId}
+    permissions={member.permissions} owner={member.isSystemOwnerRole} voice={availability.voice}
+    onExpenseForm={()=>setFormSession(session)} />;
 }
