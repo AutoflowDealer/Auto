@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { reportWidgetError } from "@/components/layout/OptionalWidgetBoundary";
 import type { Read } from "@/components/leads/useLeadReads";
 
 type OrgId = Id<"organizations">;
@@ -14,12 +13,8 @@ export type CarPage = FunctionReturnType<typeof api.vehicles.list>;
 /** Convex keeps a failure while anything subscribes, so a read is asked again by letting go of it for one turn. */
 const LET_GO_MS = 50;
 
-/** A failure is handed back, never shown as an empty list, and reported once. */
-function useRead(widget: string, answers: Record<string, unknown>) {
-  const failed = Object.values(answers).some(answer => answer instanceof Error);
-  useEffect(() => {
-    if (failed) reportWidgetError(widget, new Error("Market read failed"));
-  }, [widget, failed]);
+/** Keep the failed state and retry action without forwarding the SDK exception. */
+function readerFor(answers: Record<string, unknown>) {
   return function read<T>(name: string, retry: () => void): Read<T> {
     const answer = answers[name];
     if (answer === undefined) return { state: "loading" };
@@ -48,7 +43,7 @@ export function useMarketReads(orgId: OrgId, { seesProfile }: { seesProfile: boo
     setLetGo(true);
     setTimeout(() => setLetGo(false), LET_GO_MS);
   }, [answers]);
-  const read = useRead("market-requests", answers);
+  const read = readerFor(answers);
   return {
     requests: read<FunctionReturnType<typeof api.marketplaceResponses.listForOrg>>("requests", retry),
     tradeIns: read<FunctionReturnType<typeof api.marketplaceTradeIns.listForOrg>>("tradeIns", retry),
@@ -67,7 +62,7 @@ export function useCarsForSale(orgId: OrgId, seesCars: boolean): Read<CarPage> {
         : {},
     [orgId, seesCars, letGo],
   );
-  const read = useRead("market-requests-cars", useQueries(queries));
+  const read = readerFor(useQueries(queries));
   return read<CarPage>("cars", () => {
     setLetGo(true);
     setTimeout(() => setLetGo(false), LET_GO_MS);

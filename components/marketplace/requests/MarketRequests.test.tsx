@@ -211,8 +211,7 @@ describe("what is sent", () => {
     review();
     expect(await dialog().findByText(words.SoukCarsWait)).toBeTruthy();
     expect(await dialog().findByText(words.SoukCarsFailed)).toBeTruthy();
-    const report = ["market-requests-cars", new Error("Market read failed")];
-    expect(server.report.mock.calls).toEqual([report, report]);
+    expect(server.report).not.toHaveBeenCalled();
     expect(server.sent).toEqual([]);
   });
 
@@ -292,7 +291,7 @@ describe("when nothing may be sent, or the server refuses", () => {
     expect((await dialog().findByRole("alert")).textContent).toBe(words.SoukNo_other);
     expect(document.body.textContent).not.toContain("internal details");
     expect(document.activeElement).toBe(dialog().getByRole("alert"));
-    expect(server.report.mock.calls).toEqual([["market-answer", new Error("Market answer failed")]]);
+    expect(server.report).not.toHaveBeenCalled();
     expect(field(words.SoukOfferAmount).value).toBe("8249.999");
     server.answer = () => Promise.resolve(null);
     review();
@@ -322,7 +321,7 @@ describe("when nothing may be sent, or the server refuses", () => {
     expect((await dialog().findByRole("alert")).textContent).toBe(plain);
     expect(document.body.textContent).not.toContain(raw);
     expect(document.activeElement).toBe(dialog().getByRole("alert"));
-    expect(server.report.mock.calls).toEqual([["market-answer", new Error("Market answer failed")]]);
+    expect(server.report).not.toHaveBeenCalled();
     expect(field(words.SoukPrice).value).toBe("16900");
     expect(field(words.SoukWord).value).toBe("Come and see it");
   });
@@ -383,7 +382,7 @@ describe("a list that was not read whole", () => {
     server.rows[TRADES] = failed;
     open();
     expect(screen.getByRole("alert").textContent).toContain(words.SoukFailAll);
-    expect(server.report.mock.calls).toEqual([["market-requests", new Error("Market read failed")]]);
+    expect(server.report).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: words.WorkRetry })).toBeTruthy();
     for (const wrong of [words.SoukEmpty, words.SoukHeadNone, "Server Error"]) expect(text()).not.toContain(wrong);
     expect(text()).not.toMatch(/\d/);

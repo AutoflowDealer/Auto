@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { reportWidgetError } from "@/components/layout/OptionalWidgetBoundary";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { outlineButton } from "@/components/page-kit/styles";
 import { WorkDialog } from "@/components/tasks/WorkDialog";
@@ -53,7 +52,6 @@ export function AnswerDialog({ title, about, note, ok, block, advisory, prepare,
       toast.success(done);
       return true;
     } catch (error) {
-      reportWidgetError("market-answer", new Error("Market answer failed"));
       setConfirmed(null);
       setRefused({ why: refusalOf(error) });
       return false;
