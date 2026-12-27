@@ -130,7 +130,7 @@ test("preserves a correction when it is reopened and locks the editor while subm
   fireEvent.change(editor(), { target: { value: "A revised answer" } });
   wrongReply();
   expect(editor()).toHaveProperty("value", "A revised answer");
-  fireEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
   expect(editor()).toHaveProperty("disabled", true);
   expect(screen.getByRole("button", { name: "Cancel" })).toHaveProperty("disabled", true);
 });
