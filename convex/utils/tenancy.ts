@@ -5,6 +5,7 @@ import { Permission, isSystemOwnerRole } from "./permissions";
 import { throwAppError, AppErrorCode } from "./errors";
 import { getValidatedEnv } from "./env";
 import { writeAuditLog } from "./auditLog";
+import { grantStillMatchesTarget } from "./impersonationEligibility";
 
 /** True at runtime/type-level only for MutationCtx, which exposes ctx.db.insert. */
 function isMutationCtx(ctx: QueryCtx | MutationCtx): ctx is MutationCtx {
@@ -233,16 +234,6 @@ export async function requireTenantAuth(
   return { user, membership, role };
 }
 
-export function isEligibleImpersonationTarget(
-  membership: Doc<"memberships">,
-  user: Doc<"users"> | null,
-  role: Doc<"roles"> | null,
-): boolean {
-  return user !== null && user._id === membership.userId && !user.disabled &&
-    role !== null && role._id === membership.roleId && role.orgId === membership.orgId && !role.isDeleted &&
-    !membership.offboardingStatus && !membership.impersonationGrantId;
-}
-
 /**
  * Everything that applies only when the caller is acting through an
  * impersonation session — verifying the grant is still live, and auditing the
@@ -281,20 +272,9 @@ async function enforceImpersonationGrant(
     );
   }
 
-  if (args.currentRole) {
-    if (!isSuperAdminUser(args.user) || grant.actorUserId !== args.user._id ||
-        grant.orgId !== args.orgId || grant.membershipId !== args.membership._id) {
-      throwAppError(AppErrorCode.UNAUTHORIZED, "Unauthorized: This impersonation session has ended.");
-    }
-    const [target, targetMembership] = await Promise.all([
-      ctx.db.get(grant.targetUserId),
-      ctx.db.query("memberships").withIndex("by_org_user", (q) =>
-        q.eq("orgId", args.orgId).eq("userId", grant.targetUserId)).unique(),
-    ]);
-    // The grant copies a specific role. A role change requires a new grant.
-    if (!targetMembership || !isEligibleImpersonationTarget(targetMembership, target, args.currentRole)) {
-      throwAppError(AppErrorCode.UNAUTHORIZED, "Unauthorized: This impersonation session has ended.");
-    }
+  if (args.currentRole && (!isSuperAdminUser(args.user) ||
+      !await grantStillMatchesTarget(ctx, grant, args.membership, args.currentRole))) {
+    throwAppError(AppErrorCode.UNAUTHORIZED, "Unauthorized: This impersonation session has ended.");
   }
 
   // Audit every write made under an impersonation session. `user` here is the

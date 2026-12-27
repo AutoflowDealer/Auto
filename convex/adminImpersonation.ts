@@ -3,7 +3,8 @@ import { query, QueryCtx, MutationCtx } from "./_generated/server";
 import { mutation, internalMutation } from "./functions";
 import { internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
-import { isEligibleImpersonationTarget, requireSuperAdmin } from "./utils/tenancy";
+import { isEligibleImpersonationTarget } from "./utils/impersonationEligibility";
+import { requireSuperAdmin } from "./utils/tenancy";
 import { throwAppError, AppErrorCode } from "./utils/errors";
 import { writeAuditLog } from "./utils/auditLog";
 

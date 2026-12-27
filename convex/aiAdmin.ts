@@ -5,7 +5,8 @@ import { action, internalQuery, query } from "./_generated/server";
 import { internalMutation, mutation } from "./functions";
 import { internal } from "./_generated/api";
 import { leadShadowVerdictValidator } from "./schema/ai.schema";
-import { isEligibleImpersonationTarget, requireSuperAdmin } from "./utils/tenancy";
+import { isEligibleImpersonationTarget } from "./utils/impersonationEligibility";
+import { requireSuperAdmin } from "./utils/tenancy";
 import { isSystemOwnerRole, PERMISSIONS } from "./utils/permissions";
 import { boundedCount } from "./utils/paginationBounds";
 import {
