@@ -9,7 +9,7 @@ import { defineBilingualMessages } from "../defineBilingualMessages";
  */
 const expenseAssistantMessages = defineBilingualMessages({
   // Entry (top bar on desktop, menu drawer on phones) and panel
-  ExpenseAssistantOpen: ["Expense assistant", "مساعد المصروفات"],
+  ExpenseAssistantOpen: ["AutoFlow assistant", "مساعد أوتوفلو"],
   ExpenseAssistantTitle: ["Expense assistant", "مساعد المصروفات"],
   ExpenseAssistantExplain: [
     "Describe the expense in one sentence. The expense form opens filled in, and you check it before anything is saved.",

@@ -1177,6 +1177,16 @@
   "note": "DEAL_COMMISSION_LINES_PILOT_DISABLED is false; the door is enabled"
  },
  {
+  "door": "dealerAssistant.confirm",
+  "class": "ENABLED_UNCERTIFIED",
+  "reopened": {
+   "ruling": "SCRUM-1039#c28330 and SCRUM-1039#c28340",
+   "test": "convex/dealerAssistant.test.ts",
+   "certified": false
+  },
+  "note": "The owner admitted pending and paid expenses, draft quotes, starting applications, receipts on a specific receivable and their reviewed financial batches to certification under existing controls. Batch tests in convex/dealerBatch.test.ts. Native permissions, feature switches and pilot restrictions still apply. Serial behaviour tests only. No real-backend certification or release approval."
+ },
+ {
   "door": "dealCommissions.removeLine",
   "class": "UNCLASSIFIED",
   "effect": "removes a deal commission line",

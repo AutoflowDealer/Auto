@@ -1,0 +1,243 @@
+import { ConvexError } from "convex/values";
+import type { MutationCtx } from "../../_generated/server";
+import type { Doc, Id } from "../../_generated/dataModel";
+import { internal } from "../../_generated/api";
+import { getOrgCurrency } from "../../accounting/workflowHooks";
+import { requireOwnedRow, requireTenantAuth } from "../../utils/tenancy";
+import { ANTHROPIC_DRAFT_MODEL } from "./anthropicAdapter";
+import { clauses } from "./dealerBatchInput";
+import { batchPlan, BATCH_MODEL, presentBatch } from "./dealerBatch";
+import { localFields } from "./dealerLocal";
+import { readRecords } from "./dealerReads";
+import { isAiDraftEnabledForOrg } from "./settings";
+import { requestExpenseProposalForStaff, EXPENSE_PROPOSAL_EXPIRY_MS } from "./expenseProposalRequest";
+import { loadExpenseJobData, type ExpenseJob } from "./expenseProposalJob";
+import { activeEmployee, assistantIntent, currencyMatches, permitsPaidExtraction, words, type AssistantIntent } from "./assistantScope";
+import { capabilities } from "./dealerFields";
+import { prepare } from "./dealerReview";
+
+export type Proposal = Id<"aiAssistantProposals">;
+export type Reply =
+  | { kind: "blocked" | "done" | "cancelled" | "processing"; text: string; listing?: string }
+  | { kind: "clarify" | "review"; batch?: true; proposalId: Proposal; text: string };
+export type Start = {
+  kind: "read";
+  job: Extract<ExpenseJob, { ok: true }>;
+  intent: AssistantIntent;
+  proposalId: Proposal;
+};
+export const reviewWindow = 10 * 60_000;
+export const expired = (r: Doc<"aiAssistantProposals">) => Date.now() - r.requestedAt >= reviewWindow;
+
+export function unavailable(): never {
+  throw new ConvexError("Please review your request and try again.");
+}
+export function blocked(ar: boolean): Reply {
+  return {
+    kind: "blocked",
+    text: ar
+      ? "أقدر أساعدك بعمليات أوتوفلو المسموحة لحسابك فقط. اكتب «مساعدة» للأمثلة."
+      : "I can help with AutoFlow operations available to you. Type “help” for examples.",
+  };
+}
+export async function privateRow(ctx: MutationCtx, row: Doc<"aiAssistantProposals">) {
+  const orgId = row.orgId;
+  const { user, membership, role } = await requireTenantAuth(ctx, orgId);
+  if (
+    row.requestedBy !== user._id ||
+    !row.conversation ||
+    !activeEmployee(membership, role, user) ||
+    expired(row) ||
+    !(await isAiDraftEnabledForOrg(ctx, orgId))
+  )
+    return unavailable();
+  return { ...row, conversation: row.conversation };
+}
+export async function present(ctx: MutationCtx, row: Awaited<ReturnType<typeof privateRow>>, fields: string): Promise<Reply> {
+  const conversation = { ...row.conversation, fields };
+  const plan = await prepare(ctx, { ...row, conversation });
+  if (row.status === "ready" && row.conversation.state === "reading" && row.model === ANTHROPIC_DRAFT_MODEL)
+    await ctx.db.patch(row._id, { model: row.conversation.snapshot });
+  if (plan.kind === "blocked") {
+    await ctx.db.patch(row._id, {
+      status: "not_understood",
+      conversation: { ...conversation, state: "cancelled" },
+    });
+    return plan;
+  }
+  const snapshot = plan.kind === "review" ? plan.snapshot : plan.field;
+  await ctx.db.patch(row._id, {
+    status: "ready",
+    conversation: { ...conversation, state: plan.kind, snapshot },
+  });
+  return { kind: plan.kind, text: plan.text, proposalId: row._id };
+}
+export const receipts: Record<AssistantIntent, [string, string]> = {
+  manageTask: ["Task updated.", "تم تعديل المهمة."],
+  manageNotification: ["Notification updated.", "تم تعديل الإشعار."],
+  deal: [
+    "Deal opened, pending documents. No final sale or payment.",
+    "انفتحت الصفقة وبانتظار الأوراق. ما تسجّل بيع نهائي أو دفعة.",
+  ],
+  customer: ["Customer created.", "تمت إضافة العميل."],
+  task: ["Task created.", "تمت إضافة المهمة."],
+  lead: ["Lead created.", "تمت إضافة الفرصة."],
+  quote: ["Draft quote saved. No sale recorded.", "انحفظت مسودة عرض السعر. ما تسجل بيع."],
+  expense: ["Unpaid expense recorded.", "تسجّل المصروف المعلق."],
+};
+
+// The action and a concurrent retry can arrive in either order. Both must
+// recheck the same permission and snapshot before returning a stored review.
+export async function replayReview(
+  ctx: MutationCtx, current: Awaited<ReturnType<typeof privateRow>>, message: string,
+): Promise<Reply> {
+  const { orgId, conversation: turn } = current;
+  const { ar } = turn;
+  const intent = assistantIntent(message);
+  if (!intent || current.message !== message.trim()) return blocked(ar);
+  await requireTenantAuth(ctx, orgId, capabilities[intent].permissions);
+  if (turn.state === "reading" && intent === "expense") return await present(ctx, current, turn.fields);
+  if (turn.state === "done") return {kind:"done", text:receipts[intent][ar ? 1 : 0]};
+  if (turn.state !== "review" && turn.state !== "clarify") return blocked(ar);
+  const plan = await prepare(ctx, current);
+  if (plan.kind !== turn.state || (plan.kind === "review" ? plan.snapshot : plan.field) !== turn.snapshot)
+    return blocked(ar);
+  return { kind:plan.kind, proposalId:current._id, text:plan.text };
+}
+
+export async function beginReview(ctx: MutationCtx, args: {
+  orgId: Id<"organizations">; message: string; ar: boolean; listing?: string; requestId?: string;
+}): Promise<Start | Reply> {
+  const { orgId, message, ar } = args;
+  if (message.length > 1000) return blocked(ar);
+  if (args.requestId !== undefined) {
+    if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(args.requestId)) return blocked(ar);
+    const {user} = await requireTenantAuth(ctx, orgId);
+    const prior = await ctx.db.query("aiAssistantProposals").withIndex("by_assistant_request",
+      q => q.eq("orgId", orgId).eq("requestedBy", user._id).eq("requestId", args.requestId)).unique();
+    if (prior) {
+      const bound = await privateRow(ctx, prior);
+      if (bound.conversation.ar !== ar) return blocked(ar);
+      if (bound.replayOf && bound.message !== message.trim()) return blocked(ar);
+      const current = bound.replayOf
+        ? await privateRow(ctx, await requireOwnedRow(ctx, orgId, "aiAssistantProposals", bound.replayOf))
+        : bound;
+      const turn = current.conversation;
+      if (current.status === "pending" && turn.state === "reading" && current.message === message.trim()) {
+        await requireTenantAuth(ctx, orgId, capabilities.expense.permissions);
+        return {kind:"processing", text: ar ? "الطلب قيد المعالجة. أعد إرسال نفس النص بعد قليل."
+          : "Still processing. Send the same message again in a moment."};
+      }
+      if (current.status !== "ready") return blocked(ar);
+      if (current.model === BATCH_MODEL) {
+        if ((!bound.replayOf && clauses(message)?.join(";") !== current.message) || turn.state === "cancelled") return blocked(ar);
+        const result = await batchPlan(ctx, orgId, current.message, ar, current);
+        return result && "kind" in result ? result : blocked(ar);
+      }
+      return await replayReview(ctx, current, message);
+    }
+  }
+  // Each duplicate ID points to one original batch or pending extraction.
+  // A second wording gets a non-executable pointer with the same expiry,
+  // never a fresh financial command. The ordinary rate limits still apply.
+  const remember = async (original: Doc<"aiAssistantProposals">) => {
+    if (!args.requestId) return;
+    const { proposalId } = await requestExpenseProposalForStaff(ctx, { orgId, message }, original.requestedBy);
+    await ctx.db.patch(proposalId, {
+      requestId:args.requestId, replayOf:original._id, requestedAt:original.requestedAt,
+      status:"ready", completedAt:Date.now(), model:"local-list-reference",
+      conversation:{ ar, state:"cancelled", fields:"", snapshot:"" },
+    });
+    await ctx.scheduler.runAt(original.requestedAt + reviewWindow, internal.dealerAssistant.clearReview, {proposalId});
+  };
+  const batch = await batchPlan(ctx, orgId, message, ar, undefined, undefined, remember);
+  if (batch) {
+    if ("kind" in batch) return batch;
+    const { proposalId } = await requestExpenseProposalForStaff(ctx, { orgId, message: batch.message }, batch.userId);
+    if (args.requestId) await ctx.db.patch(proposalId, {requestId:args.requestId});
+    await ctx.scheduler.runAfter(reviewWindow, internal.dealerAssistant.clearReview, { proposalId });
+    return await presentBatch(ctx, proposalId, batch.steps, ar, batch.key, batch.required);
+  }
+  const records = await readRecords(ctx, orgId, message, ar);
+  if (records) return { kind: "done", ...records };
+  const intent = assistantIntent(message);
+  if (!intent) return blocked(ar);
+  const { user, membership, role } = await requireTenantAuth(ctx, orgId, capabilities[intent].permissions);
+  if (!activeEmployee(membership, role, user)) return blocked(ar);
+  if (intent === "expense" && !/^(pending expense|unpaid expense|مصروف (معلق|غير مدفوع))\s/u.test(words(message))) {
+    return {
+      kind: "blocked",
+      text: ar ? "افتح نموذج المصروف التفصيلي لتسجيل دفعة." : "Use the detailed expense form to record a payment.",
+    };
+  }
+  if (intent === "manageTask" || intent === "manageNotification") {
+    if (!args.listing || args.listing.length > 512)
+      return {
+        kind: "blocked",
+        text: ar ? "اعرض القائمة من جديد قبل ما تختار رقم." : "Show the list again before choosing a number.",
+      };
+  }
+  if (intent === "expense" && !permitsPaidExtraction(message)) return blocked(ar);
+  if (["expense","quote","deal"].includes(intent) && !currencyMatches(message, await getOrgCurrency(ctx, orgId))) return blocked(ar);
+  if (intent === "expense") {
+    // Authorization changes destroy the conversation UI. Reconcile outstanding
+    // reads here, in the same transaction that reserves a new provider call.
+    // This never returns the previous transcript to a different session.
+    if (!(await isAiDraftEnabledForOrg(ctx, orgId))) return blocked(ar);
+    const recent = await ctx.db.query("aiAssistantProposals").withIndex("by_requester_batch",
+      q => q.eq("orgId", orgId).eq("requestedBy", user._id).eq("model", ANTHROPIC_DRAFT_MODEL)
+        .gt("requestedAt", Date.now() - reviewWindow)).order("desc").take(21);
+    const pending = recent.find(r => (r.status === "pending" || r.status === "ready") && r.conversation?.state === "reading" &&
+      r.message === message.trim());
+    if (pending) {
+      if (pending.conversation?.ar !== ar) return blocked(ar);
+      await remember(pending);
+      if (pending.status === "ready") {
+        const row = await privateRow(ctx, pending);
+        return await replayReview(ctx, row, message);
+      }
+      return {kind:"processing", text: ar ? "الطلب قيد المعالجة. أعد إرسال نفس النص بعد قليل."
+        : "Still processing. Send the same message again in a moment."};
+    }
+    if (recent.length > 20) return blocked(ar);
+  }
+  const { proposalId } = await requestExpenseProposalForStaff(ctx, { orgId, message }, user._id);
+  if (args.requestId) await ctx.db.patch(proposalId, {requestId:args.requestId});
+  await ctx.scheduler.runAfter(reviewWindow, internal.dealerAssistant.clearReview, { proposalId });
+  if (intent !== "expense") {
+    const local = await localFields(ctx, orgId, intent, message);
+    if (!local) {
+      await ctx.db.patch(proposalId, {
+        status: "not_understood",
+        message: "",
+        model: "local",
+        completedAt: Date.now(),
+      });
+      return blocked(ar);
+    }
+    await ctx.db.patch(proposalId, {
+      model: "local",
+      completedAt: Date.now(),
+      conversation: {
+        state: "reading",
+        fields: "{}",
+        snapshot: args.listing ?? "",
+        ar,
+      },
+    });
+    return await present(
+      ctx,
+      await privateRow(ctx, await requireOwnedRow(ctx, orgId, "aiAssistantProposals", proposalId)),
+      JSON.stringify(local),
+    );
+  }
+  const job = await loadExpenseJobData(ctx, proposalId);
+  if (!job.ok) return unavailable();
+  await ctx.db.patch(proposalId, {
+    conversation: { state: "reading", fields: "", snapshot: "", ar },
+  });
+  await ctx.scheduler.runAfter(EXPENSE_PROPOSAL_EXPIRY_MS, internal.aiAssistant.expireExpenseProposal, {
+    proposalId,
+  });
+  return { kind: "read", proposalId, job, intent };
+}

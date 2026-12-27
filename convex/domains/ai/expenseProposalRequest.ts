@@ -1,3 +1,4 @@
+import { getOrgCurrency } from "../../accounting/workflowHooks";
 import type { Infer } from "convex/values";
 import type { Id } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
@@ -47,6 +48,7 @@ export async function requestExpenseProposalForStaff(
   const proposalId = await ctx.db.insert("aiAssistantProposals", {
     orgId: args.orgId,
     requestedBy: userId,
+    requestCurrency: await getOrgCurrency(ctx, args.orgId),
     requestedAt: Date.now(),
     status: "pending",
     message,
@@ -66,9 +68,13 @@ export async function readExpenseProposalForStaff(
   userId: Id<"users">
 ): Promise<ProposalView> {
   const row = await ctx.db.get(args.proposalId);
-  if (!row || row.orgId !== args.orgId || row.requestedBy !== userId) return null;
+  if (!row || row.conversation || row.orgId !== args.orgId || row.requestedBy !== userId) return null;
   const view: NonNullable<ProposalView> = { status: row.status };
-  if (row.proposal !== undefined) view.proposal = row.proposal;
+  if (row.proposal !== undefined) {
+    if (!row.requestCurrency || row.requestCurrency !== await getOrgCurrency(ctx, args.orgId)) return {status:"not_understood"};
+    view.proposal = row.proposal;
+    view.requestCurrency = row.requestCurrency;
+  }
   return view;
 }
 
@@ -90,7 +96,7 @@ export async function completePendingProposal(
   outcome: StoredExpenseOutcome
 ): Promise<void> {
   const row = await ctx.db.get(proposalId);
-  if (row?.status !== "pending") return;
+  if (row?.status !== "pending" || row.conversation) return;
   const completedAt = Date.now();
   if (outcome.status === "failed") {
     await ctx.db.patch(proposalId, { status: "failed", failureReason: outcome.failureReason, completedAt });
@@ -99,7 +105,7 @@ export async function completePendingProposal(
   const usage = { model: outcome.model, inputTokens: outcome.inputTokens, outputTokens: outcome.outputTokens, completedAt };
   if (outcome.status === "ready") {
     const today = await dealershipToday(ctx, row.orgId, completedAt);
-    if (isValidProposal(outcome.proposal, today)) {
+    if (row.requestCurrency === await getOrgCurrency(ctx, row.orgId) && isValidProposal(outcome.proposal, today)) {
       await ctx.db.patch(proposalId, { status: "ready", proposal: outcome.proposal, ...usage });
       return;
     }

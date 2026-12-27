@@ -132,13 +132,14 @@ export function SearchableSelect({
   }
 
   return (
-    <div ref={containerRef} className={cn("relative", className)}>
+    <div ref={containerRef} data-searchable-select="" className={cn("relative", className)}>
       {/* Trigger — matches shadcn SelectTrigger exactly */}
       <button
         type="button"
         role="combobox"
         id={triggerId}
         data-testid={dataTestId}
+        data-value={value}
         disabled={disabled}
         onClick={() => !disabled && setOpen((o) => !o)}
         aria-haspopup="listbox"
