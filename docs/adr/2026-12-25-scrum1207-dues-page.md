@@ -21,6 +21,11 @@ order by person and does not say who is late.
    reaches another. Trying the same payment again after a lost answer keeps its command identity; a payment for another
    debt never uses it.
 5. Nobody sees a figure or gets an action that they do not have today.
+6. Pressing the button of a window looks at the debt again, as the lists of the page last heard it. A debt that was settled or
+   left its list sends nothing. A debt with a new amount left says that amount once and sends on the next press. A list is
+   compared only with itself, and a partial answer that no longer names a debt proves nothing.
+7. A refusal says what the server refused, in the reader's language. Where the server sends a sentence without a code, the
+   sentence is looked up in `debtRefusals.ts`; one that is not there is shown as before.
 
 ## Who sees what
 
@@ -49,4 +54,24 @@ people. The month calendar stays there as well.
 - **What is due today, as a part of the total.** `customerFacts.totals` separates only late debts. `collections.summary`
   counts today, but without invoices, so the parts would not add up to the total. Each debt still says when it is due today.
 - **A promised payment date, this month's collected total, and the number of requests waiting.** No live read gives them.
-  A server part adds them.
+
+## Five ways this could be wrong, and the test that catches each
+
+| Mistake | Test |
+|---|---|
+| A partial or failed total reads as the whole debt, or as nobody owing | `DuesPage.test.tsx`: "a total read in part says at least, in the sentence and on every row, and draws no split", and the tests after it |
+| A payment reaches another debt, or is recorded twice after a lost answer | `DuesWindows.test.tsx`: "the payment is sent with the debt it was opened from", "a payment whose answer was lost is sent again as the same command" |
+| A settled debt is paid from a window that was left open | `DuesWindows.test.tsx`: "a debt settled while its window was open is sent nothing", and the tests after it |
+| Someone sees people or buttons their permissions do not give | `DuesPage.test.tsx`: "without view:customers only the recorded debts show, and no customer read is asked", "without manage:finance there is no button that records anything" |
+| The server changes a refusal, and its words here no longer match | `debtRefusals.test.ts`: every sentence must still be in the server's source |
+
+## Left for the server
+
+The three facts above; a code on each refusal, which makes `debtRefusals.ts` unnecessary; and on each debt of
+`customerFacts.forCustomer`, whether it belongs to a sale, so that its line can say so before a payment is tried.
+
+## Sources
+
+- Convex, "Error handling: application errors": a `ConvexError` carries data meant for the client. docs.convex.dev/functions/error-handling/application-errors
+- Stripe, "Idempotent requests": the same key is kept for the retry of one command, and other details under it are refused. docs.stripe.com/api/idempotent_requests
+- W3C, WAI-ARIA Authoring Practices, "Dialog (Modal) Pattern": focus goes back to what opened the window.

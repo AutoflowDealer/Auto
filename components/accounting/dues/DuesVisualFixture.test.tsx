@@ -4,7 +4,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import AccountingPartPage from "@/app/(dashboard)/[orgId]/accounting/[part]/page";
@@ -13,6 +13,7 @@ import { TopNav } from "@/components/layout/TopNav";
 import { MessengerProvider } from "@/components/messages/MessengerContext";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { OrgProvider } from "@/components/providers/OrgProvider";
+import { commonAr, commonEn } from "@/lib/i18n/domains/common";
 import {
   DEBTS, debtsOf, december, invoice, item, LOOKS_ONLY, NOW, person, RECORDED, recorded, server, totals, TOTALS, usualDay,
 } from "./__fixtures__/duesServer";
@@ -81,7 +82,16 @@ const person_ = (index: number) => `[id^="owes-"]:nth-child(${index}) details`;
 const FIRST = `[aria-labelledby="dues-late"] ${person_(1)}`;
 const SECOND = `[aria-labelledby="dues-late"] ${person_(2)}`;
 
-const STATES: Record<string, { set?: () => void; then?: () => void }> = {
+/** The window of a payment, opened from the first debt of the first person. */
+async function pay() {
+  open(FIRST);
+  fireEvent.click(document.querySelector(`${FIRST} li button`)!);
+  const window = await screen.findByRole("dialog");
+  fireEvent.change(window.querySelector('input[type="number"]')!, { target: { value: "120" } });
+  return window;
+}
+
+const STATES: Record<string, { set?: () => void; then?: () => unknown }> = {
   main: { then: () => open(FIRST) },
   closed: {},
   part: {
@@ -108,6 +118,15 @@ const STATES: Record<string, { set?: () => void; then?: () => void }> = {
   many: { set: () => (server.answers[TOTALS] = totals({ amount: 312_450.75, late: 18_900, customers: 63, top: crowd() })) },
   recorded: { then: () => open("#dues-recorded details") },
   month: { then: () => open("#dues-recorded + details") },
+  payment: { then: pay },
+  "payment-sent-before": {
+    set: () => server.command.mockRejectedValue(new ConvexError("Idempotency key reused with different request content. Use a new key for a different operation.")),
+    then: async () => {
+      const window = await pay();
+      fireEvent.click(within(window).getAllByRole("button").find((button) => button.textContent === say(commonEn.Record, commonAr.Record))!);
+      await within(window).findByRole("alert");
+    },
+  },
   search: { then: () => fireEvent.change(document.querySelector("main input[type=search]")!, { target: { value: "zzz" } }) },
 };
 
@@ -159,7 +178,7 @@ test.each(CASES)("%s %s is whole: every text exists, in its own language", async
     </LanguageProvider>,
   );
   await waitFor(() => expect(document.querySelector("main h1")).toBeTruthy(), { timeout: 20_000 });
-  STATES[name].then?.();
+  await STATES[name].then?.();
   capture(name);
   const said = document.querySelector("main")!.textContent!;
   // A missing text shows its key, and a place that was not filled shows its braces.

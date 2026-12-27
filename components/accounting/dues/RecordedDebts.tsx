@@ -8,8 +8,9 @@ import { isLegacyCollectionRefundDisabled } from "@/lib/collectionRefund";
 import { cn } from "@/lib/utils";
 import { collectionLabel } from "../collections/collectionLabels";
 import { customerHref, DebtActions, DebtLine, DebtList, PaidFromDeal } from "./DebtLine";
-import { whenDue, type DebtAct } from "./duesView";
+import { money, whenDue, type DebtAct } from "./duesView";
 import type { PersonShared } from "./PersonRow";
+import { NOTHING_LEFT, useReportMoved } from "./useReportMoved";
 
 type Status = Doc<"receivables">["status"];
 const STATUSES = ["OPEN", "PARTIALLY_PAID", "OVERDUE", "RESCHEDULED", "PAID", "CANCELLED", "REFUNDED"] as const satisfies readonly Status[];
@@ -21,7 +22,7 @@ const AT_ONCE = 25;
  * Every debt that was recorded by hand or as an instalment, settled ones too. Invoices of sales are not among them,
  * so nothing here is added up. Its reads throw when they fail, so it stands inside a LoadBoundary.
  */
-export function RecordedDebts({ orgId, said, onAct, seesCustomers }: PersonShared & Readonly<{ seesCustomers: boolean }>) {
+export function RecordedDebts({ orgId, said, onAct, onMoved, seesCustomers }: PersonShared & Readonly<{ seesCustomers: boolean }>) {
   const { t } = said;
   const [status, setStatus] = useState<Status | undefined>(undefined);
   const { results, status: reading, loadMore } = usePaginatedQuery(
@@ -29,6 +30,11 @@ export function RecordedDebts({ orgId, said, onAct, seesCustomers }: PersonShare
     { orgId, status },
     { initialNumItems: AT_ONCE },
   );
+  const left = results.map((row) => {
+    const amount = row.outstandingAmount;
+    return [row._id, SETTLED.has(row.status) ? NOTHING_LEFT : { amount, words: money(said, amount) }] as const;
+  });
+  useReportMoved(onMoved, reading === "LoadingFirstPage" ? null : new Map(left), null, status);
   // SCRUM-760 ruling 11: the server refuses this refund during the pilot, so it is not offered, and the reason is said once.
   const refundOff = isLegacyCollectionRefundDisabled();
   return (

@@ -109,6 +109,54 @@ const accountingDuesMessages = defineBilingualMessages({
     "A payment for this debt was sent before with other details, and it may already be recorded. Check the payments of this debt before you record another.",
     "انبعتت قبل هيك دفعة على هالدين بتفاصيل ثانية، وممكن تكون تسجّلت. راجع دفعات هالدين قبل ما تسجّل دفعة ثانية.",
   ],
+  DuesRefusedMore: [
+    "The amount is more than what is left on this debt. Nothing was recorded.",
+    "المبلغ أكثر من الباقي على هالدين. ما تسجّل شي.",
+  ],
+  DuesRefusedClosed: ["This debt is closed now, so nothing was recorded on it.", "هالدين مسكّر هلأ، فما تسجّل عليه شي."],
+  DuesRefusedAmount: ["The amount has to be more than zero.", "لازم المبلغ يكون أكثر من صفر."],
+  DuesRefusedDate: ["Choose a valid date. Nothing was recorded.", "اختار تاريخ صحيح. ما تسجّل شي."],
+  DuesRefusedEarly: [
+    "The payment cannot be dated before the day this debt starts from. Nothing was recorded.",
+    "ما بصير تاريخ الدفعة يكون قبل يوم بداية هالدين. ما تسجّل شي.",
+  ],
+  DuesRefusedOpening: [
+    "This debt was there before the books were opened, so finance has to review it first. Nothing was recorded.",
+    "هالدين من قبل ما تنفتح الدفاتر، فلازم المالية تراجعه بالأول. ما تسجّل شي.",
+  ],
+  DuesRefusedBusy: [
+    "The first try is still being recorded. Wait a moment, then try again.",
+    "المحاولة الأولى لسا عم تتسجّل. استنّى شوي وجرّب كمان مرة.",
+  ],
+  DuesRefusedBank: ["This bank account is not in use any more. Choose another one.", "هالحساب البنكي موقّف. اختار حساب ثاني."],
+  DuesRefusedTwice: ["A cheque with this bank and number is already recorded.", "في شيك مسجّل بنفس البنك ونفس الرقم."],
+  DuesRefusedCustomer: [
+    "This customer was removed, so a new cheque cannot be recorded for them.",
+    "هالعميل محذوف، فما بيتسجّل عليه شيك جديد.",
+  ],
+  DuesRefusedCheque: ["Write the bank and the cheque number.", "اكتب اسم البنك ورقم الشيك."],
+  DuesRefusedPending: ["A request like this is already waiting for a decision.", "في طلب زي هاد ناطر قرار."],
+  DuesRefusedReason: ["Write the reason first.", "اكتب السبب بالأول."],
+  DuesRefusedTitle: ["Write a name for the debt first.", "اكتب اسم للدين بالأول."],
+  DuesRefusedCount: ["The number of instalments has to be from 1 to 120.", "عدد الأقساط لازم يكون من 1 إلى 120."],
+  DuesRefusedSentBefore: [
+    "This was sent before with other details, and it may already be recorded. Check what was recorded before you try again.",
+    "هالشي انبعت قبل هيك بتفاصيل ثانية، وممكن يكون تسجّل. راجع المسجّل قبل ما تجرّب كمان مرة.",
+  ],
+
+  // What a window says when its debt changed since it was opened
+  DuesMovedAmount: [
+    "What is left on this debt is now {amount}. Nothing was sent yet. If it is still right, press again.",
+    "الباقي على هالدين صار {amount}. لسا ما انبعت شي. إذا لسا صحيح، اكبس كمان مرة.",
+  ],
+  DuesMovedSettled: [
+    "This debt was settled while the window was open, so nothing was sent.",
+    "هالدين تسكّر والنافذة مفتوحة، فما انبعت شي.",
+  ],
+  DuesMovedGone: [
+    "This debt changed while the window was open, so nothing was sent. Close it and look at the debt again.",
+    "هالدين تغيّر والنافذة مفتوحة، فما انبعت شي. سكّرها وشوف الدين من جديد.",
+  ],
 
   // The end of the page
   DuesAll: ["All recorded debts", "كل الديون المسجّلة"],
