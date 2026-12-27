@@ -1,5 +1,7 @@
-import { test, expect, type Page } from "@playwright/test";
-import { createVehicle, gotoOrgRoute, testDataSuffix } from "../utils";
+import { test, expect, type Browser, type Page } from "@playwright/test";
+import { api } from "../../convex/_generated/api";
+import { newContainedContext } from "../containedContext";
+import { APPROVER_AUTH_FILE, authenticatedConvexClient, createVehicle, gotoOrgRoute, testDataSuffix } from "../utils";
 import { COMPANY_NAME, CUSTOMER_STATUS, ensureFinanceCompany } from "../fixtures/financedDeal";
 import {
   askAboveListPrice,
@@ -24,9 +26,9 @@ import {
  * the sale while the UI happily marches the salesperson to step 4 is still a
  * broken product, and no Convex test can see that.
  *
- * Both tests drive two pages in the same context: the salesperson's wizard
- * stays open on page one while the manager responds on page two, because
- * navigating the wizard away would discard the in-progress quote.
+ * The requester keeps the wizard open. A separate authenticated manager
+ * responds in the same dealership. Two tabs in one context would be the
+ * same person and could not prove an independent decision.
  *
  * Locale note: every string asserted here comes from t() and would be Arabic
  * under an ar locale ("Approval Required", "Price Uplift Approved", "Request Price Uplift
@@ -96,8 +98,30 @@ async function openBlockedInstallmentQuote(page: Page) {
   return { model, screen };
 }
 
+async function signedInUser(page: Page) {
+  const client = await authenticatedConvexClient(page);
+  const user = await client.query(api.users.getMe, {});
+  if (!user?._id) throw new Error("An authenticated dealership user is required.");
+  return user._id;
+}
+
+async function respondAsManager(browser: Browser, requester: Page, model: string, action: "Approve" | "Refuse") {
+  const context = await newContainedContext(browser, { storageState: APPROVER_AUTH_FILE });
+  try {
+    const page = await context.newPage();
+    await gotoOrgRoute(page, "approvals");
+    const org = new URL(requester.url()).pathname.split("/")[1];
+    expect(org).toBeTruthy();
+    expect(new URL(page.url()).pathname).toBe(`/${org}/approvals`);
+    const [creator, manager] = await Promise.all([signedInUser(requester), signedInUser(page)]);
+    expect(manager, "The manager must be a different user from the requester").not.toBe(creator);
+    await respondOnApprovalsPage(page, model, action);
+  } finally {
+    await context.close();
+  }
+}
+
 async function respondOnApprovalsPage(page: Page, model: string, action: "Approve" | "Refuse") {
-  await gotoOrgRoute(page, "approvals");
 
   // The server gives a person only what they may decide: without APPROVE_REQUESTS a price never
   // appears here. Assert that the list arrived before looking for the request, so a permissions
@@ -120,7 +144,7 @@ async function respondOnApprovalsPage(page: Page, model: string, action: "Approv
 }
 
 test.describe("profit approval gate", () => {
-  test("a rejected below-minimum deal stays blocked in the wizard", async ({ page, context }) => {
+  test("a rejected below-minimum deal stays blocked in the wizard", async ({ page, browser }) => {
     const { model } = await openBlockedInstallmentQuote(page);
 
     await page.getByRole("button", { name: "Request Price Uplift Approval" }).click();
@@ -128,9 +152,7 @@ test.describe("profit approval gate", () => {
       page.getByText("Approval request is currently pending. Please wait for a manager.")
     ).toBeVisible();
 
-    const managerPage = await context.newPage();
-    await respondOnApprovalsPage(managerPage, model, "Refuse");
-    await managerPage.close();
+    await respondAsManager(browser, page, model, "Refuse");
 
     // The wizard is subscribed to checkPendingApproval, so the verdict lands
     // without a reload. The deal must remain un-sellable.
@@ -141,7 +163,7 @@ test.describe("profit approval gate", () => {
     await expect(page.getByText("Price Uplift Approved")).toHaveCount(0);
   });
 
-  test("an approved below-minimum deal unblocks the wizard", async ({ page, context }) => {
+  test("an approved below-minimum deal unblocks the wizard", async ({ page, browser }) => {
     const { model } = await openBlockedInstallmentQuote(page);
 
     await page.getByRole("button", { name: "Request Price Uplift Approval" }).click();
@@ -149,9 +171,7 @@ test.describe("profit approval gate", () => {
       page.getByText("Approval request is currently pending. Please wait for a manager.")
     ).toBeVisible();
 
-    const managerPage = await context.newPage();
-    await respondOnApprovalsPage(managerPage, model, "Approve");
-    await managerPage.close();
+    await respondAsManager(browser, page, model, "Approve");
 
     await expect(page.getByText("Price Uplift Approved")).toBeVisible();
     await expect(page.getByText("Approval Required")).toHaveCount(0);
@@ -160,14 +180,12 @@ test.describe("profit approval gate", () => {
 
   test("cutting the profit below the approved amount re-blocks the deal", async ({
     page,
-    context,
+    browser,
   }) => {
     const { model, screen } = await openBlockedInstallmentQuote(page);
 
     await page.getByRole("button", { name: "Request Price Uplift Approval" }).click();
-    const managerPage = await context.newPage();
-    await respondOnApprovalsPage(managerPage, model, "Approve");
-    await managerPage.close();
+    await respondAsManager(browser, page, model, "Approve");
 
     await expect(continueButton(page)).toBeEnabled();
 
