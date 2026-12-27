@@ -62,6 +62,7 @@ export const server = {
   /** The dealership the person is looking at. */
   orgId: "org-a",
   membership: undefined as { isSystemOwnerRole: boolean } | undefined,
+  availability: true as boolean | Error | undefined,
   connection: undefined as Connection | Error | undefined,
   spend: undefined as unknown,
   adThreads: undefined as unknown,
@@ -81,6 +82,7 @@ export const server = {
     server.online = true;
     server.orgId = "org-a";
     server.membership = { isSystemOwnerRole: true };
+    server.availability = true;
     server.connection = connection();
     server.spend = undefined;
     server.adThreads = undefined;
@@ -95,6 +97,7 @@ export const server = {
 function read(reference: never, args: Record<string, unknown>) {
   const name = getFunctionName(reference);
   server.asked.push([name, args]);
+  if (name === "ads/metaConnection:getAvailability") return server.availability;
   if (name === "ads/metaSpend:dashboardSpend") return server.spend;
   if (name === "ads/campaignLeadReads:recentAdConversations") return server.adThreads;
   if (name === "ads/campaignLeadReads:followUpQueue") return server.adFollowUp;
