@@ -5,7 +5,7 @@ import { accountingHref } from "@/components/accounting/accountingParts";
  * address only: opening it changes nothing, and the destination checks its own
  * permission.
  */
-type PaymentKind = "cash" | "installment";
+type NewSaleKind = "sale" | "cash" | "installment";
 
 const deal = (orgId: string, item: { saleId: string | null; applicationId: string }, stage: string) =>
   item.saleId
@@ -13,7 +13,8 @@ const deal = (orgId: string, item: { saleId: string | null; applicationId: strin
     : `/${orgId}/applications/${item.applicationId}/deal?stage=${stage}`;
 
 export const showroomLinks = {
-  newSale: (orgId: string, kind: PaymentKind) => `/${orgId}/sales?new=${kind}`,
+  /** How they pay is asked inside; a link may already name it. */
+  newSale: (orgId: string, kind: NewSaleKind = "sale") => `/${orgId}/sales?new=${kind}`,
   sale: (orgId: string, saleId: string) => `/${orgId}/sales/${saleId}/deal`,
   payout: (orgId: string, item: { saleId: string | null; applicationId: string }) => deal(orgId, item, "DISBURSEMENT"),
   delivery: (orgId: string, item: { applicationId: string }) =>
@@ -33,9 +34,10 @@ export const showroomLinks = {
   customers: (orgId: string) => `/${orgId}/customers`,
 };
 
-/** The sale type a `?new=` value asks for, or null for anything else. */
-export function requestedSaleType(value: string | null): "CASH" | "INSTALLMENT" | null {
-  if (value === "cash") return "CASH";
-  if (value === "installment") return "INSTALLMENT";
+/** The new sale a `?new=` value asks for, with the way to pay it names; null for anything else. */
+export function requestedNewSale(value: string | null): { payment: "CASH" | "INSTALLMENT" | null } | null {
+  if (value === "sale") return { payment: null };
+  if (value === "cash") return { payment: "CASH" };
+  if (value === "installment") return { payment: "INSTALLMENT" };
   return null;
 }

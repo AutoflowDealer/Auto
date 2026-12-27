@@ -1,8 +1,11 @@
 "use client";
 
-import Link from "next/link";
+import { RequestAlternative } from "./request-alternative";
+import Link, { DealerAnchor } from "../dealer-link";
 import { ArrowRight, Car, CheckCircle2, Globe2, Mail, MapPin, Menu, Phone, ShieldCheck, X } from "lucide-react";
-import type { ThemeProps, PublicVehicle, FormState, SiteStrings } from "./theme-props";
+import { PrestigeVehicleGrid } from "./prestige-vehicle-grid";
+import { heroDescription, mileageText, vehicleLabel } from "./vehicle-copy";
+import type { ThemeProps, FormState, SiteStrings } from "./theme-props";
 import { TurnstileWidget } from "../turnstile-widget";
 
 export function PrestigeTheme(props: ThemeProps) {
@@ -23,7 +26,7 @@ export function PrestigeTheme(props: ThemeProps) {
   ] as const;
 
   return (
-    <main dir={dir} style={{ backgroundColor: "#080808", color: "#f0f0f0" }}>
+    <main lang={lang} dir={dir} style={{ backgroundColor: "#080808", color: "#f0f0f0" }}>
       <style>{`
         .pt-nav { position: fixed; top: 0; left: 0; right: 0; z-index: 50; background: rgba(8,8,8,0.82); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid rgba(255,255,255,0.06); }
         .pt-card { background: #111; border: 1px solid #1e1e1e; border-radius: 4px; }
@@ -38,7 +41,7 @@ export function PrestigeTheme(props: ThemeProps) {
         .pt-divider { border-top: 1px solid #1a1a1a; }
         .pt-label { font-size: 10px; font-weight: 600; letter-spacing: 0.25em; text-transform: uppercase; color: ${primary}; }
         .pt-muted { color: #888; }
-        .pt-btn-primary { background: ${primary}; color: #fff; border: none; border-radius: 4px; padding: 12px 32px; font-size: 13px; font-weight: 600; letter-spacing: 0.15em; text-transform: uppercase; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; transition: opacity 0.2s; }
+        .pt-btn-primary { background: ${primary}; color: #000; border: none; border-radius: 4px; padding: 12px 32px; font-size: 13px; font-weight: 600; letter-spacing: 0.15em; text-transform: uppercase; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; transition: opacity 0.2s; }
         .pt-btn-primary:hover { opacity: 0.85; }
         .pt-btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
         .pt-btn-outline { background: transparent; color: #ccc; border: 1px solid #333; border-radius: 4px; padding: 12px 32px; font-size: 13px; font-weight: 600; letter-spacing: 0.15em; text-transform: uppercase; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; transition: border-color 0.2s, color 0.2s; }
@@ -51,7 +54,7 @@ export function PrestigeTheme(props: ThemeProps) {
         .pt-hero-text { animation: pt-rise 0.9s ease forwards; }
         .pt-hero-sub { animation: pt-rise 0.9s 0.15s ease both; }
         .pt-hero-cta { animation: pt-rise 0.9s 0.3s ease both; }
-        .pt-tag { background: ${primary}; color: #fff; font-size: 10px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; padding: 3px 8px; border-radius: 2px; }
+        .pt-tag { background: ${primary}; color: #000; font-size: 10px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; padding: 3px 8px; border-radius: 2px; }
       `}</style>
 
       {/* Header */}
@@ -68,7 +71,7 @@ export function PrestigeTheme(props: ThemeProps) {
             ) : (
               <>
                 <div style={{ width: 36, height: 36, background: primary, borderRadius: 4, display: "grid", placeItems: "center" }}>
-                  <Car size={16} color="#fff" />
+                  <Car size={16} color="#000" />
                 </div>
                 <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: "0.15em", textTransform: "uppercase", color: "#fff" }}>{profile.dealershipName}</span>
               </>
@@ -77,13 +80,13 @@ export function PrestigeTheme(props: ThemeProps) {
 
           <nav style={{ display: "flex", gap: 32, alignItems: "center" }} className="hidden-mobile">
             {navLinks.map(([label, href]) => (
-              <a key={label} href={href} className="pt-nav-link">{label}</a>
+              <DealerAnchor key={label} href={href} className="pt-nav-link">{label}</DealerAnchor>
             ))}
           </nav>
 
           <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
             {showLangToggle && (
-              <button onClick={onToggleLang} style={{ background: "none", border: "1px solid #333", borderRadius: 4, padding: "6px 12px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 11, letterSpacing: "0.1em", color: "#888" }}>
+              <button aria-label={isArabic ? "English" : "العربية"} onClick={onToggleLang} style={{ background: "none", border: "1px solid #333", borderRadius: 4, padding: "6px 12px", cursor: "pointer", display: "flex", alignItems: "center", gap: 6, fontSize: 11, letterSpacing: "0.1em", color: "#888" }}>
                 <Globe2 size={13} />
                 {lang === "en" ? "عربي" : "EN"}
               </button>
@@ -92,7 +95,7 @@ export function PrestigeTheme(props: ThemeProps) {
               {t.nav.contact}
             </Link>
             <button
-              onClick={() => setMobileNavOpen(!mobileNavOpen)}
+              aria-label={isArabic ? "القائمة" : "Menu"} aria-expanded={mobileNavOpen} onClick={() => setMobileNavOpen(!mobileNavOpen)}
               style={{ display: "none", background: "none", border: "none", cursor: "pointer", color: "#ccc", padding: 4 }}
               className="show-mobile"
             >
@@ -109,14 +112,14 @@ export function PrestigeTheme(props: ThemeProps) {
         {mobileNavOpen && (
           <div style={{ borderTop: "1px solid #1a1a1a", padding: "8px 0 12px" }}>
             {navLinks.map(([label, href]) => (
-              <a
+              <DealerAnchor
                 key={label} href={href}
                 className="pt-nav-link"
                 onClick={() => setMobileNavOpen(false)}
                 style={{ display: "block", padding: "10px 24px" }}
               >
                 {label}
-              </a>
+              </DealerAnchor>
             ))}
           </div>
         )}
@@ -127,9 +130,9 @@ export function PrestigeTheme(props: ThemeProps) {
         <>
           {/* Hero */}
           <section style={{ position: "relative", minHeight: "100vh", display: "flex", alignItems: "center" }}>
-            {featuredVehicles[0]?.imageUrls[0] ? (
+            {featuredVehicles[0]?.imageUrls?.[0] ? (
               <img
-                src={featuredVehicles[0].imageUrls[0]}
+                src={featuredVehicles[0].imageUrls?.[0]}
                 alt=""
                 style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", filter: "brightness(0.55)" }}
               />
@@ -140,10 +143,10 @@ export function PrestigeTheme(props: ThemeProps) {
             <div style={{ position: "relative", zIndex: 10, maxWidth: 1280, margin: "0 auto", padding: "120px 24px 80px", width: "100%" }}>
               <p className="pt-label pt-hero-text" style={{ marginBottom: 16 }}>{profile.dealershipName}</p>
               <h1 className="pt-hero-text" style={{ fontSize: "clamp(42px, 6vw, 88px)", fontWeight: 900, lineHeight: 1.0, letterSpacing: "-0.02em", color: "#fff", maxWidth: 680, marginBottom: 20 }}>
-                {profile.heroTitle ?? "Drive Excellence"}
+                {profile.heroTitle || (isArabic ? "قيادة استثنائية" : "Drive Excellence")}
               </h1>
               <p className="pt-hero-sub pt-muted" style={{ fontSize: "clamp(15px, 1.8vw, 18px)", maxWidth: 500, lineHeight: 1.7, marginBottom: 40 }}>
-                {profile.heroSubtitle ?? "Discover our curated collection of premium vehicles."}
+                {heroDescription(profile.heroSubtitle, isArabic ? t.inventorySub : "Discover our curated collection of premium vehicles.")}
               </p>
               <div className="pt-hero-cta" style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
                 <Link href="/inventory" className="pt-btn-primary">
@@ -169,7 +172,7 @@ export function PrestigeTheme(props: ThemeProps) {
                 {t.viewAll} <ArrowRight size={11} style={isArabic ? { transform: "rotate(180deg)" } : {}} />
               </Link>
             </div>
-            <PrestigeVehicleGrid vehicles={featuredVehicles} primary={primary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
+            <PrestigeVehicleGrid isArabic={isArabic} vehicles={featuredVehicles} primary={primary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
           </section>
 
           {/* Contact strip */}
@@ -178,10 +181,10 @@ export function PrestigeTheme(props: ThemeProps) {
               {profile.phone && (
                 <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                   <div style={{ width: 40, height: 40, background: primary, borderRadius: 4, display: "grid", placeItems: "center", flexShrink: 0 }}>
-                    <Phone size={16} color="#fff" />
+                    <Phone size={16} color="#000" />
                   </div>
                   <div>
-                    <p className="pt-label" style={{ marginBottom: 4 }}>Call us</p>
+                    <p className="pt-label" style={{ marginBottom: 4 }}>{isArabic ? "اتصل بنا" : "Call us"}</p>
                     <a href={`tel:${profile.phone}`} style={{ color: "#fff", fontWeight: 600, fontSize: 14, textDecoration: "none" }}>{profile.phone}</a>
                   </div>
                 </div>
@@ -189,20 +192,20 @@ export function PrestigeTheme(props: ThemeProps) {
               {profile.address && (
                 <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                   <div style={{ width: 40, height: 40, background: primary, borderRadius: 4, display: "grid", placeItems: "center", flexShrink: 0 }}>
-                    <MapPin size={16} color="#fff" />
+                    <MapPin size={16} color="#000" />
                   </div>
                   <div>
-                    <p className="pt-label" style={{ marginBottom: 4 }}>Visit us</p>
+                    <p className="pt-label" style={{ marginBottom: 4 }}>{isArabic ? "زرنا" : "Visit us"}</p>
                     <p style={{ color: "#fff", fontWeight: 600, fontSize: 14 }}>{profile.address}</p>
                   </div>
                 </div>
               )}
               <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                 <div style={{ width: 40, height: 40, background: primary, borderRadius: 4, display: "grid", placeItems: "center", flexShrink: 0 }}>
-                  <Mail size={16} color="#fff" />
+                  <Mail size={16} color="#000" />
                 </div>
                 <div>
-                  <p className="pt-label" style={{ marginBottom: 4 }}>Get in touch</p>
+                  <p className="pt-label" style={{ marginBottom: 4 }}>{isArabic ? "تواصل معنا" : "Get in touch"}</p>
                   <Link href="/contact" style={{ color: "#fff", fontWeight: 600, fontSize: 14, textDecoration: "none" }}>{t.nav.contact}</Link>
                 </div>
               </div>
@@ -217,7 +220,7 @@ export function PrestigeTheme(props: ThemeProps) {
           <p className="pt-label" style={{ marginBottom: 12 }}>{profile.dealershipName}</p>
           <h1 style={{ fontSize: "clamp(32px, 4.5vw, 56px)", fontWeight: 900, color: "#fff", marginBottom: 10 }}>{t.inventoryTitle}</h1>
           <p className="pt-muted" style={{ fontSize: 15, marginBottom: 48 }}>{t.inventorySub}</p>
-          <PrestigeVehicleGrid vehicles={vehicles} primary={primary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
+          <PrestigeVehicleGrid isArabic={isArabic} vehicles={vehicles} primary={primary} formatPrice={formatPrice} noVehiclesLabel={t.noVehicles} />
         </section>
       )}
 
@@ -226,8 +229,8 @@ export function PrestigeTheme(props: ThemeProps) {
         <section style={{ paddingTop: 96, paddingBottom: 80, maxWidth: 1280, margin: "0 auto", padding: "96px 24px 80px" }}>
           <div style={{ display: "grid", gap: 48, gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
             <div style={{ borderRadius: 4, overflow: "hidden", background: "#111", aspectRatio: "4/3" }}>
-              {detailVehicle.imageUrls[0] ? (
-                <img src={detailVehicle.imageUrls[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+              {detailVehicle.imageUrls?.[0] ? (
+                <img src={detailVehicle.imageUrls?.[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
               ) : (
                 <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "#555" }}>
                   <Car size={48} />
@@ -235,7 +238,7 @@ export function PrestigeTheme(props: ThemeProps) {
               )}
             </div>
             <div>
-              <span className="pt-tag">{detailVehicle.status}</span>
+              <span className="pt-tag">{vehicleLabel(detailVehicle, isArabic)}</span>
               <h1 style={{ fontSize: "clamp(28px, 3.5vw, 44px)", fontWeight: 900, color: "#fff", marginTop: 16, lineHeight: 1.1 }}>
                 {detailVehicle.year} {detailVehicle.make}
               </h1>
@@ -247,7 +250,7 @@ export function PrestigeTheme(props: ThemeProps) {
               </p>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 28 }}>
                 {([
-                  [t.mileage, detailVehicle.mileage ? `${detailVehicle.mileage.toLocaleString()} km` : null],
+                  [t.mileage, mileageText(detailVehicle.mileage, isArabic)],
                   [t.transmission, detailVehicle.transmission],
                   [t.fuelType, detailVehicle.fuelType],
                   [t.color, detailVehicle.exteriorColor],
@@ -259,7 +262,9 @@ export function PrestigeTheme(props: ThemeProps) {
                 ))}
               </div>
 
-              {formSuccess === "vehicle_inquiry" ? (
+              {site.sections?.["forms.vehicleInquiry"] === false ? (
+                <RequestAlternative t={t} />
+              ) : formSuccess === "vehicle_inquiry" ? (
                 <PrestigeSuccess t={t} primary={primary} onReset={() => setFormSuccess(null)} />
               ) : (
                 <form
@@ -283,7 +288,9 @@ export function PrestigeTheme(props: ThemeProps) {
           {site.legal.financingDisclaimer && (
             <p className="pt-muted" style={{ fontSize: 14, lineHeight: 1.7, marginBottom: 40 }}>{site.legal.financingDisclaimer}</p>
           )}
-          {formSuccess === "financing" ? (
+          {site.sections?.["forms.financing"] === false ? (
+            <RequestAlternative t={t} />
+          ) : formSuccess === "financing" ? (
             <PrestigeSuccess t={t} primary={primary} onReset={() => setFormSuccess(null)} />
           ) : (
             <form
@@ -336,7 +343,7 @@ export function PrestigeTheme(props: ThemeProps) {
                 {profile.phone && (
                   <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
                     <div style={{ width: 40, height: 40, background: primary, borderRadius: 4, display: "grid", placeItems: "center", flexShrink: 0 }}>
-                      <Phone size={16} color="#fff" />
+                      <Phone size={16} color="#000" />
                     </div>
                     <a href={`tel:${profile.phone}`} style={{ color: "#fff", textDecoration: "none", fontSize: 15 }}>{profile.phone}</a>
                   </div>
@@ -344,7 +351,7 @@ export function PrestigeTheme(props: ThemeProps) {
                 {profile.address && (
                   <div style={{ display: "flex", alignItems: "flex-start", gap: 14 }}>
                     <div style={{ width: 40, height: 40, background: primary, borderRadius: 4, display: "grid", placeItems: "center", flexShrink: 0 }}>
-                      <MapPin size={16} color="#fff" />
+                      <MapPin size={16} color="#000" />
                     </div>
                     <p style={{ color: "#ccc", fontSize: 15, marginTop: 10 }}>{profile.address}</p>
                   </div>
@@ -354,7 +361,9 @@ export function PrestigeTheme(props: ThemeProps) {
                 <ShieldCheck size={13} style={{ flexShrink: 0, marginTop: 2 }} />{t.contactDisclaimer}
               </p>
             </div>
-            {formSuccess === "contact" ? (
+            {site.sections?.["forms.contact"] === false ? (
+              <RequestAlternative t={t} contact />
+            ) : formSuccess === "contact" ? (
               <PrestigeSuccess t={t} primary={primary} onReset={() => setFormSuccess(null)} />
             ) : (
               <form
@@ -389,62 +398,20 @@ export function PrestigeTheme(props: ThemeProps) {
             ) : (
               <p style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.25em", textTransform: "uppercase", color: "#555" }}>{profile.dealershipName}</p>
             )}
-            <p className="pt-label" style={{ marginTop: 2 }}>Premium Automobiles</p>
+            <p className="pt-label" style={{ marginTop: 2 }}>{isArabic ? "سيارات فاخرة" : "Premium Automobiles"}</p>
           </div>
           <div style={{ display: "flex", gap: 24 }}>
             {[["Privacy", "/privacy", t.footerPrivacy], ["Terms", "/terms", t.footerTerms], ["Data", "/data-deletion", t.footerDataDeletion]].map(([, href, label]) => (
-              <a key={href} href={href} style={{ fontSize: 11, letterSpacing: "0.15em", textTransform: "uppercase", color: "#444", textDecoration: "none" }}
+              <DealerAnchor key={href} href={href} style={{ fontSize: 11, letterSpacing: "0.15em", textTransform: "uppercase", color: "#444", textDecoration: "none" }}
                 onMouseEnter={e => (e.currentTarget.style.color = "#888")}
                 onMouseLeave={e => (e.currentTarget.style.color = "#444")}>
                 {label}
-              </a>
+              </DealerAnchor>
             ))}
           </div>
         </div>
       </footer>
     </main>
-  );
-}
-
-function PrestigeVehicleGrid({ vehicles, primary, formatPrice, noVehiclesLabel }: {
-  vehicles: PublicVehicle[];
-  primary: string;
-  formatPrice: (p: number | null) => string;
-  noVehiclesLabel: string;
-}) {
-  if (!vehicles.length) {
-    return (
-      <div style={{ border: "1px dashed #2a2a2a", borderRadius: 4, padding: 64, textAlign: "center", color: "#444" }}>
-        {noVehiclesLabel}
-      </div>
-    );
-  }
-  return (
-    <div style={{ display: "grid", gap: 16, gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))" }}>
-      {vehicles.map((v) => (
-        <a key={v.id} href={`/inventory/${v.slug}`} className="pt-card-vehicle" style={{ display: "block", textDecoration: "none" }}>
-          <div style={{ aspectRatio: "16/10", overflow: "hidden", position: "relative", background: "#1a1a1a" }}>
-            {v.imageUrls[0] ? (
-              <img src={v.imageUrls[0]} alt="" className="pt-vehicle-img" />
-            ) : (
-              <div style={{ width: "100%", height: "100%", display: "grid", placeItems: "center", color: "#333" }}>
-                <Car size={40} />
-              </div>
-            )}
-            <div style={{ position: "absolute", inset: 0, background: "linear-gradient(to top, rgba(0,0,0,0.82) 0%, transparent 55%)" }} />
-            <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, padding: 16 }}>
-              <p style={{ color: "#fff", fontWeight: 900, fontSize: 17, lineHeight: 1.2 }}>{v.year} {v.make} {v.model}</p>
-              {v.trim && <p style={{ color: "rgba(255,255,255,0.5)", fontSize: 12, marginTop: 2 }}>{v.trim}</p>}
-            </div>
-            <span style={{ position: "absolute", top: 12, right: 12, background: primary, color: "#fff", fontSize: 9, fontWeight: 700, letterSpacing: "0.2em", textTransform: "uppercase", padding: "3px 7px", borderRadius: 2 }}>{v.status}</span>
-          </div>
-          <div style={{ padding: "14px 16px", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <p style={{ fontWeight: 900, fontSize: 17, color: primary }}>{formatPrice(v.price)}</p>
-            {v.mileage && <p style={{ fontSize: 12, color: "#555" }}>{v.mileage.toLocaleString()} km</p>}
-          </div>
-        </a>
-      ))}
-    </div>
   );
 }
 

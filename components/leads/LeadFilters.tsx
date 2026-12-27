@@ -108,7 +108,7 @@ export function LeadTools({ q }: Readonly<{ q: LeadQueue }>) {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 empty:hidden">
-        {(q.narrowed || q.finding) && (
+        {(q.narrowed || q.finding) && (q.show !== "waiting" || q.allWaitsRead) && (
           <p role="status" className="text-muted-foreground">
             {q.finding ? t("WorkFinding") : counted(said, "ProspectFound", q.shown.length)}
           </p>

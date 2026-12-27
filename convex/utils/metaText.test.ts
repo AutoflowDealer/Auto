@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { collectTextParts, senderMessageText } from "./metaText";
+import { collectTextParts, messagingAdId, senderMessageText, whatsAppAdId } from "./metaText";
 
 beforeAll(async () => {
   if (typeof document !== "undefined") await import("@testing-library/react");
@@ -103,4 +103,10 @@ describe("collectTextParts", () => {
     });
     expect(parts.join(" ")).not.toContain("signature=");
   });
+});
+it("accepts exact ad referral fields and keeps organic sources out", () => {
+  expect(messagingAdId({ message: { referral: { source: "ADS", ad_id: "1234" } } })).toBe("1234");
+  expect(messagingAdId({ referral: { source: "SHORTLINK", ad_id: "1234" } })).toBeUndefined();
+  expect(whatsAppAdId({ referral: { source_type: "ad", source_id: "1234" } })).toBe("1234");
+  expect(whatsAppAdId({ referral: { source_type: "post", source_id: "1234" } })).toBeUndefined();
 });

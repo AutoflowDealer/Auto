@@ -5,13 +5,15 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import { dictionaries } from "@/lib/i18n/dictionaries";
-import type { OrgId, Request } from "@/components/approvals/approvalItems";
+import type { Decided, DecidedPage, OrgId, Request } from "@/components/approvals/approvalItems";
 
 export const mock = {
   mutate: vi.fn(),
   /** By function name: the answer, or what gives it for the arguments (the same object for the same ones). */
   answers: new Map<string, unknown>(),
   listeners: new Set<() => void>(),
+  /** The language of the page, for a test that replaces the provider by `useWords`. */
+  locale: "en" as "ar" | "en",
 };
 
 /** `usePaginatedQuery` finds its answer under this name, and `useQueries` under the function's own. */
@@ -50,14 +52,17 @@ export async function convexReact() {
   };
 }
 
-export const useEnglish = () => ({
-  locale: "en",
-  isRtl: false,
-  t: (key: string) => (dictionaries.en as Record<string, string>)[key] ?? key,
+const wordsIn = (locale: "ar" | "en") => ({
+  locale,
+  isRtl: locale === "ar",
+  t: (key: string) => (dictionaries[locale] as Record<string, string>)[key] ?? key,
 });
+export const useEnglish = () => wordsIn("en");
+export const useWords = () => wordsIn(mock.locale);
 
 export const FEED = "approvalFeed:waiting";
-export const PRICES = "approvals:listPendingApprovals";
+export const DECIDED = "approvalFeed:decided";
+export const PRICES ="approvals:listPendingApprovals";
 export const REFUNDS = "retainedCreditRefunds:listRetainedCreditRefundApprovalQueue";
 export const BALANCES = "cashBalanceViews:listCashBalancePendingApprovals";
 export const EDITS = "vehicleEdits:listPending";
@@ -77,10 +82,31 @@ export const status = request("VEHICLE_STATUS", "s1", { requestType: "RESERVED",
 export const collection = request("COLLECTION", "l1", { requestType: "REFUND", customerName: "Huda", amount: 300 });
 export const noCosts = request("NO_COSTS", "a1", { applicationId: "a1" as Request["applicationId"], declarationVersion: 3, subject: "D-001042" });
 
+/** An answered request, with the time of its answer. */
+export const decided = (kind: Request["kind"], id: string, decidedAt: number, more: Partial<Decided> = {}): Decided => ({
+  kind,
+  id,
+  decidedAt,
+  askedAt: decidedAt - 3_600_000,
+  askedByName: "Dana",
+  decidedByName: "Rami",
+  outcome: "APPROVED",
+  currency: "JOD",
+  ...more,
+});
+/** A page of the history: the last one, wholly read, unless a test says otherwise. */
+export const pastPage = (items: Decided[], more: Partial<DecidedPage> = {}): DecidedPage => ({
+  items,
+  olderThan: null,
+  unreadKinds: [],
+  ...more,
+});
+
 /** What the server says before a test says otherwise. */
 export function resetAnswers() {
   mock.mutate.mockReset().mockResolvedValue(null);
   mock.answers.clear();
+  mock.locale = "en";
   mock.answers.set(PRICES, [{ _id: "p1", listPrice: 15000, vehicleVin: "VIN1" }]);
   mock.answers.set(REFUNDS, { page: [{ _id: "r1", method: "CASH" }], isDone: true, continueCursor: "" });
   mock.answers.set(BALANCES, { page: [{ approvalId: "b1", decisionMode: "MAY_DECIDE" }], isDone: true, continueCursor: "" });

@@ -19,16 +19,11 @@ interface ExpenseAssistantButtonProps {
   returnFocusTo?: () => HTMLElement | null;
 }
 
-/**
- * Entry to the expense assistant (SCRUM-1039). Placed exactly like the feedback
- * entry: an icon in the top bar from `md` up, a row in the menu drawer on phones,
- * never a floating button (SCRUM-612). Renders nothing unless the member may
- * create expenses and the assistant is on for their dealership.
- */
-export function ExpenseAssistantButton({ variant, permissions, onOpen, returnFocusTo }: ExpenseAssistantButtonProps) {
+/** The dashboard and phone menu share one conversation entry. */
+export function ExpenseAssistantButton({ variant, onOpen, returnFocusTo }: ExpenseAssistantButtonProps) {
   const { t } = useLanguage();
   const { activeOrgId } = useOrg();
-  const available = useExpenseAssistantAvailable(activeOrgId, permissions);
+  const available = useExpenseAssistantAvailable(activeOrgId);
   if (!available) return null;
 
   const label = t("ExpenseAssistantOpen");

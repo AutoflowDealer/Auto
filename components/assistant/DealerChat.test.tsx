@@ -1,0 +1,358 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import type { Id } from "@/convex/_generated/dataModel";
+import { LanguageProvider } from "@/components/providers/LanguageProvider";
+import { openExpenseAssistant, useExpenseAssistantState } from "./expenseAssistantStore";
+import { DealerChat } from "./DealerChat";
+
+const api = vi.hoisted(() => ({ send: vi.fn(), confirm: vi.fn(), push: vi.fn(), openExpense: vi.fn() }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: api.push }) }));
+vi.mock("convex/react", () => ({ useAction: () => api.send, useMutation: () => api.confirm }));
+let mounted: ReturnType<typeof render>;
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubGlobal("localStorage", { getItem: () => "en", setItem: vi.fn() });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  api.send.mockResolvedValue({ kind: "review", text: "Check Call Omar", proposalId: "p1" });
+  api.confirm.mockResolvedValue({ kind: "done", text: "Saved." });
+  mounted = render(
+    <LanguageProvider>
+      <DealerChat
+        orgId={"org1" as Id<"organizations">}
+        permissions={["create:tasks", "view:tasks", "create:expenses"]}
+        voice={false}
+        owner={false}
+        onExpenseForm={api.openExpense}
+      />
+    </LanguageProvider>,
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+function type(message: string) {
+  const field = screen.getByRole("textbox");
+  fireEvent.change(field, { target: { value: message } });
+  fireEvent.keyDown(field, { key: "Enter" });
+}
+test.each(["Financial review", "كشف الحساب"])("authorization changes clear private chat content %s", async text => {
+  api.send.mockResolvedValueOnce({kind:"review", text, proposalId:"private"});
+  type("pending expense 35 fuel");
+  await screen.findByText(text);
+  mounted.rerender(<LanguageProvider><DealerChat orgId={"org1" as Id<"organizations">}
+    permissions={["view:tasks"]} owner={false} voice={false} onExpenseForm={api.openExpense}/></LanguageProvider>);
+  expect(screen.queryByText(text)).toBeNull();
+  type("confirm");
+  expect(api.confirm).not.toHaveBeenCalled();
+});
+test("page mode keeps the command input focused when the original dialog closes", async () => {
+  const store = renderHook(() => useExpenseAssistantState());
+  act(() => openExpenseAssistant());
+  type("screen");
+  const panel = await screen.findByRole("dialog", { name: "Page controls" });
+  expect(panel.getAttribute("aria-modal")).toBe("false");
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox")));
+  expect(store.result.current.open).toBe(true);
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
+  expect(store.result.current.open).toBe(false);
+  expect(api.send).not.toHaveBeenCalled();
+});
+test("a repeated send cannot confirm a command, and approval is bound to the reviewed proposal", async () => {
+  type("Add task Call Omar");
+  const button = await screen.findByRole("button", { name: "Confirm" });
+  expect((button as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(button);
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", repeat: true });
+  expect(api.confirm).not.toHaveBeenCalled();
+  type("confirm");
+  await screen.findByText("Saved.");
+  expect(api.confirm).toHaveBeenCalledExactlyOnceWith({ orgId: "org1", proposalId: "p1", command: "confirm" });
+  expect(api.send).toHaveBeenCalledTimes(1);
+});
+test("a lost confirmation retains the same proposal and hides backend details", async () => {
+  api.confirm.mockRejectedValueOnce(new Error("private details"));
+  type("Add task Call Omar");
+  await screen.findByText("Check Call Omar");
+  type("confirm");
+  await screen.findByText(/couldn’t verify/);
+  expect(screen.queryByText(/private details/)).toBeNull();
+  type("confirm");
+  await screen.findByText("Saved.");
+  expect(api.confirm.mock.calls[1]).toEqual(api.confirm.mock.calls[0]);
+  expect(api.send).toHaveBeenCalledOnce();
+});
+test("help and unknown page names are local and respect navigation permissions", () => {
+  type("help");
+  expect(screen.queryByText(/Add customer Ali/)).toBeNull();
+  type("go to https://other.invalid/");
+  expect(api.send).not.toHaveBeenCalled();
+  expect(api.push).not.toHaveBeenCalled();
+});
+test("owner-only settings must not be reachable by a task-only employee", () => {
+  type("go to settings");
+  expect(api.push).not.toHaveBeenCalled();
+});
+test("a task-only employee can open team chat without invoking an AI action", () => {
+  type("افتح رسائل الفريق");
+  expect(api.push).toHaveBeenCalledExactlyOnceWith("/org1/messages");
+  expect(api.send).not.toHaveBeenCalled();
+});
+
+test("a lost list response can only retry the same confirmation", async () => {
+  api.send.mockResolvedValueOnce({ kind: "review", proposalId: "batch-1", text: "1. Fuel\n2. Rent", batch: true });
+  api.confirm.mockRejectedValueOnce(Error("lost"));
+  type("pending expense 10 fuel; pending expense 20 rent");
+  const button = await screen.findByRole("button", {name: "Confirm all"});
+  expect((button as HTMLButtonElement).disabled).toBe(true);
+  expect(api.confirm).not.toHaveBeenCalled();
+  type("confirm all");
+  await screen.findByText(/verify the result/);
+  type("confirm all");
+  await screen.findByText("Saved.");
+  expect(api.send).toHaveBeenCalledOnce();
+  expect(api.confirm).toHaveBeenCalledTimes(2);
+  expect(api.confirm.mock.calls[0]).toEqual(api.confirm.mock.calls[1]);
+  expect(api.confirm.mock.calls[1][0].proposalId).toBe("batch-1");
+});
+
+test("a lost cancellation cannot turn into an approval", async () => {
+  api.send.mockResolvedValueOnce({ kind: "review", proposalId: "list", text: "Check list", batch: true });
+  api.confirm.mockRejectedValueOnce(Error("lost")).mockResolvedValueOnce({kind:"cancelled", text:"List cancelled"});
+  type("pending expense 10 fuel; pending expense 20 rent");
+  await screen.findByText("Check list");
+  fireEvent.click(screen.getByRole("button", {name:"Cancel"}));
+  await screen.findByText(/Cancellation not verified/);
+  type("confirm all");
+  expect(api.confirm).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", {name:"Cancel"}));
+  await screen.findByText("List cancelled");
+  expect(api.confirm.mock.calls[0]).toEqual(api.confirm.mock.calls[1]);
+});
+
+test.each(["ألغي", "أَلْغِ", "change title to Omar"])("an uncertain %s must not offer approval", async command => {
+  api.confirm.mockRejectedValueOnce(Error("lost"));
+  type("add task Call Omar");
+  await screen.findByText("Check Call Omar");
+  type(command);
+  await screen.findByText(/Retry Cancel only/);
+  type("confirm");
+  expect(api.confirm).toHaveBeenCalledOnce();
+});
+
+test("a lost first reply keeps the request identity until the review arrives", async () => {
+  api.send.mockRejectedValueOnce(Error("lost"));
+  type("add task Call Omar");
+  await screen.findByText(/couldn’t verify/);
+  type("add task Call Omar");
+  await screen.findByText("Check Call Omar");
+  expect(api.send.mock.calls[0][0].requestId).toBeTruthy();
+  expect(api.send.mock.calls[1]).toEqual(api.send.mock.calls[0]);
+});
+
+test("a slow send retains its identifier until the original review arrives", async () => {
+  api.send.mockResolvedValueOnce({kind:"processing",text:"Still working"});
+  type("pending expense 35 fuel");
+  await screen.findByText("Still working");
+  type("pending expense 35 fuel");
+  await screen.findByText("Check Call Omar");
+  expect(api.send.mock.calls[1]).toEqual(api.send.mock.calls[0]);
+});
+
+test("a different message needs explicit abandonment while extraction is unresolved", async () => {
+  api.send.mockResolvedValueOnce({kind:"processing",text:"Waiting"});
+  type("pending expense 35 fuel");
+  await screen.findByText("Waiting");
+  fireEvent.click(screen.getByRole("button", {name:"Detailed expense form"}));
+  expect(api.openExpense).not.toHaveBeenCalled();
+  type("pending expense 36 fuel");
+  expect(api.send).toHaveBeenCalledOnce();
+  type("Cancel");
+  type("pending expense 36 fuel");
+  await screen.findByText("Check Call Omar");
+  expect(api.send).toHaveBeenCalledTimes(2);
+  expect(api.send.mock.calls[1][0].requestId).not.toBe(api.send.mock.calls[0][0].requestId);
+});
+
+test("the microphone remains discoverable without a configured speech service or local language pack", async () => {
+  const record = screen.getByRole("button", { name: "Record" });
+  fireEvent.click(record);
+  expect(await screen.findByText(/recording is unavailable in this browser/i)).toBeTruthy();
+  expect(api.send).not.toHaveBeenCalled();
+  expect(screen.getByRole("textbox").hasAttribute("readonly")).toBe(false);
+});
+
+test("a recorded Arabic command on an English screen stays editable until Send", async () => {
+  const nativeStart = vi.fn();
+  vi.stubGlobal("SpeechRecognition", class {
+    static async available() { return "available"; }
+    get processLocally() { return true; }
+    set processLocally(_local: boolean) { /* already local */ }
+    start = nativeStart;
+  });
+  const release = vi.fn();
+  const terminate = vi.fn();
+  const transcribed = vi.fn();
+  stubRecorder(release);
+  vi.stubGlobal("OfflineAudioContext", class {
+    async decodeAudioData() {
+      return { duration: 1, getChannelData: () => new Float32Array(16000).fill(0.2) };
+    }
+  });
+  vi.stubGlobal("Worker", class {
+    onmessage?: (message: {data: unknown}) => void;
+    terminate = terminate;
+    postMessage({ language }: {language: string}) {
+      transcribed(language);
+      this.onmessage?.({ data: { kind: "ready" } });
+      this.onmessage?.({ data: { kind: "result", text: "مهامي." } });
+    }
+  });
+  const language = screen.getByRole("combobox", { name: "Spoken language" });
+  await act(async () => { fireEvent.change(language, { target: { value: "ar" } }); });
+  fireEvent.click(screen.getByRole("button", { name: "Record" }));
+  const stop = await screen.findByRole("button", { name: "Stop" });
+  expect(language.hasAttribute("disabled")).toBe(true);
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  expect(api.send).not.toHaveBeenCalled();
+  fireEvent.click(stop);
+  await screen.findByDisplayValue("مهامي");
+  expect(transcribed).toHaveBeenCalledExactlyOnceWith("ar");
+  expect(nativeStart).not.toHaveBeenCalled();
+  expect(release).toHaveBeenCalledOnce();
+  expect(terminate).toHaveBeenCalledOnce();
+  expect(api.send).not.toHaveBeenCalled();
+  expect(api.confirm).not.toHaveBeenCalled();
+  type("my tasks");
+  await waitFor(() => expect(api.send).toHaveBeenCalledOnce());
+  expect(api.send.mock.calls[0][0].message).toBe("my tasks");
+});
+
+test("microphone denial leaves the draft intact and offers a retry", async () => {
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    mediaDevices: {getUserMedia: async () => { throw new DOMException("denied", "NotAllowedError"); }},
+  });
+  vi.stubGlobal("MediaRecorder", class {});
+  vi.stubGlobal("OfflineAudioContext", class {});
+  vi.stubGlobal("Worker", class {});
+  fireEvent.change(screen.getByRole("textbox"), {target: {value: "draft"}});
+  fireEvent.click(screen.getByRole("button", {name: "Record"}));
+  await screen.findByText(/Allow microphone access/);
+  expect(screen.getByDisplayValue("draft").hasAttribute("readonly")).toBe(false);
+  expect(screen.getByRole("button", {name: "Record"}).hasAttribute("disabled")).toBe(false);
+  expect(api.send).not.toHaveBeenCalled();
+});
+
+function stubRecorder(release: () => void) {
+  vi.stubGlobal("navigator", {
+    ...navigator,
+    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: release }] }) },
+  });
+  vi.stubGlobal("MediaRecorder", class {
+    static isTypeSupported() { return true; }
+    state = "recording";
+    mimeType = "audio/webm";
+    ondataavailable?: (event: { data: Blob }) => void;
+    onstop?: () => void;
+    start() {}
+    stop() {
+      this.state = "inactive";
+      this.ondataavailable?.({ data: new Blob(["audio"]) });
+      this.onstop?.();
+    }
+  });
+}
+
+test("late native discovery keeps the selected server label through Stop and both paths review spoken reads", async () => {
+  let ready!: (value: string) => void;
+  const discovery = new Promise<string>((resolve) => { ready = resolve; });
+  let attempts = 0;
+  vi.stubGlobal("SpeechRecognition", class {
+    static available() { return discovery; }
+    get processLocally() { return true; }
+    set processLocally(_local: boolean) { /* already local */ }
+    onresult?: (event: {results: {transcript: string}[][]}) => void;
+    onerror?: () => void;
+    start() { attempts++; }
+    stop() {
+      if (attempts === 1) this.onerror?.();
+      else this.onresult?.({results: [[{transcript: "My tasks."}]]});
+    }
+    abort() {}
+  });
+  stubRecorder(vi.fn());
+  const configure = (voice: boolean) => mounted.rerender(<LanguageProvider><DealerChat orgId={"org2" as Id<"organizations">}
+    permissions={["view:tasks"]} voice={voice} owner={false} onExpenseForm={api.openExpense} /></LanguageProvider>);
+  configure(true);
+  api.send.mockResolvedValueOnce({status: "ready", text: "Tasks."});
+  const language = screen.getByRole("combobox", {name: "Spoken language"});
+  fireEvent.change(language, {target: {value: "service"}});
+  fireEvent.click(screen.getByRole("button", {name: "Record"}));
+  const stop = await screen.findByRole("button", {name: "Stop"});
+  await act(async () => { ready("available"); });
+  expect(screen.getByDisplayValue("Server transcription")).toBe(language);
+  expect(api.send).not.toHaveBeenCalled();
+  fireEvent.click(stop);
+  const draft = await screen.findByDisplayValue("Tasks");
+  expect(api.send).toHaveBeenCalledOnce();
+  expect(api.send.mock.calls[0][0].mimeType).toBe("audio/webm");
+  expect(screen.getByDisplayValue("Server transcription")).toBe(language);
+  configure(false);
+  fireEvent.change(draft, {target: {value: ""}});
+  for (const attempt of [1, 2]) {
+    fireEvent.click(screen.getByRole("button", {name: "Record"}));
+    if (attempt === 1) configure(true);
+    expect(screen.getByDisplayValue("English")).toBe(language);
+    fireEvent.click(await screen.findByRole("button", {name: "Stop"}));
+    if (attempt === 1) await screen.findByText(/Couldn’t transcribe/);
+  }
+  await screen.findByDisplayValue("My tasks");
+  expect(api.send).toHaveBeenCalledOnce();
+  fireEvent.change(language, {target: {value: "service"}});
+  api.send.mockResolvedValueOnce({status: "ready", text: "Tasks."});
+  fireEvent.click(screen.getByRole("button", {name: "Record"}));
+  fireEvent.keyDown(draft, {key: "Enter"});
+  expect(api.send).toHaveBeenCalledOnce();
+  fireEvent.click(await screen.findByRole("button", {name: "Stop"}));
+  await screen.findByDisplayValue("My tasks Tasks.");
+  expect(api.send).toHaveBeenCalledTimes(2);
+  expect(api.confirm).not.toHaveBeenCalled();
+});
+
+test.each([false, true])("withdrawal invalidates conversion and consent, changed permissions = %s", async (changed) => {
+  stubRecorder(vi.fn());
+  let finish!: (audio: ArrayBuffer) => void;
+  const pending = new Promise<ArrayBuffer>((resolve) => { finish = resolve; });
+  const convert = vi.spyOn(Blob.prototype, "arrayBuffer").mockReturnValueOnce(pending);
+  const renderVoice = (voice: boolean, restricted = false) => mounted.rerender(<LanguageProvider>
+    <DealerChat orgId={"org1" as Id<"organizations">} voice={voice} owner={false}
+      permissions={restricted ? ["view:tasks"] : ["create:tasks", "view:tasks", "create:expenses"]} onExpenseForm={api.openExpense} />
+  </LanguageProvider>);
+  try {
+    renderVoice(true);
+    fireEvent.change(screen.getByRole("textbox"), {target: {value: "draft"}});
+    fireEvent.change(screen.getByRole("combobox"), {target: {value: "service"}});
+    fireEvent.click(screen.getByRole("button", {name: "Record"}));
+    fireEvent.click(await screen.findByRole("button", {name: "Stop"}));
+    expect(convert).toHaveBeenCalledOnce();
+    renderVoice(false, changed);
+    expect(screen.queryByText("Server transcription")).toBeNull();
+    renderVoice(true);
+    expect(screen.getByDisplayValue("English")).toBeTruthy();
+    await act(async () => { finish(new ArrayBuffer(10)); });
+    const field = screen.getByRole<HTMLTextAreaElement>("textbox");
+    expect(field.value).toBe(changed ? "" : "draft");
+    expect(field.readOnly).toBe(false);
+    expect(api.send).not.toHaveBeenCalled();
+  } finally {
+    convert.mockRestore();
+  }
+});

@@ -27,6 +27,7 @@ export const adAttributionSourceValidator = v.union(
   v.literal("leadgen"),
   v.literal("messenger"),
   v.literal("instagram"),
+  v.literal("whatsapp"),
 );
 
 /** Stored on `leads.adAttribution`. Optional on the lead, so no migration is needed. */
@@ -66,6 +67,55 @@ export const pendingAdAccountValidator = v.object({
   currency: v.string(),
 });
 
+/** What one complete check counted. */
+export const adOwnershipCountFields = {
+  oursCount: v.number(),
+  notOursCount: v.number(),
+  unknownCount: v.number(),
+  unknownAdIds: v.array(v.string()),
+};
+
+/**
+ * S3a: the last complete ownership check of one ad account. Ids of `unknown` ads only (bounded, with
+ * the true count); an ad that is not ours leaves nothing but its place in `notOursCount`.
+ * `generation` and `identityVersion` are what it ran under; a different current pair makes it out of date.
+ */
+export const adOwnershipCheckValidator = v.object({
+  ...adOwnershipCountFields,
+  checkedAt: v.number(),
+  revision: v.optional(v.number()),
+  generation: v.number(),
+  identityVersion: v.number(),
+});
+
+/** S3a: the last check that could not be completed. It stores no counts and leaves the earlier result. */
+export const adOwnershipFailureValidator = v.object({
+  reasonCode: v.string(),
+  at: v.number(),
+  generation: v.number(),
+  identityVersion: v.number(),
+});
+
+export const signalKind = v.union(
+  v.literal("qualifiedCost"), v.literal("qualification"), v.literal("expensive"), v.literal("efficient"),
+);
+export const signalCopy = v.object({ en: v.string(), ar: v.string() });
+export const adDetail = v.object({
+  adId: v.string(), metaCampaignId: v.string(), spendMinor: v.number(),
+  settings: v.record(v.string(), v.string()),
+  metrics: v.record(v.string(), v.number()),
+  events: v.record(v.string(), v.number()),
+  platforms: v.array(v.object({ name: v.string(), spendMinor: v.number(),
+    impressions: v.optional(v.number()), clicks: v.optional(v.number()), starts: v.optional(v.number()) })),
+});
+
+export const signalEvidence = v.object({
+  campaignId: v.id("adCampaigns"), kind: signalKind,
+  value: v.number(), average: v.number(), count: v.number(), since: v.string(), until: v.string(),
+  copy: v.optional(signalCopy),
+  experiment: v.optional(v.union(v.literal("model"), v.literal("appointment"), v.literal("quote"))),
+});
+
 export const adsTables = {
   // S2: one row per org. `ciphertext`/`iv` are the AES-GCM sealed token (domain-separated key and
   // AAD, convex/ads/metaAdsCrypto.ts); no plaintext is ever stored. `generation` fences every async
@@ -73,6 +123,11 @@ export const adsTables = {
   metaAdConnections: defineTable({
     orgId: v.id("organizations"),
     generation: v.number(),
+    // One bounded daily snapshot, invalidated by a new connection or identity.
+    dailyAdvice: v.optional(v.object({
+      day: v.string(), generation: v.number(), identityVersion: v.number(), startedAt: v.number(),
+      items: v.array(signalEvidence), attempts: v.number(),
+    })),
     status: metaAdConnectionStatusValidator,
     reasonCode: v.optional(v.string()),
     ciphertext: v.optional(v.string()),
@@ -81,8 +136,18 @@ export const adsTables = {
     pendingAccounts: v.array(pendingAdAccountValidator),
     connectedAt: v.optional(v.number()),
     lastCheckedAt: v.optional(v.number()),
+    // S3a: the Page (and optionally Instagram account) the owner confirmed as the dealership's. The
+    // version moves on every change of either and never goes back, so an older check is recognisable.
+    identityPageId: v.optional(v.string()),
+    identityInstagramId: v.optional(v.string()),
+    identityVersion: v.optional(v.number()),
+    // S3a: the last check that was started, for the cooldown.
+    ownershipCheckStartedAt: v.optional(v.number()),
+    ownershipCheckIdentityVersion: v.optional(v.number()),
     updatedAt: v.number(),
-  }).index("by_org", ["orgId"]),
+  })
+    .index("by_org", ["orgId"])
+    .index("by_identityPageId", ["identityPageId"]),
 
   metaAdAccounts: defineTable({
     orgId: v.id("organizations"),
@@ -94,9 +159,30 @@ export const adsTables = {
     // kept apart from our connection status. Both optional so S1 rows stay valid.
     reasonCode: v.optional(v.string()),
     metaAccountStatus: v.optional(v.number()),
+    selectionVersion: v.optional(v.number()),
     // D9: spend and leads keep separate freshness clocks; each moves only on a successful sync.
     lastSpendSyncAt: v.optional(v.number()),
+    lastSpendAttemptStartedAt: v.optional(v.number()),
+    details: v.optional(v.array(adDetail)),
+    spendWindow: v.optional(v.object({
+      since: v.string(), until: v.string(), currency: v.string(), generation: v.number(), identityVersion: v.number(),
+      selectionVersion: v.number(),
+    })),
+    spendFailure: v.optional(v.object({
+      reason: v.string(), at: v.number(), generation: v.number(), identityVersion: v.number(), selectionVersion: v.number(),
+    })),
+    spendAttribution: v.optional(v.object({
+      mappingComplete: v.boolean(),
+      timeZone: v.string(),
+      trackingSince: v.string(),
+      ads: v.array(v.object({ adId: v.string(), campaignId: v.id("adCampaigns") })),
+      ownedAdIds: v.optional(v.array(v.string())),
+      ownedAdsComplete: v.optional(v.boolean()),
+      ownershipRevision: v.optional(v.number()),
+    })),
     lastLeadsSyncAt: v.optional(v.number()),
+    ownershipCheck: v.optional(adOwnershipCheckValidator),
+    ownershipFailure: v.optional(adOwnershipFailureValidator),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -127,6 +213,7 @@ export const adsTables = {
     spendMinor: v.number(),
     currency: v.string(),
     metaLeads: v.number(),
+    conversations: v.optional(v.number()),
     fetchedAt: v.number(),
   })
     .index("by_org", ["orgId"])

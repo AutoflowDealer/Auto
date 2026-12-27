@@ -64,27 +64,37 @@ export const saveDraft = mutation({
       currentStep: args.currentStep,
       wizardData: args.wizardData,
       selectedCustomerId: args.selectedCustomerId,
-      savedAt: Date.now(),
+      // Two saves in the same millisecond must still be distinguishable by cleanup.
+      savedAt: Math.max(Date.now(), (existing?.savedAt ?? 0) + 1),
     };
 
     if (existing) {
       await ctx.db.patch(existing._id, data);
-    } else {
-      await ctx.db.insert("wizardDrafts", data);
+      return { id: existing._id, savedAt: data.savedAt };
     }
+    const id = await ctx.db.insert("wizardDrafts", data);
+    return { id, savedAt: data.savedAt };
   },
 });
 
 export const clearDraft = mutation({
-  args: { orgId: v.id("organizations") },
+  args: {
+    orgId: v.id("organizations"),
+    expected: v.optional(v.object({ id: v.id("wizardDrafts"), savedAt: v.number() })),
+  },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId);
     const existing = await ctx.db
       .query("wizardDrafts")
       .withIndex("by_org_user", (q) => q.eq("orgId", args.orgId).eq("userId", user._id))
       .first();
-    if (existing) {
+    if (args.expected) {
+      if (!existing) return "cleared" as const;
+      if (args.expected.id !== existing._id || args.expected.savedAt !== existing.savedAt) return "changed" as const;
+      await requireOwnedRow(ctx, args.orgId, "wizardDrafts", args.expected.id);
       await ctx.db.delete(existing._id);
+      return "cleared" as const;
     }
+    if (existing) await ctx.db.delete(existing._id);
   },
 });

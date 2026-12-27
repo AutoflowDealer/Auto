@@ -12,20 +12,17 @@
 import { v } from "convex/values";
 import { query, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
-import { vehicleCreatedAt } from "./aggregates";
-import { LEAD_STAGES } from "./constants";
 import { pendingDepositResolution } from "./domains/deal";
 import { toThousandths } from "./utils/dashboardExpenseSummary";
 import { financierDisplay } from "./utils/financierDisplay";
-import { ACTIVE_LEADS_CAP } from "./utils/leadStageHelpers";
-import { calendarDateInTimeZone, getOrgTimeZone, startOfCalendarDateInZone } from "./utils/orgBusinessDay";
+import { readOpenLeads } from "./utils/leadStageHelpers";
+import { calendarDateInTimeZone, getOrgTimeZone, resolveOrgTimeZone, startOfCalendarDateInZone } from "./utils/orgBusinessDay";
 import { PERMISSIONS } from "./utils/permissions";
 import { createOrgUserReader, requireTenantAuth } from "./utils/tenancy";
-import { AGED_STOCK_DAYS } from "./utils/vehicleAgingRead";
+import { AGED_STOCK_DAYS, daysInStockReader } from "./utils/vehicleAgingRead";
 import { applicationReason, type DealReason } from "../lib/deals/applicationReason";
-import { daysSinceLeadActivity, isStaleLead } from "../lib/leads/staleLead";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
+import { leadWork } from "./utils/leadActivity";
+import { daysSinceLeadActivity, isStaleLead, quietAt } from "../lib/leads/staleLead";
 
 export const SOLD_CARS_PER_MONTH_CAP = 200;
 /**
@@ -41,8 +38,6 @@ export const WAITING_ITEMS_CAP = 100;
 /** AVAILABLE rows read, soft-deleted ones included. */
 export const AVAILABLE_VEHICLES_CAP = 1000;
 export const AGING_LOOKAHEAD_DAYS = 21;
-
-const ACTIVE_LEAD_STAGES = LEAD_STAGES.filter((stage) => stage !== "WON" && stage !== "LOST");
 
 const nullableString = v.union(v.string(), v.null());
 const nullableNumber = v.union(v.number(), v.null());
@@ -282,24 +277,6 @@ export const waitingDeals = query({
   },
 });
 
-async function activeLeads(ctx: QueryCtx, orgId: Id<"organizations">) {
-  const rows: Doc<"leads">[] = [];
-  let complete = true;
-  for (const stage of ACTIVE_LEAD_STAGES) {
-    const remaining = ACTIVE_LEADS_CAP - rows.length;
-    const read = await ctx.db
-      .query("leads")
-      .withIndex("by_org_stage", (q) => q.eq("orgId", orgId).eq("stage", stage))
-      .take(remaining + 1);
-    rows.push(...read.slice(0, remaining));
-    if (read.length > remaining) {
-      complete = false;
-      break;
-    }
-  }
-  return { rows: rows.filter((lead) => !lead.isDeleted), complete };
-}
-
 export const quietLeads = query({
   args: clockedArgs,
   returns: v.object({
@@ -307,20 +284,32 @@ export const quietLeads = query({
     quietCount: v.number(),
     unassignedQuietCount: v.number(),
     longestQuietDays: nullableNumber,
+    nextQuietAt: v.optional(v.number()),
     complete: v.boolean(),
   }),
   handler: async (ctx, args) => {
     await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_LEADS]);
-    const { rows, complete } = await activeLeads(ctx, args.orgId);
+    const { rows, complete } = await readOpenLeads(ctx, args.orgId);
     const now = Date.now();
-    const quiet = rows.filter((lead) => isStaleLead(lead, now));
+    let quietCount = 0;
+    let unassignedQuietCount = 0;
+    let longestQuietDays = 0;
+    let nextQuietAt: number | undefined;
+    for (const lead of rows) {
+      const { workedAt } = leadWork(lead);
+      if (isStaleLead({ stage: lead.stage, workedAt }, now)) {
+        quietCount++;
+        if (!lead.assignedUserId) unassignedQuietCount++;
+        longestQuietDays = Math.max(longestQuietDays, daysSinceLeadActivity(workedAt, now));
+      } else {
+        const at = quietAt(workedAt);
+        if (nextQuietAt === undefined || at < nextQuietAt) nextQuietAt = at;
+      }
+    }
     return {
-      activeCount: rows.length,
-      quietCount: quiet.length,
-      unassignedQuietCount: quiet.filter((lead) => !lead.assignedUserId).length,
-      longestQuietDays: quiet.length
-        ? Math.max(...quiet.map((lead) => daysSinceLeadActivity(lead, now)))
-        : null,
+      activeCount: rows.length, quietCount, unassignedQuietCount,
+      longestQuietDays: quietCount ? longestQuietDays : null,
+      ...(nextQuietAt !== undefined ? { nextQuietAt } : {}),
       complete,
     };
   },
@@ -345,6 +334,7 @@ export const agingStock = query({
     availableCount: v.number(),
     cars: v.array(v.object({ vehicleId: v.id("vehicles"), ...vehicleFields, ageDays: v.number() })),
     agedCount: v.number(),
+    thresholdDateUtc: nullableNumber,
     askingTotal: nullableNumber,
     pricedCount: v.number(),
     currency: v.string(),
@@ -358,22 +348,29 @@ export const agingStock = query({
       .take(AVAILABLE_VEHICLES_CAP + 1);
     const complete = read.length <= AVAILABLE_VEHICLES_CAP;
     const available = read.slice(0, AVAILABLE_VEHICLES_CAP).filter((vehicle) => !vehicle.isDeleted);
-    const now = Date.now();
-    // Same timestamp and floored days as the ageing histogram (utils/vehicleAgingRead.ts).
-    const listed = available
-      .map((vehicle) => ({
-        vehicle,
-        ageDays: Math.max(0, Math.floor((now - vehicleCreatedAt(vehicle)) / DAY_MS)),
-      }))
-      .filter(({ ageDays }) => ageDays + AGING_LOOKAHEAD_DAYS >= AGED_STOCK_DAYS)
-      .sort((a, b) => b.ageDays - a.ageDays);
-
-    // The schema requires a number, so "no asking price" is stored as zero or less.
-    const prices = listed.map(({ vehicle }) => vehicle.sellingPrice).filter((price) => price > 0);
     const settings = await ctx.db
       .query("orgSettings")
       .withIndex("by_org", (q) => q.eq("orgId", args.orgId))
       .unique();
+    const timeZone = resolveOrgTimeZone(settings?.timezone);
+    const stockOf = daysInStockReader(timeZone);
+    const listed = available
+      .flatMap((vehicle) => {
+        const stock = stockOf(vehicle);
+        if (!stock || stock.days + AGING_LOOKAHEAD_DAYS < AGED_STOCK_DAYS) return [];
+        return [{ vehicle, ageDays: stock.days }];
+      })
+      .sort((a, b) => b.ageDays - a.ageDays);
+
+    // A date for display, not an instant. Calendar days can be 23 or 25 hours long.
+    const youngest = listed.at(-1)?.ageDays;
+    const { year, month, day } = calendarDateInTimeZone(timeZone, Date.now());
+    const thresholdDateUtc = complete && youngest !== undefined && youngest < AGED_STOCK_DAYS
+      ? Date.UTC(year, month - 1, day + AGED_STOCK_DAYS - youngest)
+      : null;
+
+    // The schema requires a number, so "no asking price" is stored as zero or less.
+    const prices = listed.map(({ vehicle }) => vehicle.sellingPrice).filter((price) => price > 0);
 
     return {
       availableCount: available.length,
@@ -385,6 +382,7 @@ export const agingStock = query({
         ageDays,
       })),
       agedCount: listed.filter(({ ageDays }) => ageDays >= AGED_STOCK_DAYS).length,
+      thresholdDateUtc,
       askingTotal: complete && prices.length === listed.length ? exactTotal(prices) : null,
       pricedCount: prices.length,
       currency: settings?.currency ?? "JOD",

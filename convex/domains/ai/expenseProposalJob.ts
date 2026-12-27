@@ -1,3 +1,5 @@
+import { isSystemOwnerRole, PERMISSIONS } from "../../utils/permissions";
+import { activeEmployee, billAmount, currencyMatches, permitsPaidExtraction } from "./assistantScope";
 import type { Infer } from "convex/values";
 import type { Id } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
@@ -7,7 +9,7 @@ import { anthropicExpenseProvider } from "./anthropicAdapter";
 import { openSealedKey } from "./draftLifecycle";
 import { decideExpenseProposal } from "./expenseProposal";
 import { buildExpenseUserMessage, EXPENSE_SYSTEM_PROMPT } from "./expenseProposalPrompt";
-import { dealershipToday } from "./expenseProposalRequest";
+import { dealershipToday, proposalCurrency } from "./expenseProposalRequest";
 import type { expenseJobValidator, StoredExpenseOutcome } from "./expenseProposalValidators";
 import { readSealedProviderKey } from "./keyStore";
 import type { ExpenseProvider } from "./provider";
@@ -17,15 +19,19 @@ export type ExpenseJob = Infer<typeof expenseJobValidator>;
 
 /**
  * Everything the job needs. It re-checks that the row is still pending, the organization's state,
- * the AI switches and the stored key; a refusal means the action makes no provider call. It does NOT
- * re-check the requester's membership or create:expenses: that permission is checked when the request
- * is made and again when the result is read. Returns the ENCRYPTED key; only an internal query
- * may call this. Of the dealership it returns only today's date.
+ * the AI switches and the stored key, and the current requester's membership and permission. A scheduled
+ * worker has no inherited user identity. Only the encrypted key is returned.
  */
 export async function loadExpenseJobData(ctx: QueryCtx, proposalId: Id<"aiAssistantProposals">): Promise<ExpenseJob> {
   const row = await ctx.db.get(proposalId);
   if (row?.status !== "pending") return { ok: false, reason: "not_pending" };
 
+  if(!permitsPaidExtraction(row.message) || !row.requestCurrency || !currencyMatches(row.message, row.requestCurrency) ||
+    row.requestCurrency !== await proposalCurrency(ctx, row.orgId))return {ok:false,reason:"not_enabled"};
+  const member=await ctx.db.query("memberships").withIndex("by_org_user",q=>q.eq("orgId",row.orgId).eq("userId",row.requestedBy)).unique();
+  if(!member)return {ok:false,reason:"not_enabled"};
+  const [user,role]=await Promise.all([ctx.db.get(row.requestedBy),ctx.db.get(member.roleId)]);
+  if(!user||!role||!activeEmployee(member,role,user)||(!isSystemOwnerRole(role)&&!role.permissions.includes(PERMISSIONS.CREATE_EXPENSES)))return {ok:false,reason:"not_enabled"};
   const org = await ctx.db.get(row.orgId);
   if (!org || org.suspended || org.deletionRequestedAt !== undefined || org.destructivePurgeStartedAt !== undefined) {
     return { ok: false, reason: "org_unavailable" };
@@ -51,6 +57,7 @@ export async function runExpenseProposalJob(args: {
   masterKey?: string;
   provider?: ExpenseProvider;
 }): Promise<StoredExpenseOutcome> {
+  if (!permitsPaidExtraction(args.job.message)) return { status: "failed", failureReason: "invalid_output" };
   // The sink is checked first: a sunk deployment never opens the stored key.
   if (sinkEgress("ai", "aiAssistant.generateExpenseProposal")) return { status: "failed", failureReason: "egress_sunk" };
   let apiKey: string;
@@ -70,7 +77,10 @@ export async function runExpenseProposalJob(args: {
     if (!result.ok) return { status: "failed", failureReason: result.reason };
     const usage = { model: result.model, inputTokens: result.inputTokens, outputTokens: result.outputTokens };
     const decision = decideExpenseProposal(result.text, args.job.today);
-    if (decision.kind === "proposal") return { status: "ready", proposal: decision.proposal, ...usage };
+    if (decision.kind === "proposal") {
+      if (decision.proposal.amount !== billAmount(args.job.message)) return { status: "not_understood", ...usage };
+      return { status: "ready", proposal: decision.proposal, ...usage };
+    }
     return { status: decision.kind, ...usage };
   } catch (error) {
     logErrorClass("AI assistant run failed", error);

@@ -1,13 +1,34 @@
-import { MutationCtx } from "../_generated/server";
-import { Id } from "../_generated/dataModel";
+import { MutationCtx, type QueryCtx } from "../_generated/server";
+import { type Doc, Id } from "../_generated/dataModel";
 import { LEAD_STAGES, LeadStage } from "../constants";
 import { describeLeadFieldValue, recordLeadActivity } from "./leadActivity";
 import { requireAuth } from "./tenancy";
+import { inTurn, readBoundedStream } from "./transactionReadHeadroom";
 
 const stageIndex = (stage: LeadStage) => LEAD_STAGES.indexOf(stage);
 
 /** Rows read across all active stages, soft-deleted ones included. */
 export const ACTIVE_LEADS_CAP = 2000;
+
+const OPEN_STAGES = LEAD_STAGES.filter((stage) => stage !== "WON" && stage !== "LOST");
+
+/** Open leads within the caller's remaining transaction read budget. */
+export async function readOpenLeads(ctx: QueryCtx, orgId: Id<"organizations">) {
+  const rows: Doc<"leads">[] = [];
+  let complete = true;
+  await inTurn(OPEN_STAGES, async (stage) => {
+    if (!complete) return;
+    const remaining = ACTIVE_LEADS_CAP - rows.length;
+    const read = await readBoundedStream(
+      ctx,
+      ctx.db.query("leads").withIndex("by_org_stage", (q) => q.eq("orgId", orgId).eq("stage", stage)),
+      remaining
+    );
+    rows.push(...read.docs.slice(0, remaining));
+    complete = !read.outOfHeadroom && read.docs.length <= remaining;
+  });
+  return { rows: rows.filter((lead) => !lead.isDeleted), complete };
+}
 
 /** Pins the car a social conversation was matched to on a lead that has none. The caller checks permission. */
 export async function attachVehicleToLead(ctx: MutationCtx, leadId: Id<"leads">, vehicleId: Id<"vehicles">) {

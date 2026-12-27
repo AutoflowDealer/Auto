@@ -2,7 +2,7 @@ import { ConvexError } from "convex/values";
 import { httpRouter } from "convex/server";
 import { httpAction, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { collectTextParts, senderMessageText } from "./utils/metaText";
+import { collectTextParts, facebookMessageMediaId, messagingAdId, metaMessageText, senderMessageText, whatsAppAdId } from "./utils/metaText";
 import { Webhook } from "svix";
 import { Id } from "./_generated/dataModel";
 import { getValidatedEnv } from "./utils/env";
@@ -248,31 +248,6 @@ function facebookMediaIdFromFeedValue(value: unknown): string | undefined {
     optionalString(record.reel_id) ??
     optionalString(record.media_id) ??
     optionalString(record.object_id)
-  );
-}
-
-function metaMessageText(messagingEvent: unknown): string | undefined {
-  if (!messagingEvent || typeof messagingEvent !== "object") return undefined;
-  const event = messagingEvent as Record<string, unknown>;
-  const message = event.message as Record<string, unknown> | undefined;
-  const parts = collectTextParts(message);
-  collectTextParts(event.referral, parts);
-  return optionalString(parts.join(" "));
-}
-
-function facebookMessageMediaId(messagingEvent: unknown): string | undefined {
-  if (!messagingEvent || typeof messagingEvent !== "object") return undefined;
-  const event = messagingEvent as Record<string, unknown>;
-  const message = event.message as Record<string, unknown> | undefined;
-  const referral = (message?.referral ?? event.referral) as
-    | Record<string, unknown>
-    | undefined;
-  return (
-    optionalString(referral?.post_id) ??
-    optionalString(referral?.video_id) ??
-    optionalString(referral?.reel_id) ??
-    optionalString(referral?.media_id) ??
-    optionalString(referral?.object_id)
   );
 }
 
@@ -754,6 +729,7 @@ http.route({
 });
 
 type WhatsAppMessage = {
+  adId?: string;
   messageId?: string;
   senderPhone?: string;
   senderName?: string;
@@ -770,6 +746,7 @@ function parseWhatsAppMessage(message: Record<string, unknown>, contacts: Record
 
   return {
     messageId: optionalMetaId(message.id),
+    adId: whatsAppAdId(message),
     senderPhone,
     senderName: optionalString(profile?.name),
     messageText: optionalString(message.type) === "text" ? optionalString(textPayload?.body) : undefined,
@@ -828,6 +805,7 @@ http.route({
           senderPhone: message.senderPhone,
           senderName: message.senderName,
           messageText: message.messageText,
+          adId: message.adId,
         });
       },
     });
@@ -1332,6 +1310,7 @@ http.route({
               senderInstagramId: senderId,
               text: messageText,
               senderText: senderMessageText(messagingEvent),
+              adId: messagingAdId(messagingEvent),
             },
           );
           if (result?.shouldAutoReply && result.replyText) {
@@ -1778,6 +1757,7 @@ http.route({
               senderFacebookId: senderId,
               text: messageText,
               senderText: senderMessageText(messagingEvent),
+              adId: messagingAdId(messagingEvent),
               mediaId,
               sourceSurface,
             },

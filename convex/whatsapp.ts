@@ -1,3 +1,4 @@
+import { firstMetaTouch } from "./ads/metaLeadAttribution";
 import { v } from "convex/values";
 import { internalQuery, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
@@ -58,6 +59,7 @@ export const handleIncomingMessage = internalMutation({
     senderPhone: v.string(),
     senderName: v.optional(v.string()),
     messageText: v.optional(v.string()),
+    adId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const { orgId, senderPhone, senderName, messageText } = args;
@@ -101,6 +103,7 @@ export const handleIncomingMessage = internalMutation({
         customerId: customer._id,
         assignedUserId,
         source: "WhatsApp",
+        adAttribution: firstMetaTouch(orgId, args.adId, "whatsapp"),
         stage: "NEW",
         notes: messageText
           ? `First WhatsApp message: "${messageText.slice(0, 200)}"`

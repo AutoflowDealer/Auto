@@ -65,8 +65,11 @@ describe("SCRUM-616 role audit trust and coverage contract", () => {
     for (const name of ["playwright.yml", "trusted-main-e2e.yml"]) {
       const text = readFileSync(path.resolve(".github/workflows", name), "utf8");
       expect(text).toMatch(/^\s+pnpm run test:visual:deal-cockpit\s*$/m);
-      const candidate = z.object({ jobs: z.object({ playwright: z.object({ steps: z.array(stepSchema) }) }) }).parse(parse(text));
-      const steps = candidate.jobs.playwright.steps;
+      // SCRUM-1271: on main the static gate is its own job, and the required check waits for it.
+      const jobSchema = z.object({ needs: z.array(z.string()).optional(), steps: z.array(stepSchema) });
+      const { jobs } = z.object({ jobs: z.record(z.string(), jobSchema) }).parse(parse(text));
+      const gateJob = name === "trusted-main-e2e.yml" ? "visual-gate" : "playwright";
+      const steps = jobs[gateJob]?.steps ?? [];
       const gateIndex = steps.findIndex((step) => step.name?.startsWith("Deal cockpit visual gate"));
       expect(gateIndex).toBeGreaterThanOrEqual(0);
       const gate = steps[gateIndex];
@@ -75,12 +78,17 @@ describe("SCRUM-616 role audit trust and coverage contract", () => {
       expect(commands).toContain("node scripts/assertRoleAccessVisualFrames.mjs test-results/deal-cockpit-visual");
       expect(commands).toContain("node scripts/assertDealCockpitVisualFrames.mjs test-results/deal-cockpit-visual");
       expect(JSON.stringify(gate.env ?? {})).not.toContain("secrets.");
-      // SCRUM-892: trusted-main-e2e.yml has no preview step left; its first backend
-      // step is the local backend start. Either spelling must follow the static gate.
-      const previewIndex = steps.findIndex((step) => /preview|local Convex backend/i.test(step.name ?? ""));
-      expect(previewIndex).toBeGreaterThan(gateIndex);
-      const deployIndex = steps.findIndex((step) => step.run?.includes("convex deploy"));
-      if (deployIndex !== -1) expect(deployIndex).toBeGreaterThan(gateIndex);
+      const usesBackend = (step: { name?: string; run?: string }) =>
+        /preview|local Convex backend/i.test(step.name ?? "") || /localConvexBackend|convex deploy/.test(step.run ?? "");
+      if (gateJob === "visual-gate") {
+        // The static gate needs no backend, and a red gate blocks the release.
+        expect(steps.filter(usesBackend)).toEqual([]);
+        expect(jobs.playwright?.needs).toContain(gateJob);
+      } else {
+        expect(steps.findIndex(usesBackend)).toBeGreaterThan(gateIndex);
+        const deployIndex = steps.findIndex((step) => step.run?.includes("convex deploy"));
+        if (deployIndex !== -1) expect(deployIndex).toBeGreaterThan(gateIndex);
+      }
     }
   });
   test("bound role regressions run before the matrix can isolate its audited seat", () => {

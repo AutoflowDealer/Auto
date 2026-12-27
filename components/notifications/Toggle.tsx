@@ -2,11 +2,13 @@ import { useId } from "react";
 import { cn } from "@/lib/utils";
 
 /** On or off, saved at once. It shows what is stored, so a refused change leaves it as it was. */
-export function Toggle({ label, note, on, disabled, onChange }: Readonly<{
+export function Toggle({ label, note, on, disabled, busy, onChange }: Readonly<{
   label: string;
   note?: string;
   on: boolean;
   disabled?: boolean;
+  /** Something is being saved: a press does nothing, and the keyboard stays here, which `disabled` would not allow. */
+  busy?: boolean;
   onChange: (on: boolean) => void;
 }>) {
   const id = useId();
@@ -18,8 +20,9 @@ export function Toggle({ label, note, on, disabled, onChange }: Readonly<{
       aria-labelledby={id}
       aria-describedby={note && `${id}-note`}
       disabled={disabled}
-      onClick={() => onChange(!on)}
-      className="flex min-h-11 w-full items-center justify-between gap-4 rounded-lg py-1.5 text-start focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
+      aria-disabled={busy || undefined}
+      onClick={() => !busy && onChange(!on)}
+      className="flex min-h-11 w-full items-center justify-between gap-4 rounded-lg py-1.5 text-start aria-disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
     >
       <span className="min-w-0">
         <span id={id} className="block font-bold">

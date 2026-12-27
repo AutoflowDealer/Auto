@@ -25,16 +25,16 @@ export default function ReviewVehicleCard({
   const effectivePrice = basePrice + desiredProfit;
 
   return (
-    <div className={cn("rounded-xl border bg-muted/20 p-4 space-y-3", className)}>
+    <div className={cn("min-w-0 space-y-2 [overflow-wrap:anywhere]", className)}>
       {/* Header */}
-      <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+      <div className="flex items-center gap-2 text-sm font-bold text-muted-foreground">
         <Car className="w-3.5 h-3.5" />
-        {t("Vehicle" as any)}
+        {t("Vehicle")}
       </div>
 
       {/* Vehicle name */}
       <div>
-        <p className="font-semibold text-base">
+        <p className="text-lg font-extrabold">
           {vehicle?.year} {vehicle?.make} {vehicle?.model}
           {vehicle?.trim ? ` ${vehicle?.trim}` : ""}
         </p>
@@ -47,14 +47,14 @@ export default function ReviewVehicleCard({
           <span className="text-lg font-bold">
             {money.format(basePrice ?? 0)}
           </span>
-          <span className="text-xs text-muted-foreground">{t("BasePrice" as any)}</span>
+          <span className="text-xs text-muted-foreground">{t("BasePrice")}</span>
         </div>
 
         {desiredProfit > 0 && (
           <div className="flex items-center gap-2 text-sm">
-            <TrendingUp className="w-3.5 h-3.5 text-indigo-400" />
-            <span className="text-indigo-300">
-              + {money.format(desiredProfit)} {t("DealerProfit" as any)} →{" "}
+            <TrendingUp className="w-3.5 h-3.5 text-(--show-accent-text)" />
+            <span className="text-(--show-accent-text)">
+              + {money.format(desiredProfit)} {t("DealerProfit")} →{" "}
               <strong>{money.format(effectivePrice)}</strong>
             </span>
           </div>

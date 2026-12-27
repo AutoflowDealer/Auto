@@ -481,6 +481,7 @@ Produced by `scripts/purgeOutboundEdges.ts` from `schema.tables` (`allReferences
 | paymentAllocations (STRUCTURAL) | receivableDocumentId | receivableDocuments (STRUCTURAL) | MUST_BE_PURGED |
 | paymentAllocations (STRUCTURAL) | reversalOfAllocationId | paymentAllocations (STRUCTURAL) | MUST_BE_PURGED |
 | paymentAllocations (STRUCTURAL) | reversedByAllocationId | paymentAllocations (STRUCTURAL) | MUST_BE_PURGED |
+| payrollItems (OWNED_CHILD) | advanceAllocations[].advanceId | employeeAdvances (NOT_APPLICABLE) | DESCRIPTIVE |
 | payrollItems (OWNED_CHILD) | commissionLineIds[] | dealCommissionLines (STRUCTURAL) | COVERED |
 | payrollItems (OWNED_CHILD) | commissionSaleIds[] | sales (ROOT) | COVERED |
 | payrollItems (OWNED_CHILD) | openingCommissionLiabilityIds[] | openingCommissionLiabilities (REFUSE_IF_REFERENCED) | DESCRIPTIVE |

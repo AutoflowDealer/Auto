@@ -66,17 +66,24 @@ function useAnswers(widget: string, answers: Record<string, unknown>, askAgain: 
 export const dataOf = <T>(read: Read<T> | undefined): T | null => (read?.state === "ready" ? read.data : null);
 
 /** Who waits for an answer, and how many have gone quiet: both counted by the server over the whole list. */
-export function useListReads(orgId: OrgId) {
+export function useListReads(orgId: OrgId, now: number) {
+  const [refreshKey, setRefreshKey] = useState(0);
   const { letGo, askAgain } = useAskAgain();
   const queries = useMemo(
     (): RequestForQueries => ({
       ...(letGo === "waiting" ? {} : { waiting: { query: api.leadReplies.waiting, args: { orgId } } }),
-      ...(letGo === "quiet" ? {} : { quiet: { query: api.dashboardShowroom.quietLeads, args: { orgId } } }),
+      ...(letGo === "quiet" ? {} : { quiet: { query: api.dashboardShowroom.quietLeads, args: { orgId, refreshKey } } }),
     }),
-    [orgId, letGo],
+    [orgId, letGo, refreshKey],
   );
   const read = useAnswers("leads-attention", useQueries(queries), askAgain);
-  return { waiting: read<WaitingLeads>("waiting"), quiet: read<QuietLeads>("quiet") };
+  const quiet = read<QuietLeads>("quiet");
+  // Time alone doesn't invalidate Convex queries. Refresh only when a lead crosses the threshold.
+  const next = dataOf(quiet)?.nextQuietAt;
+  const minute = Math.floor(now / 60_000);
+  const expired = next !== undefined && next <= now;
+  if (expired && refreshKey !== minute) setRefreshKey(minute);
+  return { waiting: read<WaitingLeads>("waiting"), quiet: expired ? LOADING : quiet };
 }
 
 export type LeadHistory = FunctionReturnType<typeof api.leadActivities.listForLead>;

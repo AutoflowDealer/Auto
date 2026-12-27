@@ -11,6 +11,40 @@ function optionalString(value: unknown): string | undefined {
   return undefined;
 }
 
+function object(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+export function metaAdId(value: unknown): string | undefined {
+  return typeof value === "string" && /^\d{1,32}$/.test(value) ? value : undefined;
+}
+
+function messagingReferral(event: Record<string, unknown>) {
+  return object(object(event.message)?.referral) ?? object(event.referral);
+}
+
+export function messagingAdId(event: Record<string, unknown>): string | undefined {
+  const referral = messagingReferral(event);
+  return referral?.source === "ADS" ? metaAdId(referral.ad_id) : undefined;
+}
+
+export function whatsAppAdId(message: Record<string, unknown>): string | undefined {
+  const referral = object(message.referral);
+  return referral?.source_type === "ad" ? metaAdId(referral.source_id) : undefined;
+}
+
+export function facebookMessageMediaId(event: Record<string, unknown>): string | undefined {
+  const referral = object(object(event.message)?.referral ?? event.referral);
+  const candidates = [referral?.post_id, referral?.video_id, referral?.reel_id, referral?.media_id, referral?.object_id];
+  return candidates.find((value): value is string => typeof value === "string" && value.trim() !== "");
+}
+
+export function metaMessageText(event: Record<string, unknown>): string | undefined {
+  const parts = collectTextParts(event.message);
+  collectTextParts(event.referral, parts);
+  return optionalString(parts.join(" "));
+}
+
 /**
  * Contact evidence must come from the sender's current, free-text message.
  * Quick replies put the business-authored button title in message.text too.

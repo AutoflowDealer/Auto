@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  approvedPayment,
   buildInitialDraftFromApproval,
   RESTORABLE_SNAPSHOT_FIELDS,
   type ApprovalWizardSnapshot,
@@ -7,7 +8,7 @@ import {
 
 /**
  * A snapshot with every field set to a value distinguishable from the defaults
- * `Step1QuoteSetup` would otherwise apply (`|| 0` and `?? true`). If a field is
+ * the wizard's defaults would otherwise apply (`|| 0` and `?? true`). If a field is
  * dropped on resume, the assertion fails rather than coincidentally matching
  * the default it was reset to — which is what made the original bug invisible.
  */
@@ -24,6 +25,16 @@ const FULL_SNAPSHOT: Required<ApprovalWizardSnapshot> = {
   manualExecutionFees: 150,
   manualIncludesCommissionInDebt: false,
 };
+
+describe("approvedPayment (SCRUM-1255)", () => {
+  it.each([
+    ["cash", { ...FULL_SNAPSHOT, paymentType: "CASH" }, "CASH"],
+    ["finance with a company", FULL_SNAPSHOT, "INSTALLMENT"],
+    ["finance with no company was asked before the question", { ...FULL_SNAPSHOT, selectedCompanyId: undefined }, null],
+  ] as const)("%s", (_case, snapshot, expected) => {
+    expect(approvedPayment(snapshot)).toBe(expected);
+  });
+});
 
 describe("buildInitialDraftFromApproval", () => {
   it("restores the headline deal figures", () => {

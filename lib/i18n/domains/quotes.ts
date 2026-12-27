@@ -7,8 +7,6 @@ import { defineBilingualMessages } from "../defineBilingualMessages";
 const quotesMessages = defineBilingualMessages({
   QuoTitle: ["New sale and quotes", "بيع جديد وعروض"],
   QuoNote: ["Start a sale, or carry on with a quote", "ابدأ بيع، أو كمّل عرض عملته قبل"],
-  QuoNewCash: ["New cash sale", "بيع كاش جديد"],
-  QuoNewFinanced: ["New financed sale", "بيع تمويل جديد"],
   QuoWhose: ["Whose quotes", "عروض مين"],
   QuoLoading: ["Loading the quotes", "عم نجيب العروض"],
   QuoFailed: ["The quotes could not be loaded. You can still start a new sale.", "ما قدرنا نجيب العروض. بتقدر تبدأ بيع جديد عادي."],
@@ -22,10 +20,10 @@ const quotesMessages = defineBilingualMessages({
   ],
 
   // Arriving from a customer, a lead or a car
-  QuoForCustomer: ["A quote for [{name}]. Cash or financed?", "عرض لـ[{name}]. كاش ولا تمويل؟"],
-  QuoForLead: ["A quote for this lead. [Cash or financed?]", "عرض لهالمهتم. [كاش ولا تمويل؟]"],
-  QuoForCar: ["A quote for this car. [Cash or financed?]", "عرض على هالسيارة. [كاش ولا تمويل؟]"],
-  QuoLikeCar: ["A car like [{car}]. Cash or financed?", "سيارة مثل [{car}]. كاش ولا تمويل؟"],
+  QuoForCustomer: ["A quote for [{name}]", "عرض لـ[{name}]"],
+  QuoForLead: ["A quote for [this lead]", "عرض [لهالمهتم]"],
+  QuoForCar: ["A quote for [this car]", "عرض على [هالسيارة]"],
+  QuoLikeCar: ["A car like [{car}]", "سيارة مثل [{car}]"],
   QuoLikeCarNote: [
     "The one you had is sold. We fill in its details, and you add where the new one comes from.",
     "اللي كانت عندك انباعت. منعبّي مواصفاتها، وإنت بتضيف من وين بدها تيجي الجديدة.",
@@ -197,11 +195,6 @@ const quotesMessages = defineBilingualMessages({
   QuoSaved_two: ["Last saved 2 days ago", "آخر حفظ من يومين"],
   QuoSaved_few: ["Last saved {n} days ago", "آخر حفظ من {n} أيام"],
   QuoSaved_other: ["Last saved {n} days ago", "آخر حفظ من {n} يوم"],
-  QuoUnfinishedCash: ["A cash sale", "بيع كاش"],
-  QuoUnfinishedFinanced: ["A financed sale", "بيع تمويل"],
-  QuoAtStep1: ["You stopped at the car and the price", "وقفت عند السيارة والسعر"],
-  QuoAtStep2: ["You stopped at the customer", "وقفت عند العميل"],
-  QuoAtStep3: ["You stopped at the review", "وقفت عند المراجعة"],
   QuoCarryOn: ["Carry on", "كمّل العرض"],
   QuoDeleteDraft: ["Delete the draft", "احذف المسودة"],
   QuoDeleteTitle: ["Delete the draft?", "تحذف المسودة؟"],

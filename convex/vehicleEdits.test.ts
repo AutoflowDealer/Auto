@@ -1,12 +1,8 @@
-declare global {
-  interface ImportMeta {
-    glob: any;
-  }
-}
-import { convexTestWithComponents } from "../test-utils/convexTest";
 import { describe, expect, it } from "vitest";
-import schema from "./schema";
+import { setup as setupFixture } from "../test-utils/vehicleEditsFixture";
 import { api } from "./_generated/api";
+
+const setup = () => setupFixture(import.meta.glob("./**/*.*s"));
 
 // vehicleEdits.ts had no test file. Its authorization was covered indirectly
 // via vehicles.test.ts, but nothing asserted that approving a request actually
@@ -14,69 +10,6 @@ import { api } from "./_generated/api";
 // resolve() that patched the request row and forgot the vehicle would have
 // looked correct in the UI (request disappears from the pending list) and
 // silently dropped every approved edit.
-
-async function setup() {
-  const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
-
-  const orgId = await t.run((ctx) =>
-    ctx.db.insert("organizations", { name: "Edits Org", createdAt: Date.now() })
-  );
-
-  // Salesperson may request an edit but not resolve one.
-  const salespersonId = await t.run((ctx) =>
-    ctx.db.insert("users", { clerkId: "edit_sales", email: "es@test.com", name: "Edit Sales" })
-  );
-  const salesRoleId = await t.run((ctx) =>
-    ctx.db.insert("roles", {
-      orgId,
-      name: "SALES",
-      permissions: ["view:vehicles", "edit:vehicles:request", "create:vehicles:request"],
-    })
-  );
-  await t.run((ctx) =>
-    ctx.db.insert("memberships", { orgId, userId: salespersonId, roleId: salesRoleId })
-  );
-
-  const managerId = await t.run((ctx) =>
-    ctx.db.insert("users", { clerkId: "edit_mgr", email: "em@test.com", name: "Edit Manager" })
-  );
-  const managerRoleId = await t.run((ctx) =>
-    ctx.db.insert("roles", {
-      orgId,
-      name: "MANAGER",
-      permissions: ["view:vehicles", "edit:vehicles"],
-    })
-  );
-  await t.run((ctx) =>
-    ctx.db.insert("memberships", { orgId, userId: managerId, roleId: managerRoleId })
-  );
-
-  const vehicleId = await t.run((ctx) =>
-    ctx.db.insert("vehicles", {
-      orgId,
-      make: "Nissan",
-      model: "Altima",
-      status: "AVAILABLE",
-      vin: "EDITVIN00001",
-      year: 2021,
-      mileage: 30000,
-      color: "Blue",
-      fuelType: "Petrol",
-      transmission: "Automatic",
-      sellingPrice: 18000,
-    })
-  );
-
-  return {
-    t,
-    orgId,
-    vehicleId,
-    salespersonId,
-    managerId,
-    asSalesperson: t.withIdentity({ subject: "edit_sales" }),
-    asManager: t.withIdentity({ subject: "edit_mgr" }),
-  };
-}
 
 describe("vehicleEdits.requestUpdate", () => {
   it("stores only the fields that actually changed", async () => {
@@ -120,6 +53,21 @@ describe("vehicleEdits.requestUpdate", () => {
 });
 
 describe("vehicleEdits.resolve", () => {
+  it.each(["APPROVED", "REJECTED"] as const)("website condition changes only on approval (%s)", async (status) => {
+    const { t, orgId, vehicleId, asSalesperson, asManager } = await setup();
+    await t.run(ctx => ctx.db.patch(vehicleId, { websiteCondition: "used" }));
+    const requestId = await asSalesperson.mutation(api.vehicleEdits.requestUpdate, {
+      orgId, vehicleId, payload: { websiteCondition: "new" },
+    });
+    const pending = await asManager.query(api.vehicleEdits.listPending, { orgId });
+    expect(pending.find(row => row._id === requestId)).toMatchObject({
+      payload: { websiteCondition: "new" }, vehicle: { websiteCondition: "used" },
+    });
+    await asManager.mutation(api.vehicleEdits.resolve, { orgId, requestId, status });
+    await expect(asManager.mutation(api.vehicleEdits.resolve, { orgId, requestId, status })).rejects.toThrow("already resolved");
+    expect((await t.run(ctx => ctx.db.get(vehicleId)))?.websiteCondition).toBe(status === "APPROVED" ? "new" : "used");
+  });
+
   it("approving an UPDATE applies the payload to the vehicle", async () => {
     const { t, orgId, vehicleId, managerId, asSalesperson, asManager } = await setup();
 

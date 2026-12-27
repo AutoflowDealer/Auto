@@ -4,7 +4,7 @@ import { internalAction } from "../_generated/server";
 import { internal } from "../_generated/api";
 import { getValidatedEnv } from "../utils/env";
 import { enumerateAdAccounts } from "./metaGraph";
-import { openMetaAdsToken } from "./metaAdsCrypto";
+import { openStoredMetaAdsToken } from "./metaAdsCrypto";
 import { logMetaAdsFailure } from "./metaConnectionErrors";
 
 /**
@@ -47,21 +47,16 @@ export const healthCheckOrg = internalAction({
           outcome,
         });
 
-      const masterKey = getValidatedEnv().META_ADS_ENCRYPTION_KEY;
-      let token: string;
-      try {
-        token = await openMetaAdsToken({
-          orgId: args.orgId,
-          ciphertext: sealed.ciphertext,
-          iv: sealed.iv,
-          keyVersion: sealed.keyVersion,
-          masterKey,
-        });
-      } catch {
-        // A config or decrypt failure is ours, not Meta's: `failed`, never `lost`.
-        return await record({ kind: "failed", reasonCode: masterKey ? "decrypt_failed" : "not_configured" });
-      }
-      const result = await enumerateAdAccounts(token);
+      const opened = await openStoredMetaAdsToken({
+        orgId: args.orgId,
+        ciphertext: sealed.ciphertext,
+        iv: sealed.iv,
+        keyVersion: sealed.keyVersion,
+        masterKey: getValidatedEnv().META_ADS_ENCRYPTION_KEY,
+      });
+      // A config or decrypt failure is ours, not Meta's: `failed`, never `lost`.
+      if (opened.kind === "failed") return await record(opened);
+      const result = await enumerateAdAccounts(opened.token);
       if (result.kind === "ok") {
         return await record({
           kind: "ok",

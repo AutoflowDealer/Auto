@@ -88,11 +88,17 @@ export function hasStatus(car: LotCar, status: VehicleStatusFilter, { factOf, lo
   return car.status === status;
 }
 
+/** The dashboard links to available stock. Other saved views retain their original entry-date filter. */
+export const usesAvailableStockAge = (filters: LotFilters) => filters.status === "AVAILABLE" && filters.minAgeDays !== null;
+
 function matches(car: LotCar, filters: LotFilters, seen: Seen): boolean {
   if (!hasStatus(car, filters.status, seen)) return false;
   const days = daysSinceAdded(car, seen.now);
   if (filters.aging !== "ALL" && (car.sourceType === "SOURCED" || bucketOf(days) !== filters.aging)) return false;
-  if (filters.minAgeDays !== null && days < filters.minAgeDays) return false;
+  if (filters.minAgeDays !== null) {
+    const age = usesAvailableStockAge(filters) ? daysHere(seen.factOf(car)) : days;
+    if (age === null || age < filters.minAgeDays) return false;
+  }
   const words = filters.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
   const text = [car.vin, car.make, car.model, car.trim, car.color, car.year, car.notes].filter(Boolean).join(" ").toLowerCase();
