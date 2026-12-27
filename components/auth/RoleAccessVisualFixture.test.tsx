@@ -74,7 +74,7 @@ function capture(name: string) {
   cleanup();
 }
 
-test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
+test.each(["en", "ar"])("real role-access screen fixtures %s", async locale => {
   state.locale = locale;
   state.role = "SALES";
   mount(<ExpensesPage />);
@@ -164,15 +164,54 @@ test.each(["en", "ar"])("real role-access screen fixtures %s", locale => {
   capture("quote-status-loading");
 
   state.overridePermissions = ["marketplace:respond", "view:org"];
-  state.values.set("marketplaceResponses:listForOrg", [{ requestId: "request-a", buyerFirstName: "Synthetic Buyer", buyerCity: "Synthetic City", paymentType: "CASH", buyerIntent: "HOT", make: "Synthetic Make", model: "Synthetic Model", latestResponse: null }]);
-  mount(<MarketplaceRequestsClient />);
-  fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Reply" : "رد" }));
-  expect(screen.getAllByRole("combobox")[0].textContent).toContain(locale === "en" ? "I have something similar" : "عندي سيارة مشابهة");
+  state.values.set("marketplaceResponses:listForOrg", [{ requestId: "request-a", status: "MATCHED", matchedAt: 1_700_000_000_000, buyerFirstName: "Synthetic Buyer", buyerCity: "Synthetic City", paymentType: "CASH", buyerTimeframe: "ASAP", buyerIntent: "HOT", make: "Synthetic Make", model: "Synthetic Model", latestResponse: null }]);
+  state.values.set("marketplaceTradeIns:listForOrg", []);
+  const reply = () => {
+    mountInShell(<MarketplaceRequestsClient />);
+    fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Reply to Synthetic Buyer" : "رد على Synthetic Buyer" }));
+  };
+  const kind = (en: string, ar: string) => screen.getByRole<HTMLInputElement>("radio", { name: locale === "en" ? en : ar });
+  // The picture is made from markup, which does not carry what a person chose: write the choice into it.
+  const keepChoices = () => screen.getAllByRole<HTMLInputElement>("radio").forEach((radio) => radio.toggleAttribute("checked", radio.checked));
+  reply();
+  expect(kind("We have a similar one", "عنا سيارة مشابهة").checked).toBe(true);
+  keepChoices();
   capture("marketplace-default");
-  mount(<MarketplaceRequestsClient />);
-  fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Reply" : "رد" }));
-  fireEvent.keyDown(screen.getAllByRole("combobox")[0], { key: "ArrowDown" });
-  fireEvent.click(screen.getByRole("option", { name: locale === "en" ? "Not available" : "غير متوفرة" }));
-  expect(screen.getByRole("button", { name: locale === "en" ? "Send reply" : "إرسال الرد" })).toBeTruthy();
+  reply();
+  fireEvent.click(kind("Not available", "مش متوفرة"));
+  expect(kind("Not available", "مش متوفرة").checked).toBe(true);
+  expect(screen.getByRole("button", { name: locale === "en" ? "Save the answer" : "سجّل الرد" })).toBeTruthy();
+  keepChoices();
   capture("marketplace-reply");
+
+  const trade = { _id: "trade-a", status: "PENDING", createdAt: 1_700_000_000_000, buyerFirstName: "Sanad",
+    currentMake: "Hyundai", currentModel: "Accent", currentYear: 2016, currentMileage: 120000, condition: "GOOD" };
+  const buyers = "marketplaceResponses:listForOrg";
+  const trades = "marketplaceTradeIns:listForOrg";
+  const market = () => mountInShell(<MarketplaceRequestsClient />);
+  state.values.set(trades, [trade]);
+  market();
+  expect(document.querySelectorAll("summary")).toHaveLength(2);
+  capture("market-list");
+
+  state.values.set(buyers, []);
+  market();
+  fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Make Sanad an offer" : "اعرض سعر على Sanad" }));
+  fireEvent.change(within(screen.getByRole("dialog")).getByRole("textbox"), { target: { value: "8249.999" } });
+  fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Review before sending" : "راجع قبل الإرسال" }));
+  expect(await screen.findByRole("button", { name: locale === "en" ? "Send the offer" : "ابعت العرض" })).toBeTruthy();
+  capture("market-review");
+
+  state.values.set(trades, []);
+  market();
+  expect(screen.getByTestId("market-empty")).toBeTruthy();
+  capture("market-empty");
+  state.values.set(trades, undefined);
+  market();
+  expect(screen.queryByTestId("market-empty")).toBeNull();
+  capture("market-loading");
+  state.values.set(trades, new Error("Synthetic unavailable list"));
+  market();
+  expect(screen.getByRole("alert")).toBeTruthy();
+  capture("market-failed");
 });
