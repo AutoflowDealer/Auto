@@ -10,7 +10,7 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
+import { mainButton, outlineButton, pageColours } from "@/components/page-kit/styles";
 import { RolePermissionsEditor } from "@/components/team/RolePermissionsEditor";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,7 +28,7 @@ export function EditRoleDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const { activeOrgId } = useOrg();
-  const { t } = useLanguage();
+  const { t, isRtl } = useLanguage();
   
   const updateRole = useMutation(api.roles.update);
 
@@ -72,7 +72,12 @@ export function EditRoleDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl h-[85vh] flex flex-col p-0 gap-0">
+      <DialogContent
+        closeLabel={t("Close")}
+        aria-describedby={undefined}
+        dir={isRtl ? "rtl" : "ltr"}
+        className={`${pageColours} flex h-[85dvh] max-w-2xl flex-col gap-0 overflow-hidden rounded-[18px] bg-(--show-page) p-0 sm:rounded-[22px]`}
+      >
         <DialogHeader className="px-6 py-4 border-b">
           <DialogTitle>{t("EditRole" as any)} - {t(role?.name as any) || role?.name}</DialogTitle>
         </DialogHeader>
@@ -107,13 +112,13 @@ export function EditRoleDialog({
           </div>
         </ScrollArea>
 
-        <DialogFooter className="px-6 py-4 border-t bg-muted/50">
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
+        <DialogFooter className="gap-2 border-t bg-muted/50 px-6 py-4 sm:space-x-0">
+          <button type="button" className={`${outlineButton} disabled:opacity-50`} onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {t("Cancel" as any)}
-          </Button>
-          <Button onClick={handleSave} disabled={isSubmitting || isOwnerRole}>
+          </button>
+          <button type="button" className={`${mainButton} disabled:opacity-50`} onClick={handleSave} disabled={isSubmitting || isOwnerRole}>
             {isSubmitting ? t("Saving" as any) : t("Save" as any)}
-          </Button>
+          </button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

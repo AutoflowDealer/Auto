@@ -191,26 +191,25 @@ export function RolePermissionsEditor({
 
         return (
           <AccordionItem key={group.id} value={group.id} className="border rounded-lg px-4 bg-card">
-            <AccordionTrigger className="hover:no-underline py-3">
-              <div className="flex items-center justify-between w-full pe-4">
-                <span className="font-semibold">{t(group.label as any)}</span>
-                <div
-                  className="flex items-center space-x-2"
-                  onClick={(e) => e.stopPropagation()}
-                  onKeyDown={(e) => e.stopPropagation()}
-                >
-                  <Label htmlFor={`base-${group.id}`} className="text-xs font-normal cursor-pointer">
-                    {hasBaseAccess ? t("Enabled" as any) : t("Disabled" as any)}
-                  </Label>
-                  <Switch
-                    id={`base-${group.id}`}
-                    checked={hasBaseAccess}
-                    disabled={isGroupLocked}
-                    onCheckedChange={(c) => togglePermission(group.baseView, c)}
-                  />
-                </div>
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <AccordionTrigger className="gap-2 py-3 text-start hover:no-underline">
+                  <span id={`title-${group.id}`} className="font-semibold">{t(group.label)}</span>
+                </AccordionTrigger>
               </div>
-            </AccordionTrigger>
+              <div className="flex shrink-0 items-center gap-2">
+                <Label htmlFor={`base-${group.id}`} className="cursor-pointer text-xs font-normal">
+                  {hasBaseAccess ? t("Enabled") : t("Disabled")}
+                </Label>
+                <Switch
+                  id={`base-${group.id}`}
+                  aria-labelledby={`title-${group.id}`}
+                  checked={hasBaseAccess}
+                  disabled={isGroupLocked}
+                  onCheckedChange={(enabled) => togglePermission(group.baseView, enabled)}
+                />
+              </div>
+            </div>
             <AccordionContent className="pt-2 pb-4 space-y-6 border-t mt-2">
               {(group as any).ownerLocked && !isOwnerRole && (
                 <div className="text-sm text-amber-700 dark:text-amber-400 p-3 bg-amber-500/10 rounded-md border border-amber-500/30">
@@ -218,6 +217,23 @@ export function RolePermissionsEditor({
                 </div>
               )}
 
+              {group.id === "vehicles" && (
+                <div className="flex items-center justify-between gap-3 rounded-md border bg-muted/30 p-3">
+                  <div className="min-w-0">
+                    <Label htmlFor="drive-authority">{t("ManageTestDrives")}</Label>
+                    <p id="drive-authority-help" className="mt-1 text-xs text-muted-foreground">
+                      {t("ManageTestDrivesHint")}
+                    </p>
+                  </div>
+                  <Switch
+                    id="drive-authority"
+                    aria-describedby="drive-authority-help"
+                    checked={isOwnerRole || selectedPermissions.includes(PERMISSIONS.MANAGE_TEST_DRIVES)}
+                    disabled={isGroupLocked || isOwnerRole}
+                    onCheckedChange={enabled => togglePermission(PERMISSIONS.MANAGE_TEST_DRIVES, enabled)}
+                  />
+                </div>
+              )}
               {!hasBaseAccess && !isGroupLocked && (
                 <div className="text-sm text-muted-foreground p-3 bg-muted rounded-md border border-dashed">
                   {t("EnableModuleToggle" as any)}

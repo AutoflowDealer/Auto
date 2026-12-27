@@ -2446,7 +2446,7 @@ Server cells are in `convex/vehiclePageRoleReads.test.ts`, screen cells in `comp
 | Each default role opens a vehicle | no crash; Marketing only with `view:settings` | `%s can open it; advertising needs view:settings, and a test drive what the server accepts` |
 | Test drive controls per default role | only what the server accepts | the same test |
 | Right to log a drive withdrawn with the dialog open | submit disabled, refusal shown, typed values kept | `a new drive cannot be submitted, says why, and keeps what was typed` |
-| Right to complete a drive withdrawn with the dialog open | submit disabled, refusal shown | `a saved drive cannot be completed without edit:sales` |
+| Right to complete a drive withdrawn with the dialog open | submit disabled, refusal shown | `a saved drive cannot be completed without manage:test_drives` |
 | Plan read refused | the vehicle opens, Marketing not offered | `%s opens the car without advertising` |
 | Custom role without `view:vehicle_info`, held deposit, `approve:requests` | the deposit shows with Refund and Forfeit | `%s without view:vehicle_info still shows a held deposit, with its actions for an approver` |
 | Marketing tab before both connection reads answer (component `VehicleMarketingTab.test.tsx`) | loading, never "not connected" | `says loading while %s` |

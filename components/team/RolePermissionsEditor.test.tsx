@@ -30,6 +30,59 @@ function openGroup(title: string) {
   fireEvent.click(screen.getByText(title));
 }
 
+describe("RolePermissionsEditor - test drives", () => {
+  test("the vehicle switch is separate from the disclosure and only changes vehicle access", () => {
+    const onChange = vi.fn();
+    const { container } = render(<RolePermissionsEditor selectedPermissions={["manage:test_drives"]} onChange={onChange} />);
+    expect(container.querySelector("button button")).toBeNull();
+    const vehicleSwitch = screen.getByRole("switch", { name: dictionaries.en.Vehicles });
+    const disclosure = screen.getByRole("button", { name: dictionaries.en.Vehicles });
+    fireEvent.click(vehicleSwitch);
+    expect(onChange).toHaveBeenCalledWith(["manage:test_drives", "view:vehicles"]);
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(disclosure);
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  test("a separate grant can be removed even after vehicle access is disabled", () => {
+    const onChange = vi.fn();
+    render(<RolePermissionsEditor selectedPermissions={["manage:test_drives"]} onChange={onChange} />);
+    openGroup(dictionaries.en.Vehicles);
+    fireEvent.click(screen.getByRole("switch", { name: "Log and complete test drives" }));
+    expect(onChange).toHaveBeenCalledWith([]);
+  });
+
+  test.each(["owner", "locked"])("a %s role cannot be changed here", kind => {
+    const onChange = vi.fn();
+    render(<RolePermissionsEditor selectedPermissions={["view:vehicles"]} isOwnerRole={kind === "owner"}
+      disabled={kind === "locked"} onChange={onChange} />);
+    openGroup(dictionaries.en.Vehicles);
+    const control = screen.getByRole("switch", { name: "Log and complete test drives" });
+    expect(control.getAttribute("aria-checked")).toBe(String(kind === "owner"));
+    fireEvent.click(control);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  test.each(["en", "ar"] as const)("the %s test drive switch grants only test drives", language => {
+    locale = language;
+    const onChange = vi.fn();
+    const initial = ["view:vehicles", "view:customers", "view:users"];
+    const view = render(<RolePermissionsEditor selectedPermissions={initial} onChange={onChange} />);
+    openGroup(dictionaries[language].Vehicles);
+    const name = language === "ar" ? "تسجيل تجارب القيادة وإنهاؤها" : "Log and complete test drives";
+    const control = screen.getByRole("switch", { name });
+    expect(control.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(control);
+    const granted = [...initial, "manage:test_drives"];
+    expect(onChange).toHaveBeenCalledWith(granted);
+    view.rerender(<RolePermissionsEditor selectedPermissions={granted} onChange={onChange} />);
+    expect(control.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(control);
+    expect(onChange).toHaveBeenLastCalledWith(initial);
+  });
+});
+
 describe("RolePermissionsEditor - financed deal authorities", () => {
   test("EN: both authorities render with their labels and toggle independently of any module", () => {
     const onChange = vi.fn();

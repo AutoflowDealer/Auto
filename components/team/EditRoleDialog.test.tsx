@@ -35,6 +35,12 @@ afterEach(() => {
 });
 
 describe("EditRoleDialog", () => {
+  test("the role editor portal uses the current page colours", () => {
+    render(<EditRoleDialog role={managerRole} open onOpenChange={() => {}} />);
+    expect(screen.getByRole("dialog").classList.contains("warm-shell")).toBe(true);
+    expect(screen.getByRole("dialog").classList.contains("showroom")).toBe(true);
+  });
+
   test("a permission-only edit does not rename the stored role to its translated label", async () => {
     render(<EditRoleDialog role={managerRole} open onOpenChange={() => {}} />);
 

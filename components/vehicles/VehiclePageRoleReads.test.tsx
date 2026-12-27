@@ -21,6 +21,9 @@ const state = vi.hoisted(() => ({
   completed: [] as unknown[],
   listReads: [] as string[],
   listsLoading: false,
+  moreStatus: "Exhausted",
+  nextStaff: vi.fn(),
+  nextCustomers: vi.fn(),
   permissionsLoading: false,
   planOrgs: [] as unknown[],
   orgId: "org_1",
@@ -61,8 +64,11 @@ vi.mock("convex/react", async () => {
       if (refusal) throw new ConvexError(refusal);
       state.listReads.push(name);
       if (state.listsLoading) return page([], "LoadingFirstPage");
-      if (name === "customers:list") return page(state.customers);
-      if (name === "memberships:list") return page(state.staff);
+      if (name === "customers:list") return { ...page(state.customers, state.moreStatus), loadMore: state.nextCustomers };
+      if (name === "memberships:list") {
+        expect(args).toMatchObject({ forTestDrive: true });
+        return { ...page(state.staff, state.moreStatus), loadMore: state.nextStaff };
+      }
       return page([]);
     },
     useMutation: (reference: never) => async (args: unknown) => {
@@ -153,6 +159,9 @@ beforeEach(() => {
   state.completed = [];
   state.listReads = [];
   state.listsLoading = false;
+  state.moreStatus = "Exhausted";
+  state.nextStaff.mockClear();
+  state.nextCustomers.mockClear();
   state.permissionsLoading = false;
   state.planOrgs = [];
   state.orgId = "org_1";
@@ -212,7 +221,7 @@ describe("test drive rights withdrawn while the dialog is open", { timeout: 30_0
     expect(screen.queryByText(DENIED)).toBeNull();
 
     const held = state.permissions;
-    state.permissions = without("create:sales");
+    state.permissions = without("manage:test_drives");
     update();
     expect(submit("StartDrive").disabled).toBe(true);
     expect(screen.getByText(DENIED)).toBeTruthy();
@@ -241,10 +250,10 @@ describe("test drive rights withdrawn while the dialog is open", { timeout: 30_0
     expect(submit("StartDrive").disabled).toBe(true);
   });
 
-  test("a saved drive cannot be completed without edit:sales", async () => {
+  test("a saved drive cannot be completed without manage:test_drives", async () => {
     const update = await open("CompleteDrive");
     expect(submit("CompleteDrive").disabled).toBe(false);
-    state.permissions = without("edit:sales");
+    state.permissions = without("manage:test_drives");
     update();
     expect(submit("CompleteDrive").disabled).toBe(true);
     expect(screen.getByText(DENIED)).toBeTruthy();
@@ -282,18 +291,26 @@ describe("test drives on a vehicle", { timeout: 30_000 }, () => {
     signInAs(role);
     state.testDrives = [inProgress];
     openDrives();
-    expect(button("LogTestDrive") !== null).toBe(state.permissions.includes("create:sales"));
-    expect(button("CompleteDrive") !== null).toBe(state.permissions.includes("edit:sales"));
+    expect(button("LogTestDrive") !== null).toBe(state.permissions.includes("manage:test_drives"));
+    expect(button("CompleteDrive") !== null).toBe(state.permissions.includes("manage:test_drives"));
   });
 
-  test("logging needs both lists as well as create:sales", () => {
-    state.permissions = ["view:vehicles", "create:sales", "view:customers"];
+  test("sales authority alone cannot log or complete a drive", () => {
+    state.permissions = ["view:vehicles", "view:users", "view:customers", "create:sales", "edit:sales"];
+    state.testDrives = [inProgress];
+    openDrives();
+    expect(button("LogTestDrive")).toBeNull();
+    expect(button("CompleteDrive")).toBeNull();
+  });
+
+  test("logging needs both lists as well as manage:test_drives", () => {
+    state.permissions = ["view:vehicles", "manage:test_drives", "view:customers"];
     openDrives();
     expect(button("LogTestDrive")).toBeNull();
   });
 
-  test("edit:sales alone can still complete a drive, without the lists", async () => {
-    state.permissions = ["view:vehicles", "edit:sales"];
+  test("manage:test_drives alone can still complete a drive, without the lists", async () => {
+    state.permissions = ["view:vehicles", "manage:test_drives"];
     state.testDrives = [inProgress];
     openDrives();
     await click("CompleteDrive");
@@ -321,6 +338,31 @@ describe("test drives on a vehicle", { timeout: 30_000 }, () => {
     }
     await click("CompleteDrive");
     expect(shownChoices()).toEqual(["Dana K", "Sam Seller"]);
+  });
+
+  test("filtered pages can be continued even if no active staff were on the first page", async () => {
+    signInAs("RECEPTION");
+    state.staff = [];
+    state.moreStatus = "CanLoadMore";
+    const view = openDrives();
+    await click("LogTestDrive");
+    expect(screen.getByRole("dialog").classList.contains("warm-shell")).toBe(true);
+    expect(screen.getByRole("dialog").classList.contains("showroom")).toBe(true);
+    await click("LoadMoreStaff");
+    expect(state.nextStaff).toHaveBeenCalledWith(100);
+    expect(state.nextCustomers).not.toHaveBeenCalled();
+    await click("LoadMoreCustomers");
+    expect(state.nextCustomers).toHaveBeenCalledWith(100);
+    state.moreStatus = "LoadingMore";
+    view.rerender(<Drives />);
+    fireEvent.click(screen.getByRole("button", { name: "LoadMoreStaff" }));
+    expect(state.nextStaff).toHaveBeenCalledTimes(1);
+    state.moreStatus = "Exhausted";
+    state.staff = [{ userId: "user_2", userName: "Lina Lead" }];
+    view.rerender(<Drives />);
+    expect(screen.queryByRole("button", { name: "LoadMoreStaff" })).toBeNull();
+    fireEvent.click(pickers("LogTestDriveDesc")[1]);
+    expect(screen.getByRole("option", { name: "Lina Lead" })).toBeTruthy();
   });
 
   test("a new drive says the lists are loading, not that they are empty", async () => {

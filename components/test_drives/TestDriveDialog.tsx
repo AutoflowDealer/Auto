@@ -26,7 +26,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
+import { mainButton, outlineButton, pageColours } from "@/components/page-kit/styles";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Textarea } from "@/components/ui/textarea";
 import { getErrorMessage } from "@/lib/errors";
@@ -55,21 +55,21 @@ interface TestDriveDialogProps {
 
 export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive, kept, whyNotComplete }: TestDriveDialogProps) {
   const { activeOrgId } = useOrg();
-  const { t } = useLanguage();
+  const { t, isRtl } = useLanguage();
 
   // This dialog stays mounted while closed, so the lists are read only once it is open,
   // and only by someone the server would answer.
   const { isLoading: permissionsLoading, canReadCustomers, canReadStaff, canLog, canComplete } = useTestDriveAccess();
   // The same right as the button that opened the dialog, which can be withdrawn while it is open.
   const allowed = testDrive ? canComplete : canLog;
-  const { results: customers, status: customersStatus } = usePaginatedQuery(
+  const { results: customers, status: customersStatus, loadMore: moreCustomers } = usePaginatedQuery(
     api.customers.list,
     open && activeOrgId && canReadCustomers ? { orgId: activeOrgId } : "skip",
     { initialNumItems: 100 }
   );
-  const { results: memberships, status: staffStatus } = usePaginatedQuery(
+  const { results: memberships, status: staffStatus, loadMore: moreStaff } = usePaginatedQuery(
     api.memberships.list,
-    open && activeOrgId && canReadStaff ? { orgId: activeOrgId } : "skip",
+    open && activeOrgId && canReadStaff ? { orgId: activeOrgId, forTestDrive: true } : "skip",
     { initialNumItems: 100 }
   );
   // A skipped query reports the same status, so it only means "loading" for a list we read.
@@ -151,7 +151,12 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive, kept
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent
+        tall
+        closeLabel={t("Close")}
+        dir={isRtl ? "rtl" : "ltr"}
+        className={`${pageColours} max-w-md rounded-[18px] bg-(--show-page) p-5 sm:rounded-[22px] sm:p-6`}
+      >
         <DialogHeader>
           <DialogTitle>{testDrive ? (t("CompleteDrive" as any)) : (t("LogTestDrive" as any))}</DialogTitle>
           <DialogDescription>
@@ -188,6 +193,16 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive, kept
                       selectedFallbackLabel={testDrive?.customerName}
                     />
                   </FormControl>
+                  {!testDrive && allowed && (customersStatus === "CanLoadMore" || customersStatus === "LoadingMore") && (
+                    <button
+                      type="button"
+                      className={`${outlineButton} text-sm disabled:opacity-50`}
+                      disabled={customersStatus !== "CanLoadMore"}
+                      onClick={() => moreCustomers(100)}
+                    >
+                      {t("LoadMoreCustomers")}
+                    </button>
+                  )}
                   <FormMessage />
                 </FormItem>
               )}
@@ -217,6 +232,16 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive, kept
                       selectedFallbackLabel={testDrive?.salespersonName}
                     />
                   </FormControl>
+                  {!testDrive && allowed && (staffStatus === "CanLoadMore" || staffStatus === "LoadingMore") && (
+                    <button
+                      type="button"
+                      className={`${outlineButton} text-sm disabled:opacity-50`}
+                      disabled={staffStatus !== "CanLoadMore"}
+                      onClick={() => moreStaff(100)}
+                    >
+                      {t("LoadMoreStaff")}
+                    </button>
+                  )}
                   <FormMessage />
                 </FormItem>
               )}
@@ -254,13 +279,13 @@ export function TestDriveDialog({ open, onOpenChange, vehicleId, testDrive, kept
               <p role="status" className="text-sm text-muted-foreground">{t("AccessNotAllowedActionDescription")}</p>
             )}
 
-            <div className="flex justify-end gap-2 pt-4">
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <div className="flex flex-wrap justify-end gap-2 pt-4">
+              <button type="button" className={outlineButton} onClick={() => onOpenChange(false)}>
                 {t("Cancel" as any)}
-              </Button>
-              <Button type="submit" disabled={isSubmitting || !allowed}>
+              </button>
+              <button type="submit" className={`${mainButton} disabled:opacity-50`} disabled={isSubmitting || !allowed}>
                 {isSubmitting ? (t("Saving" as any)) : testDrive ? (t("CompleteDrive" as any)) : (t("StartDrive" as any))}
-              </Button>
+              </button>
             </div>
           </form>
         </Form>

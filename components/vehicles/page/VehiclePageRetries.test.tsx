@@ -13,7 +13,7 @@ const en = dictionaries.en;
 const INFO = ["view:vehicles", "view:vehicle_info", "view:vehicle_leads", "view:vehicle_test_drives", "view:vehicle_tasks", "view:vehicle_work_orders", "view:vehicle_expenses"];
 const MANAGER = [
   ...INFO, "view:settings", "edit:vehicles", "delete:vehicles", "create:vehicles", "view:cost_price", "view:customers", "view:users", "view:sales",
-  "create:sales", "edit:sales", "approve:requests", "confirm:finance_disbursement",
+  "manage:test_drives", "create:sales", "edit:sales", "approve:requests", "confirm:finance_disbursement",
 ];
 const SELLER = [...INFO, "edit:vehicles:request", "view:customers"];
 
@@ -565,8 +565,8 @@ describe("the page of a car, by default role", () => {
     openRow(en.CarRowAsked);
     expect(panel()).toContain("on sale");
     expect(marketing()).toBe(state.permissions.includes("view:settings"));
-    expect(button(en.LogTestDrive) !== null).toBe(state.permissions.includes("create:sales"));
-    expect(button(en.CompleteDrive) !== null).toBe(state.permissions.includes("edit:sales"));
+    expect(button(en.LogTestDrive) !== null).toBe(state.permissions.includes("manage:test_drives"));
+    expect(button(en.CompleteDrive) !== null).toBe(state.permissions.includes("manage:test_drives"));
   });
 
   test.each([["a plan without it", plan(false)], ["a refused plan read", new Error("refused")]])("%s opens the car without advertising", (_, answer) => {
