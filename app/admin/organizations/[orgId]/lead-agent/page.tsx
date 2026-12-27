@@ -18,9 +18,14 @@ export default function LeadAgentRepliesPage() {
         title={t("AiAdminShadowTitle")}
         description={t("AiAdminShadowDescription")}
         actions={
-          <Button asChild variant="outline" size="sm">
-            <Link href={`/admin/organizations/${orgId}`}>{t("AiAdminShadowBack")}</Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild size="sm">
+              <Link href={`/admin/organizations/${orgId}/lead-agent/test`}>{t("AiAdminPlaygroundTitle")}</Link>
+            </Button>
+            <Button asChild variant="outline" size="sm">
+              <Link href={`/admin/organizations/${orgId}`}>{t("AiAdminShadowBack")}</Link>
+            </Button>
+          </div>
         }
       />
       <LeadShadowReplies orgId={orgId} />

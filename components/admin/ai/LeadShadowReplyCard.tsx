@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { CalendarClock, Car, Check, Loader2, TriangleAlert, UserRound } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { leadDate } from "@/components/leads/leadDates";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { interpolate } from "@/lib/i18n/interpolate";
@@ -115,18 +116,22 @@ function ReplyBody({ reply }: Readonly<{ reply: ShadowReply }>) {
 }
 
 /** `onRate` settles when the save has, and reports its own failure. */
-export function LeadShadowReplyCard({ reply, onRate }: Readonly<{
+export function LeadShadowReplyCard({ reply, showOriginal, onRate }: Readonly<{
   reply: ShadowReply;
-  onRate: (verdict: ShadowVerdict) => Promise<void>;
+  showOriginal: boolean;
+  onRate: (verdict: ShadowVerdict, correctionText?: string) => Promise<boolean>;
 }>) {
   const { t, locale } = useLanguage();
   const [saving, setSaving] = useState<ShadowVerdict | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const editId = useId();
 
-  async function rate(verdict: ShadowVerdict) {
-    if (saving || verdict === reply.verdict) return;
+  async function rate(verdict: ShadowVerdict, correctionText?: string) {
+    if (saving || (verdict === reply.verdict && correctionText === undefined)) return;
     setSaving(verdict);
     try {
-      await onRate(verdict);
+      if (await onRate(verdict, correctionText)) setEditing(false);
     } finally {
       setSaving(null);
     }
@@ -136,9 +141,6 @@ export function LeadShadowReplyCard({ reply, onRate }: Readonly<{
     <div className="space-y-4 p-4 sm:p-5">
       <div className="space-y-1">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <p className="min-w-0 break-words font-semibold text-foreground">
-            {reply.customerName ? <bdi>{reply.customerName}</bdi> : t("AiAdminShadowNoName")}
-          </p>
           <p className="text-xs text-muted-foreground">
             {platformLabel(reply.platform, t)} · <bdi>{leadDate(reply._creationTime, locale, true)}</bdi>
           </p>
@@ -150,6 +152,15 @@ export function LeadShadowReplyCard({ reply, onRate }: Readonly<{
           </p>
         )}
       </div>
+
+      {showOriginal && (
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-muted-foreground">{t("AiAdminShadowOriginal")}</p>
+          <p dir="auto" className="whitespace-pre-wrap break-words rounded-lg border border-border px-4 py-3">
+            {reply.originalMessage ?? t(reply.originalMessage === null ? "AiAdminShadowOriginalMissing" : "AiAdminShadowOriginalRestricted")}
+          </p>
+        </div>
+      )}
 
       {reply.status === "failed" ? (
         <div className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm">
@@ -176,7 +187,15 @@ export function LeadShadowReplyCard({ reply, onRate }: Readonly<{
                     aria-disabled={saving !== null}
                     aria-busy={saving === verdict}
                     className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
-                    onClick={() => void rate(verdict)}
+                    onClick={() => {
+                      if (saving) return;
+                      if (verdict === "wrong_reply") {
+                        setDraft(reply.correctionText ?? reply.replyText ?? "");
+                        setEditing(true);
+                      } else {
+                        void rate(verdict);
+                      }
+                    }}
                   >
                     {saving === verdict ? (
                       <Loader2 className="motion-safe:animate-spin" aria-hidden="true" />
@@ -194,6 +213,30 @@ export function LeadShadowReplyCard({ reply, onRate }: Readonly<{
               </p>
             )}
           </div>
+          {editing ? (
+            <form className="space-y-2" onSubmit={(event) => {
+              event.preventDefault();
+              if (draft.trim()) void rate("wrong_reply", draft);
+            }}>
+              <label htmlFor={editId} className="text-sm font-medium">{t("AiAdminShadowCorrection")}</label>
+              <Textarea id={editId} dir="auto" maxLength={2000} value={draft} onChange={(event) => setDraft(event.target.value)} />
+              <p className="text-xs text-muted-foreground">{t("AiAdminShadowCorrectionHint")}</p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" disabled={!draft.trim() || saving !== null}>{t("Save")}</Button>
+                {reply.verdict !== "wrong_reply" && (
+                  <Button type="button" variant="outline" disabled={saving !== null} onClick={() => void rate("wrong_reply")}>
+                    {t("AiAdminShadowRateOnly")}
+                  </Button>
+                )}
+                <Button type="button" variant="ghost" onClick={() => setEditing(false)}>{t("Cancel")}</Button>
+              </div>
+            </form>
+          ) : reply.correctionText && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-muted-foreground">{t("AiAdminShadowCorrection")}</p>
+              <p dir="auto" className="whitespace-pre-wrap break-words rounded-lg border border-border px-4 py-3">{reply.correctionText}</p>
+            </div>
+          )}
         </>
       )}
     </div>

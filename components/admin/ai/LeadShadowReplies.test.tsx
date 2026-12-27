@@ -12,6 +12,7 @@ type Page = { results: unknown[]; status: string };
 
 const stubs = vi.hoisted(() => ({
   locale: "en" as "en" | "ar",
+  access: null as { expiresAt: number } | null,
   save: vi.fn<(name: string, args: unknown) => Promise<unknown>>(),
   loadMore: vi.fn<(count: number) => void>(),
   /** Every distinct argument object the list query was asked with, as JSON. */
@@ -21,6 +22,7 @@ const stubs = vi.hoisted(() => ({
 }));
 
 vi.mock("convex/react", () => ({
+  useQuery: () => stubs.access,
   useMutation: (reference: never) => (args: unknown) => stubs.save(getFunctionName(reference), args),
   usePaginatedQuery: (_reference: never, args: { filter?: string }) => {
     stubs.asked.add(JSON.stringify(args));
@@ -60,6 +62,7 @@ function reply(over: Record<string, unknown> = {}) {
     _creationTime: Date.UTC(2026, 11, 20, 9, 30),
     platform: "instagram",
     customerName: "Rana Example",
+    customerKey: "customer-1",
     vehicleLabel: "2022 Kia Niro",
     vehicleFacts: FACTS,
     status: "recorded",
@@ -75,6 +78,7 @@ const failed = (over: Record<string, unknown> = {}) => ({
   _creationTime: Date.UTC(2026, 11, 20, 9, 0),
   platform: "facebook",
   customerName: "Sami Example",
+  customerKey: "customer-2",
   status: "failed",
   failureReason: "timeout",
   ...over,
@@ -89,10 +93,12 @@ function showAll(...replies: unknown[]) {
   fireEvent.click(button(dictionaries[stubs.locale].All));
 }
 const button = (name: string, scope: HTMLElement = document.body) => within(scope).getByRole("button", { name });
+const replyCards = () => Array.from(document.querySelectorAll<HTMLElement>("[data-reply-id]"));
 const pressed = (name: string) => button(name).getAttribute("aria-pressed");
 
 beforeEach(() => {
   stubs.locale = "en";
+  stubs.access = null;
   stubs.save.mockReset().mockResolvedValue(null);
   stubs.loadMore.mockReset();
   stubs.asked.clear();
@@ -104,6 +110,26 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("which replies are listed", () => {
+  test("groups by customer identity and puts each original message above its own reply", () => {
+    stubs.locale = "ar";
+    stubs.access = { expiresAt: Date.now() + 60_000 };
+    stubs.pages.set("unrated", done(
+      reply({ _id: "r1", originalMessage: "السيارة متوفرة؟", replyText: "نعم، متوفرة." }),
+      reply({ _id: "r2", customerKey: "same-name", platform: "facebook" }),
+      reply({ _id: "r3", platform: "facebook", originalMessage: "وين المعرض؟", replyText: "المعرض في عمّان." }),
+    ));
+    show();
+    expect(screen.getAllByRole("heading", { name: "Rana Example" })).toHaveLength(2);
+    const [first, second, third] = replyCards();
+    expect(first?.parentElement).toBe(second?.parentElement);
+    expect(first?.parentElement).not.toBe(third?.parentElement);
+    expect(within(first).getByText("السيارة متوفرة؟").compareDocumentPosition(
+      within(first).getByText("نعم، متوفرة."),
+    ) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(second).getByText("وين المعرض؟")).toBeTruthy();
+    expect([...stubs.asked]).toContain(JSON.stringify({ orgId: ORG_ID, filter: "unrated", includeOriginalMessages: true }));
+  });
+
   test("opens on the replies that wait for a rating", () => {
     stubs.pages.set("unrated", done(reply()));
     show();
@@ -136,6 +162,19 @@ describe("which replies are listed", () => {
 });
 
 describe("rating", () => {
+  test("opens a correction editor and saves the edited suggestion with the verdict", async () => {
+    stubs.pages.set("unrated", done(reply()));
+    show();
+    const card = replyCards()[0];
+    fireEvent.click(button("Wrong reply", card));
+    const editor = within(card).getByRole("textbox", { name: "Suggested reply" });
+    expect(stubs.save).not.toHaveBeenCalled();
+    fireEvent.change(editor, { target: { value: "Yes, it's available for a test drive." } });
+    fireEvent.click(button("Save", card));
+    await waitFor(() => expect(stubs.save.mock.calls).toEqual([[RATE, {
+      replyId: "r1", verdict: "wrong_reply", correctionText: "Yes, it's available for a test drive.",
+    }]]));
+  });
   test.each([
     ["Correct", "correct"],
     ["Wrong fact", "wrong_fact"],
@@ -143,14 +182,16 @@ describe("rating", () => {
   ])("%s is saved for the reply it belongs to", async (name, verdict) => {
     stubs.pages.set("unrated", done(reply({ _id: "r1" }), reply({ _id: "r2" })));
     show();
-    fireEvent.click(button(name, screen.getAllByRole("listitem")[1]));
+    const card = replyCards()[1];
+    fireEvent.click(button(name, card));
+    if (verdict === "wrong_reply") fireEvent.click(button("Save rating only", card));
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
     expect(stubs.save.mock.calls).toEqual([[RATE, { replyId: "r2", verdict }]]);
   });
 
   test("shows the current verdict and lets it be changed", async () => {
     showAll(reply({ verdict: "wrong_reply", ratedAt: Date.UTC(2026, 11, 21) }));
-    const card = screen.getByRole("listitem");
+    const card = replyCards()[0];
     expect(button("Wrong reply", card).getAttribute("aria-pressed")).toBe("true");
     expect(button("Correct", card).getAttribute("aria-pressed")).toBe("false");
 
@@ -164,7 +205,7 @@ describe("rating", () => {
     stubs.save.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
     stubs.pages.set("unrated", done(reply()));
     show();
-    const card = screen.getByRole("listitem");
+    const card = replyCards()[0];
     fireEvent.click(button("Correct", card));
     fireEvent.click(button("Wrong fact", card));
     expect(stubs.save).toHaveBeenCalledTimes(1);
@@ -178,7 +219,7 @@ describe("rating", () => {
     stubs.save.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
     stubs.pages.set("unrated", done(reply()));
     show();
-    const card = screen.getByRole("listitem");
+    const card = replyCards()[0];
     const busy = () =>
       ["Correct", "Wrong fact", "Wrong reply"].filter((name) => button(name, card).getAttribute("aria-busy") === "true");
     fireEvent.click(button("Wrong fact", card));
@@ -191,7 +232,7 @@ describe("rating", () => {
     stubs.locale = "ar";
     stubs.save.mockRejectedValue(new Error("[CONVEX M(aiAdmin)] server text"));
     showAll(reply({ verdict: "correct" }));
-    const card = screen.getByRole("listitem");
+    const card = replyCards()[0];
     fireEvent.click(button("معلومة خاطئة", card));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("لم يُحفظ التقييم. حاول مرة أخرى."));
     expect(toast.success).not.toHaveBeenCalled();
@@ -201,7 +242,7 @@ describe("rating", () => {
 
   test("a failed reply shows why and cannot be rated", () => {
     showAll(failed());
-    const card = screen.getByRole("listitem");
+    const card = replyCards()[0];
     expect(within(card).getByText("The AI provider did not answer in time.")).toBeTruthy();
     expect(within(card).queryAllByRole("button")).toEqual([]);
   });
@@ -218,7 +259,7 @@ describe("keyboard focus after a rated reply leaves the list", () => {
     stubs.save.mockReturnValue(new Promise(() => {}));
     stubs.pages.set("unrated", done(...five));
     const { rerender } = show();
-    const correctAt = (index: number) => button("Correct", screen.getAllByRole("listitem")[index]);
+    const correctAt = (index: number) => button("Correct", replyCards()[index]);
     for (const index of rated) {
       correctAt(index).focus();
       fireEvent.click(correctAt(index));
@@ -235,7 +276,7 @@ describe("keyboard focus after a rated reply leaves the list", () => {
   /** Rates the reply at `index`, then lets the live list drop it, as Convex does. */
   async function rateAndLeave(index: number, remaining: unknown[]) {
     const { rerender } = show();
-    const correct = button("Correct", screen.getAllByRole("listitem")[index]);
+    const correct = button("Correct", replyCards()[index]);
     correct.focus();
     fireEvent.click(correct);
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
@@ -263,7 +304,7 @@ describe("keyboard focus after a rated reply leaves the list", () => {
       .mockResolvedValueOnce(null);
     stubs.pages.set("unrated", done(first, second, third));
     const { rerender } = show();
-    const cards = screen.getAllByRole("listitem");
+    const cards = replyCards();
     fireEvent.click(button("Correct", cards[0]));
     const correct = button("Correct", cards[1]);
     correct.focus();
@@ -550,7 +591,7 @@ describe("nothing to show", () => {
     fireEvent.click(button("To rate"));
     stubs.pages.set("unrated", done(reply()));
     fireEvent.click(button("Try again"));
-    expect(screen.getByRole("listitem")).toBeTruthy();
+    expect(replyCards()[0]).toBeTruthy();
     log.mockRestore();
   });
 });
