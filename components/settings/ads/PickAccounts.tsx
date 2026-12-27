@@ -15,6 +15,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { listMoved, refusalWord, sharesName, useAdsWords } from "./adsWords";
 import { problemText, SaveBar, StepFrame } from "./StepFrame";
+import { AdsReadFailure } from "./AdsUnavailable";
 import { useConnection, type Connection } from "./useConnection";
 
 type Leave = Readonly<{ orgId: Id<"organizations">; onBack: () => void; onConnect: () => void }>;
@@ -31,7 +32,7 @@ export function PickAccounts(props: Leave) {
 
 function Choices({ orgId, onBack, onConnect }: Leave) {
   const { t } = useLanguage();
-  const connection = useConnection(orgId);
+  const { connection, retry } = useConnection(orgId);
   // Set when the server refused because the list had changed: the form starts over from the list as it is now.
   const [again, setAgain] = useState<{ round: number; picked: ReadonlySet<string> }>();
   const working = typeof connection === "object" && connection.status === "healthy" ? connection : null;
@@ -44,7 +45,8 @@ function Choices({ orgId, onBack, onConnect }: Leave) {
     <>
       {/* Asked for only once the read has answered with something to pick. */}
       <PageHead title={t("SetAdsPick")} note={working && working.pendingAccounts.length > 0 && t("SetAdsPickNote")} />
-      {!working && <ListBones />}
+      {retry && <AdsReadFailure label={t("SetAdsFailed")} retry={retry} />}
+      {!retry && !working && <ListBones />}
       {working?.pendingAccounts.length === 0 && (
         <EmptyList title={t("SetAdsNoneSeen")} note={t("SetAdsNoneSeenNote")}>
           <button type="button" onClick={onConnect} className={mainButton}>
