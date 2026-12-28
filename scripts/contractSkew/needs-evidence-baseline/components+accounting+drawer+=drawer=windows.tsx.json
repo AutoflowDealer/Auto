@@ -5,7 +5,7 @@
     {
       "surface": "web",
       "file": "components/accounting/drawer/DrawerWindows.tsx",
-      "callSiteId": "components/accounting/drawer/DrawerWindows.tsx:188:13",
+      "callSiteId": "components/accounting/drawer/DrawerWindows.tsx:189:13",
       "functionId": "cashDrawer:recordMovement",
       "contractPath": "idempotencyKey",
       "kind": "TYPE_UNKNOWN",
@@ -15,7 +15,7 @@
       "rationale": "Sends command.for(intent) of hooks/useCommandIdentity.ts, declared string, built for one box, kind, amount and note. The backend declares a string. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 fourth review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat): the call and the lines that build this argument are unchanged and moved lines only. evidence-blobs [[\"components/accounting/drawer/DrawerWindows.tsx\",\"f445e155eaedee924c7118e9b5e98d828b432021\"],[\"convex/cashDrawer.ts\",\"5ec223a2e40be73bda23e4009697699be104e126\"]]"
+      "renewal": "SCRUM-1207 fourth review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat): the call and the lines that build this argument are unchanged and moved lines only. evidence-blobs [[\"components/accounting/drawer/DrawerWindows.tsx\",\"f445e155eaedee924c7118e9b5e98d828b432021\"],[\"convex/cashDrawer.ts\",\"5ec223a2e40be73bda23e4009697699be104e126\"]] | SCRUM-1298 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat): only the call that opens a box changed in this file; this call and the lines that build its argument are the same and moved one line; evidence-blobs [[\"components/accounting/drawer/DrawerWindows.tsx\",\"123c77c2e10ff85d3ba53f3daa3710434324f165\"],[\"convex/cashDrawer.ts\",\"5ec223a2e40be73bda23e4009697699be104e126\"]] | SCRUM-1298 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat): only open changed on the server, with an optional expectedCurrency; the validator of recordMovement is the same; evidence-blobs [[\"components/accounting/drawer/DrawerWindows.tsx\",\"123c77c2e10ff85d3ba53f3daa3710434324f165\"],[\"convex/cashDrawer.ts\",\"012261699caebff266e2ab1a87efeca544f02926\"]]"
     }
   ]
 }
