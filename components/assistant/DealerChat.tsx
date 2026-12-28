@@ -65,13 +65,13 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
   useLayoutEffect(() => {
     const pane = log.current;
     const newest = pane?.lastElementChild;
-    if (!last || !pane || !(newest instanceof HTMLElement)) return;
+    if (!last || !pane || pane.contains(document.activeElement) || !(newest instanceof HTMLElement)) return;
     // Start long reviews at item one. Reflow can move that item below the
     // composer. Follow it until the reader scrolls away.
     pane.scrollTop = newest.offsetTop;
     let pinned = pane.scrollTop;
     const sizes = new ResizeObserver(() => {
-      if (Math.abs(pane.scrollTop - pinned) > 1) return;
+      if (pane.contains(document.activeElement) || Math.abs(pane.scrollTop - pinned) > 1) return;
       pane.scrollTop = newest.offsetTop;
       pinned = pane.scrollTop;
     });

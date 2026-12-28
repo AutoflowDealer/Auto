@@ -393,11 +393,9 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       }
     } finally {
       inFlight.current = false;
-      if (alive.current) {
-        setBusy(false);
-        // The employee may have resumed work in another field while waiting.
-        if (current.current?.contains(document.activeElement)) box.current?.focus();
-      }
+      // A reply is announced without interrupting a keyboard reader or
+      // moving focus away from the dashboard field they resumed editing.
+      if (alive.current) setBusy(false);
     }
   }
   function movePanel() {

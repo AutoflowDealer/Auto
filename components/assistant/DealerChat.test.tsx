@@ -76,19 +76,27 @@ test.each(["en", "ar"])("%s correction guidance never invents example amounts", 
   expect(log.textContent).not.toMatch(/expense 35|مصروف معلق ٣٥/u);
 });
 
-test("a delayed reply does not take focus back from the dashboard", async () => {
+test.each(["dashboard", "log"])("a delayed reply preserves focus in the %s", async target => {
   let finish!: () => void;
-  api.send.mockImplementationOnce(() => new Promise(resolve => {
-    finish = () => resolve({ kind: "done", text: "Task list ready" });
-  }));
+  const delayed = (failure: boolean) => new Promise((resolve, reject) => {
+    finish = () => {
+      if (failure) reject(Error("Connection lost"));
+      else resolve({ kind: "done", text: "Task list ready" });
+    };
+  });
   const page = document.createElement("button");
   document.body.append(page);
   try {
-    type("My tasks");
-    page.focus();
-    finish();
-    await screen.findByText("Task list ready");
-    expect(document.activeElement).toBe(page);
+    for (const failure of [false, true]) {
+      api.send.mockImplementationOnce(() => delayed(failure));
+      screen.getByRole("textbox").focus();
+      type("My tasks");
+      const reader = target === "log" ? screen.getByRole("log") : page;
+      reader.focus();
+      finish();
+      await screen.findByText(failure ? /verify that request/ : "Task list ready");
+      expect(document.activeElement).toBe(reader);
+    }
   } finally {
     page.remove();
   }
