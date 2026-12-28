@@ -82,13 +82,19 @@ export function sumText(said: Said, cheques: readonly ChequeRow[], whole = true)
 /** The day written on the cheque, on the dealership's calendar. */
 export const chequeDay = ({ chequeDate }: ChequeRow, { timeZone }: Today) => dueDayKey(chequeDate, timeZone);
 /**
- * Whether everything dated on `day` or before it was read. The list has the earliest date first, so what was not read
- * is never dated before the last row that was.
+ * The earliest day that a cheque which was not read can have, or null when all were read. The list is in the order of
+ * what is stored, earliest first: a row that comes later can still be of an earlier day than the last one read, when
+ * that one is stored as a calendar day and the dealership is west of UTC.
  */
-export function readThrough({ rows, more }: Extract<ChequeList, { state: "ready" }>, day: number, { timeZone }: Today): boolean {
-  if (!more) return true;
+function earliestUnread({ rows, more }: Extract<ChequeList, { state: "ready" }>, { timeZone }: Today): number | null {
+  if (!more) return null;
   const last = rows.at(-1);
-  return last !== undefined && day < orgDayCalendarKeyRange(timeZone, last.chequeDate).start;
+  return last ? orgDayCalendarKeyRange(timeZone, last.chequeDate).start : -Infinity;
+}
+/** Whether everything dated on `day` or before it was read. */
+export function readThrough(list: Extract<ChequeList, { state: "ready" }>, day: number, today: Today): boolean {
+  const unread = earliestUnread(list, today);
+  return unread === null || day < unread;
 }
 
 /** The customer's sale was cancelled, so this cheque goes back to them and not to the bank. */
@@ -211,10 +217,14 @@ function heldSentence(said: Said, held: Extract<ChequeList, { state: "ready" }>,
   const nextDay = Math.min(...rows.map((cheque) => chequeDay(cheque, today)));
   const next = rows.filter((cheque) => chequeDay(cheque, today) === nextDay);
   const whole = readThrough(held, nextDay, today);
-  return { sentence: `${holding} ${t("ChequesNext")}`, values: { day: dayText(said, nextDay), amount: sumText(said, next, whole) } };
+  // It is the next date only when no unread cheque can be of a day before it.
+  const unread = earliestUnread(held, today);
+  const named = unread === null || nextDay <= unread ? "ChequesNext" : "ChequesNextSoFar";
+  return { sentence: `${holding} ${t(named)}`, values: { day: dayText(said, nextDay), amount: sumText(said, next, whole) } };
 }
 
-export function chequesView(lists: Lists, said: Said): ChequesView {
+/** `isWaiting`: the last step of this cheque has no answer yet, so it is not the one to start with. */
+export function chequesView(lists: Lists, said: Said, isWaiting: (cheque: ChequeRow) => boolean): ChequesView {
   const { t, today } = said;
   const held = lists.HELD;
   const none = { values: {}, calm: false, notes: [] };
@@ -232,7 +242,7 @@ export function chequesView(lists: Lists, said: Said): ChequesView {
   if (due.length > notForBank)
     return {
       state: "ready", held, calm: false, turn: t("ChequesForBank"), ...heldSentence(said, held, due, dueWhole),
-      notes: [...notes, ...backNotes], first: due.find((cheque) => !goesBack(cheque)),
+      notes: [...notes, ...backNotes], first: due.find((cheque) => !goesBack(cheque) && !isWaiting(cheque)),
     };
   // Nothing for the bank today: what came back is next. The page is calm only once that list was read, with nothing in it.
   const calm = dueWhole && due.length === 0 && back.none;

@@ -37,6 +37,7 @@ const cheque = (status: ChequeRow["status"], id = "c1"): ChequeRow => ({
   customerName: "Layla Haddad", bank: "Arab Bank", chequeNumber: "004512", chequeDate: Date.UTC(2026, 9, 12), amount: 20_000, status,
   createdBy: "me" as Id<"users">, createdAt: 0, updatedAt: 0,
 });
+const track = <T,>(answer: Promise<T>) => answer;
 const clearing = () => {
   render(
     <ClearChequeBankDialog orgId={"org1" as Id<"organizations">} chequeId={cheque("DEPOSITED")._id} chequeLabel="Arab Bank #004512" onClose={() => {}} onCleared={() => {}} />,
@@ -44,7 +45,7 @@ const clearing = () => {
   return screen.getByRole("dialog");
 };
 const returning = (status: ChequeRow["status"]) => {
-  render(<ReturnChequeDialog cheque={cheque(status)} onOpenChange={() => {}} />);
+  render(<ReturnChequeDialog cheque={cheque(status)} track={track} onOpenChange={() => {}} />);
   return screen.getByRole("dialog");
 };
 const picker = (dialog: HTMLElement) => within(dialog).getByRole<HTMLButtonElement>("combobox");
@@ -148,7 +149,7 @@ test("a refusal of a deposit that has only English words is not shown to someone
   stubs.locale = "ar";
   stubs.t = (one) => (one === "UnexpectedError" ? commonAr.UnexpectedError : one);
   stubs.send.mockRejectedValue(new ConvexError("Only held cheques can be deposited."));
-  render(<DepositChequeDialog cheque={cheque("HELD")} who="Layla Haddad" amount="20,000" onOpenChange={() => {}} />);
+  render(<DepositChequeDialog cheque={cheque("HELD")} who="Layla Haddad" amount="20,000" track={track} onOpenChange={() => {}} />);
   await submit(screen.getByRole("dialog"), "ChequesDepositDo");
   expect(commonAr.UnexpectedError).toMatch(/[\u0600-\u06FF]/);
   expect(toast.error).toHaveBeenCalledWith(commonAr.UnexpectedError);

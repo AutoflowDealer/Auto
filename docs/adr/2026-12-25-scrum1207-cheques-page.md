@@ -24,7 +24,8 @@ tabs beside it. It does not say which cheque goes to the bank today, which ones 
 
 `listCheques` is asked by status: `HELD`, `DEPOSITED` and `RETURNED`. Each list comes with the earliest date first, so the
 cheques due today or earlier are always in the first pages of `HELD`. A day of the coming week shows an amount only when the
-held list was read past that day. Every other status is in a closed row at the end, read when someone opens it.
+held list was read past that day. A day is called the next one only when no unread cheque can be of a day before it. If one
+can, the page says that it is the earliest date read so far. Every other status is in a closed row at the end, read when someone opens it.
 
 ## Actions
 
@@ -43,7 +44,9 @@ company cheque keeps today's rule: deposited and came back only, with a line and
 A held cheque whose sale was cancelled keeps today's sentence about the customer's credit. The page never names it as the
 one to deposit next, and leaves it out of the count and the sum that go to the bank.
 
-While an action is being saved its window stays open, so the same cheque cannot be opened and sent a second time.
+Without a connection an answer can take as long as it likes, so a window can be left while it saves. The page then keeps the
+actions of that one cheque off, and its row says that the last step is not confirmed yet, until the answer comes. The answer
+is said on the page. After a reload the page does not remember this, and the server checks the state of the cheque again.
 
 A cheque has no action of its own to register one: it always pays for a debt. "We got a cheque" opens the dues page, where
 each debt has that button.
@@ -61,7 +64,8 @@ each debt has that button.
    "a date that was stored as a moment is the day it was here", "west of UTC, the next date is the earliest day".
 4. A command goes out for another cheque, with another state than the person saw, or twice after a lost answer: "each action
    is sent for the cheque it was opened from", "the state that was seen is sent", "a clearing whose answer was lost is sent
-   again as the same command", "a window that is saving cannot be left".
+   again as the same command", "a window can be left while it saves, and its cheque is not sent again without an answer",
+   "an answer that comes after the window was left is said, and leaves the next window alone".
 5. The page starts with the cheque of a cancelled sale, or offers an action that the table above does not: "says so on its
    row, and is never the one to start with", "exactly the actions of the decision record".
 

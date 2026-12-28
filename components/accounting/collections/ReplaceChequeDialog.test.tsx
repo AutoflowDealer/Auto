@@ -26,6 +26,7 @@ const cheque = (id: string, chequeNumber: string): ChequeRow => ({
   createdAt: 0,
   updatedAt: 0,
 });
+const track = <T,>(answer: Promise<T>) => answer;
 const FIRST = cheque("first", "000101");
 const SECOND = cheque("second", "000202");
 const FIELDS = ["Bank", "ChequeNumber", "Amount"] as const;
@@ -38,15 +39,15 @@ afterEach(() => {
 });
 
 test("what was typed for one cheque is gone when another one is opened", async () => {
-  const view = render(<ReplaceChequeDialog cheque={FIRST} onOpenChange={() => {}} />);
+  const view = render(<ReplaceChequeDialog cheque={FIRST} track={track} onOpenChange={() => {}} />);
   const usual = day().value;
   for (const [name, value] of [["Bank", "Second Example Bank"], ["ChequeNumber", "77"], ["Amount", "450"]])
     fireEvent.change(screen.getByLabelText(name), { target: { value } });
   fireEvent.change(day(), { target: { value: "2027-02-01" } });
-  view.rerender(<ReplaceChequeDialog cheque={null} onOpenChange={() => {}} />);
+  view.rerender(<ReplaceChequeDialog cheque={null} track={track} onOpenChange={() => {}} />);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-  view.rerender(<ReplaceChequeDialog cheque={SECOND} onOpenChange={() => {}} />);
+  view.rerender(<ReplaceChequeDialog cheque={SECOND} track={track} onOpenChange={() => {}} />);
   expect(screen.getByRole("dialog").textContent).toContain("000202");
   expect(typed()).toEqual(["", "", ""]);
   expect(day().value).toBe(usual);
@@ -55,7 +56,7 @@ test("what was typed for one cheque is gone when another one is opened", async (
 test("the replacement is sent for the cheque in the window, as it was reviewed", async () => {
   send.mockResolvedValue("new");
   const closed = vi.fn();
-  render(<ReplaceChequeDialog cheque={SECOND} onOpenChange={closed} />);
+  render(<ReplaceChequeDialog cheque={SECOND} track={track} onOpenChange={closed} />);
   for (const [name, value] of [["Bank", "Second Example Bank"], ["ChequeNumber", "77"], ["Amount", "450"]])
     fireEvent.change(screen.getByLabelText(name), { target: { value } });
   fireEvent.change(day(), { target: { value: "2027-02-01" } });

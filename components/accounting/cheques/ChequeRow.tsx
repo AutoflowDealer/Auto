@@ -19,6 +19,8 @@ export type ChequeShared = Readonly<{
   said: Said;
   /** Absent for someone who may look but not record. */
   onAct?: (act: ChequeAct, cheque: Cheque) => void;
+  /** Whether the last step of this cheque has no answer yet. `onAct` does nothing until it has. */
+  isWaiting: (cheque: Cheque) => boolean;
   /** May this person open the page of a deal? */
   seesDeals: boolean;
 }>;
@@ -71,8 +73,9 @@ function Facts({ cheque, said }: Readonly<{ cheque: Cheque; said: Said }>) {
 }
 
 /** What can be recorded about the cheque, and where the rest of it is done. The server decides each one again. */
-function Actions({ cheque, orgId, said, onAct, seesDeals }: ChequeShared & Readonly<{ cheque: Cheque }>) {
+function Actions({ cheque, orgId, said, onAct, isWaiting, seesDeals }: ChequeShared & Readonly<{ cheque: Cheque }>) {
   const { t } = said;
+  const waiting = isWaiting(cheque);
   const acts = onAct ? actsOn(cheque, isClearedChequeReturnDisabled()) : [];
   const deal = cheque.isFinanceCompanyCheque ? dealOf(cheque) : undefined;
   const links: ReactNode[] = [];
@@ -97,8 +100,10 @@ function Actions({ cheque, orgId, said, onAct, seesDeals }: ChequeShared & Reado
           type="button"
           aria-haspopup="dialog"
           aria-label={`${t(`ChequesDo_${act}`)}: ${whoseCheque(said, cheque)}, ${cheque.chequeNumber}`}
+          // Not `disabled`: the keyboard comes back to this button when its window is left.
+          aria-disabled={waiting || undefined}
           onClick={() => onAct?.(act, cheque)}
-          className={index === 0 ? cn(outlineButton, "px-4") : quietAction}
+          className={cn(index === 0 ? cn(outlineButton, "px-4") : quietAction, waiting && "cursor-not-allowed opacity-60")}
         >
           {t(`ChequesDo_${act}`)}
         </button>
@@ -125,6 +130,7 @@ export function ChequeRow({ cheque, ...shared }: ChequeShared & Readonly<{ chequ
             <span className="w-full min-w-0 @min-[760px]:w-auto">
               {about.length > 0 && <bdi className="block">{about.join(" · ")}</bdi>}
               {note && <span className="block font-semibold text-(--show-amber-text)">{t(note)}</span>}
+              {shared.isWaiting(cheque) && <span className="block font-semibold text-(--show-amber-text)">{t("ChequesUnconfirmed")}</span>}
             </span>
             <span className={cn("font-semibold", where.now && !goesBack(cheque) && "text-(--show-accent-text)")}>{where.words}</span>
             <span className="ms-auto text-end font-extrabold text-foreground">{chequeAmount(said, cheque)}</span>

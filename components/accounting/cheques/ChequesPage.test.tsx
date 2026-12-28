@@ -298,6 +298,16 @@ describe("the dealership's own day", () => {
       await open();
       expect(headline()).toBe("You have at least 2 cheques. The next date is 27 December: at least 600 JOD.");
     });
+
+    test("and it is only the earliest one read, for as long as an unread cheque can be of a day before it", async () => {
+      const first = [dated("day-28", december(28)), dated("also-28", december(28))];
+      lists({ ...none, HELD: page(first, true) });
+      const { changed } = await open();
+      expect(headline()).toBe("You have at least 2 cheques. The earliest date we read so far is 28 December: at least 1,200 JOD.");
+      // What was not read yet begins with 00:01 UTC on the 28th, and that is still the 27th there.
+      changed(() => lists({ ...none, HELD: page([...first, dated("moment-27", december(28) + 60_000)]) }));
+      expect(headline()).toBe("You have 3 cheques. The next date is 27 December: 600 JOD.");
+    });
   });
 });
 
@@ -446,9 +456,11 @@ describe("finding a cheque", () => {
     ["with a letter that was stretched", "ســاره", "bare"],
     ["without the accent", "jose", "accent"],
     ["with Arabic digits", "٠٠٠١٢٨", "bare"],
+    ["with a Hindi vowel sign, which is not a mark to leave out", "रवि", "ravi"],
   ])("however it is written: %s", async (_how, typed, found) => {
     lists({ HELD: page([
       cheque("marked", "مُحَمَّد أحمد"), cheque("bare", "سارة", { chequeNumber: "000128" }), cheque("accent", "José Haddad"),
+      cheque("ravi", "रवि"), cheque("another", "रवी"),
     ]) });
     await open();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: typed } });

@@ -103,6 +103,22 @@ const STATES: Record<string, { set?: () => void; then?: () => void }> = {
   },
   other: { then: () => open(OTHER) },
   search: { then: () => fireEvent.change(document.querySelector("main input[type=search]")!, { target: { value: "zzz" } }) },
+  "read-so-far": {
+    set: () => {
+      server.settings = { currency: "JOD", currencySymbol: "د.أ", timezone: "America/New_York" };
+      lists({ ...usual(), HELD: page(inOwnWords([{ ...TODAY, chequeDate: december(28) }, { ...NEXT, chequeDate: december(28) }]), true), RETURNED: page([]) });
+    },
+  },
+  saving: {
+    set: () => server.command.mockReturnValueOnce(new Promise(() => {})),
+    then: () => {
+      press("today", 0)();
+      const [cancel, deposit] = within(document.querySelector<HTMLElement>("[role=dialog]")!).getAllByRole("button");
+      fireEvent.click(deposit);
+      fireEvent.click(cancel);
+      expect(document.querySelector("[role=dialog]")).toBeNull();
+    },
+  },
   "deposit-window": { then: press("today", 0) },
   "replace-window": { then: press("today", 3) },
 };

@@ -32,6 +32,7 @@ const accountingChequesMessages = defineBilingualMessages({
   ChequesBankDue_other: ["[{n} of them go to the bank]: {amount}.", "[{n} منهم للبنك]: {amount}."],
   ChequesBankDueMore: ["[At least {n} of them for the bank]: {amount}.", "[{n} منهم على الأقل للبنك]: {amount}."],
   ChequesNext: ["The next date is {day}: {amount}.", "أقرب موعد {day}: {amount}."],
+  ChequesNextSoFar: ["The earliest date we read so far is {day}: {amount}.", "أقرب موعد قرأناه لهلأ {day}: {amount}."],
   ChequesForBank: ["To take to the bank today", "لازم ينحطوا بالبنك اليوم"],
   ChequesCalm: ["Nothing for the bank today", "ما في شي للبنك اليوم"],
   ChequesBack_one: ["1 cheque came back from the bank", "شيك واحد رجع من البنك"],
@@ -94,6 +95,7 @@ const accountingChequesMessages = defineBilingualMessages({
   ChequesReplaced: ["Replaced", "تبدّل"],
   ChequesCancelled: ["Cancelled", "ملغي"],
   ChequesCancelledOn: ["Cancelled on {day}", "انلغى يوم {day}"],
+  ChequesUnconfirmed: ["The last step is still being saved. It is not confirmed yet.", "آخر خطوة لسا عم تنحفظ، ولسا ما تأكدت."],
 
   // One cheque, opened
   ChequesFinance: ["Finance company cheque", "شيك شركة تمويل"],

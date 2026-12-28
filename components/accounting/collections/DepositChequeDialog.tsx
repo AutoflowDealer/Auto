@@ -15,15 +15,18 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/sonner";
+import type { Track } from "../cheques/useUnanswered";
 import { reviewedChequeRow, toastChequeActionError } from "./collectionActionErrorMessage";
 import type { ChequeRow } from "./collectionShared";
 
 /** Asks once more before a cheque is marked as deposited, and says what that does not change. Key it by the cheque. */
-export function DepositChequeDialog({ cheque, who, amount, onOpenChange }: Readonly<{
+export function DepositChequeDialog({ cheque, who, amount, track, onOpenChange }: Readonly<{
   cheque: ChequeRow | null;
   /** Whose cheque it is and what it is written for, as its row says them. */
   who: string;
   amount: string;
+  /** The window can be left while it saves: whoever opens it keeps the cheque from being sent again. */
+  track: Track;
   onOpenChange: (open: boolean) => void;
 }>) {
   const { activeOrgId } = useOrg();
@@ -35,7 +38,7 @@ export function DepositChequeDialog({ cheque, who, amount, onOpenChange }: Reado
     if (!activeOrgId || !cheque) return;
     setSubmitting(true);
     try {
-      await depositCheque({ orgId: activeOrgId, chequeId: cheque._id, ...reviewedChequeRow(cheque) });
+      await track(depositCheque({ orgId: activeOrgId, chequeId: cheque._id, ...reviewedChequeRow(cheque) }));
       toast.success(t("CollectionToastChequeDeposited"));
       onOpenChange(false);
     } catch (error) {
@@ -45,9 +48,8 @@ export function DepositChequeDialog({ cheque, who, amount, onOpenChange }: Reado
     }
   }
 
-  // While it is saving the window stays: closed and opened again, it would send the same cheque twice.
   return (
-    <Dialog open={!!cheque} onOpenChange={(open) => { if (!submitting) onOpenChange(open); }}>
+    <Dialog open={!!cheque} onOpenChange={onOpenChange}>
       <DialogContent closeLabel={t("Close")}>
         <DialogHeader>
           <DialogTitle>{t("ChequesDepositTitle")}</DialogTitle>
@@ -60,7 +62,7 @@ export function DepositChequeDialog({ cheque, who, amount, onOpenChange }: Reado
         </p>
         <p className="text-sm text-muted-foreground">{t("ChequesDepositWhat")}</p>
         <DialogFooter>
-          <Button variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
           <Button onClick={submit} disabled={submitting}>{submitting ? t("Saving") : t("ChequesDepositDo")}</Button>
         </DialogFooter>
       </DialogContent>

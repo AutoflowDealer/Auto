@@ -153,9 +153,9 @@ const SENDS = [
   ["They replaced it", "Replace"],
   ["It cleared", "Clear"],
 ] as const;
-/** The window of an action on the one cheque there is, with what it needs filled in. */
-async function readyWindow(act: string) {
-  const window = await openWindow(openRow("Omar Khalil"), new RegExp(`^${act}`));
+/** The window of an action on a cheque, with what it needs filled in. */
+async function readyWindow(act: string, name = "Omar Khalil") {
+  const window = await openWindow(openRow(name), new RegExp(`^${act}`));
   if (act === "They replaced it") for (const [name, value] of [["Bank", "B"], ["Cheque number", "7"], ["Amount", "450"]]) fill(window, name, value);
   if (act === "It cleared") await choose(window, "Operating bank");
   return window;
@@ -217,27 +217,86 @@ const LEAVE: Readonly<Record<string, (window: HTMLElement) => void>> = {
 };
 const WAYS = SENDS.flatMap(([act, button]) => Object.keys(LEAVE).map((way) => [act, way, button] as const));
 
-test.each(WAYS)("a window that is saving cannot be left, so its cheque is not opened and sent again: %s, by %s", async (act, way, button) => {
-  let finish = () => {};
-  server.command.mockReturnValueOnce(new Promise((done) => (finish = () => done("done"))));
+/** The next command gets no answer until the test gives one: this is what a lost connection looks like from here. */
+function noAnswerYet() {
+  let settle = { done: () => {}, fail: (_error: unknown) => {} };
+  server.command.mockReturnValueOnce(new Promise((done, fail) => (settle = { done: () => done("done"), fail })));
+  return settle;
+}
+const UNCONFIRMED = "The last step is still being saved. It is not confirmed yet.";
+const actionsOf = (row: HTMLElement) => SENDS.map(([act]) => within(row).getByRole("button", { name: new RegExp(`^${act}`) }));
+const areOff = (row: HTMLElement) => actionsOf(row).map((button) => button.getAttribute("aria-disabled") === "true");
+
+test.each(WAYS)("a window can be left while it saves, and its cheque is not sent again without an answer: %s, by %s", async (act, way, button) => {
+  noAnswerYet();
   only(FACED);
   await open();
+  const row = openRow("Omar Khalil");
   const window = await readyWindow(act);
   // The click beside a window is heard only from the moment after it opened.
   await new Promise((done) => setTimeout(done, 0));
   press(window, button);
+  expect(words(row)).not.toContain(UNCONFIRMED);
   LEAVE[way](window);
-  expect(window.isConnected).toBe(true);
-  finish();
   await windowGone();
-  expect(server.sent).toHaveLength(1);
 
-  // The same cheque opens again as usual, and that window can be left.
-  const again = await openWindow(openRow("Omar Khalil"), new RegExp(`^${act}`));
-  await new Promise((done) => setTimeout(done, 0));
-  LEAVE[way](again);
-  await windowGone();
+  expect(words(row)).toContain(UNCONFIRMED);
+  expect(areOff(row)).toEqual([true, true, true, true]);
+  for (const action of actionsOf(row)) fireEvent.click(action);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^I deposited the cheque of/ })).toBeNull();
   expect(server.sent).toHaveLength(1);
+  expect(toast.success).not.toHaveBeenCalled();
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
+const ANSWERS: Readonly<Record<string, unknown>> = {
+  "it was saved": null,
+  "it was refused": new ConvexError("The server refused it."),
+  "the cheque had changed": refusal(),
+};
+const LATE_ANSWERS = SENDS.flatMap(([act, button]) => Object.keys(ANSWERS).map((answer) => [act, answer, button] as const));
+
+test.each(LATE_ANSWERS)("an answer that comes after the window was left is said, and leaves the next window alone: %s, %s", async (act, answer, button) => {
+  const late = noAnswerYet();
+  lists({ HELD: page([FACED, cheque("second", "Sara Hamdan", { chequeNumber: "000202" })]), RETURNED: page([]), DEPOSITED: page([]) });
+  await open();
+  const row = openRow("Omar Khalil");
+  const window = await readyWindow(act);
+  press(window, button);
+  press(window, "Cancel");
+  await windowGone();
+  expect(screen.getByRole("button", { name: /^I deposited the cheque of .?Sara Hamdan/ })).toBeTruthy();
+
+  // The next cheque does not wait for the first one.
+  const next = await readyWindow(act, "Sara Hamdan");
+  const error = ANSWERS[answer];
+  if (error) late.fail(error);
+  else late.done();
+  await waitFor(() => expect(words(row)).not.toContain(UNCONFIRMED));
+  expect(toast.success).toHaveBeenCalledTimes(error ? 0 : 1);
+  expect(toast.error).toHaveBeenCalledTimes(error ? 1 : 0);
+  if (answer === "it was refused") expect(toast.error).toHaveBeenCalledWith("The server refused it.");
+  expect(next.isConnected).toBe(true);
+  await send(next, button);
+  await windowGone();
+  expect(server.sent.map(({ args }) => args.chequeId)).toEqual(["faced", "second"]);
+  expect(areOff(row)).toEqual([false, false, false, false]);
+});
+
+test("a clearing that was left while it saved, and whose answer was then lost, is sent again as the same command", async () => {
+  const late = noAnswerYet();
+  only(FACED);
+  await open();
+  const window = await readyWindow("It cleared");
+  press(window, "Clear");
+  press(window, "Cancel");
+  await windowGone();
+  late.fail(lost());
+  await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+  await send(await openWindow(openRow("Omar Khalil"), /^It cleared/), "Clear");
+  const [once, again] = sent("clearCheque");
+  expect(again).toEqual(once);
 });
 
 test("a search stays in reach when the cheque it found leaves its list", async () => {

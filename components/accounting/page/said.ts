@@ -39,7 +39,9 @@ export function dayText({ locale, today }: Said, key: number): string {
 const plain = (text: string) =>
   text
     .normalize("NFKD")
-    .replace(/\p{M}|\u0640/gu, "")
+    .replaceAll("\u0640", "")
+    // Only over these letters: in other scripts, such as Hindi, a mark is a vowel of its own.
+    .replace(/([\p{Script=Latin}\p{Script=Arabic}])\p{M}+/gu, "$1")
     .replaceAll("ة", "ه")
     .replaceAll("ى", "ي")
     .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x660))
