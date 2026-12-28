@@ -51,7 +51,7 @@ function todayIn(timeZone: string, now: number): string {
  * where there is no such day.
  */
 function momentOf(day: string, timeZone: string, now: number): number | null {
-  const [year, month, date] = day.split("-").map(Number);
+  const [year, month, date] = day.split("-").map((part) => Number(part));
   if (!year || !month || !date) return null;
   const span = instantSpanOfCalendarDate(timeZone, { year, month, day: date });
   if (!span) return null;

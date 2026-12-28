@@ -96,6 +96,7 @@ function OrdersDesk({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
     saleHref: (id) => (id && hasPermission(P.VIEW_SALES) ? `/${orgId}/sales?highlightId=${id}` : null),
     supplierHref: (id) => (id ? `/${orgId}/suppliers/${id}` : null),
     onAsk,
+    isUnheard: (id) => Boolean(unheard[id]),
   };
   const shared = { orgId, said, onClose: () => setOpened(null) };
 

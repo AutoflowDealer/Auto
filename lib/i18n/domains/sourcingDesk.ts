@@ -206,8 +206,8 @@ const sourcingDeskMessages = defineBilingualMessages({
   OrdBackOk: ["Record the receipt", "سجّل القبض"],
   OrdBackDone: ["The receipt is recorded.", "تسجّل القبض."],
   OrdBackUnheard: [
-    "We did not hear back about this receipt, so it may already be recorded. Send the same one again: it is never recorded twice.",
-    "ما وصلنا جواب عن هالقبض، فممكن يكون تسجّل. ابعته نفسه كمان مرة: ما بيتسجّل مرتين.",
+    "We did not hear back about this receipt, so it may already be recorded. Send the same one again: it is never recorded twice. Stay on this page until then. Leaving it, loading it again or changing the dealership forgets this receipt.",
+    "ما وصلنا جواب عن هالقبض، فممكن يكون تسجّل. ابعته نفسه كمان مرة: ما بيتسجّل مرتين. ضل على هالصفحة لحد ما يوصل الجواب. إذا طلعت منها أو حدّثتها أو غيّرت المعرض، الصفحة بتنسى هالقبض.",
   ],
   OrdBackAgain: ["Send the same receipt again", "ابعت نفس القبض كمان مرة"],
   OrdBackBad: ["Write an amount above zero, up to {amount}.", "اكتب مبلغ أكبر من صفر، ولحد {amount}."],
@@ -224,14 +224,28 @@ const sourcingDeskMessages = defineBilingualMessages({
   OrdNo_disputed: ["This account is under dispute. Settle the dispute before paying.", "على هالحساب خلاف. حلّوا الخلاف قبل الدفع."],
   OrdNo_status: ["This account can no longer be paid from here. Open the supplier's account.", "هالحساب ما عاد يندفع من هون. افتح حساب المورّد."],
   OrdNo_notInBooks: ["The cost is not in the accounts yet, so nothing was recorded.", "المصروف لسا مش مسجّل بالحسابات، فما تسجّل شي."],
-  OrdNo_backPosting: [
-    "The accounts did not take this receipt, so it was not recorded. Ask the accountant whether the month of that day is open.",
-    "الحسابات ما قبلت هالقبض، فما تسجّل. اسأل المحاسب إذا شهر هاليوم مفتوح.",
+  OrdNo_backPosting: ["The accounts did not take this, so nothing was recorded. Ask the accountant.", "الحسابات ما قبلت هالعملية، فما تسجّل شي. احكي مع المحاسب."],
+  OrdNo_month: [
+    "The month of that day is not open in the accounts, so nothing was recorded. Ask the accountant.",
+    "شهر هاليوم مش مفتوح بالحسابات، فما تسجّل شي. احكي مع المحاسب.",
+  ],
+  OrdNo_accountsSetup: [
+    "The chart of accounts needs a fix first, so nothing was recorded. Ask the accountant.",
+    "دليل الحسابات لازم يتصلّح بالأول، فما تسجّل شي. احكي مع المحاسب.",
+  ],
+  OrdNo_backWritten: [
+    "The amount, the day or how the money came was not accepted, so nothing was recorded. Check them.",
+    "المبلغ أو اليوم أو كيف وصلت الفلوس ما انقبل، فما تسجّل شي. راجعهم.",
   ],
   OrdNo_back: ["Nothing is left to collect on this cost.", "ما ضل شي ينقبض على هالمصروف."],
   OrdNo_vatHigh: ["The VAT is more than what is left to pay.", "الضريبة أكثر من الباقي للدفع."],
   OrdNo_bank: ["Choose the bank account the money left.", "اختار حساب البنك اللي طلعت منه الفلوس."],
   OrdNo_backBank: ["Choose the bank account the money went into. Nothing was recorded.", "اختار حساب البنك اللي فاتت عليه الفلوس. ما تسجّل شي."],
+  OrdNo_bankGone: ["This bank account is no longer in use. Choose another one. Nothing was recorded.", "حساب البنك هاد ما عاد مستعمل. اختار حساب ثاني. ما تسجّل شي."],
+  OrdNo_bankCurrency: [
+    "This bank account is in another currency. Choose one in the currency of this money. Nothing was recorded.",
+    "حساب البنك هاد بعملة ثانية. اختار حساب بنفس عملة هالفلوس. ما تسجّل شي.",
+  ],
   OrdNo_early: ["The day is before the cost itself was recorded. Choose a later day.", "هاليوم قبل ما يتسجّل المصروف نفسه. اختار يوم بعده."],
   OrdNo_tooMuch: ["That is more than the supplier still owes on this cost.", "هاد أكثر من الباقي على المورّد بهالمصروف."],
   OrdNo_limit: ["This cost has reached its limit of receipts.", "هالمصروف وصل لأكبر عدد قبوضات."],

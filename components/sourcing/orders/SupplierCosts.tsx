@@ -54,6 +54,7 @@ function CostLine({ cost, page }: Readonly<{ cost: Cost; page: OrdersPage }>) {
   const { said, canPay, onAsk } = page;
   const { t } = said;
   const isCollectible = canCollect(cost);
+  const isUnheard = page.isUnheard(cost._id);
   const waits = cost.status !== "REVERSED" && cost.sourcePostingState !== "POSTED";
   const money = (minor: number) => minorText(said, minor, cost.currency);
   return (
@@ -77,9 +78,10 @@ function CostLine({ cost, page }: Readonly<{ cost: Cost; page: OrdersPage }>) {
         ]}
       />
       {waits && <p className="text-muted-foreground">{t(notPosted(cost))}</p>}
-      {isCollectible && canPay && (
+      {/* A receipt that waits for its answer may be why nothing is left, so its button stays. */}
+      {canPay && (isCollectible || isUnheard) && (
         <button type="button" aria-haspopup="dialog" onClick={() => onAsk({ kind: "collect", key: cost._id })} className={outlineButton}>
-          {t("OrdCollect")}
+          {t(isUnheard ? "OrdBackAgain" : "OrdCollect")}
         </button>
       )}
       {isCollectible && !canPay && <p className="text-muted-foreground">{t("OrdCostOther")}</p>}

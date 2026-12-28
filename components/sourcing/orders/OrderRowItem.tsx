@@ -23,6 +23,8 @@ export type OrdersPage = Readonly<{
   saleHref: (id: Id<"sales"> | undefined) => string | null;
   supplierHref: (id: Id<"suppliers"> | undefined) => string | null;
   onAsk: (ask: Ask) => void;
+  /** Money back for this cost was sent and not answered, so the same receipt is still to be sent again. */
+  isUnheard: (cost: Id<"supplierCostRecoveries">) => boolean;
 }>;
 
 export const TEXT_TONES: Record<Tone, string> = {

@@ -7,11 +7,12 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 
+import { dictionaries } from "@/lib/i18n/dictionaries";
 import {
-  ACCOUNTS, COSTS, COST_BANKS, NOW, PAY_BANKS, account, accounts, cost, costs, dialog, mayNot, open, openLine, openPart, order, orders,
-  pick, press, read, server, settle, words, write,
+  ACCOUNTS, COSTS, COST_BANKS, NOW, PAY_BANKS, account, accounts, buttons, cost, costs, dialog, mayNot, open, openLine, openPart, order,
+  orders, pick, press, read, server, settle, words, write,
 } from "./ordersTestFixture";
-import { KNOWN_REFUSALS } from "./orderRefusals";
+import { KNOWN_REFUSALS, refusalText } from "./orderRefusals";
 
 const ARRIVED = "vehicles:markSourcedVehicleArrived";
 const PAID = "sourcingPayables:markPaid";
@@ -310,7 +311,7 @@ describe("money a supplier gives back", () => {
     await go(words.WorkBack);
     costs([cost({ remainingMinor: 280000 })]);
     view.look();
-    press(screen, "Record money back");
+    press(screen, words.OrdBackAgain);
     expect(said()).toContain(words.OrdBackUnheard);
     server.answer = () => Promise.resolve(null);
     await go(words.OrdBackAgain);
@@ -338,23 +339,57 @@ describe("money a supplier gives back", () => {
     expect(dialog().queryByRole("button", { name: words.OrdBackAgain })).toBeNull();
   });
 
-  test("a refusal that says it was not recorded lets it be corrected, and any other keeps it", async () => {
+  test("a receipt without an answer can be sent again from its row when nothing is left on the cost", async () => {
+    const view = await lose100();
+    await go(words.WorkBack);
+    costs([cost({ remainingMinor: 0, status: "RECOVERED" })]);
+    view.look();
+    press(screen, words.OrdBackAgain);
+    server.answer = () => Promise.resolve(null);
+    await go(words.OrdBackAgain);
+    expect(server.sent).toHaveLength(2);
+    expect(server.sent[1]).toEqual(server.sent[0]);
+    // Answered, and nothing is left: the row has no button any more.
+    expect(isClosed()).toBe(true);
+    expect(buttons()).not.toContain(words.OrdBackAgain);
+    expect(buttons()).not.toContain(words.OrdCollect);
+  });
+
+  test.each([
+    ["more than is owed", "That is more than the supplier still owes on this cost.", "OrdNo_tooMuch"],
+    ["an inactive bank account", "The selected bank account is inactive.", "OrdNo_bankGone"],
+    ["a bank account in another currency", "The selected bank account is denominated in USD, but this supplier cost recovery is in JOD.", "OrdNo_bankCurrency"],
+    ["a missing chart of accounts", "Set up the chart of accounts before recording a supplier cost recovery.", "OrdNo_accountsSetup"],
+    ["a closed month", "Accounting period 2026-03 is CLOSED. Posting into closed or locked periods is not allowed.", "OrdNo_month"],
+  ] as const)("a receipt without an answer can be corrected once the server refused it for %s", async (_why, refusal, why) => {
     await lose100();
-    refuse(new ConvexError("This command is already being processed. Please retry shortly."));
+    refuse(new ConvexError(refusal));
     await go(words.OrdBackAgain);
     expect(server.sent[1]).toEqual(server.sent[0]);
-    expect(said()).toContain(words.OrdBackUnheard);
-    refuse(new ConvexError("That is more than the supplier still owes on this cost."));
-    await go(words.OrdBackAgain);
-    expect(server.sent[2]).toEqual(server.sent[0]);
-    expect(said()).toContain(words.OrdNo_tooMuch);
+    expect(words[why]).toBeTruthy();
+    expect(said()).toContain(words[why]);
     expect(said()).not.toContain(words.OrdBackUnheard);
     await go(words.OrdBackEdit);
     write(words.OrdBackAmount, "50");
     await go(words.OrdBackReview);
     await go(words.OrdBackOk);
-    expect(server.sent[3][1].amountMinor).toBe(50000);
-    expect(server.sent[3][1].idempotencyKey).not.toBe(server.sent[0][1].idempotencyKey);
+    expect(server.sent[2][1].amountMinor).toBe(50000);
+    expect(server.sent[2][1].idempotencyKey).not.toBe(server.sent[0][1].idempotencyKey);
+  });
+
+  // Each of these is said before the server looks for the same receipt, or while an earlier try still runs.
+  test.each([
+    "The opening obligation cannot be verified. Ask finance to review it before settlement.",
+    "Supplier cost recovery not found.",
+    "This command is already being processed. Please retry shortly.",
+  ])("a refusal that does not prove it was not recorded keeps the receipt: %s", async (refusal) => {
+    await lose100();
+    refuse(new ConvexError(refusal));
+    await go(words.OrdBackAgain);
+    expect(said()).toContain(words.OrdBackUnheard);
+    expect(dialog().queryByRole("button", { name: words.OrdBackEdit })).toBeNull();
+    await go(words.OrdBackAgain);
+    expect(server.sent[2]).toEqual(server.sent[0]);
   });
 
   describe("for a reader far from the dealership", () => {
@@ -437,9 +472,23 @@ describe("what the server refuses", () => {
   });
 
   test("each sentence the page knows is still the server's own", () => {
-    const files = ["convex/sourcingPayables.ts", "convex/supplierCostRecoveries.ts", "convex/accounting/supplierCostRecoveryPosting.ts"];
-    const source = files.map((file) => readFileSync(file, "utf8")).join("\n");
+    const files = [
+      "sourcingPayables", "supplierCostRecoveries", "accounting/supplierCostRecoveryPosting", "accounting/chartAccountsProvision",
+      "accounting/chartAccountsRead", "accounting/postingEngine", "utils/bankAccountGuards", "utils/postingPeriod",
+      "utils/openingSupplierPosting", "utils/money", "utils/orgLifecycle",
+    ];
+    const source = files.map((file) => readFileSync(`convex/${file}.ts`, "utf8")).join("\n").replaceAll(/\$\{[^}]*\}/g, "{}");
     const gone = Object.keys(KNOWN_REFUSALS).filter((sentence) => !source.includes(sentence));
     expect(gone).toEqual([]);
+  });
+
+  test.each(["en", "ar"] as const)("each sentence the page knows is said in the reader's words: %s", (locale) => {
+    const texts: Record<string, string> = dictionaries[locale];
+    for (const [sentence, key] of Object.entries(KNOWN_REFUSALS)) {
+      expect(texts[key], key).toBeTruthy();
+      expect(/\p{Script=Arabic}/u.test(texts[key]), key).toBe(locale === "ar");
+      const refusal = new ConvexError(sentence.replaceAll("{}", "2026-03 (JOD)"));
+      expect(refusalText(refusal, (asked) => texts[asked]), sentence).toBe(texts[key]);
+    }
   });
 });

@@ -219,6 +219,18 @@ describe("suppliers' accounts", () => {
   });
 });
 
+test("in Arabic the page speaks Arabic, and names and amounts keep their own direction", () => {
+  server.locale = "ar";
+  orders(order({ customerName: "باسل حداد" }));
+  accounts(account());
+  open();
+  expect(top()).toContain("دورك: ادفع لـZaid Cars");
+  expect(top()).toContain("Zaid Cars ناطر 9,250.500 د.أ، ثمن 2020 Toyota Camry.");
+  expect(read(lineOf("Kia Sorento"))).toContain("لـباسل حداد، من Tariq Motors");
+  expect(lineOf("Toyota Camry").textContent).toContain("\u20689,250.500 د.أ\u2069");
+  expect(listHead("باقي حساب المورّد")).toContain("باقي ندفع 9,250.500 د.أ");
+});
+
 describe("finding one", () => {
   test("search and filters narrow the lists", async () => {
     orders(order(), order({ _id: "v2", vehicleDesc: "2017 Nissan Sunny", hasArrived: true, customerName: "أحمد", sourcedFromName: null }));
