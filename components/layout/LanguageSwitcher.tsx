@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Loader2, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { useLanguage } from "@/components/providers/LanguageProvider";
@@ -26,6 +26,8 @@ export function LanguageSwitcher() {
   const current = locale === "en" ? ENGLISH : arabic;
   const loading = standardArabic === "loading";
   const failed = standardArabic === "failed";
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const standardNote = (loading && t("LanguageLoading")) || (failed && t("LanguageFailed"));
 
   useEffect(() => {
@@ -55,6 +57,7 @@ export function LanguageSwitcher() {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
+        ref={button}
         className={cn(barButton, "data-[state=open]:bg-(--shell-panel)")}
         title={t("SwitchLanguage")}
         aria-label={`${t("SwitchLanguage")}: ${current.name}, ${current.code}`}
@@ -66,7 +69,22 @@ export function LanguageSwitcher() {
         {failed && <TriangleAlert aria-hidden className="absolute end-0.5 top-0.5 size-3.5 text-primary" />}
       </DropdownMenuTrigger>
       <span role="status" className="sr-only">{loading && t("LanguageLoading")}</span>
-      <DropdownMenuContent className="warm-shell w-52 rounded-xl" align="end" side="bottom" sideOffset={8} collisionPadding={8}>
+      <DropdownMenuContent
+        ref={menu}
+        className="warm-shell w-52 rounded-xl"
+        align="end"
+        side="bottom"
+        sideOffset={8}
+        collisionPadding={8}
+        // While the menu fades out, a press on the button opens it again. To the
+        // fading menu that press is also one outside it, which would close it.
+        // The menu takes the focus itself only when it is mounted, so not then.
+        onPointerDownOutside={(event) => {
+          if (!(event.target instanceof Node && button.current?.contains(event.target))) return;
+          event.preventDefault();
+          menu.current?.focus({ preventScroll: true });
+        }}
+      >
         <DropdownMenuRadioGroup value={current.id} onValueChange={choose} aria-label={t("SwitchLanguage")}>
           {CHOICES.map((choice) => (
             <DropdownMenuRadioItem
