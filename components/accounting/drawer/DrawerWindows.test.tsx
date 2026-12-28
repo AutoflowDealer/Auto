@@ -66,9 +66,25 @@ describe("opening the box", () => {
     press(dialog, "Open it");
     await windowGone();
     expect(server.sent).toEqual([
-      { name: "cashDrawer:open", args: { orgId: "org-a", openingFloatMinor: 0 } },
-      { name: "cashDrawer:open", args: { orgId: "org-a", openingFloatMinor: 8_266_524 } },
+      { name: "cashDrawer:open", args: { orgId: "org-a", openingFloatMinor: 0, expectedCurrency: "JOD" } },
+      { name: "cashDrawer:open", args: { orgId: "org-a", openingFloatMinor: 8_266_524, expectedCurrency: "JOD" } },
     ]);
+  });
+
+  test("an amount the server refuses, because the currency changed on the way, stays in the window with the reason", async () => {
+    server.command.mockRejectedValueOnce(new ConvexError({
+      code: "CASH_DRAWER_CURRENCY_NOT_AS_ENTERED", message: "raw", enteredCurrency: "JOD", currentCurrency: "USD",
+    }));
+    await openPart("drawer");
+    const dialog = await windowFor("Open the box");
+    type(dialog, "The cash in it now", "12.34");
+    press(dialog, "Open it");
+    await waitFor(() => expect(words(dialog)).toContain(
+      "This amount was written in JOD, but the cash drawer would open in USD. Nothing was saved.",
+    ));
+    expect(within(dialog).getByLabelText<HTMLInputElement>("The cash in it now").value).toBe("12.34");
+    expect(sentTo("cashDrawer:open")).toHaveLength(1);
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   test("a box someone else opened meanwhile is sent nothing", async () => {

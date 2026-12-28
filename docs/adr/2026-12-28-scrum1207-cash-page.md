@@ -82,9 +82,11 @@ The list of every old control is kept with the change: bank screen and drawer. I
 - **The currency can change between writing an amount and sending it.** Fixed in both windows: an amount belongs to the
   currency that was shown when somebody began to write it. After a change the first press sends nothing and says so; the
   next one sends the amount in the new currency. A bank's currency that somebody wrote is left alone.
-- **The moment between sending and the server's write** is declined here for the box. `cashDrawer.open` takes minor units
-  and no currency, and `CashDrawerPanel` had the same gap: it scaled by the currency from `useCurrency`. The remedy is on
-  the server. A bank does not have this gap, because its currency is sent with its balance.
+- **The currency can also change between sending and the server's write.** Fixed with the server
+  (`2026-12-28-scrum1298-drawer-currency-as-written.md`): the window sends the currency that was shown as
+  `expectedCurrency`, and the server refuses the amount when it would be stored in another one. The window keeps what was
+  written and says why: `DrawerWindows.test.tsx`, "an amount the server refuses, because the currency changed on the way,
+  stays in the window with the reason". A bank does not have this gap, because its currency is sent with its balance.
 - **A time was written in Amman's zone without saying so** when the settings cannot be read. Fixed: the device's zone.
 - **The statement upload rounds extra decimals, and a box's movements are read without a limit.** Declined here: both are
   as before.
