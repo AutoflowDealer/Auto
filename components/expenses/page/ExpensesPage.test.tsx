@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vi
 import {
   ACCOUNTANT, ADS, expense, MANAGER, many, NOW, POWER, RENT, ROWS, SENIOR, server, usualDay, without,
 } from "./__fixtures__/expensesServer";
-import { button, facts, main, names, openPage, openRow, press, rowOf, settled, waiting, words } from "./__fixtures__/openExpenses";
+import { afterPages, button, facts, main, names, openPage, openRow, press, rowOf, settled, waiting, words } from "./__fixtures__/openExpenses";
 
 vi.mock("convex/react", async () => (await import("./__fixtures__/expensesServer")).convexReact());
 vi.mock("next/navigation", async () => {
@@ -187,9 +187,9 @@ describe("what was read", () => {
     search("");
 
     press(main(), "Read more");
-    expect(await screen.findByText("At least 20 expenses")).toBeTruthy();
+    expect(await afterPages(() => screen.getByText("At least 20 expenses"))).toBeTruthy();
     press(main(), "Read more");
-    expect(await screen.findByText("24 expenses")).toBeTruthy();
+    expect(await afterPages(() => screen.getByText("24 expenses"))).toBeTruthy();
     expect(button("Read more")).toBeNull();
     expect(words(main())).toContain("Everything recorded is paid.");
   });
@@ -273,7 +273,7 @@ describe("an address that names an expense", () => {
     search("Page 1");
     expect(names()).toEqual(["Page 1"]);
     page.changed(() => (server.search = "highlightId=page-7"));
-    await waitFor(() => expect(document.getElementById("row-page-7")?.getAttribute("aria-current")).toBe("true"));
+    await afterPages(() => expect(document.getElementById("row-page-7")?.getAttribute("aria-current")).toBe("true"));
     expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
   });
 
@@ -285,7 +285,8 @@ describe("an address that names an expense", () => {
     await settled();
     expect(words(main())).not.toContain("The expense you came for");
     page.changed(() => (server.stuckAt = null));
-    expect(await screen.findByText("The expense you came for is not in this list. It may have been deleted.")).toBeTruthy();
+    const missing = "The expense you came for is not in this list. It may have been deleted.";
+    expect(await afterPages(() => screen.getByText(missing))).toBeTruthy();
   });
 
   test("it is also said when no expense is left", async () => {

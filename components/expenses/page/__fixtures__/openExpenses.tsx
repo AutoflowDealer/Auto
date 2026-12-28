@@ -72,5 +72,21 @@ export const field = (question: string) =>
   });
 export const fill = (question: string, value: string) => fireEvent.change(field(question), { target: { value } });
 export const pick = (answer: string) => fireEvent.click(within(dialog()).getByRole("radio", { name: answer }));
+/** Far more than the longest list here needs. */
+const STEPS = 60;
+/**
+ * What `find` finds once enough pages of the list have arrived. It counts steps, not time: each page arrives with a
+ * timer of its own, and a slow machine needs the same number of them.
+ */
+export async function afterPages<T>(find: () => T): Promise<T> {
+  for (let step = 0; step < STEPS; step += 1) {
+    try {
+      return find();
+    } catch {
+      await act(() => new Promise<void>((done) => setTimeout(done, 0)));
+    }
+  }
+  return find();
+}
 /** Waits until the list was read as far as it is read by itself. */
-export const settled = () => screen.findByRole("heading", { name: "All expenses" });
+export const settled = () => afterPages(() => screen.getByRole("heading", { name: "All expenses" }));
