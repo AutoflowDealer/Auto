@@ -5,15 +5,10 @@ import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
 import { formatCollectionDate as formatDate } from "@/lib/collectionDateFormat";
 import {
   AlertTriangle,
-  Banknote,
   CalendarClock,
-  CalendarDays,
   FileCheck2,
   HandCoins,
   Landmark,
-  List,
-  Plus,
-  RotateCcw,
   ShieldCheck,
 } from "lucide-react";
 import { api } from "@/convex/_generated/api";
@@ -35,7 +30,6 @@ import { ClearChequeBankDialog } from "./ClearChequeBankDialog";
 import { ChequeRowActions } from "./collections/ChequeRowActions";
 import { CashDrawerPanel } from "./collections/CashDrawerPanel";
 import { PaymentLinksPanel } from "./collections/PaymentLinksPanel";
-import { InstallmentCalendar } from "./collections/InstallmentCalendar";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import { collectionActionErrorMessage, formatStoredChequeFace, reviewedChequeRow } from "./collections/collectionActionErrorMessage";
 import { RetainedCreditRefundsSection } from "./RetainedCreditRefundsSection";
@@ -47,11 +41,7 @@ import { PaymentsTable } from "./collections/PaymentsTable";
 import { DrawerLine,EmptyRow, IncompleteReportNotice, MethodTotals, Metric, ReportPanel, StatusBadge } from "./collections/collectionParts";
 import { reportDatesProblem } from "@/lib/reportRange";
 import { ReportDatesAlert } from "./ReportDatesAlert";
-import { todayInput, type ChequeRow, type ReceivableRow } from "./collections/collectionShared";
-import { ReceivableDialog } from "./collections/ReceivableDialog";
-import { PaymentDialog } from "./collections/PaymentDialog";
-import { ChequeDialog } from "./collections/ChequeDialog";
-import { KeyedApprovalRequestDialog } from "./collections/ApprovalRequestDialog";
+import { todayInput, type ChequeRow } from "./collections/collectionShared";
 import { ReturnChequeDialog } from "./collections/ReturnChequeDialog";
 import { ReplaceChequeDialog } from "./collections/ReplaceChequeDialog";
 import { ReconciliationDialog } from "./collections/ReconciliationDialog";
@@ -74,7 +64,8 @@ type ApprovalRow = Doc<"collectionApprovalRequests"> & {
 
 const weekFromNowInput = daysFromTodayDateInput(7);
 
-export function CollectionsTab({ tab }: { tab?: "cheques" | "cashDrawer" }) {
+/** What there is to collecting beside the debts, which are on the dues page. Each accounting address opens its own tab. */
+export function CollectionsTab({ tab = "cheques" }: { tab?: "cheques" | "cashDrawer" | "payments" | "paymentLinks" | "reports" | "approvals" }) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
   const formatCurrency = useCurrencyFormatter();
@@ -82,32 +73,16 @@ export function CollectionsTab({ tab }: { tab?: "cheques" | "cashDrawer" }) {
   const canApprove = hasPermission(PERMISSIONS.APPROVE_REQUESTS);
   const canManage = hasPermission(PERMISSIONS.MANAGE_FINANCE);
 
-  const [receivableStatus, setReceivableStatus] = useState<string>("ALL");
   const [chequeStatus, setChequeStatus] = useState<string>("ALL");
   const [reportDate, setReportDate] = useState(todayInput);
   const [chequeStart, setChequeStart] = useState(todayInput);
   const [chequeEnd, setChequeEnd] = useState(weekFromNowInput);
-  const [receivableDialog, setReceivableDialog] = useState(false);
-  const [paymentTarget, setPaymentTarget] = useState<ReceivableRow | null>(null);
-  const [chequeTarget, setChequeTarget] = useState<ReceivableRow | null>(null);
-  const [approvalTarget, setApprovalTarget] = useState<{ receivable: ReceivableRow; type: "REFUND" | "RESCHEDULE" | "CANCEL_RECEIVABLE" } | null>(null);
   const [replaceTarget, setReplaceTarget] = useState<ChequeRow | null>(null);
   const [returnTarget, setReturnTarget] = useState<ChequeRow | null>(null);
   const [clearTarget, setClearTarget] = useState<ChequeRow | null>(null);
   const [reconcileOpen, setReconcileOpen] = useState(false);
-  const [receivablesView, setReceivablesView] = useState<"list" | "calendar">("list");
 
   const summary = useQuery(api.collections.summary, activeOrgId ? { orgId: activeOrgId } : "skip");
-  const { results: receivables, status: receivableLoadStatus, loadMore: loadMoreReceivables } = usePaginatedQuery(
-    api.collections.listReceivables,
-    activeOrgId
-      ? {
-          orgId: activeOrgId,
-          status: receivableStatus === "ALL" ? undefined : receivableStatus as ReceivableRow["status"],
-        }
-      : "skip",
-    { initialNumItems: 75 }
-  );
   const { results: cheques, status: chequeLoadStatus, loadMore: loadMoreCheques } = usePaginatedQuery(
     api.collections.listCheques,
     activeOrgId
@@ -204,23 +179,18 @@ export function CollectionsTab({ tab }: { tab?: "cheques" | "cashDrawer" }) {
           <h2 className="text-lg font-semibold text-foreground">{t("CollectionsTitle" as any)}</h2>
           <p className="text-sm text-muted-foreground">{t("CollectionsDesc" as any)}</p>
         </div>
-        {canManage && <div className="flex flex-wrap gap-2">
+        {canManage && (
           <Button variant="outline" onClick={() => setReconcileOpen(true)}>
             <ShieldCheck className="me-2 h-4 w-4" />
             {t("ReconcileCashier" as any)}
           </Button>
-          <Button onClick={() => setReceivableDialog(true)}>
-            <Plus className="me-2 h-4 w-4" />
-            {t("NewReceivable" as any)}
-          </Button>
-        </div>}
+        )}
       </div>
 
-      <Tabs defaultValue={tab ?? "receivables"} className="space-y-4">
-        {/* SCRUM-724: seven sub-tabs are ~650px wide; on a phone the strip scrolls
+      <Tabs defaultValue={tab} className="space-y-4">
+        {/* SCRUM-724: the sub-tabs are ~560px wide; on a phone the strip scrolls
             inside its own frame so Approvals (the refund queue) stays reachable. */}
         <TabsList className="max-w-full justify-start overflow-x-auto bg-muted/50 border border-border">
-          <TabsTrigger value="receivables">{t("Receivables" as any)}</TabsTrigger>
           <TabsTrigger value="cheques">{t("Cheques" as any)}</TabsTrigger>
           <TabsTrigger value="paymentLinks">{t("PaymentLinks" as any)}</TabsTrigger>
           <TabsTrigger value="cashDrawer">{t("CashDrawer" as any)}</TabsTrigger>
@@ -228,105 +198,6 @@ export function CollectionsTab({ tab }: { tab?: "cheques" | "cashDrawer" }) {
           <TabsTrigger value="reports">{t("Reports" as any)}</TabsTrigger>
           {(canApprove || canManage) && <TabsTrigger value="approvals">{t("Approvals" as any)}</TabsTrigger>}
         </TabsList>
-
-        <TabsContent value="receivables" className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Select value={receivableStatus} onValueChange={setReceivableStatus}>
-              <SelectTrigger className="w-[220px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {["ALL", "OPEN", "PARTIALLY_PAID", "OVERDUE", "RESCHEDULED", "PAID", "CANCELLED", "REFUNDED"].map((status) => (
-                  <SelectItem key={status} value={status}>{collectionLabel(t, status)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <div className="flex gap-1 rounded-md border border-border p-1">
-              <Button
-                size="sm"
-                variant={receivablesView === "list" ? "secondary" : "ghost"}
-                onClick={() => setReceivablesView("list")}
-              >
-                <List className="h-3.5 w-3.5" />
-                {t("ListView" as any)}
-              </Button>
-              <Button
-                size="sm"
-                variant={receivablesView === "calendar" ? "secondary" : "ghost"}
-                onClick={() => setReceivablesView("calendar")}
-              >
-                <CalendarDays className="h-3.5 w-3.5" />
-                {t("InstallmentCalendar" as any)}
-              </Button>
-            </div>
-          </div>
-
-          {isLegacyCollectionRefundDisabled() && canManage && (
-            <p role="status" className="text-xs text-muted-foreground" data-testid="collection-refund-pilot-notice">
-              {t(REFUND_BLOCKED_KEY as any)}
-            </p>
-          )}
-
-          {receivablesView === "calendar" ? (
-            <InstallmentCalendar />
-          ) : (
-          <div className="rounded-md border border-border overflow-x-auto">
-            <Table>
-              <TableHeader className="bg-muted/50">
-                <TableRow>
-                  <TableHead>{t("Due" as any)}</TableHead>
-                  <TableHead>{t("Customer" as any)}</TableHead>
-                  <TableHead>{t("Source" as any)}</TableHead>
-                  <TableHead>{t("Status" as any)}</TableHead>
-                  <TableHead className="text-right">{t("Original" as any)}</TableHead>
-                  <TableHead className="text-right">{t("CollectionOutstanding" as any)}</TableHead>
-                  <TableHead className="text-right">{t("Actions" as any)}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {!receivables ? (
-                  <EmptyRow colSpan={7} label={t("LoadingReceivables" as any)} />
-                ) : receivables.length === 0 ? (
-                  <EmptyRow colSpan={7} label={t("NoReceivablesFound" as any)} />
-                ) : (
-                  receivables.map((row) => (
-                    <TableRow key={row._id}>
-                      <TableCell className="font-medium">{formatDate(row.dueDate, locale)}</TableCell>
-                      <TableCell>
-                        <div className="font-medium">{row.customerName}</div>
-                        <div className="text-xs text-muted-foreground">{row.vehicleLabel || row.title}</div>
-                      </TableCell>
-                      <TableCell>{collectionLabel(t, row.sourceType)}</TableCell>
-                      <TableCell><StatusBadge status={row.status} /></TableCell>
-                      <TableCell className="text-right">{formatCurrency(row.originalAmount)}</TableCell>
-                      <TableCell className="text-right font-semibold">{formatCurrency(row.outstandingAmount)}</TableCell>
-                      <TableCell className="text-right">
-                        {canManage && <div className="flex justify-end gap-1">
-                          <Button aria-label={t("RecordPayment" as any)} title={t("RecordPayment" as any)} size="sm" variant="outline" onClick={() => setPaymentTarget(row)} disabled={row.outstandingAmount <= 0}>
-                            <Banknote className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button aria-label={t("RegisterCheque" as any)} title={t("RegisterCheque" as any)} size="sm" variant="outline" onClick={() => setChequeTarget(row)} disabled={row.outstandingAmount <= 0}>
-                            <FileCheck2 className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button aria-label={t("Reschedule" as any)} title={t("Reschedule" as any)} size="sm" variant="outline" onClick={() => setApprovalTarget({ receivable: row, type: "RESCHEDULE" })}>
-                            <CalendarClock className="h-3.5 w-3.5" />
-                          </Button>
-                          <Button aria-label={t((isLegacyCollectionRefundDisabled() ? REFUND_BLOCKED_KEY : "Refund") as any)} title={t((isLegacyCollectionRefundDisabled() ? REFUND_BLOCKED_KEY : "Refund") as any)} size="sm" variant="outline" disabled={isLegacyCollectionRefundDisabled()} onClick={() => setApprovalTarget({ receivable: row, type: "REFUND" })}>
-                            <RotateCcw className="h-3.5 w-3.5" />
-                          </Button>
-                        </div>}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-          )}
-          {receivablesView === "list" && receivableLoadStatus === "CanLoadMore" && (
-            <Button variant="outline" onClick={() => loadMoreReceivables(75)}>{t("LoadMore" as any)}</Button>
-          )}
-        </TabsContent>
 
         <TabsContent value="cheques" className="space-y-3">
           <Select value={chequeStatus} onValueChange={setChequeStatus}>
@@ -577,10 +448,6 @@ export function CollectionsTab({ tab }: { tab?: "cheques" | "cashDrawer" }) {
       </Tabs>
 
       {canManage && <>
-        <ReceivableDialog open={receivableDialog} onOpenChange={setReceivableDialog} />
-        <PaymentDialog receivable={paymentTarget} onOpenChange={(open) => !open && setPaymentTarget(null)} />
-        <ChequeDialog receivable={chequeTarget} onOpenChange={(open) => !open && setChequeTarget(null)} />
-        <KeyedApprovalRequestDialog target={approvalTarget} onOpenChange={(open) => !open && setApprovalTarget(null)} />
         <ReplaceChequeDialog cheque={replaceTarget} onOpenChange={(open) => !open && setReplaceTarget(null)} />
         <ReturnChequeDialog key={returnTarget?._id ?? "closed"} cheque={returnTarget}
           onOpenChange={(open) => !open && setReturnTarget(null)} />

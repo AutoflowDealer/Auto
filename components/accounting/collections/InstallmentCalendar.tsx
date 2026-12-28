@@ -6,18 +6,21 @@ import { format, startOfMonth, endOfMonth } from "date-fns";
 import { api } from "@/convex/_generated/api";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { useCurrencyFormatter } from "@/hooks/useCurrencyFormatter";
+import { buttonVariants } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
-import { Badge } from "@/components/ui/badge";
+import { formatCollectionDate } from "@/lib/collectionDateFormat";
+import { dateFnsLocale } from "@/lib/dateLocale";
+import { cn } from "@/lib/utils";
+import { StatusBadge } from "./collectionParts";
 
 function dayKey(value: number): string {
   return format(new Date(value), "yyyy-MM-dd");
 }
 
-export function InstallmentCalendar() {
+/** `money`: an amount in words, as the page around it says its amounts. */
+export function InstallmentCalendar({ money }: Readonly<{ money: (amount: number) => string }>) {
   const { activeOrgId } = useOrg();
-  const { t } = useLanguage();
-  const formatCurrency = useCurrencyFormatter();
+  const { t, locale } = useLanguage();
   const [month, setMonth] = useState(() => new Date());
   const [selectedDay, setSelectedDay] = useState<Date | undefined>(new Date());
 
@@ -63,21 +66,32 @@ export function InstallmentCalendar() {
       <div className="rounded-md border border-border bg-card">
         <Calendar
           mode="single"
+          locale={dateFnsLocale(locale)}
+          classNames={{
+            caption: "relative flex min-h-11 items-center justify-center",
+            nav_button: "inline-flex size-11 items-center justify-center rounded-full hover:bg-muted rtl:rotate-180",
+            nav_button_previous: "absolute start-0",
+            nav_button_next: "absolute end-0",
+            // Wide enough for the Arabic names of the days, and seven still fit a 320 pixel phone.
+            head_cell: "w-9 whitespace-nowrap text-xs font-normal text-muted-foreground",
+            day: cn(buttonVariants({ variant: "ghost" }), "size-9 p-0 font-normal aria-selected:opacity-100"),
+          }}
           month={month}
           onMonthChange={setMonth}
           selected={selectedDay}
           onSelect={setSelectedDay}
           modifiers={{ hasReceivables: daysWithReceivables, overdue: overdueDays }}
           modifiersClassNames={{
-            hasReceivables: "bg-amber-50 font-semibold dark:bg-amber-950/40",
-            overdue: "bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300",
+            // Not on the chosen day: its own colour must win, or its number cannot be read.
+            hasReceivables: "font-semibold not-aria-selected:bg-amber-50 dark:not-aria-selected:bg-amber-950/40",
+            overdue: "not-aria-selected:bg-rose-50 not-aria-selected:text-rose-700 dark:not-aria-selected:bg-rose-950/40 dark:not-aria-selected:text-rose-300",
           }}
         />
       </div>
 
       <div className="rounded-md border border-border bg-card p-4 space-y-3">
         <h3 className="font-semibold text-foreground">
-          {selectedDay ? format(selectedDay, "MMM d, yyyy") : t("SelectADay" as any)}
+          {selectedDay ? formatCollectionDate(selectedDay.getTime(), locale, "instant") : t("SelectADay" as any)}
         </h3>
         {selectedRows.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("NoInstallmentsDue" as any)}</p>
@@ -89,9 +103,9 @@ export function InstallmentCalendar() {
                   <div className="font-medium">{row.customerName}</div>
                   <div className="text-xs text-muted-foreground">{row.vehicleLabel || row.title}</div>
                 </div>
-                <div className="text-right">
-                  <div className="font-semibold">{formatCurrency(row.outstandingAmount)}</div>
-                  <Badge variant="outline" className="mt-1">{row.status}</Badge>
+                <div className="text-end">
+                  <div className="font-semibold">{money(row.outstandingAmount)}</div>
+                  <div className="mt-1"><StatusBadge status={row.status} /></div>
                 </div>
               </div>
             ))}
