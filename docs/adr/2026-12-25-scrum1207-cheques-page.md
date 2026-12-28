@@ -53,7 +53,8 @@ each debt has that button.
 1. A failed or unfinished list reads as "no cheques" or "nothing today": "the cheques in hand: failed" and "loading",
    "counts and sums say at least, and a day that was not reached is not known".
 2. A sum adds two currencies, or counts a face that nobody confirmed: "two currencies are never added", "a face that nobody
-   confirmed is not an amount, and is not counted as one".
+   confirmed is not an amount, and is not counted as one". Or the last fils is rounded away, because the currency's symbol
+   is taken for its code: "the fils are kept in every amount and total".
 3. A cheque of today is put on the wrong day near midnight: "just after midnight", "just before midnight",
    "a date that was stored as a moment is the day it was here".
 4. A command goes out for another cheque, with another state than the person saw, or twice after a lost answer: "each action
