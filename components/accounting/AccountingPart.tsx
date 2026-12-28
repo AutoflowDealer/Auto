@@ -20,7 +20,7 @@ function Loading() {
 const Collections = dynamic(() => import("./CollectionsTab").then((file) => file.CollectionsTab), { loading: Loading });
 const Claims = dynamic(() => import("./ClaimsTab").then((file) => file.ClaimsTab), { loading: Loading });
 const Banks = dynamic(() => import("./BankAccountsTab").then((file) => file.BankAccountsTab), { loading: Loading });
-const Ledger = dynamic(() => import("./GeneralLedgerTab").then((file) => file.GeneralLedgerTab), { loading: Loading });
+const Journal = dynamic(() => import("./journal/JournalPage").then((file) => file.JournalPage), { loading: Loading });
 const ManualJournal = dynamic(() => import("./ManualJournalTab").then((file) => file.ManualJournalTab), { loading: Loading });
 const Setup = dynamic(() => import("./AccountingSetupTab").then((file) => file.AccountingSetupTab), { loading: Loading });
 const Reports = dynamic(() => import("./FinancialReportsTab").then((file) => file.FinancialReportsTab), { loading: Loading });
@@ -28,14 +28,14 @@ const FixedAssets = dynamic(() => import("./FixedAssetsTab").then((file) => file
 const Prepaid = dynamic(() => import("./PrepaidExpensesTab").then((file) => file.PrepaidExpensesTab), { loading: Loading });
 const Partners = dynamic(() => import("./PartnerEquityTab").then((file) => file.PartnerEquityTab), { loading: Loading });
 
-const SCREENS: Record<Part, () => ReactNode> = {
+/** The journal is not here: it has a frame, a way back and a title of its own. */
+const SCREENS: Record<Exclude<Part, "journal">, () => ReactNode> = {
+  manual: () => <ManualJournal />,
   dues: () => <Collections />,
   cheques: () => <Collections tab="cheques" />,
   drawer: () => <Collections tab="cashDrawer" />,
   "finance-dues": () => <Claims />,
   cash: () => <Banks />,
-  journal: () => <Ledger />,
-  manual: () => <ManualJournal />,
   close: () => <Setup view="close" />,
   setup: () => <Setup view="settings" />,
   statements: () => <Reports />,
@@ -51,6 +51,7 @@ export function AccountingPart({ part }: Readonly<{ part: Part }>) {
   const { t } = useLanguage();
   const { activeOrgId } = useOrg();
   if (!activeOrgId) return null;
+  if (part === "journal") return <Journal />;
   return (
     <div key={part} className={cn("mx-auto w-full max-w-[1600px]", NARROW.has(part) && "max-w-5xl")}>
       <div className="warm-shell">

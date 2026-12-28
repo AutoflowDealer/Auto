@@ -7,15 +7,13 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { usePermissions } from "@/hooks/use-permissions";
+import { mainButton, outlineButton } from "@/components/page-kit/styles";
 import { toast } from "@/components/ui/sonner";
-import { Loader2, Undo2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { dateInputToUtcMs } from "@/lib/dateInput";
-import { getLocalizedErrorMessage } from "@/lib/errors";
+import { interpolate } from "@/lib/i18n/interpolate";
+import { cn } from "@/lib/utils";
+import { BooksWindow, useSameKey, useSend } from "./journal/BooksWindow";
+import { Labelled, Refusal, field, quietAction } from "./journal/bits";
 
 const REASON_MAX = 500;
 
@@ -28,128 +26,129 @@ export interface ReversibleJournalEntry {
   journalNumber: string;
 }
 
+/** A posted manual journal, which is the only kind a person may ask to reverse here. */
+export const isPostedManual = (entry: Pick<ReversibleJournalEntry, "category" | "status">) =>
+  entry.category === "MANUAL" && entry.status === "POSTED";
+
 /**
- * "Request reversal" for a posted manual journal, shown in the General Ledger lines dialog (SCRUM-1057 D4/D8).
- * It calls requestManualJournalReversal only; a second finance person approves it on the Manual Journal tab.
- * The server proves everything (journal is a posted manual journal, period, statement match, one request at a time).
+ * "Request reversal" for a posted manual journal, shown where its entry is opened in the journal (SCRUM-1057 D4/D8).
+ * It opens ManualReversalWindow, which the page holds: a reload of the entry must not throw away what was typed.
  */
-export function ManualJournalReversalAction({ entry }: { entry: ReversibleJournalEntry | null | undefined }) {
+export function ManualJournalReversalAction({ entry, onAsk }: Readonly<{
+  entry: ReversibleJournalEntry | null | undefined;
+  onAsk: (entry: ReversibleJournalEntry) => void;
+}>) {
   const { t } = useLanguage();
   const { canManageFinance } = usePermissions();
 
-  if (!entry || !canManageFinance || entry.category !== "MANUAL" || entry.status !== "POSTED") return null;
+  if (!entry || !canManageFinance || !isPostedManual(entry)) return null;
 
   // Posted before manual journals recorded an accounting event: the door refuses it, so say so instead of offering it.
   if (!entry.accountingEventId) {
     return (
-      <p data-testid="manual-reversal-legacy-note" className="text-xs text-muted-foreground text-start">
+      <p data-testid="manual-reversal-legacy-note" className="text-[0.9375rem] text-muted-foreground">
         {t("ManualJournalReversalLegacy")}
       </p>
     );
   }
-  return <ReversalRequest entry={entry} />;
+  return (
+    <button type="button" data-testid="request-manual-reversal-btn" className={quietAction} onClick={() => onAsk(entry)}>
+      {t("ManualJournalRequestReversal")}
+    </button>
+  );
 }
 
-// Mounted only for an eligible journal, so the mutation hook is not created for every other entry the dialog shows.
-function ReversalRequest({ entry }: { entry: ReversibleJournalEntry }) {
+/**
+ * Asks for the reversal. It calls requestManualJournalReversal only; a second finance person approves it on the manual
+ * entries' page. The server proves everything (journal is a posted manual journal, period, statement match, one request
+ * at a time).
+ */
+export function ManualReversalWindow({ entry, latest, onClose }: Readonly<{
+  /** The entry as it was when the window opened. */
+  entry: ReversibleJournalEntry;
+  /** The entry as the server last sent it. */
+  latest: () => Pick<ReversibleJournalEntry, "category" | "status"> | undefined;
+  onClose: () => void;
+}>) {
   const { activeOrgId } = useOrg();
   const { t } = useLanguage();
   const requestReversal = useMutation(api.manualJournalReversal.requestManualJournalReversal);
+  const { busy, refusal, setRefusal, send } = useSend();
+  const keyFor = useSameKey();
 
-  const [open, setOpen] = useState(false);
   const [date, setDate] = useState("");
   const [reason, setReason] = useState("");
   const [errors, setErrors] = useState<{ date?: string; reason?: string }>({});
-  const [submitting, setSubmitting] = useState(false);
 
-  function close(next: boolean) {
-    setOpen(next);
-    if (!next) {
-      setDate("");
-      setReason("");
-      setErrors({});
-    }
-  }
-
-  async function submit() {
-    if (!activeOrgId || !entry) return;
+  function submit() {
+    if (!activeOrgId) return;
     const text = reason.trim();
     const next: { date?: string; reason?: string } = {};
     if (!date) next.date = t("ManualJournalReversalDateRequired");
     if (!text || text.length > REASON_MAX) next.reason = t("ManualJournalReversalReasonRequired");
     setErrors(next);
     if (next.date || next.reason) return;
-    setSubmitting(true);
-    try {
-      await requestReversal({
-        orgId: activeOrgId,
-        journalEntryId: entry._id as Id<"journalEntries">,
-        reversalDate: dateInputToUtcMs(date),
-        reason: text,
-        idempotencyKey: crypto.randomUUID(),
-      });
-      toast.success(t("ManualJournalReversalRequested"));
-      close(false);
-    } catch (error) {
-      toast.error(getLocalizedErrorMessage(error, t as (key: string) => string));
-    } finally {
-      setSubmitting(false);
-    }
+    const now = latest() ?? entry;
+    if (!isPostedManual(now)) return setRefusal(t("JourAskMoved"));
+    const reversalDate = dateInputToUtcMs(date);
+    void send(
+      () =>
+        requestReversal({
+          orgId: activeOrgId,
+          journalEntryId: entry._id as Id<"journalEntries">,
+          reversalDate,
+          reason: text,
+          idempotencyKey: keyFor(JSON.stringify([entry._id, reversalDate, text])),
+        }),
+      () => {
+        toast.success(t("ManualJournalReversalRequested"));
+        onClose();
+      },
+    );
   }
 
   return (
-    <>
-      <Button type="button" variant="outline" className="gap-2" data-testid="request-manual-reversal-btn" onClick={() => setOpen(true)}>
-        <Undo2 className="h-4 w-4" aria-hidden="true" />
-        {t("ManualJournalRequestReversal")}
-      </Button>
-      <Dialog open={open} onOpenChange={close}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              {t("ManualJournalRequestReversalTitle")} (<bdi dir="ltr">{entry.journalNumber}</bdi>)
-            </DialogTitle>
-            <DialogDescription>{t("ManualJournalRequestReversalDesc")}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="manual-reversal-date">{t("ManualJournalReversalDate")}</Label>
-              <Input
-                id="manual-reversal-date"
-                data-testid="reversal-date"
-                type="date"
-                dir="ltr"
-                value={date}
-                aria-invalid={!!errors.date}
-                onChange={(e) => setDate(e.target.value)}
-              />
-              <p className="text-xs text-muted-foreground">{t("ManualJournalReversalDateHint")}</p>
-              {errors.date && <p className="text-sm font-medium text-destructive">{errors.date}</p>}
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="manual-reversal-reason">{t("ManualJournalReversalReason")}</Label>
-              <Textarea
-                id="manual-reversal-reason"
-                data-testid="reversal-reason"
-                value={reason}
-                placeholder={t("ManualJournalReversalReasonPlaceholder")}
-                aria-invalid={!!errors.reason}
-                onChange={(e) => setReason(e.target.value)}
-              />
-              {errors.reason && <p className="text-sm font-medium text-destructive">{errors.reason}</p>}
-            </div>
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => close(false)}>
-              {t("Cancel")}
-            </Button>
-            <Button type="button" data-testid="submit-reversal-request-btn" disabled={submitting} className="gap-2" onClick={submit}>
-              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              {t("ManualJournalSubmitReversalRequest")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
+    <BooksWindow
+      title={interpolate(t("JourAskTitle"), { number: `\u2066${entry.journalNumber}\u2069` })}
+      note={t("JourAskNote")}
+      busy={busy}
+      onClose={onClose}
+    >
+      <Labelled label={t("ManualJournalReversalDate")} hint={t("ManualJournalReversalDateHint")} error={errors.date}>
+        {(own) => (
+          <input
+            {...own}
+            type="date"
+            data-testid="reversal-date"
+            value={date}
+            onChange={(event) => setDate(event.target.value)}
+            className={field}
+          />
+        )}
+      </Labelled>
+      <Labelled label={t("ManualJournalReversalReason")} error={errors.reason}>
+        {(own) => (
+          <textarea
+            {...own}
+            rows={3}
+            dir={reason ? "auto" : undefined}
+            data-testid="reversal-reason"
+            value={reason}
+            placeholder={t("ManualJournalReversalReasonPlaceholder")}
+            onChange={(event) => setReason(event.target.value)}
+            className={cn(field, "[field-sizing:content] min-h-24")}
+          />
+        )}
+      </Labelled>
+      <Refusal>{refusal}</Refusal>
+      <div className="flex flex-wrap gap-2.5">
+        <button type="button" data-testid="submit-reversal-request-btn" disabled={busy} className={cn(mainButton, "disabled:opacity-60")} onClick={submit}>
+          {t("ManualJournalSubmitReversalRequest")}
+        </button>
+        <button type="button" disabled={busy} className={outlineButton} onClick={onClose}>
+          {t("ManBack")}
+        </button>
+      </div>
+    </BooksWindow>
   );
 }

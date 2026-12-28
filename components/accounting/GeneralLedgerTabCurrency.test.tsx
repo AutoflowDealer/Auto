@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
-import { GeneralLedgerTab } from "./GeneralLedgerTab";
+import { JournalPage } from "./journal/JournalPage";
 
 let mockOrgCurrency = "JOD";
 let mockEntryDetails: any = null;
@@ -96,7 +96,15 @@ vi.mock("convex/react", async () => {
   };
 });
 
-import { fireEvent, waitFor } from "@testing-library/react";
+import { fireEvent } from "@testing-library/react";
+
+/** Opens the only entry, and gives what is inside it once its lines are read. */
+async function openedEntry() {
+  const row = screen.getByTestId("journal-entry-row");
+  fireEvent.click(row.querySelector("summary")!);
+  await screen.findByRole("table");
+  return row;
+}
 
 describe("GeneralLedgerTab - Currency and Scale Invariants", () => {
   afterEach(() => {
@@ -127,9 +135,9 @@ describe("GeneralLedgerTab - Currency and Scale Invariants", () => {
   test("General ledger view: a role with view:finance but without view:cost_price sees the access note, not the journal (SCRUM-902)", () => {
     mockHeldPermissions = ["view:finance"];
 
-    render(<GeneralLedgerTab />);
+    render(<JournalPage />);
 
-    expect(screen.getByRole("status").textContent).toBe("LedgerCostAccessRequired");
+    expect(screen.getByRole("status").textContent).toBe("JourNoCost");
     expect(screen.queryByText("JE-001")).toBeNull();
   });
 
@@ -164,12 +172,9 @@ describe("GeneralLedgerTab - Currency and Scale Invariants", () => {
       ],
     };
 
-    render(<GeneralLedgerTab />);
+    render(<JournalPage />);
 
-    fireEvent.click(screen.getByRole("button", { name: /ViewLines/i }));
-
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog).toBeDefined();
+    const opened = await openedEntry();
 
     // Verify account code and name are rendered together
     expect(screen.getByText("1010")).toBeDefined();
@@ -178,7 +183,7 @@ describe("GeneralLedgerTab - Currency and Scale Invariants", () => {
     expect(screen.getByText("(Vehicle Sales Revenue)")).toBeDefined();
 
     // Verify JOD amounts render with 3 decimal places: 123.456 JOD
-    expect(dialog.textContent).toMatch(/123\.456.*JOD|JOD.*123\.456/i);
+    expect(opened.textContent).toMatch(/123\.456.*JOD|JOD.*123\.456/i);
   });
 
   test("renders an old USD entry in USD even when org currency is now JOD", async () => {
@@ -212,13 +217,11 @@ describe("GeneralLedgerTab - Currency and Scale Invariants", () => {
       ],
     };
 
-    render(<GeneralLedgerTab />);
+    render(<JournalPage />);
 
-    fireEvent.click(screen.getByRole("button", { name: /ViewLines/i }));
-
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toMatch(/\$123\.45|123\.45\s*USD/);
-    expect(dialog.textContent).not.toMatch(/123\.45\s*JOD/);
+    const opened = await openedEntry();
+    expect(opened.textContent).toMatch(/\$123\.45|123\.45\s*USD/);
+    expect(opened.textContent).not.toMatch(/123\.45\s*JOD/);
   });
 
   test("derives scale 3 for historical JOD line missing scale and does not divide by 100", async () => {
@@ -243,12 +246,10 @@ describe("GeneralLedgerTab - Currency and Scale Invariants", () => {
       ],
     };
 
-    render(<GeneralLedgerTab />);
-    fireEvent.click(screen.getByRole("button", { name: /ViewLines/i }));
-
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toMatch(/500(\.000)?\s*JOD|JOD\s*500(\.000)?/);
-    expect(dialog.textContent).not.toMatch(/5,?000\.000/);
+    render(<JournalPage />);
+    const opened = await openedEntry();
+    expect(opened.textContent).toMatch(/500(\.000)?\s*JOD|JOD\s*500(\.000)?/);
+    expect(opened.textContent).not.toMatch(/5,?000\.000/);
   });
 
   test("fails visibly when currency and scale are completely unresolvable", async () => {
@@ -270,11 +271,17 @@ describe("GeneralLedgerTab - Currency and Scale Invariants", () => {
       ],
     };
 
-    render(<GeneralLedgerTab />);
-    fireEvent.click(screen.getByRole("button", { name: /ViewLines/i }));
+    render(<JournalPage />);
+    const opened = await openedEntry();
+    expect(screen.getByTestId("line-debit").textContent).toBe("JourUnknownScale 99999");
+    expect(opened.textContent).not.toMatch(/99\.999|999\.99/);
+  });
 
-    const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toMatch(/\[Unverified Scale: 99999 minor\]/);
+  test("an entry that is no longer there says so, and shows no line", async () => {
+    render(<JournalPage />);
+    fireEvent.click(screen.getByTestId("journal-entry-row").querySelector("summary")!);
+    expect(await screen.findByText("JourEntryGone")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
   });
 });
 
@@ -313,7 +320,7 @@ describe("GeneralLedgerTab - pagination (AF-318-01)", () => {
       status: "CanLoadMore",
     };
 
-    render(<GeneralLedgerTab />);
+    render(<JournalPage />);
 
     const loadMoreBtn = screen.getByTestId("gl-load-more-btn");
     expect(loadMoreBtn).toBeDefined();
@@ -329,7 +336,7 @@ describe("GeneralLedgerTab - pagination (AF-318-01)", () => {
       status: "Exhausted",
     };
 
-    render(<GeneralLedgerTab />);
+    render(<JournalPage />);
 
     expect(screen.queryByTestId("gl-load-more-btn")).toBeNull();
     expect(screen.getByTestId("gl-all-loaded")).toBeDefined();
@@ -343,7 +350,7 @@ describe("GeneralLedgerTab - pagination (AF-318-01)", () => {
       ],
       status: "CanLoadMore",
     };
-    const { rerender } = render(<GeneralLedgerTab />);
+    const { rerender } = render(<JournalPage />);
     expect(screen.getByText("JE-P1")).toBeDefined();
     expect(screen.queryByText("JE-OLD")).toBeNull();
 
@@ -357,7 +364,7 @@ describe("GeneralLedgerTab - pagination (AF-318-01)", () => {
       ],
       status: "Exhausted",
     };
-    rerender(<GeneralLedgerTab />);
+    rerender(<JournalPage />);
 
     // Both the original page-1 row and the newly-reached older row are visible
     // together — proving continuation reaches an entry that was NOT on page 1,
@@ -368,7 +375,7 @@ describe("GeneralLedgerTab - pagination (AF-318-01)", () => {
   });
 
   test("the period filter selector is rendered so an accountant can narrow by accounting period", () => {
-    render(<GeneralLedgerTab />);
+    render(<JournalPage />);
     const periodFilter = screen.getByTestId("gl-period-filter");
     expect(periodFilter).toBeDefined();
     // The seeded period (2026-P9) is offered as an option.
@@ -376,7 +383,7 @@ describe("GeneralLedgerTab - pagination (AF-318-01)", () => {
   });
 
   test("the account filter selector is rendered so an accountant can drill into one account", () => {
-    render(<GeneralLedgerTab />);
+    render(<JournalPage />);
     const accountFilter = screen.getByTestId("gl-account-filter");
     expect(accountFilter).toBeDefined();
   });

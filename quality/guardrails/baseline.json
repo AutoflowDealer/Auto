@@ -170,11 +170,6 @@
     },
     {
       "rule": "components-no-convex-utils",
-      "from": "components/accounting/GeneralLedgerTab.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
       "from": "components/accounting/OpeningManagementSettlementPanel.tsx",
       "to": "convex/utils/money"
     },

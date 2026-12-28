@@ -1,11 +1,25 @@
 /**
- * SCRUM-1057 part 4 (ADR D4/D8): "Request reversal" on a posted manual journal in the General Ledger lines dialog.
+ * SCRUM-1057 part 4 (ADR D4/D8): "Request reversal" on a posted manual journal, where its entry is opened.
  * The screen only calls requestManualJournalReversal; every rule (second person, period, statement match) is the server's.
  */
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { ManualJournalReversalAction } from "./ManualJournalReversalAction";
+import {
+  ManualJournalReversalAction as Action, ManualReversalWindow, type ReversibleJournalEntry,
+} from "./ManualJournalReversalAction";
 import { en } from "./__fixtures__/manualJournalScreenKit";
+
+/** The button and the window it opens, held the way the journal holds them. `now` is the entry as last read. */
+function ManualJournalReversalAction({ entry, now = entry }: Readonly<{ entry: ReversibleJournalEntry | null; now?: ReversibleJournalEntry | null }>) {
+  const [asked, setAsked] = useState<ReversibleJournalEntry | null>(null);
+  return (
+    <>
+      <Action entry={entry} onAsk={setAsked} />
+      {asked && <ManualReversalWindow entry={asked} latest={() => now ?? undefined} onClose={() => setAsked(null)} />}
+    </>
+  );
+}
 
 const state: { mutations: Map<string, ReturnType<typeof vi.fn>>; canManageFinance: boolean; failWith: Error | null } = {
   mutations: new Map(), canManageFinance: true, failWith: null,
@@ -99,6 +113,32 @@ describe("ManualJournalReversalAction", () => {
     });
     expect(typeof sent.idempotencyKey).toBe("string");
     expect((sent.idempotencyKey as string).length).toBeGreaterThan(8);
+  });
+
+  test("an entry reversed while the window was open is sent nothing, and the window says so", async () => {
+    render(<ManualJournalReversalAction entry={ENTRY} now={{ ...ENTRY, status: "REVERSED" }} />);
+    fireEvent.click(screen.getByTestId("request-manual-reversal-btn"));
+    fireEvent.change(await screen.findByTestId("reversal-date"), { target: { value: "2026-12-15" } });
+    fireEvent.change(screen.getByTestId("reversal-reason"), { target: { value: "Wrong account" } });
+    fireEvent.click(screen.getByTestId("submit-reversal-request-btn"));
+    expect((await screen.findByRole("alert")).textContent).toBe(en.JourAskMoved);
+    expect(request()?.mock.calls ?? []).toHaveLength(0);
+  });
+
+  test("a try that failed keeps what was typed, and sent again it carries the same key", async () => {
+    state.failWith = new Error("offline");
+    render(<ManualJournalReversalAction entry={ENTRY} />);
+    fireEvent.click(screen.getByTestId("request-manual-reversal-btn"));
+    fireEvent.change(await screen.findByTestId("reversal-date"), { target: { value: "2026-12-15" } });
+    fireEvent.change(screen.getByTestId("reversal-reason"), { target: { value: "Wrong account" } });
+    fireEvent.click(screen.getByTestId("submit-reversal-request-btn"));
+    await screen.findByRole("alert");
+    expect((screen.getByTestId("reversal-reason") as HTMLTextAreaElement).value).toBe("Wrong account");
+    state.failWith = null;
+    fireEvent.click(screen.getByTestId("submit-reversal-request-btn"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const [first, second] = request()!.mock.calls.map(([sent]) => (sent as { idempotencyKey: string }).idempotencyKey);
+    expect(second).toBe(first);
   });
 
   test("a reason over 500 characters is refused before sending", async () => {
