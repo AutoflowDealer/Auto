@@ -76,7 +76,7 @@ export const accountingFrontStandard: Record<keyof typeof accountingFrontAr, str
   BooksStartWhy: "كم في الصندوق والبنوك، ومن مدين لك، ولمن أنت مدين. بعدها تدخل كل عملية بيع وكل مصروف الدفاتر عند تسجيلك لها.",
   BooksStartDo: "بدء أرصدة أول يوم",
   BooksStartBank: "إضافة حساب بنكي",
-  BooksStartOther: "يبدؤها المحاسب أو صاحب المعرض.",
+  BooksStartOther: "يبدؤها المحاسب أو المالك.",
   BooksGroup_daily: "كل يوم",
   BooksGroup_month: "نهاية الشهر",
   BooksGroup_books: "الدفاتر",

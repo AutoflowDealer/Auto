@@ -85,7 +85,7 @@ export const accountingDuesStandard: Record<keyof typeof accountingDuesAr, strin
   DuesRefusedAmount: "يجب أن يكون المبلغ أكبر من صفر.",
   DuesRefusedDate: "اختر تاريخًا صحيحًا. لم يُسجّل شيء.",
   DuesRefusedEarly: "لا يمكن أن يكون تاريخ الدفعة قبل يوم بداية هذا الدين. لم يُسجّل شيء.",
-  DuesRefusedOpening: "هذا الدين سابق لفتح الدفاتر،لذا يجب أن تراجعه المالية أولًا. لم يُسجّل شيء.",
+  DuesRefusedOpening: "هذا الدين سابق لفتح الدفاتر، لذا يجب أن تراجعه المالية أولًا. لم يُسجّل شيء.",
   DuesRefusedBusy: "ما زال تسجيل المحاولة الأولى جاريًا. انتظر لحظة ثم حاول مرة أخرى.",
   DuesRefusedBank: "هذا الحساب البنكي لم يعد مستخدمًا. اختر حسابًا آخر.",
   DuesRefusedTwice: "يوجد شيك مسجّل بالبنك نفسه والرقم نفسه.",

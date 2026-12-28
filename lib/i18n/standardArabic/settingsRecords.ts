@@ -29,7 +29,7 @@ export const settingsRecordsStandard: Record<keyof typeof settingsRecordsAr, str
   SetBranchSaved: "تم حفظ {name}.",
   SetBranchName: "اسم الفرع",
   SetBranchWhoManages: "من يديره؟",
-  SetBranchWhoListed: "تظهر هنا أسماء المديرين وصاحب المعرض.",
+  SetBranchWhoListed: "تظهر هنا أسماء المديرين والمالك.",
   SetBranchTeamLoading: "جارٍ تحميل الفريق…",
   SetBranchTeamFailed: "تعذّر تحميل الفريق، لذا لا يمكن اختيار مدير آخر الآن. وإذا كان المدير الظاهر هنا قد ترك الفريق، فاختر بلا مدير، وإلا فلن يُحفظ شيء.",
   SetBranchTeamMore: "لا يظهر إلا المديرون من بين أول 100 شخص في الفريق.",

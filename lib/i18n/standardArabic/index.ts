@@ -3,6 +3,7 @@ import { reportsAr } from "../domains/reports";
 import { salesRecordsAr } from "../domains/sales/salesRecords";
 import { accountingDuesStandard } from "./accountingDues";
 import { accountingFrontStandard } from "./accountingFront";
+import { accountingJournalStandard } from "./accountingJournal";
 import { adsStandard } from "./ads";
 import { aiAdminStandard } from "./aiAdmin";
 import { alertsStandard } from "./alerts";
@@ -50,6 +51,9 @@ import { shellStandard } from "./shell";
 import { socialDeskStandard } from "./socialDesk";
 import { socialInboxStandard } from "./socialInbox";
 import { socialSmartReplyStandard } from "./socialSmartReply";
+import { supplierNavigationStandard } from "./supplierNavigation";
+import { supplierPagesStandard } from "./supplierPages";
+import { suppliersStandard } from "./suppliers";
 import { supportInboxStandard } from "./supportInbox";
 import { tasksStandard } from "./tasks";
 import { teamStandard } from "./team";
@@ -101,8 +105,12 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...notificationsWithheldStandard,
   ...marketplaceStandard,
   ...supportInboxStandard,
+  ...suppliersStandard,
+  ...supplierNavigationStandard,
+  ...supplierPagesStandard,
   ...accountingFrontStandard,
   ...accountingDuesStandard,
+  ...accountingJournalStandard,
   ...aiAdminStandard,
   ...cashFlowStandard,
   ...manualJournalScreenStandard,
@@ -145,6 +153,8 @@ export const standardArabic: Readonly<Record<string, string>> = {
   LotEntered_many: "أُضيفت منذ {n} يومًا",
   LotHere_many: "لدينا منذ {n} يومًا",
   LotRequests_many: "[{n} طلبًا] بشأن سياراتك بانتظار موافقتك",
+  ManWaiting_many: "[{n} قيدًا] ينتظر القرار.",
+  ManYours_many: "[{n} قيدًا] ينتظر قرارك.",
   ProspectDays_many: "{n} يومًا",
   ProspectQuoteCount_many: "{n} عرضًا",
   ProspectSaidGiven_many: "أُسند {n} عميلًا محتملًا إلى البائع",
@@ -156,5 +166,12 @@ export const standardArabic: Readonly<Record<string, string>> = {
   SetSocOwn_many: "{n} نصًا كتبتها أنت",
   SetSocReadySum_many: "{n} ردًا، بالتناوب",
   ShowDays_many: "{n} يومًا",
+  SupAllChecked_many: "تحققنا من كل الحسابات، وهي {n} حسابًا.",
+  SupLateDays_many: "متأخرة {n} يومًا",
+  SupLeadLateDays_many: "علينا {amount} متأخرة لـ {name}. [أقدمها متأخرة {n} يومًا.]",
+  SupLeadMany_many: "في الحسابات التي تمكّنا من قراءتها هنا، علينا مبالغ لـ {n} مورّدًا.",
+  SupOldestLate_many: "أقدمها متأخرة {n} يومًا",
+  SupOneLateDays_many: "علينا لهذا المورّد {amount}، [متأخرة {n} يومًا.]",
+  SupSomeChecked_many: "تحققنا هنا من {n} حسابًا. وقد يكون هناك غيرها.",
   TellNeeds_many: "{n} إشعارًا ينتظرك",
 };
