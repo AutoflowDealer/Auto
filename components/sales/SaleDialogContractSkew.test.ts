@@ -55,8 +55,15 @@ const QUERY_OBJECT_BEFORE = /\{\s*query:\s*$/;
 const isFirstArgumentOf = (hook: string, node: ts.Node): boolean =>
   ts.isCallExpression(node.parent) && node.parent.expression.getText() === hook && node.parent.arguments[0] === node;
 
-/** The variable is handed to `useQueries(name)`, and its name stands nowhere else in the source. */
-function goesOnlyToUseQueries(name: ts.BindingName): boolean {
+/** `object.name` or `object["name"]`. */
+const isNamedAccess = (node: ts.Node): node is ts.PropertyAccessExpression | ts.ElementAccessExpression =>
+  ts.isPropertyAccessExpression(node) ||
+  (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression));
+
+/** The variable is handed to `useQueries(name)`, is not exported, and its name stands nowhere else in the source. */
+function goesOnlyToUseQueries(variable: ts.VariableDeclaration): boolean {
+  if (ts.getCombinedModifierFlags(variable) & ts.ModifierFlags.Export) return false;
+  const { name } = variable;
   const others: ts.Node[] = [];
   const visit = (node: ts.Node): void => {
     if (ts.isIdentifier(node) && node.text === name.getText() && node !== name) others.push(node);
@@ -66,19 +73,35 @@ function goesOnlyToUseQueries(name: ts.BindingName): boolean {
   return others.length > 0 && others.every((other) => isFirstArgumentOf("useQueries", other));
 }
 
-/** The value of `node` is, or is held by, the value of its parent. Only the forms named here are known to do that. */
+/** Every entry is `name: value` or a bare name, and no name stands twice, so each value written there is in the object. */
+function isPlainObject(node: ts.Node): node is ts.ObjectLiteralExpression {
+  if (!ts.isObjectLiteralExpression(node)) return false;
+  const names = node.properties.map((entry) => {
+    const plain = ts.isPropertyAssignment(entry) || ts.isShorthandPropertyAssignment(entry);
+    return plain && !ts.isComputedPropertyName(entry.name) ? entry.name.text : null;
+  });
+  // `__proto__: value` makes no entry.
+  return !names.includes(null) && !names.includes("__proto__") && new Set(names).size === names.length;
+}
+
+/** The plain object in which `value` is the whole value of an entry. */
+function plainObjectWith(value: ts.Node): ts.ObjectLiteralExpression | null {
+  const entry = value.parent;
+  return ts.isPropertyAssignment(entry) && entry.initializer === value && isPlainObject(entry.parent) ? entry.parent : null;
+}
+
+/** The value of `node` is the value of its parent. Only the forms named here are known to pass it on. */
 function parentCarries(node: ts.Node): boolean {
   const { parent } = node;
-  if (ts.isObjectLiteralExpression(parent) || ts.isParenthesizedExpression(parent)) return true;
-  if (ts.isPropertyAssignment(parent)) return parent.initializer === node;
+  if (ts.isParenthesizedExpression(parent)) return true;
   if (ts.isConditionalExpression(parent)) return parent.condition !== node;
-  if (ts.isArrowFunction(parent)) return parent.body === node && isFirstArgumentOf("useMemo", parent);
+  if (ts.isArrowFunction(parent)) return parent.body === node && !parent.modifiers && isFirstArgumentOf("useMemo", parent);
   return ts.isArrowFunction(node) && isFirstArgumentOf("useMemo", node);
 }
 
 /**
- * Whether the object around position `at` is proven to reach `useQueries`: its value is carried into the first
- * argument of the call, or into a variable that goes only there.
+ * Whether the reference at position `at` is proven to reach `useQueries`: it is the query of one entry in a map
+ * `{ entry: { query, args } }`, and that map is the first argument of the call, or a variable that goes only there.
  */
 function reachesUseQueries(source: string, at: number): boolean {
   const file = ts.createSourceFile("source.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -86,11 +109,14 @@ function reachesUseQueries(source: string, at: number): boolean {
     const child = ts.forEachChild(node, (one) => (one.getStart() <= at && at < one.end ? one : undefined));
     return child ? innermost(child) : node;
   };
-  let node = innermost(file);
-  while (!ts.isObjectLiteralExpression(node) && node.parent) node = node.parent;
-  while (node.parent && parentCarries(node)) node = node.parent;
-  if (!node.parent) return false;
-  if (ts.isVariableDeclaration(node.parent)) return node.parent.initializer === node && goesOnlyToUseQueries(node.parent.name);
+  let reference = innermost(file);
+  if (!ts.isIdentifier(reference)) return false; // the text of a comment or a string
+  while (isNamedAccess(reference.parent) && reference.parent.expression === reference) reference = reference.parent;
+  const queryObject = plainObjectWith(reference);
+  let node: ts.Node | null = queryObject && plainObjectWith(queryObject);
+  if (!node) return false;
+  while (parentCarries(node)) node = node.parent;
+  if (ts.isVariableDeclaration(node.parent)) return node.parent.initializer === node && goesOnlyToUseQueries(node.parent);
   return isFirstArgumentOf("useQueries", node);
 }
 
@@ -237,25 +263,37 @@ describe("SCRUM-724 mount: every backend function the mounted money UI calls exi
     ]);
   });
 
+  const ONE = "{ query: api.collections.summary, args }";
+  const MAP = `{ one: ${ONE} }`;
   test.each<[string, HookKind | null, string]>([
-    ["written inside the call", "query", `useQueries({ one: { query: api.collections.summary, args } })`],
+    ["written inside the call", "query", `useQueries(${MAP})`],
     ["in the variable that the call gets", "query",
-      `const queries = useMemo((): RequestForQueries => (off ? {} : { one: { query: api.collections.summary, args } }), [off]); useQueries(queries);`],
-    ["stored, and used nowhere", null, `const one = { query: api.collections.summary };`],
-    ["stored, and taken out for a mutation", null, `const one = { query: api.collections.summary }; useMutation(one.query);`],
-    ["in a variable that also goes elsewhere", null,
-      `const queries = { one: { query: api.collections.summary } }; useQueries(queries); useMutation(queries.one.query);`],
-    ["taken out on the spot, beside a call of the hook", null,
-      `const queries = {}; useQueries(queries); useMutation({ query: api.collections.summary }.query);`],
-    ["thrown away in the body of the memo", null,
-      `const queries = useMemo(() => { ({ query: api.collections.summary }); return {}; }, []); useQueries(queries);`],
-    ["on the left of a comma", null, `useQueries(({ query: api.collections.summary }, {}));`],
-    ["in the condition of a choice", null, `useQueries({ query: api.collections.summary } ? {} : {});`],
-    ["in the dependencies of the memo", null,
-      `const queries = useMemo(() => ({}), [{ query: api.collections.summary }]); useQueries(queries);`],
-    ["in the second argument of the hook", null, `useQueries({}, { query: api.collections.summary });`],
-    ["in a variable that is the second argument of the hook", null,
-      `const spare = { one: { query: api.collections.summary } }; useQueries({}, spare);`],
+      `const queries = useMemo((): RequestForQueries => (off ? {} : ${MAP}), [off]); useQueries(queries);`],
+    // Where the map goes.
+    ["stored, and used nowhere", null, `const queries = ${MAP};`],
+    ["stored, and taken out for a mutation", null, `const queries = ${MAP}; useMutation(queries.one.query);`],
+    ["in a variable that also goes elsewhere", null, `const queries = ${MAP}; useQueries(queries); useMutation(queries.one.query);`],
+    ["in a variable that other files can take", null, `export const queries = ${MAP}; useQueries(queries);`],
+    ["taken out on the spot", null, `useQueries(${MAP}.one);`],
+    ["thrown away in the body of the memo", null, `useQueries(useMemo(() => { (${MAP}); return {}; }, []));`],
+    ["promised by an async memo", null, `useQueries(useMemo(async () => (${MAP}), []));`],
+    ["on the left of a comma", null, `useQueries((${MAP}, {}));`],
+    ["in the condition of a choice", null, `useQueries(${MAP} ? {} : {});`],
+    ["in the dependencies of the memo", null, `useQueries(useMemo(() => ({}), [${MAP}]));`],
+    ["in the second argument of the hook", null, `useQueries({}, ${MAP});`],
+    ["in a variable that is the second argument of the hook", null, `const spare = ${MAP}; useQueries({}, spare);`],
+    // What the map and the query object hold.
+    ["replaced by a later spread", null, `useQueries({ one: ${ONE}, ...others });`],
+    ["replaced by a later entry of the same name", null, `useQueries({ one: ${ONE}, "one": other });`],
+    ["under a computed name", null, `useQueries({ [name]: ${ONE} });`],
+    ["beside an accessor", null, `useQueries({ one: ${ONE}, get two() { return other; } });`],
+    ["as the prototype of the map", null, `useQueries({ __proto__: ${ONE} });`],
+    ["in the place of the map", null, `useQueries(${ONE});`],
+    ["in the arguments of another entry", null, `useQueries({ one: { query: other, args: { inner: ${ONE} } } });`],
+    ["with its query replaced by a spread", null, `useQueries({ one: { query: api.collections.summary, ...other } });`],
+    ["with a second query", null, `useQueries({ one: { query: api.collections.summary, query: other } });`],
+    ["with the reference as only a part of its query", null, `useQueries({ one: { query: api.collections.summary && other } });`],
+    ["only in a text", null, `useQueries({ one: { query: other, note: "${ONE}" } });`],
   ])("a query object counts only when it reaches useQueries: %s", (_, hook, source) => {
     expect(apiReferences(source)).toEqual([{ path: "collections:summary", hook }]);
   });
