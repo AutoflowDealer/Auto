@@ -73,7 +73,7 @@ export const press = (place: HTMLElement, name: string | RegExp) =>
       return typeof name === "string" ? plain === name : name.test(plain);
     },
   }));
-export const openWindow = async (place: HTMLElement, name: string | RegExp) => {
+export const openWindow = (place: HTMLElement, name: string | RegExp) => {
   press(place, name);
   return screen.findByRole("dialog");
 };
