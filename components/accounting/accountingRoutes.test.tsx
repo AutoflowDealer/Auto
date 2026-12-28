@@ -45,7 +45,7 @@ vi.mock("./CollectionsTab", () => ({ CollectionsTab: ({ tab }: { tab?: string })
 vi.mock("./ClaimsTab", () => ({ ClaimsTab: () => <p>claims</p> }));
 vi.mock("./cash/CashPage", () => ({ CashPage: () => <p>the cash page</p> }));
 vi.mock("./drawer/DrawerPage", () => ({ DrawerPage: () => <p>the drawer page</p> }));
-vi.mock("./bankAccounts/MatchTab", () => ({ MatchTab: () => <p>matching</p> }));
+vi.mock("./match/MatchPage", () => ({ MatchPage: () => <p>the match page</p> }));
 vi.mock("./GeneralLedgerTab", () => ({ GeneralLedgerTab: () => <p>ledger</p> }));
 vi.mock("./ManualJournalTab", () => ({ ManualJournalTab: () => <p>manual</p> }));
 vi.mock("./AccountingSetupTab", () => ({ AccountingSetupTab: ({ view }: { view?: string }) => <p>setup {view}</p> }));
@@ -69,10 +69,8 @@ const PARTS = [
   ["partners", "partners"],
 ] as const;
 /** Each has a frame, a title and a mark of its own, which its own test looks for. */
-const OWN_PAGES = ["cash", "drawer"];
-/** Reached from the page of cash and banks, and back to it. */
-const FROM_CASH = [["match", "matching"]] as const;
-const ADDRESSES = [...OWN_PAGES, ...PARTS.map(([part]) => part), ...FROM_CASH.map(([part]) => part)];
+const OWN_PAGES = ["cash", "drawer", "match"];
+const ADDRESSES = [...OWN_PAGES, ...PARTS.map(([part]) => part)];
 
 const frontPage = (section?: string | string[]) =>
   AccountingPage({ params: Promise.resolve({ orgId: "org-a" }), searchParams: Promise.resolve({ section }) });
@@ -96,12 +94,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const BACK = { name: "Back to accounting", href: "/org-a/accounting" };
-const BACK_TO_CASH = { name: "Back to cash and banks", href: "/org-a/accounting/cash" };
-test.each([
-  ...PARTS.map((row) => [...row, BACK] as const),
-  ...FROM_CASH.map((row) => [...row, BACK_TO_CASH] as const),
-])("/accounting/%s holds %s, under one title, with a way back", async (part, held, back) => {
+test.each(PARTS)("/accounting/%s holds %s, under one title, with a way back", async (part, held) => {
   mount(await partPage(part));
   const hosted = await screen.findByText(held);
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
@@ -109,7 +102,7 @@ test.each([
   const mark = document.querySelector(PILOT_ACCOUNTING_PAGE(part))!;
   expect(mark.contains(hosted)).toBe(true);
   expect(mark.contains(screen.getByRole("heading", { level: 1 }))).toBe(false);
-  expect(screen.getByRole("link", { name: back.name }).getAttribute("href")).toBe(back.href);
+  expect(screen.getByRole("link", { name: "Back to accounting" }).getAttribute("href")).toBe("/org-a/accounting");
 });
 
 test.each(OWN_PAGES)("/accounting/%s is a page of its own, without the frame of the others", async (part) => {

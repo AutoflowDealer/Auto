@@ -21,7 +21,7 @@ const Collections = dynamic(() => import("./CollectionsTab").then((file) => file
 const Claims = dynamic(() => import("./ClaimsTab").then((file) => file.ClaimsTab), { loading: Loading });
 const Cash = dynamic(() => import("./cash/CashPage").then((file) => file.CashPage), { loading: Loading });
 const Drawer = dynamic(() => import("./drawer/DrawerPage").then((file) => file.DrawerPage), { loading: Loading });
-const Match = dynamic(() => import("./bankAccounts/MatchTab").then((file) => file.MatchTab), { loading: Loading });
+const Match = dynamic(() => import("./match/MatchPage").then((file) => file.MatchPage), { loading: Loading });
 const Ledger = dynamic(() => import("./GeneralLedgerTab").then((file) => file.GeneralLedgerTab), { loading: Loading });
 const ManualJournal = dynamic(() => import("./ManualJournalTab").then((file) => file.ManualJournalTab), { loading: Loading });
 const Setup = dynamic(() => import("./AccountingSetupTab").then((file) => file.AccountingSetupTab), { loading: Loading });
@@ -30,12 +30,11 @@ const FixedAssets = dynamic(() => import("./FixedAssetsTab").then((file) => file
 const Prepaid = dynamic(() => import("./PrepaidExpensesTab").then((file) => file.PrepaidExpensesTab), { loading: Loading });
 const Partners = dynamic(() => import("./PartnerEquityTab").then((file) => file.PartnerEquityTab), { loading: Loading });
 
-/** The page of cash and banks and the cash count are not here: each has a frame, a way back and a title of its own. */
-const SCREENS: Record<Exclude<Part, "cash" | "drawer">, () => ReactNode> = {
+/** The three pages about cash and banks are not here: each has a frame, a way back and a title of its own. */
+const SCREENS: Record<Exclude<Part, "cash" | "drawer" | "match">, () => ReactNode> = {
   dues: () => <Collections />,
   cheques: () => <Collections tab="cheques" />,
   "finance-dues": () => <Claims />,
-  match: () => <Match />,
   journal: () => <Ledger />,
   manual: () => <ManualJournal />,
   close: () => <Setup view="close" />,
@@ -45,9 +44,6 @@ const SCREENS: Record<Exclude<Part, "cash" | "drawer">, () => ReactNode> = {
   prepaid: () => <Prepaid />,
   partners: () => <Partners />,
 };
-/** As wide as they were: a few cards spread over a wide screen are hard to read across. */
-const NARROW: ReadonlySet<Part> = new Set(["match", "setup"]);
-
 /** One accounting page at its own address: a way back, its name, and its screen. */
 export function AccountingPart({ part }: Readonly<{ part: Part }>) {
   const { t } = useLanguage();
@@ -55,17 +51,18 @@ export function AccountingPart({ part }: Readonly<{ part: Part }>) {
   if (!activeOrgId) return null;
   if (part === "cash") return <Cash />;
   if (part === "drawer") return <Drawer />;
-  const fromCash = part === "match";
+  if (part === "match") return <Match />;
   return (
-    <div key={part} className={cn("mx-auto w-full max-w-[1600px]", NARROW.has(part) && "max-w-5xl")}>
+    // Setup is as wide as it was: a few cards spread over a wide screen are hard to read across.
+    <div key={part} className={cn("mx-auto w-full max-w-[1600px]", part === "setup" && "max-w-5xl")}>
       <div className="warm-shell">
         <Link
           prefetch={false}
-          href={accountingHref(activeOrgId, fromCash ? "cash" : undefined)}
+          href={accountingHref(activeOrgId)}
           className="inline-flex min-h-11 items-center gap-2 rounded-lg text-[0.9375rem] font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
-          {t(fromCash ? "BooksBackCash" : "BooksBack")}
+          {t("BooksBack")}
         </Link>
         <h1 className="text-[1.375rem] font-extrabold leading-snug md:text-[1.625rem]">{t(`Books_${part}`)}</h1>
         <p className="mb-4 text-[0.9375rem] text-muted-foreground">{t(`Books_${part}_hint`)}</p>

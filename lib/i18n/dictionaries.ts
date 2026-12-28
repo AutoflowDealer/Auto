@@ -32,6 +32,7 @@ import { chartOfAccountsEn, chartOfAccountsAr } from "./domains/chartOfAccounts"
 import { accountingFrontEn, accountingFrontAr } from "./domains/accountingFront";
 import { accountingCashEn, accountingCashAr } from "./domains/accountingCash";
 import { accountingDrawerEn, accountingDrawerAr } from "./domains/accountingDrawer";
+import { accountingMatchEn, accountingMatchAr } from "./domains/accountingMatch";
 import { aiAdminEn, aiAdminAr } from "./domains/aiAdmin";
 import { expenseAssistantEn, expenseAssistantAr } from "./domains/expenseAssistant";
 import { treasuryEn, treasuryAr } from "./domains/treasury";
@@ -103,6 +104,7 @@ const en = {
   ...accountingFrontEn,
   ...accountingCashEn,
   ...accountingDrawerEn,
+  ...accountingMatchEn,
   ...aiAdminEn,
   ...expenseAssistantEn,
   ...treasuryEn,
@@ -193,6 +195,7 @@ const ar: Record<keyof typeof en, string> = {
   ...accountingFrontAr,
   ...accountingCashAr,
   ...accountingDrawerAr,
+  ...accountingMatchAr,
   ...aiAdminAr,
   ...expenseAssistantAr,
   ...treasuryAr,
