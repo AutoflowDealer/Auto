@@ -53,7 +53,10 @@ export const move = (type: Movement["type"], amountMinor: number, more: Partial<
 export const NO_OPENING = { status: "NO_OPENING" } as Opening;
 
 const roleOf = (name: string) => [...DEFAULT_ROLE_TEMPLATES.find((role) => role.name === name)!.permissions] as string[];
-export const ACCOUNTANT = [...roleOf("ACCOUNTANT"), "view:settings"];
+/** The accountant as a dealership gets the role: the settings, with the currency and the time zone, are not theirs to read. */
+export const BOOKKEEPER = roleOf("ACCOUNTANT");
+/** One who was also given the settings. */
+export const ACCOUNTANT = [...BOOKKEEPER, "view:settings"];
 export const LOOKS_ONLY = ACCOUNTANT.filter((permission) => !/^(manage|confirm|approve):/.test(permission));
 /** Approves a count, and records no money. */
 export const APPROVER = [...LOOKS_ONLY, "approve:requests"];

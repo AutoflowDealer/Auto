@@ -5,10 +5,9 @@ import { outlineButton, skeletonBar } from "@/components/page-kit/styles";
 import { cn } from "@/lib/utils";
 import { MinorAmount } from "../page/MoneyLine";
 import { minorMoney, type Minor } from "../page/minorMoney";
-import { dayText, type Said } from "../page/said";
-import type { Read } from "../front/useAccountingReads";
-import { counted, dayOf, hour, inAndOut, type Step } from "./drawerView";
-import type { Movement, Session } from "./useDrawerReads";
+import type { Said } from "../page/said";
+import { counted, hour, moment, MOST_LISTED, type Step } from "./drawerView";
+import type { Session } from "./useDrawerReads";
 import { interpolate } from "@/lib/i18n/interpolate";
 
 const STEPS: readonly Step[] = ["open", "count", "approve"];
@@ -47,6 +46,10 @@ export type Top =
       session: Session | null;
       /** Everything is done for today. */
       finished: boolean;
+      /** Every box was sent, so one that is missing does not exist. */
+      whole: boolean;
+      /** It is known which day it is at the dealership. */
+      dated: boolean;
       manages: boolean;
       /** This person can approve this box. */
       approves: boolean;
@@ -56,12 +59,18 @@ export type Top =
 
 type Words = Readonly<{ sentence: string; turn?: string; calm?: boolean; note?: string; amount?: Minor }>;
 
+/** With no box to finish. "Today" is said only when it is known which day it is and that no older box was left out. */
+function noBox({ manages, whole, dated }: Extract<Top, { state: "ready" }>): Words {
+  if (!whole) return { sentence: "BoxNoneListed", note: "BoxNoneListedNote" };
+  if (!dated) return { sentence: "BoxNoneOpen", note: manages ? "BoxOpenItNote" : undefined };
+  return manages ? { turn: "BoxYourTurn", sentence: "BoxOpenIt", note: "BoxOpenItNote" } : { sentence: "BoxNotOpen" };
+}
+
 function wordsOf(top: Top): Words {
   if (top.state === "loading") return { sentence: "BoxReading" };
   if (top.state === "failed") return { sentence: "BoxUnread", note: "BoxUnreadNote" };
   const { session, finished, manages, approves, countedIt } = top;
-  if (!session)
-    return manages ? { turn: "BoxYourTurn", sentence: "BoxOpenIt", note: "BoxOpenItNote" } : { sentence: "BoxNotOpen" };
+  if (!session) return noBox(top);
   if (session.status === "OPEN")
     return manages ? { turn: "BoxYourTurn", sentence: "BoxCountIt", note: "BoxCountItNote" } : { sentence: "BoxNotCounted" };
   if (session.status === "COUNTING")
@@ -82,14 +91,14 @@ export function DrawerNow({ top, said, onRetry, children }: Readonly<{ top: Top;
   const { sentence, turn, calm, note, amount } = wordsOf(top);
   const session = top.state === "ready" ? top.session : null;
   // A box from another day is never taken for today's.
-  const day = session && dayText(said, dayOf(said, session.closedAt ?? session.openedAt));
+  const when = session && moment(said, session.closedAt ?? session.openedAt);
   return (
     <StatusPanel
       id="drawer-status"
       turn={turn && t(turn)}
       calm={calm}
       sentence={t(sentence)}
-      values={amount ? { amount: minorMoney(said, amount) } : undefined}
+      values={{ n: MOST_LISTED, ...(amount && { amount: minorMoney(said, amount) }) }}
     >
       <div role="status" className="empty:hidden">
         {top.state === "loading" && (
@@ -100,7 +109,7 @@ export function DrawerNow({ top, said, onRetry, children }: Readonly<{ top: Top;
         )}
       </div>
       {note && <p>{t(note)}</p>}
-      {day && <p className="text-muted-foreground">{interpolate(t(session.closedAt === undefined ? "BoxOpenedOn" : "BoxCountedOn"), { day })}</p>}
+      {when && <p className="text-muted-foreground">{interpolate(t(session.closedAt === undefined ? "BoxOpenedOn" : "BoxCountedOn"), { when })}</p>}
       <div className="mt-6 flex flex-wrap gap-2.5 empty:hidden">
         {children}
         {top.state === "failed" && (
@@ -121,18 +130,12 @@ function Figure({ name, small, children }: Readonly<{ name: string; small?: stri
   );
 }
 
-/** Before the count: what the box opened with, and what went in and out. After it: the server's expected, counted and difference. */
-export function Figures({ session, moves, said }: Readonly<{ session: Session; moves: Read<readonly Movement[]>; said: Said }>) {
+/** Before the count: what the box opened with. After it: the server's expected, counted and difference. */
+export function Figures({ session, said }: Readonly<{ session: Session; said: Said }>) {
   const { t } = said;
-  const own = (minor: number): Minor => ({ minor, currency: session.currency });
   const figures = counted(session);
-  const flow = moves.state === "ready" ? inAndOut(moves.data) : null;
-  const flowAmount = (minor: number | undefined) => {
-    if (minor !== undefined) return <MinorAmount amount={own(minor)} said={said} />;
-    return <span className="text-base font-semibold text-muted-foreground">{t(moves.state === "failed" ? "CashPageUnsure" : "BoxMovesReading")}</span>;
-  };
   return (
-    <dl aria-label={t("BoxFigures")} className="grid rounded-[22px] border [overflow-wrap:anywhere] @min-[640px]:grid-cols-3">
+    <dl aria-label={t("BoxFigures")} className={cn("grid rounded-[22px] border [overflow-wrap:anywhere]", figures && "@min-[640px]:grid-cols-3")}>
       {figures ? (
         <>
           <Figure name={t("BoxExpected")}><MinorAmount amount={figures.expected} said={said} /></Figure>
@@ -144,13 +147,9 @@ export function Figures({ session, moves, said }: Readonly<{ session: Session; m
           )}
         </>
       ) : (
-        <>
-          <Figure name={t("BoxOpenedWith")} small={interpolate(t("BoxAt"), { time: hour(said, session.openedAt) })}>
-            <MinorAmount amount={own(session.openingFloatMinor)} said={said} />
-          </Figure>
-          <Figure name={t("BoxCameIn")}>{flowAmount(flow?.came)}</Figure>
-          <Figure name={t("BoxWentOut")}>{flowAmount(flow?.went)}</Figure>
-        </>
+        <Figure name={t("BoxOpenedWith")} small={interpolate(t("BoxAt"), { time: hour(said, session.openedAt) })}>
+          <MinorAmount amount={{ minor: session.openingFloatMinor, currency: session.currency }} said={said} />
+        </Figure>
       )}
     </dl>
   );

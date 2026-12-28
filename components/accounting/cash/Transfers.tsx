@@ -30,6 +30,12 @@ export function Transfers({ transfers, said, pages, onPages, onUndo, onRetry }: 
 }>) {
   const { t } = said;
   const section = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  /** The button that was pressed may not be on the next page, so the keyboard goes to the start of the list. */
+  function turnTo(next: readonly string[]) {
+    onPages(next);
+    heading.current?.focus();
+  }
   // A link to #bank-transfers arrives before this section exists, so the browser finds nothing to scroll to.
   useEffect(() => {
     if (window.location.hash === `#${SECTION_ID}`) section.current?.scrollIntoView?.({ block: "start" });
@@ -38,7 +44,7 @@ export function Transfers({ transfers, said, pages, onPages, onUndo, onRetry }: 
   const older = data?.nextCursor;
   return (
     <section ref={section} id={SECTION_ID} aria-labelledby={`${SECTION_ID}-title`} className="scroll-mt-4 space-y-3">
-      <h2 id={`${SECTION_ID}-title`} className="text-xl font-extrabold">{t("CashPageTransfers")}</h2>
+      <h2 ref={heading} id={`${SECTION_ID}-title`} tabIndex={-1} className="text-xl font-extrabold">{t("CashPageTransfers")}</h2>
       {transfers.state === "loading" ? (
         <p role="status" className="text-muted-foreground">{t("CashPageTransfersReading")}</p>
       ) : !data ? (
@@ -80,10 +86,10 @@ export function Transfers({ transfers, said, pages, onPages, onUndo, onRetry }: 
       )}
       <div className="flex flex-wrap gap-2.5 empty:hidden">
         {pages.length > 0 && (
-          <button type="button" onClick={() => onPages(pages.slice(0, -1))} className={cn(outlineButton, "px-4")}>{t("BankTransferNewer")}</button>
+          <button type="button" onClick={() => turnTo(pages.slice(0, -1))} className={cn(outlineButton, "px-4")}>{t("BankTransferNewer")}</button>
         )}
         {older && (
-          <button type="button" onClick={() => onPages([...pages, older])} className={cn(outlineButton, "px-4")}>{t("BankTransferOlder")}</button>
+          <button type="button" onClick={() => turnTo([...pages, older])} className={cn(outlineButton, "px-4")}>{t("BankTransferOlder")}</button>
         )}
       </div>
     </section>

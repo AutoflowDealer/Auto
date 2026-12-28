@@ -6,38 +6,43 @@ import { useOrg } from "@/components/providers/OrgProvider";
 import { weekday } from "@/components/dashboard/showroom/wording";
 import type { Id } from "@/convex/_generated/dataModel";
 import { usePermissions } from "@/hooks/use-permissions";
-import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { PERMISSIONS } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { BackToAccounting } from "../page/parts";
 import { dayText, todayKey, type Said } from "../page/said";
+import { useDealership } from "../page/useDealership";
 import { useOpenWindow } from "../page/useOpenWindow";
 import { useAsOf } from "../useAsOf";
-import { EarlierDays, Moves, OtherBoxes } from "./DrawerDays";
+import { EarlierCounts, Moves, OtherBoxes } from "./DrawerDays";
 import { DrawerNow, Figures, StepBar, type Top } from "./DrawerNow";
-import { canOpen, finishedToday, followed, stepOf } from "./drawerView";
+import { canOpen, finishedToday, followed, isWholeList, stepOf } from "./drawerView";
 import { DrawerWindows, type DrawerWindow } from "./DrawerWindows";
-import { useSessionReads, useSessions, type Session } from "./useDrawerReads";
+import { useDepositBanks, useSessions, type Session } from "./useDrawerReads";
 
 function Drawer({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { t, locale } = useLanguage();
   const { hasPermission, membership } = usePermissions();
-  const settings = useOrgSettings();
+  const dealership = useDealership();
   const manages = hasPermission(PERMISSIONS.MANAGE_FINANCE);
   const me = membership?.userId;
   const said: Said = {
     t,
     locale: locale === "ar" ? "ar" : "en",
     currency: "",
-    today: { asOf: useAsOf(), timeZone: resolveOrgTimeZone(settings?.timezone) },
+    today: { asOf: useAsOf(), timeZone: dealership.timeZone ?? resolveOrgTimeZone(undefined) },
   };
+  /** Null when the time zone is not this person's to read: then nothing is said to be today's. */
+  const today = dealership.timeZone ? said.today : null;
   const { opened, open, close } = useOpenWindow<DrawerWindow>();
   const { sessions, askAgain } = useSessions(orgId);
   // Which day it is comes with the settings: until they answer, no box can be said to be today's.
-  const ready = sessions.state === "ready" && settings !== undefined;
+  const ready = sessions.state === "ready" && !dealership.reading;
   const all = ready ? sessions.data : [];
-  const finished = finishedToday(all, said.today);
+  const whole = isWholeList(all);
+  /** No box in the list means that none is open, and which day it is is known. */
+  const sure = whole && today !== null;
+  const finished = finishedToday(all, today);
   const session = followed(all) ?? finished;
   /** Whoever counted a box does not approve it. The server refuses it as well. */
   const approves = ({ status, closedBy }: Session) =>
@@ -45,7 +50,7 @@ function Drawer({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   /** A permission taken back while a window is open closes it. */
   const allowed = opened && (opened.kind === "approve" ? approves(opened.session) : manages) ? opened : null;
   const banksFor = allowed?.kind === "approve" && (allowed.session.closingCountMinor ?? 0) > 0 ? allowed.session._id : null;
-  const { moves, banks, askAgain: askSessionAgain } = useSessionReads(orgId, session?._id ?? null, banksFor);
+  const { banks, askAgain: askBanksAgain } = useDepositBanks(orgId, banksFor);
 
   const top: Top = sessions.state === "failed"
     ? { state: "failed" }
@@ -55,6 +60,8 @@ function Drawer({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
           state: "ready",
           session,
           finished: finished !== null,
+          whole,
+          dated: today !== null,
           manages,
           approves: session !== null && approves(session),
           countedIt: me !== undefined && session?.closedBy === me,
@@ -82,24 +89,25 @@ function Drawer({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
         <BackToAccounting orgId={orgId} said={said} />
         <PageHead
           title={t("BoxTitle")}
-          note={settings !== undefined && `${weekday(said.locale, todayKey(said.today), "UTC")} ${dayText(said, todayKey(said.today))}`}
+          note={today && `${weekday(said.locale, todayKey(today), "UTC")} ${dayText(said, todayKey(today))}`}
         />
       </div>
       {/* Around what was read, without the title: the role audit must not accept the title as the page. */}
       <div data-accounting-page="drawer" className="space-y-7">
-        {ready && <StepBar now={stepOf(session, finished !== null)} said={said} />}
+        {ready && (session || sure) && <StepBar now={stepOf(session, finished !== null)} said={said} />}
         <DrawerNow top={top} said={said} onRetry={askAgain}>
           {session && nextSteps(session, mainButton)}
-          {opens && !session && button("BoxDoOpen", mainButton, { kind: "open" })}
-          {opens && session && button(finished ? "BoxDoOpenAgain" : "BoxDoOpenToday", outlineButton, { kind: "open" })}
+          {/* An older box that was left out may still be open: then opening one is not the page's main step. */}
+          {opens && !session && button("BoxDoOpen", whole ? mainButton : outlineButton, { kind: "open" })}
+          {opens && session && button(finished ? "BoxDoOpenAgain" : sure ? "BoxDoOpenToday" : "BoxDoOpen", outlineButton, { kind: "open" })}
         </DrawerNow>
-        {session && <Figures session={session} moves={moves} said={said} />}
-        {session && <Moves session={session} moves={moves} said={said} onRetry={() => askSessionAgain(["moves"])} />}
+        {session && <Figures session={session} said={said} />}
+        {session && <Moves key={session._id} orgId={orgId} session={session} said={said} />}
         <OtherBoxes orgId={orgId} sessions={others} said={said} actions={(one) => nextSteps(one, outlineButton)} />
         {ready && (
-          <EarlierDays
+          <EarlierCounts
             orgId={orgId}
-            all={all.length}
+            whole={whole}
             sessions={all.filter((one) => one.status === "APPROVED" && one._id !== session?._id)}
             said={said}
           />
@@ -112,8 +120,10 @@ function Drawer({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
         sessions={sessions}
         opened={allowed}
         onClose={close}
+        // The server keeps every box in the dealership's currency, so the newest one says it when the settings cannot be read.
+        currency={dealership.currency ?? all[0]?.currency ?? null}
         banks={banks}
-        onRetryBanks={() => askSessionAgain(["banks"])}
+        onRetryBanks={askBanksAgain}
       />
     </PageFrame>
   );

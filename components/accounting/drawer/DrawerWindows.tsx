@@ -11,16 +11,15 @@ import { toast } from "@/components/ui/sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useCommandIdentity, type CommandIdentity } from "@/hooks/useCommandIdentity";
-import { useCurrency } from "@/hooks/useCurrency";
 import { getLocalizedErrorMessage } from "@/lib/errors";
 import { interpolate } from "@/lib/i18n/interpolate";
 import type { Read } from "../front/useAccountingReads";
 import { Refusal } from "../page/DateField";
 import { Fact, facts, MinorAmount } from "../page/MoneyLine";
 import { minorMoney } from "../page/minorMoney";
-import { dayText, type Said } from "../page/said";
+import type { Said } from "../page/said";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
-import { canOpen, counted, dayOf } from "./drawerView";
+import { canOpen, counted, moment } from "./drawerView";
 import type { DrawerReads, Session } from "./useDrawerReads";
 
 export type DrawerWindow = Readonly<{ kind: "open" } | { kind: "start" | "write" | "move" | "approve"; session: Session }>;
@@ -64,16 +63,18 @@ const Effect = ({ children }: Readonly<{ children: string }>) => <p className="f
 
 /** Which box a window is about, when it is not today's. */
 const about = (said: Said, { openedAt }: Session) => (
-  <p className="text-[0.9375rem] text-muted-foreground">{interpolate(said.t("BoxOpenedOn"), { day: dayText(said, dayOf(said, openedAt)) })}</p>
+  <p className="text-[0.9375rem] text-muted-foreground">{interpolate(said.t("BoxOpenedOn"), { when: moment(said, openedAt) })}</p>
 );
 
-function OpenBox({ orgId, said, sessions, onClose, typed, onTyped }: Shared & Typed) {
+function OpenBox({ orgId, said, sessions, onClose, typed, onTyped, currency }: Shared & Typed & Readonly<{
+  /** Null when it could not be read: an amount cannot then be put in its minor units. */
+  currency: string | null;
+}>) {
   const { t } = said;
   const openBox = useMutation(api.cashDrawer.open);
-  const { code } = useCurrency();
   const [tried, setTried] = useState(false);
   const { refusal, send } = useSending(t);
-  const minor = parseKnownCurrencyMinor(typed, code);
+  const minor = currency === null ? null : parseKnownCurrencyMinor(typed, currency);
   async function submit() {
     setTried(true);
     if (minor === null) return false;
@@ -89,12 +90,12 @@ function OpenBox({ orgId, said, sessions, onClose, typed, onTyped }: Shared & Ty
         inputMode="decimal"
         label={t("BoxOpenAmount")}
         hint={t("BoxOpenHint")}
-        error={tried && minor === null ? t("BoxNeedAmount") : undefined}
+        error={tried && currency !== null && minor === null ? t("BoxNeedAmount") : undefined}
         value={typed}
         onChange={onTyped}
       />
-      {minor !== null && <Effect>{interpolate(t("BoxOpenReview"), { amount: minorMoney(said, { minor, currency: code }) })}</Effect>}
-      <Refusal>{refusal}</Refusal>
+      {currency !== null && minor !== null && <Effect>{interpolate(t("BoxOpenReview"), { amount: minorMoney(said, { minor, currency }) })}</Effect>}
+      <Refusal>{currency === null ? t("BoxNoCurrency") : refusal}</Refusal>
     </WorkDialog>
   );
 }
@@ -290,7 +291,9 @@ function Approve({ orgId, said, sessions, session, onClose, banks, onRetryBanks 
   );
 }
 
-export function DrawerWindows({ opened, onClose, banks, onRetryBanks, ...rest }: Omit<Shared, "onClose"> & Readonly<{
+export function DrawerWindows({ opened, onClose, currency, banks, onRetryBanks, ...rest }: Omit<Shared, "onClose"> & Readonly<{
+  /** What a new box is opened in, or null when it could not be read. */
+  currency: string | null;
   /** Null also when this person may not do it, or no longer. */
   opened: DrawerWindow | null;
   onClose: (window: DrawerWindow | null) => void;
@@ -304,7 +307,7 @@ export function DrawerWindows({ opened, onClose, banks, onRetryBanks, ...rest }:
   if (!opened) return null;
   // The window this was drawn for: a save that ends late does not close the one opened since.
   const shared: Shared = { ...rest, onClose: () => onClose(opened) };
-  if (opened.kind === "open") return <OpenBox {...shared} typed={float} onTyped={setFloat} />;
+  if (opened.kind === "open") return <OpenBox {...shared} currency={currency} typed={float} onTyped={setFloat} />;
   const { kind, session } = opened;
   const { _id: id } = session;
   switch (kind) {

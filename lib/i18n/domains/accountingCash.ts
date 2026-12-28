@@ -57,6 +57,7 @@ const accountingCashMessages = defineBilingualMessages({
     "The older movements for this bank are not complete, so we do not show a balance that may be wrong.",
     "سجل الحركات القديمة لهالبنك مش كامل، فما بنعرض رصيد ممكن يكون غلط.",
   ],
+  CashPageWhyUnread: ["We could not read this balance.", "ما قدرنا نقرأ هالرصيد."],
   CashPageStated: ["Balance written when it was added", "الرصيد اللي انكتب لما انضاف"],
   CashPageStatedOn: ["{amount} on {day}", "{amount} يوم {day}"],
   CashPageBank: ["Bank", "البنك"],

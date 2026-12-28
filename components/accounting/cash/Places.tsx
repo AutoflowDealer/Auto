@@ -26,7 +26,7 @@ type Shared = Readonly<{
 }>;
 
 /** The server sent a balance in a currency whose decimals we do not know: a dash, never a guess. */
-const isUnreadable = ({ amount, bank }: Place) => amount === null && bank !== undefined && bank.book.balanceMinor !== null;
+const isUnreadable = ({ amount, bank }: Place) => amount === null && typeof bank?.book?.balanceMinor === "number";
 
 function PlaceAmount({ place, said }: Readonly<{ place: Place; said: Said }>) {
   const { amount } = place;
@@ -35,17 +35,23 @@ function PlaceAmount({ place, said }: Readonly<{ place: Place; said: Said }>) {
   return <span className="font-semibold text-muted-foreground">{said.t(amount === null ? "CashPageUnknown" : "CashPageNotShown")}</span>;
 }
 
-function BankDetails({ place, bank: { book, account }, orgId, said, accounts, onTarget, onStop }: Shared & Readonly<{
+/** Why the books show no balance for a bank. */
+function whyUnknown(book: NonNullable<Place["bank"]>["book"]): string {
+  if (!book) return "CashPageWhyUnread";
+  return book.status === "BALANCE_HISTORY_INCOMPLETE" ? "CashPageWhyOld" : "CashPageWhyMissing";
+}
+
+function BankDetails({ place, bank: { id, book, account }, orgId, said, accounts, onTarget, onStop }: Shared & Readonly<{
   place: Place;
   bank: NonNullable<Place["bank"]>;
 }>) {
   const { t } = said;
-  const bank = book.bankAccountId ? { id: book.bankAccountId, name: place.name } : null;
-  const why = book.status === "BALANCE_HISTORY_INCOMPLETE" ? "CashPageWhyOld" : "CashPageWhyMissing";
+  const bank = { id, name: place.name };
+  const stopped = book?.isDeleted ?? false;
   return (
     <>
-      {place.amount === null && !isUnreadable(place) && <p className="font-bold text-(--show-amber-text)">{t(why)}</p>}
-      {book.isDeleted && <p>{t("CashPageStoppedNote")}</p>}
+      {place.amount === null && !isUnreadable(place) && <p className="font-bold text-(--show-amber-text)">{t(whyUnknown(book))}</p>}
+      {stopped && <p>{t("CashPageStoppedNote")}</p>}
       {account && (
         <dl className={facts}>
           <Fact name={t("CashPageStated")}>
@@ -60,11 +66,11 @@ function BankDetails({ place, bank: { book, account }, orgId, said, accounts, on
           <Fact name={t("CashPageMatched")}>{t(account.isReconciliationTarget ? "CashPageYes" : "CashPageNo")}</Fact>
         </dl>
       )}
-      {!account && !book.isDeleted && accounts.state === "loading" && <p className="text-muted-foreground">{t("CashPageDetailsReading")}</p>}
-      {!account && !book.isDeleted && accounts.state === "failed" && (
+      {!account && !stopped && accounts.state === "loading" && <p className="text-muted-foreground">{t("CashPageDetailsReading")}</p>}
+      {!account && !stopped && accounts.state === "failed" && (
         <p className="font-bold text-(--show-amber-text)">{t("CashPageDetailsUnread")}</p>
       )}
-      {account && bank && (
+      {account && (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 empty:hidden">
           {account.isReconciliationTarget && (
             <Link prefetch={false} href={accountingHref(orgId, "match")} className={cn(outlineButton, "px-4")}>
@@ -101,7 +107,7 @@ function BankDetails({ place, bank: { book, account }, orgId, said, accounts, on
 
 const bankState = (said: Said, place: Place, { book, account }: NonNullable<Place["bank"]>) => {
   if (place.amount === null) return { tone: "waiting", words: said.t("CashPageUnsure") } as const;
-  if (book.isDeleted) return { tone: "quiet", words: said.t("CashPageStopped") } as const;
+  if (book?.isDeleted) return { tone: "quiet", words: said.t("CashPageStopped") } as const;
   return account?.isReconciliationTarget ? ({ tone: "quiet", words: said.t("CashPageTarget") } as const) : null;
 };
 const BOX_TONES: Readonly<Record<string, "done" | "waiting">> = { CashPageBoxToday: "done" };
@@ -109,7 +115,7 @@ const BOX_TONES: Readonly<Record<string, "done" | "waiting">> = { CashPageBoxTod
 export function Places({ places, totals, box, ...shared }: Shared & Readonly<{
   places: readonly Place[];
   totals: readonly Total[];
-  /** What the count of the box says today, a dictionary key, or null while it is not known. */
+  /** What the count of the box says, a dictionary key, or null when nothing can be said. */
   box: string | null;
 }>) {
   const { orgId, said } = shared;

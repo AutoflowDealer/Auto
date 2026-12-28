@@ -5,7 +5,6 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { Read } from "../front/useAccountingReads";
 import { answerOf, askAgain, useReportedFailure } from "../page/answers";
-import { useAsOf } from "../useAsOf";
 
 type Answers = {
   /** Each bank's balance in the books, or why it cannot be said. */
@@ -37,26 +36,23 @@ type Asked = Readonly<{
 type Front = { reads: CashReads; askAgain: (names: readonly ReadName[]) => void };
 
 /** The page's reads. `useQueries` hands a failure back where `useQuery` throws it, so one that fails marks only its own part. */
-export function useCashReads(orgId: Id<"organizations">, asked: Asked): Front {
-  return useReadsAsOf(orgId, useAsOf(), asked);
-}
-
-/** `asOf` is a parameter so that the contract-skew check can read its type: it cannot through `useState`. */
-function useReadsAsOf(orgId: Id<"organizations">, asOf: number, { managesFinance, cursor }: Asked): Front {
+export function useCashReads(orgId: Id<"organizations">, { managesFinance, cursor }: Asked): Front {
   const [letGo, setLetGo] = useState<readonly ReadName[]>([]);
   const queries = useMemo((): RequestForQueries => {
     const asks = (name: ReadName) => !letGo.includes(name);
     return {
       ...(asks("books") ? { books: { query: api.bankAccounts.listBookBalances, args: { orgId } } } : {}),
       ...(asks("accounts") ? { accounts: { query: api.bankAccounts.list, args: { orgId } } } : {}),
-      ...(asks("money") ? { money: { query: api.dashboardLiquidity.liquidity, args: { orgId, asOf } } } : {}),
+      // Asked without a time of ours: `books` is read at the server's present time, and two times would show the same
+      // money in the box and in the bank.
+      ...(asks("money") ? { money: { query: api.dashboardLiquidity.liquidity, args: { orgId } } } : {}),
       ...(asks("opening") ? { opening: { query: api.bankAccounts.openingReconciliation, args: { orgId } } } : {}),
       ...(managesFinance && asks("offers") ? { offers: { query: api.bankAccounts.lateOpeningOffers, args: { orgId } } } : {}),
       ...(asks("boxes") ? { boxes: { query: api.cashDrawer.list, args: { orgId } } } : {}),
       ...(asks("transfers") && cursor === undefined ? { transfers: { query: api.bankTransfers.recent, args: { orgId } } } : {}),
       ...(asks("transfers") && cursor !== undefined ? { transfers: { query: api.bankTransfers.recent, args: { orgId, cursor } } } : {}),
     };
-  }, [orgId, managesFinance, cursor, asOf, letGo]);
+  }, [orgId, managesFinance, cursor, letGo]);
   const answers: Record<string, unknown> = useQueries(queries);
   useReportedFailure("accounting-cash", answers);
   const read = <Name extends ReadName>(name: Name, allowed = true) => answerOf<Answers, Name>(answers, name, allowed);
