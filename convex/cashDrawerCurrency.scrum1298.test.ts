@@ -7,6 +7,7 @@
 import { describe, expect, test } from "vitest";
 import { convexTestWithComponents } from "../test-utils/convexTest";
 import { dbSnapshot } from "../test-utils/dbSnapshot";
+import { thrownBy } from "../test-utils/thrownBy";
 import { api } from "./_generated/api";
 import schema from "./schema";
 
@@ -53,16 +54,6 @@ async function freshDealer(t: Harness, tag: string, currency: string) {
 
 const newHarness = () => convexTestWithComponents(schema, MODULE_GLOB);
 
-/** What a refused call carried, or `null` when it was not refused. */
-async function refusalOf(work: Promise<unknown>): Promise<unknown> {
-  try {
-    await work;
-    return null;
-  } catch (error) {
-    return (error as { data?: unknown }).data ?? String(error);
-  }
-}
-
 describe("SCRUM-1298 a drawer opens only in the currency its amount was written in", () => {
   test.each([
     { shown: "JOD", now: "USD", writtenMinor: 12_340 },
@@ -73,7 +64,7 @@ describe("SCRUM-1298 a drawer opens only in the currency its amount was written 
     await dealer.switchTo(now);
     const before = await dbSnapshot(t, ALL_TABLES);
 
-    expect(await refusalOf(dealer.open(writtenMinor, shown))).toEqual({
+    expect(await thrownBy(dealer.open(writtenMinor, shown))).toEqual({
       code: "CASH_DRAWER_CURRENCY_NOT_AS_ENTERED",
       message: `This amount was written in ${shown}, but the cash drawer would open in ${now}. Nothing was saved. Check the currency, then write the amount again.`,
       enteredCurrency: shown,
@@ -87,7 +78,7 @@ describe("SCRUM-1298 a drawer opens only in the currency its amount was written 
     const dealer = await freshDealer(t, "unknown", "JOD");
     const before = await dbSnapshot(t, ALL_TABLES);
 
-    expect(await refusalOf(dealer.open(12_340, sent))).toMatchObject({ code: "CASH_DRAWER_CURRENCY_NOT_AS_ENTERED" });
+    expect(await thrownBy(dealer.open(12_340, sent))).toMatchObject({ code: "CASH_DRAWER_CURRENCY_NOT_AS_ENTERED" });
     expect(await dbSnapshot(t, ALL_TABLES)).toEqual(before);
   });
 
@@ -95,7 +86,7 @@ describe("SCRUM-1298 a drawer opens only in the currency its amount was written 
     const t = newHarness();
     const dealer = await freshDealer(t, "unsupported", "XYZ");
 
-    expect(await refusalOf(dealer.open(12_340, "XYZ"))).toMatchObject({ code: "CASH_DRAWER_CURRENCY_NOT_AS_ENTERED" });
+    expect(await thrownBy(dealer.open(12_340, "XYZ"))).toMatchObject({ code: "CASH_DRAWER_CURRENCY_NOT_AS_ENTERED" });
     expect(await dealer.sessions()).toEqual([]);
   });
 
@@ -114,8 +105,10 @@ describe("SCRUM-1298 a drawer opens only in the currency its amount was written 
 });
 
 describe("SCRUM-1298 a drawer session locks the dealership's currency", () => {
+  const statuses = ["OPEN", "COUNTING", "CLOSED", "APPROVED"] as const;
+
   // An empty drawer: its approval deposits nothing, so no other record can be what locks the currency.
-  test.each(["OPEN", "COUNTING", "CLOSED", "APPROVED"] as const)("a session that is %s", async (status) => {
+  test.each(statuses)("a session that is %s", async (status) => {
     const dealer = await freshDealer(newHarness(), `lock_${status}`, "JOD");
     const session = { orgId: dealer.orgId, sessionId: await dealer.open(0) };
     const steps = [
@@ -123,7 +116,7 @@ describe("SCRUM-1298 a drawer session locks the dealership's currency", () => {
       () => dealer.owner.mutation(api.cashDrawer.close, { ...session, closingCountMinor: 0 }),
       () => dealer.approver.mutation(api.cashDrawer.approveVariance, session),
     ];
-    for (const step of steps.slice(0, ["OPEN", "COUNTING", "CLOSED", "APPROVED"].indexOf(status))) await step();
+    for (const step of steps.slice(0, statuses.indexOf(status))) await step();
     expect(await dealer.sessions()).toMatchObject([{ status }]);
 
     await expect(dealer.switchTo("USD")).rejects.toThrow(LOCKED);
