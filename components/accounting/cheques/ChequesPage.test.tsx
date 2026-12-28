@@ -11,7 +11,7 @@ import {
 } from "./__fixtures__/chequesServer";
 import { actsOn, type ChequeRow } from "./chequesView";
 
-vi.mock("convex/react", async () => (await import("../dues/__fixtures__/duesServer")).convexReact());
+vi.mock("convex/react", async () => (await import("./__fixtures__/chequesServer")).convexReact());
 vi.mock("next/navigation", () => ({
   useParams: () => ({ orgId: "org-a" }),
   usePathname: () => "/org-a/accounting/cheques",
@@ -206,6 +206,35 @@ describe("amounts", () => {
     lists({ ...none, HELD: page([cheque("face", "Omar Khalil", { amount: 17_000, amountMinor: 20_000_500, currency: "JOD" })]) });
     await open();
     expect(headline()).toBe("You have 1 cheque. Its day has come: 20,000.500 JOD.");
+  });
+
+  test.each([["en", "JOD"], ["ar", "د.أ"]])("the fils are kept in every amount and total (%s)", async (locale, unit) => {
+    vi.stubGlobal("localStorage", { getItem: () => locale, setItem: vi.fn() });
+    const fils = { amount: 316.854, chequeDate: december(24) };
+    lists({
+      HELD: page([
+        cheque("a", "Omar Khalil", fils), cheque("b", "Rania Haddad", fils),
+        financeCheque("c", "Lina Odeh", { ...fils, drawerName: "Third Finance", amountMinor: 316_854 }),
+      ]),
+      RETURNED: page([{ ...BACK, ...fils }]),
+      DEPOSITED: page([{ ...AT_BANK, ...fils }]),
+      CLEARED: page([{ ...CLEARED, ...fils }]),
+    });
+    await open();
+    // The total of the day: in the sentence, and in the week.
+    expect(headline()).toContain(`950.562 ${unit}`);
+    expect(week()[0]).toContain(`950.562 ${unit}`);
+    for (const name of ["Omar Khalil", "Rania Haddad", "Third Finance", "Aida Nassar", "Sami Zaid"]) {
+      expect(words(openRow(name))).toContain(`316.854 ${unit}`);
+    }
+    const last = [...document.querySelectorAll("details")].at(-1)!;
+    last.open = true;
+    fireEvent(last, new Event("toggle"));
+    expect(words(openRow("Dana Issa"))).toContain(`316.854 ${unit}`);
+    fireEvent.click(within(now()).getByRole("button"));
+    expect(words(await screen.findByRole("dialog"))).toContain(`316.854 ${unit}`);
+    // No place on the page, or in the window, says one of them with fewer decimals.
+    expect(words(document.body)).not.toMatch(/316\.85(?!4)|950\.5(?!62)/);
   });
 
   test("someone who may not read the settings sees a figure without a guessed currency", async () => {

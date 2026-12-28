@@ -11,7 +11,7 @@ import { AT_BANK, BACK, cheque, FINANCE, lists, only, page, TODAY, usualCheques 
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("@/components/ui/sonner", () => ({ toast }));
-vi.mock("convex/react", async () => (await import("../dues/__fixtures__/duesServer")).convexReact());
+vi.mock("convex/react", async () => (await import("./__fixtures__/chequesServer")).convexReact());
 vi.mock("next/navigation", () => ({
   useParams: () => ({ orgId: "org-a" }),
   usePathname: () => "/org-a/accounting/cheques",

@@ -1,7 +1,24 @@
 /** Synthetic cheques, answered by the synthetic dealership of the dues page. Test-only. Like it, this loads no component. */
 import type { Id } from "@/convex/_generated/dataModel";
 import type { ChequeRow } from "../../collections/collectionShared";
-import { askedFor, december, NOW, server, usualDay } from "../../dues/__fixtures__/duesServer";
+import { askedFor, convexReact as duesReact, december, NOW, server, usualDay } from "../../dues/__fixtures__/duesServer";
+
+/**
+ * The same server, with the dealership's settings as they are stored: the currency's code, and beside it the symbol
+ * that people read. A symbol taken for the code rounds the fils away, so the two are never alike here.
+ */
+export async function convexReact() {
+  const { getFunctionName } = await import("convex/server");
+  const react = await duesReact();
+  const settings = { currency: "JOD", currencySymbol: "د.أ", timezone: "Asia/Amman" };
+  return {
+    ...react,
+    useQuery: (...[ref, args]: Parameters<typeof react.useQuery>) => {
+      const value = react.useQuery(ref, args);
+      return value && getFunctionName(ref) === "orgSettings:get" ? settings : value;
+    },
+  };
+}
 
 export const LIST = "collections:listCheques";
 type Status = ChequeRow["status"];
