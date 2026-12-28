@@ -260,7 +260,7 @@ const teamMessages = defineBilingualMessages({
   CrewRefGrant: ["This role allows something you are not allowed yourself, so you cannot give it.", "هالدور فيه صلاحية مش معك، فما بتقدر تعطيه."],
   CrewRefSupport: ["A support session cannot change who owns the dealership.", "جلسة الدعم ما بتقدر تغيّر مين مالك المعرض."],
   CrewRefAlreadyOwner: ["This person is already an owner.", "هالشخص مالك من قبل."],
-  CrewRefDebt: ["This person still has a commission owed from before the system. Pay it through payroll first.", "إله عمولة من قبل النظام ما انصرفت. اصرفها من الرواتب أول."],
+  CrewRefDebt: ["This person still has a commission owed from before the system. Pay it through payroll first.", "إله عمولة من قبل ما يبلّش النظام ما انصرفت. اصرفها من الرواتب أول."],
   CrewRefDebtReview: ["The old commissions owed to this person need a finance review first.", "العمولات القديمة إله بدها مراجعة من المالية أول."],
   CrewRefMember: ["This person is already on the team.", "هالشخص بالفريق من قبل."],
   CrewRefPending: [
