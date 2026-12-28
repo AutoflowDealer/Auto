@@ -36,6 +36,7 @@ Without them the reads are not sent, and the page says who has the amounts. The 
 - **`/suppliers/balances` stays** and opens the same list on "We owe", because notices link to it.
 - **One supplier's page opens with one answer**: pay this, wait, nothing needed, or we could not read it all. Then one figure for each side, the open accounts, and closed rows that read only when opened.
 - **A full payment can be made from the page.** It is the same `sourcingPayables.markPaid` call as on the Sourcing screen. The window asks for the payable itself first and refuses what the server refuses: paid, cancelled or disputed. The rest of a partly paid amount can be paid, because `markPaid` settles what is left; the window says that a part was paid before. The amount is compared again at the press: if it moved, the window says so and sends nothing.
+- **An amount without a sale can be paid.** The amount for a consigned car is recorded only when its sale completes. The other two sources, a car bought on account and an opening balance, are owed without a sale, so a rule "no sale, no payment" would stop them wrongly.
 - **No partial payment.** See below.
 - **Correcting a recorded payment stays off** for the pilot, and the page says so beside the payments.
 - **The net figure is gone.** The agreed design pays each side by itself.
