@@ -47,7 +47,8 @@ type ApiReference = { path: string; hook: HookKind | null };
 
 /** A segment of an `api` reference: `.name`, `["name"]`, `['name']` or `` [`name`] ``. */
 const SEGMENT = /\s*(?:\.\s*([A-Za-z_$][\w$]*)|\[\s*(["'`])([A-Za-z_$][\w$/]*)\2\s*\])/y;
-const HOOK_BEFORE = /\b(useQuery|usePaginatedQuery|useMutation)\(\s*$/;
+/** `{ query: api.x.y, args }` is how `useQueries` is given a query. */
+const HOOK_BEFORE = /(?:\b(useQuery|usePaginatedQuery|useMutation)\(|\{\s*(query):)\s*$/;
 
 /**
  * Every `api.<module>.<function>` reference in `source`, dotted or bracketed, with
@@ -66,7 +67,8 @@ function apiReferences(source: string): ApiReference[] {
     const before = source.slice(Math.max(0, match.index - 40), match.index);
     // `typeof api.x.y` only names a return type; the function is still checked where a hook calls it.
     if (/\btypeof\s*$/.test(before)) continue;
-    const hook = HOOK_BEFORE.exec(before)?.[1];
+    const given = HOOK_BEFORE.exec(before);
+    const hook = given?.[1] ?? given?.[2];
     found.push({
       path: `${segments.slice(0, -1).join("/")}:${segments[segments.length - 1]}`,
       hook: hook === undefined ? null : hook === "useMutation" ? "mutation" : "query",
@@ -173,6 +175,7 @@ describe("SCRUM-724 mount: every backend function the mounted money UI calls exi
       `useMutation(api["collections"]["recordPayment"])`,
       `useQuery(api.retainedCreditRefunds['listRetainedCreditRefundRequests'], args)`,
       "usePaginatedQuery(api[`collections`].listSaleCustomerCheques, a, b)",
+      `useQueries({ one: { query: api.collections.summary, args } })`,
       `const x = api.nested.dir.fn;`,
       `type R = FunctionReturnType<typeof api.collections.saleInvoiceReceiptStatus>;`,
     ].join("\n");
@@ -180,6 +183,7 @@ describe("SCRUM-724 mount: every backend function the mounted money UI calls exi
       { path: "collections:recordPayment", hook: "mutation" },
       { path: "retainedCreditRefunds:listRetainedCreditRefundRequests", hook: "query" },
       { path: "collections:listSaleCustomerCheques", hook: "query" },
+      { path: "collections:summary", hook: "query" },
       { path: "nested/dir:fn", hook: null },
     ]);
   });
