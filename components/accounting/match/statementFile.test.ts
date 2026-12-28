@@ -1,6 +1,6 @@
 /** What is read out of a bank's file, and what is only counted (SCRUM-1207). */
 import { describe, expect, test } from "vitest";
-import { alreadyHere, columnCount, readLines, USUAL_COLUMNS } from "./statementFile";
+import { alreadyHere, columnCount, columnsFor, readLines, USUAL_COLUMNS } from "./statementFile";
 import type { StatementLine } from "./useMatchReads";
 
 const HEAD = ["Date", "Text", "Amount"];
@@ -43,11 +43,11 @@ describe("reading a bank's file", () => {
     [9_007_199_254_741, 1000],
     [Number.MAX_SAFE_INTEGER + 1, 1],
     [-Number.MAX_SAFE_INTEGER - 1, 1],
-  ])("%s, which is too large to be held exactly, is left out and counted", (cell, factor) => {
+  ])("%s, whose rounded whole units are not a safe integer, is left out and counted", (cell, factor) => {
     expect(readLines([HEAD, [new Date(day), "In", cell]], USUAL_COLUMNS, factor)).toEqual({ lines: [], unread: 1, blank: 0 });
   });
 
-  test("the largest amount that is held exactly is a line", () => {
+  test("the largest safe integer is a line", () => {
     const { lines } = readLines([HEAD, [new Date(day), "In", Number.MAX_SAFE_INTEGER]], USUAL_COLUMNS, 1);
     expect(lines.map(({ amountMinor }) => amountMinor)).toEqual([Number.MAX_SAFE_INTEGER]);
   });
@@ -67,6 +67,13 @@ describe("reading a bank's file", () => {
     });
     expect(columnCount([["Statement"], ...rows])).toBe(3);
   });
+});
+
+test("a column that a file does not have is not chosen, whether it was chosen before or is the usual one", () => {
+  const before = { headings: false, date: 0, text: 1, amount: 4 };
+  expect(columnsFor([HEAD, ["2026-12-05", "Deposit", 1, 2, 3]], before)).toEqual(before);
+  expect(columnsFor([HEAD], before)).toEqual({ ...before, amount: null });
+  expect(columnsFor([["Date"]], USUAL_COLUMNS)).toEqual({ headings: true, date: 0, text: null, amount: null });
 });
 
 test("a line of the file is here already only as many times as it is here", () => {

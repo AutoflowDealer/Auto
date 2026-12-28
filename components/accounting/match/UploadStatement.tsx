@@ -16,10 +16,10 @@ import { MinorAmount } from "../page/MoneyLine";
 import type { Said } from "../page/said";
 import { amountOf, dayAt, nameOf, type Bank } from "./matchView";
 import type { Shared } from "./MatchWindows";
-import { alreadyHere, columnCount, columnsFor, readLines, USUAL_COLUMNS, type Columns, type FileRead } from "./statementFile";
+import { allChosen, alreadyHere, columnCount, columnsFor, readLines, USUAL_COLUMNS, type ColumnChoice, type FileRead } from "./statementFile";
 
 /** The file that was chosen, and how its columns are read. */
-export type StatementFile = Readonly<{ name: string; rows: SpreadsheetRows; columns: Columns }>;
+export type StatementFile = Readonly<{ name: string; rows: SpreadsheetRows; columns: ColumnChoice }>;
 export const NO_FILE: StatementFile = { name: "", rows: [], columns: USUAL_COLUMNS };
 
 /** Enough lines to see whether the columns are right. */
@@ -51,11 +51,13 @@ function FileField({ said: { t }, name, error, onChoose }: Readonly<{ said: Said
   );
 }
 
-function ColumnFields({ said: { t }, rows, columns, onChange }: Readonly<{
+function ColumnFields({ said: { t }, rows, columns, tried, onChange }: Readonly<{
   said: Said;
   rows: SpreadsheetRows;
-  columns: Columns;
-  onChange: (columns: Columns) => void;
+  columns: ColumnChoice;
+  /** The upload was asked for, so a column that is not chosen says so. */
+  tried: boolean;
+  onChange: (columns: ColumnChoice) => void;
 }>) {
   const first = rows[0] ?? [];
   const options = Array.from({ length: columnCount(rows) }, (_, index) => {
@@ -63,9 +65,18 @@ function ColumnFields({ said: { t }, rows, columns, onChange }: Readonly<{
     const heading = columns.headings && typeof first[index] === "string" ? first[index].trim() : "";
     return [String(index), heading ? `${number} · \u2068${heading}\u2069` : number] as const;
   });
-  const column = (label: string, name: "date" | "text" | "amount") => (
-    <SelectField label={t(label)} value={String(columns[name])} onChange={(next) => onChange({ ...columns, [name]: Number(next) })} options={options} />
-  );
+  const column = (label: string, name: "date" | "text" | "amount", need: string) => {
+    const missing = columns[name] === null;
+    return (
+      <SelectField
+        label={t(label)}
+        error={tried && missing ? t(need) : undefined}
+        value={missing ? "" : String(columns[name])}
+        onChange={(next) => onChange({ ...columns, [name]: Number(next) })}
+        options={missing ? [["", t("MatchChooseColumn")], ...options] : options}
+      />
+    );
+  };
   return (
     <>
       <ChoiceField
@@ -74,9 +85,9 @@ function ColumnFields({ said: { t }, rows, columns, onChange }: Readonly<{
         onChange={(answer) => onChange({ ...columns, headings: answer === "yes" })}
         options={[["yes", t("MatchYes")], ["no", t("MatchNo")]]}
       />
-      {column("MatchDateColumn", "date")}
-      {column("MatchTextColumn", "text")}
-      {column("MatchAmountColumn", "amount")}
+      {column("MatchDateColumn", "date", "MatchNeedDate")}
+      {column("MatchTextColumn", "text", "MatchNeedText")}
+      {column("MatchAmountColumn", "amount", "MatchNeedAmount")}
     </>
   );
 }
@@ -120,16 +131,19 @@ export function UploadStatement({ orgId, said, reads, bank, onClose, stands, fil
   const [refusal, setRefusal] = useState<string | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
+  const [tried, setTried] = useState(false);
   const latest = useRef<File | null>(null);
   const { rows, columns } = file;
-  const read = readLines(rows, columns, 10 ** scaleForCurrency(bank.currency));
+  const known = allChosen(columns);
+  const read = known && readLines(rows, known, 10 ** scaleForCurrency(bank.currency));
   const { lines } = reads;
-  const here = lines.state === "ready" ? alreadyHere(read.lines, lines.data) : 0;
+  const here = read && lines.state === "ready" ? alreadyHere(read.lines, lines.data) : 0;
 
   async function choose(next: File) {
     latest.current = next;
     setMissing(null);
     setRefusal(null);
+    setTried(false);
     setOpening(true);
     // The file before it must not be sent under the new one's name.
     onFile({ ...NO_FILE, columns });
@@ -147,10 +161,12 @@ export function UploadStatement({ orgId, said, reads, bank, onClose, stands, fil
   }
   async function submit() {
     setRefusal(null);
-    if (read.lines.length === 0) {
-      if (rows.length === 0 && !opening) setMissing((before) => before ?? t("MatchNeedFile"));
+    if (rows.length === 0) {
+      if (!opening) setMissing((before) => before ?? t("MatchNeedFile"));
       return false;
     }
+    setTried(true);
+    if (!read || read.lines.length === 0) return false;
     if (!stands) {
       setRefusal(t("MatchMoved"));
       return false;
@@ -173,8 +189,8 @@ export function UploadStatement({ orgId, said, reads, bank, onClose, stands, fil
       {opening && <p role="status" className="text-muted-foreground sm:col-span-full">{t("MatchFileOpening")}</p>}
       {rows.length > 0 && (
         <>
-          <ColumnFields said={said} rows={rows} columns={columns} onChange={(next) => onFile({ ...file, columns: next })} />
-          <Preview said={said} bank={bank} read={read} here={here} />
+          <ColumnFields said={said} rows={rows} columns={columns} tried={tried} onChange={(next) => onFile({ ...file, columns: next })} />
+          {read && <Preview said={said} bank={bank} read={read} here={here} />}
         </>
       )}
       <Refusal>{refusal}</Refusal>

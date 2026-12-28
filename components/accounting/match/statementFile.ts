@@ -3,6 +3,8 @@ import type { SpreadsheetCell, SpreadsheetRows } from "@/lib/spreadsheet";
 import type { StatementLine } from "./useMatchReads";
 
 export type Columns = Readonly<{ headings: boolean; date: number; text: number; amount: number }>;
+/** What is chosen so far: null for a column that nobody has chosen yet. */
+export type ColumnChoice = Readonly<{ headings: boolean; date: number | null; text: number | null; amount: number | null }>;
 export type FileLine = { statementDate: number; description: string; amountMinor: number };
 /** `unread` lines are left out. `blank` ones have an empty amount cell and are among the lines, as zero. */
 export type FileRead = Readonly<{ lines: readonly FileLine[]; unread: number; blank: number }>;
@@ -22,7 +24,7 @@ function day(cell: SpreadsheetCell | undefined): number | null {
 
 /**
  * The amount in the currency's smallest unit. An empty cell is read as zero, and a row that ends before the column has
- * none. One that is too large to be held exactly is not read.
+ * none. One whose rounded whole units are not a safe integer is not read.
  */
 function amount(cell: SpreadsheetCell | undefined, factor: number): number | null {
   if (cell === undefined) return null;
@@ -49,11 +51,16 @@ export function readLines(rows: SpreadsheetRows, columns: Columns, factor: numbe
 /** How many columns can be chosen from: some files have a short first row. */
 export const columnCount = (rows: SpreadsheetRows) => rows.reduce((most, row) => Math.max(most, row.length), 0);
 
-/** The columns chosen for the file before, for this one: a column it does not have becomes the usual one, or its last. */
-export function columnsFor(rows: SpreadsheetRows, chosen: Columns): Columns {
-  const last = Math.max(columnCount(rows) - 1, 0);
-  const fit = (name: "date" | "text" | "amount") => (chosen[name] <= last ? chosen[name] : Math.min(USUAL_COLUMNS[name], last));
-  return { ...chosen, date: fit("date"), text: fit("text"), amount: fit("amount") };
+/** The columns chosen for the file before, for this one. A column it does not have is not guessed: a person chooses it. */
+export function columnsFor(rows: SpreadsheetRows, chosen: ColumnChoice): ColumnChoice {
+  const count = columnCount(rows);
+  const fit = (column: number | null) => (column !== null && column < count ? column : null);
+  return { ...chosen, date: fit(chosen.date), text: fit(chosen.text), amount: fit(chosen.amount) };
+}
+
+/** The columns once all three are chosen, or null. */
+export function allChosen({ headings, date, text, amount }: ColumnChoice): Columns | null {
+  return date === null || text === null || amount === null ? null : { headings, date, text, amount };
 }
 
 const mark = ({ statementDate, description, amountMinor }: FileLine) => JSON.stringify([statementDate, description, amountMinor]);

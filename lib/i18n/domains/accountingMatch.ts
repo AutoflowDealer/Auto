@@ -76,10 +76,10 @@ const accountingMatchMessages = defineBilingualMessages({
   MatchOurDay: ["Our day", "يومها عنا"],
   MatchNoChange: ["Matching does not change any balance.", "المطابقة ما بتغيّر أي رصيد."],
   MatchPickHint: [
-    "They all have the same amount as the line. The nearest day is first. If none is right, go back.",
-    "كلها بنفس مبلغ السطر، والأقرب بالتاريخ أول وحدة. إذا ما في وحدة صح، ارجع.",
+    "They all have the same amount as the line. The nearest comes first. If none is right, go back.",
+    "كلها بنفس مبلغ السطر، والأقرب أول وحدة. إذا ما في وحدة صح، ارجع.",
   ],
-  MatchPickMost: ["These are the {n} nearest in date, and there may be others.", "هدول أقرب {n} بالتاريخ، وممكن يكون في غيرهم."],
+  MatchPickMost: ["These are the {n} nearest, and there may be others.", "هدول أقرب {n}، وممكن يكون في غيرهم."],
   MatchPickAlike: ["{n} of {all}", "{n} من {all}"],
   MatchPickSame: [
     "The numbered ones look the same. Our records show nothing here to tell them apart.",
@@ -106,6 +106,10 @@ const accountingMatchMessages = defineBilingualMessages({
   ],
   MatchUndoDo: ["Undo it", "فكّها"],
   MatchWasUndone: ["The match was undone.", "انفكت المطابقة."],
+  MatchUndoUnread: [
+    "We cannot read the statement right now, so the match was not undone. Try again shortly.",
+    "مش قادرين نقرأ الكشف هلأ، عشان هيك ما فكّينا المطابقة. جرّب كمان شوي.",
+  ],
   MatchMoved: [
     "This changed while the window was open. Close it and look again.",
     "تغيّر هالشي والشباك مفتوح. سكّره وشوف من جديد.",
@@ -129,6 +133,10 @@ const accountingMatchMessages = defineBilingualMessages({
   MatchTextColumn: ["Which column is the description?", "وين عمود البيان؟"],
   MatchAmountColumn: ["Which column is the amount?", "وين عمود المبلغ؟"],
   MatchColumn: ["Column {n}", "العمود {n}"],
+  MatchChooseColumn: ["Choose a column", "اختار عمود"],
+  MatchNeedDate: ["Choose the date column.", "اختار عمود التاريخ."],
+  MatchNeedText: ["Choose the description column.", "اختار عمود البيان."],
+  MatchNeedAmount: ["Choose the amount column.", "اختار عمود المبلغ."],
   MatchPreview: ["How we read it", "هيك قرأناه"],
   MatchPreviewFirst: ["The first {n} lines as we read them", "أول {n} سطور مثل ما قرأناها"],
   MatchCheckDays: ["Check that the days are right before you upload.", "تأكد إن الأيام صح قبل ما ترفعه."],

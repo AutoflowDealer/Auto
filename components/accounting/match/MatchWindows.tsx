@@ -37,8 +37,8 @@ export type Shared = Readonly<{
 type OfLine = Shared & Readonly<{ line: StatementLine }>;
 
 /**
- * Whether the line is still where its window found it, and matched with the same movement of ours if it was matched.
- * While the statement cannot be read, the server decides.
+ * Whether the latest answer still has the line where its window found it, and matched with the same movement of ours if it
+ * was matched. While the statement cannot be read, the server decides.
  */
 function stands({ lines }: MatchReads, { _id, status, matchedJournalLineId }: StatementLine): boolean {
   return (
@@ -50,12 +50,13 @@ function stands({ lines }: MatchReads, { _id, status, matchedJournalLineId }: St
 /** Sends a command, and keeps the window open with the reason when it cannot be sent or is refused. */
 function useSending(t: Said["t"]) {
   const [refusal, setRefusal] = useState<string | null>(null);
+  function refuse(why: string) {
+    setRefusal(t(why));
+    return false;
+  }
   async function send(stillStands: boolean, command: () => Promise<unknown>, done: string): Promise<boolean> {
     setRefusal(null);
-    if (!stillStands) {
-      setRefusal(t("MatchMoved"));
-      return false;
-    }
+    if (!stillStands) return refuse("MatchMoved");
     try {
       await command();
     } catch (error) {
@@ -65,7 +66,7 @@ function useSending(t: Said["t"]) {
     toast.success(t(done));
     return true;
   }
-  return { refusal, send };
+  return { refusal, refuse, send };
 }
 
 /** Which line a window is about. */
@@ -75,9 +76,12 @@ const about = (said: Said, bank: Bank, line: StatementLine) => (
   </MoneyLine>
 );
 
-/** Our movements to choose from, in the server's order. Those that look the same are numbered, as nothing else tells them apart. */
+/**
+ * Our movements to choose from, in the server's order. Those that look the same are numbered, as nothing else tells them
+ * apart. The browser shows a run of spaces as one, so they are compared that way.
+ */
 function choices(said: Said, found: readonly Candidate[]) {
-  const looks = found.map((one) => `\u2068${memoOf(said, one)}\u2069 · ${dayAt(said, one.accountingDate)}`);
+  const looks = found.map((one) => `\u2068${memoOf(said, one).replace(/\s+/g, " ")}\u2069 · ${dayAt(said, one.accountingDate)}`);
   const options = found.map(({ journalLineId }, index) => {
     const look = looks[index]!;
     const all = looks.filter((other) => other === look).length;
@@ -171,14 +175,19 @@ function Skip({ orgId, said, reads, bank, line, onClose, reason, onReason }: OfL
 function Undo({ orgId, said, reads, bank, line, onClose }: OfLine) {
   const { t } = said;
   const unmatch = useMutation(api.bankReconciliation.unmatch);
-  const { refusal, send } = useSending(t);
+  const { refusal, refuse, send } = useSending(t);
+  async function submit() {
+    // The server does not check which movement the line is matched with, so nothing is undone unseen.
+    if (reads.lines.state !== "ready") return refuse("MatchUndoUnread");
+    return send(stands(reads, line), () => unmatch({ orgId, statementLineId: line._id }), "MatchWasUndone");
+  }
   return (
     <WorkDialog
       title={t("MatchUndoTitle")}
       about={about(said, bank, line)}
       note={t("MatchUndoNote")}
       ok={t("MatchUndoDo")}
-      onSubmit={() => send(stands(reads, line), () => unmatch({ orgId, statementLineId: line._id }), "MatchWasUndone")}
+      onSubmit={submit}
       onClose={onClose}
     >
       <Refusal>{refusal}</Refusal>

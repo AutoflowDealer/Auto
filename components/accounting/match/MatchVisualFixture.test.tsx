@@ -75,17 +75,23 @@ const alike = () => {
   const sale = say("Sale of a car", "بيع سيارة");
   depositHas(["j-2", sale, 20], ["j-3", say("Customer payment", "دفعة زبون"), 20], ["j-4", sale, 20])();
 };
-async function chooseFile() {
+/** Opens the upload window with a file, and waits until its columns can be chosen. */
+async function openFile(text: string) {
   press("main button[aria-haspopup]");
-  const text = say(
-    "Date,Description,Amount\n2026-12-23,Transfer in,1250.500\n2026-12-24,Fee,-2.5\n2026-12-25,Reference,1e308\n,Total,1248\n",
-    "التاريخ,البيان,المبلغ\n2026-12-23,حوالة واردة,1250.500\n2026-12-24,عمولة,-2.5\n2026-12-25,رقم مرجعي,1e308\n,المجموع,1248\n",
-  );
   fireEvent.change(document.querySelector('[role="dialog"] input[type="file"]')!, { target: { files: [new File([text], say("bank.csv", "2026-12.csv"))] } });
-  await waitFor(() => expect(document.querySelectorAll('[role="dialog"] li')).toHaveLength(2));
+  await waitFor(() => expect(document.querySelectorAll('[role="dialog"] select')).toHaveLength(3));
   // What is chosen in a list is not part of the written page by itself.
   for (const { options, selectedIndex } of document.querySelectorAll<HTMLSelectElement>('[role="dialog"] select')) options[selectedIndex]!.setAttribute("selected", "");
 }
+async function chooseFile() {
+  await openFile(say(
+    "Date,Description,Amount\n2026-12-23,Transfer in,1250.500\n2026-12-24,Fee,-2.5\n2026-12-25,Reference,1e308\n,Total,1248\n",
+    "التاريخ,البيان,المبلغ\n2026-12-23,حوالة واردة,1250.500\n2026-12-24,عمولة,-2.5\n2026-12-25,رقم مرجعي,1e308\n,المجموع,1248\n",
+  ));
+  expect(document.querySelectorAll('[role="dialog"] li')).toHaveLength(2);
+}
+/** A file with two columns only, so the amount has none until a person chooses it. */
+const chooseNarrowFile = () => openFile(say("Date,Reference\n2026-12-23,12345\n", "التاريخ,رقم المرجع\n2026-12-23,12345\n"));
 
 type Look = Readonly<{ set?: () => void; then?: () => void | Promise<void> }>;
 const LOOKS: Record<string, Look> = {
@@ -110,6 +116,14 @@ const LOOKS: Record<string, Look> = {
   "window-undo": { then: () => { openRows(); press("main details li button"); } },
   "window-upload": { then: () => press("main button[aria-haspopup]") },
   "window-file": { then: chooseFile },
+  "window-column": { then: chooseNarrowFile },
+  "window-column-asked": {
+    then: async () => {
+      await chooseNarrowFile();
+      press('[role="dialog"] button[type="submit"]');
+      await waitFor(() => expect(document.querySelectorAll('[role="dialog"] [role="alert"]')).toHaveLength(1));
+    },
+  },
   "window-refund": {
     set: () => { server.permissions = RETURNS; server.answers[REFUND] = new Error("synthetic"); },
     then: () => { openRows(); press("main details li:nth-child(2) button"); },

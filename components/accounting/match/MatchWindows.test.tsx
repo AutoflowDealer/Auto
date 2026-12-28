@@ -70,13 +70,13 @@ describe("matching a line", () => {
 
   const options = (dialog: HTMLElement) => within(dialog).getAllByRole("radio").map((one) => words(one.closest("label")));
 
-  test("the nearest day is first, as the server sends them, and it is not chosen for anyone", async () => {
+  test("the nearest is first, as the server sends them, and it is not chosen for anyone", async () => {
     server.answers[FOUND] = [found(RENT), found(DEPOSIT, ours("j-2", "Sale of a car", 16), ours("j-3", "Part payment", 19)), found(FEE)];
     await openPart("match");
     const dialog = await openOn("Cash deposit", /^Choose one/);
     expect(options(dialog)).toEqual(["Part payment · 19 December", "Sale of a car · 16 December"]);
     expect(within(dialog).getAllByRole<HTMLInputElement>("radio").map(({ checked }) => checked)).toEqual([false, false]);
-    expect(words(dialog)).toContain("The nearest day is first.");
+    expect(words(dialog)).toContain("The nearest comes first.");
     expect(words(dialog)).not.toContain("there may be others");
     expect(words(dialog)).not.toContain("tell them apart");
   });
@@ -86,11 +86,12 @@ describe("matching a line", () => {
     await openPart("match");
     const dialog = await openOn("Cash deposit", /^Choose one/);
     expect(options(dialog)).toHaveLength(5);
-    expect(words(dialog)).toContain("These are the 5 nearest in date, and there may be others.");
+    expect(words(dialog)).toContain("These are the 5 nearest, and there may be others.");
   });
 
   test("those that look the same are numbered, and the window says our records do not tell them apart", async () => {
-    server.answers[FOUND] = [found(DEPOSIT, ours("j-2", "Sale of a car"), ours("j-3", "Part payment"), ours("j-4", "Sale of a car"))];
+    // The browser shows a run of spaces or a new line as one space.
+    server.answers[FOUND] = [found(DEPOSIT, ours("j-2", "Sale of a car"), ours("j-3", "Part payment"), ours("j-4", "Sale  of\na car"))];
     await openPart("match");
     const dialog = await openOn("Cash deposit", /^Choose one/);
     expect(options(dialog)).toEqual(["Sale of a car · 19 December · 1 of 2", "Part payment · 19 December", "Sale of a car · 19 December · 2 of 2"]);
@@ -197,6 +198,34 @@ test("a line that was undone and matched again with another movement is not undo
   expect(server.sent).toEqual([]);
 });
 
+describe("while the statement cannot be read", () => {
+  test.each([
+    ["it is read again", undefined],
+    ["reading it failed", new Error("Server Error")],
+  ])("nothing is undone, because the server does not check the movement: %s", async (_, answer) => {
+    const view = await openPart("match");
+    const dialog = await openWindow(openRow("Matched"), /^Undo the match: Card sales/);
+    const before = server.answers[LINES];
+    view.changed(() => { server.answers[LINES] = answer; });
+    press(dialog, "Undo it");
+    expect(await said(dialog)).toBe("We cannot read the statement right now, so the match was not undone. Try again shortly.");
+    expect(server.sent).toEqual([]);
+    view.changed(() => { server.answers[LINES] = before; });
+    press(dialog, "Undo it");
+    await windowGone();
+    expect(sentTo(UNDO)).toEqual([{ orgId: "org-a", statementLineId: "done" }]);
+  });
+
+  test("a match is still sent, because the server checks it", async () => {
+    const view = await openPart("match");
+    const dialog = await openOn("Transfer out 7731", /^Same one/);
+    view.changed(() => { server.answers[LINES] = new Error("Server Error"); });
+    press(dialog, "Match it");
+    await windowGone();
+    expect(sentTo(MATCH)).toEqual([{ orgId: "org-a", statementLineId: "rent", journalLineId: "j-1" }]);
+  });
+});
+
 test("a window goes when the permission does", async () => {
   const view = await openPart("match");
   await openOn("Transfer out 7731", /^Same one/);
@@ -260,19 +289,42 @@ describe("uploading a statement", () => {
     expect(words(dialog)).toMatch(/Fee ?20 December ?5 JOD ?Other fee ?21 December ?7 JOD/);
   });
 
-  test("a new file keeps the chosen columns, unless it is too narrow for them", async () => {
+  const AMOUNT = "Which column is the amount?";
+  const chosenIn = (dialog: HTMLElement, label: string) => {
+    const { options, selectedIndex } = within(dialog).getByLabelText<HTMLSelectElement>(label);
+    return words(options[selectedIndex]);
+  };
+
+  test("a new file keeps the chosen columns, and one it does not have is not guessed: it is chosen first", async () => {
     const { dialog } = await withFile("Date,Text,Branch,Fee,Amount\n2026-12-20,Rent,Main,1,-350\n");
-    const column = (label: string) => within(dialog).getByLabelText<HTMLSelectElement>(label).value;
-    type(dialog, "Which column is the amount?", "4");
+    type(dialog, AMOUNT, "4");
     choose(dialog, "Date,Text,Branch,Fee,Amount\n2026-12-21,Fuel,Main,1,-20\n");
     await waitFor(() => expect(words(dialog)).toMatch(/Fuel ?21 December ?-20 JOD/));
-    choose(dialog, "Date,Text,Amount\n2026-12-22,Water,-7\n");
-    await waitFor(() => expect(words(dialog)).toMatch(/Water ?22 December ?-7 JOD/));
-    expect(column("Which column is the amount?")).toBe("2");
-    // One with two columns only has no usual place for the amount: its last column is the nearest there is.
-    choose(dialog, "Date,Amount\n2026-12-23,9\n");
-    await waitFor(() => expect(words(dialog)).toMatch(/23 December ?9 JOD/));
-    expect(column("Which column is the amount?")).toBe("1");
+    choose(dialog, "Date,Reference\n2026-12-23,12345\n", "narrow.csv");
+    await waitFor(() => expect(words(dialog)).toContain("We read narrow.csv"));
+    expect(words(dialog)).not.toContain("12,345");
+    expect(words(dialog)).not.toContain("will be uploaded");
+    expect(chosenIn(dialog, AMOUNT)).toBe("Choose a column");
+    press(dialog, "Upload it");
+    expect(await said(dialog)).toBe("Choose the amount column.");
+    expect(server.sent).toEqual([]);
+    type(dialog, AMOUNT, "1");
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(words(dialog)).toMatch(/23 December ?12,345 JOD/);
+    press(dialog, "Upload it");
+    await windowGone();
+    expect(sentTo(UPLOAD)).toEqual([{
+      orgId: "org-a", bankAccountId: MAIN,
+      rows: [{ statementDate: Date.UTC(2026, 11, 23), description: "12345", amountMinor: 12_345_000 }],
+    }]);
+  });
+
+  test("each column that is not chosen is asked for by its name", async () => {
+    const { dialog } = await withFile("Date\n2026-12-23\n");
+    expect(chosenIn(dialog, "Which column is the date?")).toBe("Column 1 · Date");
+    press(dialog, "Upload it");
+    await waitFor(() => expect(within(dialog).getAllByRole("alert").map(words)).toEqual(["Choose the description column.", "Choose the amount column."]));
+    expect(server.sent).toEqual([]);
   });
 
   test("a file that cannot be read is refused in plain words, and without a file nothing is sent", async () => {
