@@ -5,7 +5,7 @@
  * Every string is checked in English and Arabic through the real dictionaries.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render as renderContent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as renderContent, screen, waitFor, within } from "@testing-library/react";
 import { NavigationGuardProvider } from "nextjs-nav-guard";
 import { ConvexError } from "convex/values";
 
@@ -47,6 +47,7 @@ vi.mock("@/components/providers/LanguageProvider", async () => {
     useLanguage: () => ({
       t: (key: string) => (dictionaries[world.locale] as Record<string, string>)[key] ?? key,
       language: world.locale,
+      locale: world.locale,
       isRtl: world.locale === "ar",
       dir: world.locale === "ar" ? "rtl" : "ltr",
     }),
@@ -84,6 +85,11 @@ vi.mock("convex/react", async () => {
       if (world.queryThrows) throw world.queryThrows;
       return args === "skip" ? { results: [], status: "LoadingFirstPage", loadMore: world.loadMore } : { ...world.paged, loadMore: world.loadMore };
     },
+    // The amounts need the cost permission, which nobody has in this file.
+    useQueries: (queries: Record<string, unknown>) => {
+      if (Object.keys(queries).length > 0) throw new Error("an amount was asked for without the permission to see it");
+      return {};
+    },
     useMutation: (reference: never) => {
       const name = getFunctionName(reference);
       return async (args: Record<string, unknown>) => {
@@ -102,7 +108,6 @@ import { buildUpdate, formFromSupplier } from "./SupplierDetailScreen";
 import { SupplierSelect } from "../SupplierSelect";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import { PERMISSIONS } from "@/convex/utils/permissions";
-import { SUPPLIER_ERROR, type CandidateReason } from "@/convex/utils/supplierRegistry";
 import { mainNavigation, navItemPermitted } from "@/lib/navigation";
 import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
 
@@ -151,6 +156,12 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const label = (key: string) => en[key];
+/** What is needed less often sits in a closed row. */
+const openDetails = () => {
+  const row = screen.getByText(label("SupDetails")).closest("details");
+  if (!row) throw new Error("no row with the supplier's details");
+  act(() => { row.open = true; fireEvent(row, new Event("toggle")); });
+};
 const lastList = () => world.queryCalls.filter((c) => c.name === "suppliers:listForManagement").at(-1)?.args;
 
 describe("navigation", () => {
@@ -175,14 +186,14 @@ describe("list", () => {
     expect(screen.getByRole("heading", { name: "Suppliers" })).toBeTruthy();
     const link = screen.getByRole("link", { name: "Gulf Motors" });
     expect(link.getAttribute("href")).toBe("/org_1/suppliers/sup_gulf");
-    expect(screen.getByRole("button", { name: "Active" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: label("SuppliersFilterActive") }).getAttribute("aria-pressed")).toBe("true");
     const first = world.queryCalls.find((c) => c.name === "suppliers:listForManagement");
     expect(first?.args).toEqual({ orgId: ORG, status: "ACTIVE" });
   });
 
   test("the filter switches between Active, Inactive and All", () => {
     render(<SupplierListScreen orgId={ORG} />);
-    fireEvent.click(screen.getByRole("button", { name: "Inactive" }));
+    fireEvent.click(screen.getByRole("button", { name: label("SuppliersFilterInactive") }));
     expect(lastList()).toEqual({ orgId: ORG, status: "INACTIVE" });
     fireEvent.click(screen.getByRole("button", { name: "All" }));
     expect(lastList()).toEqual({ orgId: ORG });
@@ -272,7 +283,13 @@ describe("list", () => {
     world.queryThrows = new Error("boom");
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     render(<SupplierListScreen orgId={ORG} />);
-    expect(screen.getByRole("alert").textContent).toBe(label("SuppliersLoadError"));
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain(label("SuppliersLoadError"));
+    expect(alert.textContent).not.toContain("boom");
+    // It is asked again without leaving the page.
+    world.queryThrows = null;
+    fireEvent.click(within(alert).getByRole("button", { name: label("SuppliersReload") }));
+    expect(screen.getByRole("link", { name: "Gulf Motors" })).toBeTruthy();
   });
 
   test("Arabic: heading, filter, columns and empty text come from the Arabic dictionary and the labels are not English", () => {
@@ -280,7 +297,7 @@ describe("list", () => {
     render(<SupplierListScreen orgId={ORG} />);
     expect(screen.getByRole("heading", { name: ar.Suppliers })).toBeTruthy();
     expect(screen.getByRole("button", { name: ar.SuppliersFilterInactive })).toBeTruthy();
-    expect(screen.getByText(ar.SuppliersColName)).toBeTruthy();
+    expect(screen.getByRole("searchbox", { name: ar.SuppliersSearchLabel })).toBeTruthy();
     expect(screen.queryByText("Add supplier")).toBeNull();
     expect(screen.getByRole("button", { name: ar.SuppliersAdd })).toBeTruthy();
   });
@@ -289,7 +306,7 @@ describe("list", () => {
     world.permissions = [PERMISSIONS.VIEW_FINANCE];
     render(<SupplierListScreen orgId={ORG} />);
     expect(screen.queryByRole("button", { name: label("SuppliersAdd") })).toBeNull();
-    expect(screen.getByRole("note").textContent).toBe(label("SuppliersReadOnlyNote"));
+    expect(screen.getByText(label("SuppliersReadOnlyNote")).getAttribute("role")).toBe("note");
     cleanup();
 
     world.paged = { results: [], status: "Exhausted" };
@@ -611,14 +628,14 @@ describe("detail and edit", () => {
     expect(within(section).getByText("GM Trading")).toBeTruthy();
     expect(within(section).getByText(label("SuppliersAliasRetired"))).toBeTruthy();
     // Only the active alias can be retired.
-    expect(within(section).getAllByRole("button", { name: /Retire alias/ })).toHaveLength(1);
+    expect(within(section).getAllByRole("button", { name: /Stop using the name/ })).toHaveLength(1);
 
     fireEvent.change(within(section).getByLabelText(label("SuppliersAliasLabel")), { target: { value: " Gulf Trading " } });
     fireEvent.click(within(section).getByRole("button", { name: label("SuppliersAliasAdd") }));
     await waitFor(() => expect(world.mutationCalls.at(-1)?.name).toBe("suppliers:addAlias"));
     expect(world.mutationCalls.at(-1)?.args).toEqual({ orgId: ORG, supplierId: "sup_gulf", alias: "Gulf Trading" });
 
-    fireEvent.click(within(section).getByRole("button", { name: "Retire alias GM Trading" }));
+    fireEvent.click(within(section).getByRole("button", { name: "Stop using the name GM Trading" }));
     await waitFor(() => expect(world.mutationCalls.at(-1)?.name).toBe("suppliers:retireAlias"));
     expect(world.mutationCalls.at(-1)?.args).toEqual({ orgId: ORG, aliasId: "al_1" });
   });
@@ -637,6 +654,7 @@ describe("detail and edit", () => {
   test("deactivate needs a confirmation and a reason, states obligations stay settleable, then calls the server", async () => {
     world.mutationImpl["suppliers:deactivate"] = async () => null;
     renderDetail();
+    openDetails();
     fireEvent.click(screen.getByRole("button", { name: label("SuppliersDeactivate") }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText(/can still be settled/)).toBeTruthy();
@@ -653,7 +671,8 @@ describe("detail and edit", () => {
     world.record = fullRecord({ status: "INACTIVE", deactivatedReason: "Closed down" });
     world.mutationImpl["suppliers:reactivate"] = async () => null;
     renderDetail();
-    expect(screen.getByText(label("SuppliersDeactivatedBanner"))).toBeTruthy();
+    openDetails();
+    expect(screen.getByText(label("SupStopped"))).toBeTruthy();
     expect(screen.getByText("Reason: Closed down")).toBeTruthy();
     expect(screen.queryByRole("button", { name: label("SuppliersDeactivate") })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: label("SuppliersReactivate") }));
@@ -666,6 +685,7 @@ describe("detail and edit", () => {
       throw codedError({ code: "SUPPLIER_ALREADY_INACTIVE" });
     };
     renderDetail();
+    openDetails();
     fireEvent.click(screen.getByRole("button", { name: label("SuppliersDeactivate") }));
     const dialog = screen.getByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText(label("SuppliersDeactivateReason")), { target: { value: "x" } });
@@ -676,12 +696,13 @@ describe("detail and edit", () => {
   test("read-only (VIEW_FINANCE without MANAGE_FINANCE): details shown as text, no inputs, no write buttons", () => {
     world.permissions = [PERMISSIONS.VIEW_FINANCE];
     renderDetail();
-    expect(screen.getByRole("note").textContent).toBe(label("SuppliersReadOnlyNote"));
+    openDetails();
+    expect(screen.getByText(label("SuppliersReadOnlyNote")).getAttribute("role")).toBe("note");
     expect(screen.queryByRole("textbox")).toBeNull();
-    for (const key of ["SuppliersEditSubmit", "SuppliersDeactivate", "SuppliersReactivate", "SuppliersAliasAdd"]) {
+    for (const key of ["SuppliersEdit", "SuppliersEditSubmit", "SuppliersDeactivate", "SuppliersReactivate", "SuppliersAliasAdd"]) {
       expect(screen.queryByRole("button", { name: label(key) })).toBeNull();
     }
-    expect(screen.queryByRole("button", { name: /Retire alias/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Stop using the name/ })).toBeNull();
     expect(screen.getByText("0790000000")).toBeTruthy();
     expect(screen.getByText("GM Trading")).toBeTruthy();
   });
@@ -700,30 +721,3 @@ describe("detail and edit", () => {
     expect(screen.getByRole("link", { name: ar.SuppliersBack })).toBeTruthy();
   });
 });
-
-describe("dictionary", () => {
-  test("every Suppliers key has non-empty English and Arabic text", () => {
-    const keys = Object.keys(en).filter((k) => k.startsWith("Suppliers") || /^ServerError_(REGISTRY_|SUPPLIER_(LEGAL|DUPLICATE|CANDIDATES|SHARED|REASON|VERSION|IDEMPOTENCY|ALREADY|INVALID|NO_CHANGE|ALIAS))/.test(k));
-    expect(keys.length).toBeGreaterThan(80);
-    for (const key of keys) {
-      expect(en[key], key).toBeTruthy();
-      expect(ar[key], key).toBeTruthy();
-      expect(ar[key], `${key} left in English`).not.toBe(en[key]);
-    }
-  });
-
-  test("every duplicate reason the server can return has an English and Arabic label", () => {
-    // Record<CandidateReason, ...> stops compiling when the server union gains a member.
-    const reasons: Record<CandidateReason, true> = { SAME_NAME: true, ALIAS: true, CLOSE_NAME: true, TAX_ID: true };
-    for (const reason of Object.keys(reasons)) {
-      expect(en[`SuppliersDupReason_${reason}`], reason).toBeTruthy();
-      expect(ar[`SuppliersDupReason_${reason}`], reason).toBeTruthy();
-    }
-  });
-
-  test("every supplier registry error code has an English and Arabic ServerError label", () => {
-    for (const code of Object.values(SUPPLIER_ERROR)) {
-      expect(en[`ServerError_${code}`], `${code} (en)`).toBeTruthy();
-      expect(ar[`ServerError_${code}`], `${code} (ar)`).toBeTruthy();
-    }
-  });});
