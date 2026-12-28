@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vi
 import { amountScale } from "@/components/expenses/expenseForm";
 import { NOW, POWER, server, SETTINGS, usualDay } from "./__fixtures__/expensesServer";
 import {
-  dialog, facts, fill, main, openPage, openRow, openWindow, pick, press, rowOf, settled, unfold, waiting, windowGone, words,
+  dialog, facts, field, fill, main, openPage, openRow, openWindow, pick, press, rowOf, settled, unfold, waiting, windowGone, words,
 } from "./__fixtures__/openExpenses";
 
 vi.mock("convex/react", async () => (await import("./__fixtures__/expensesServer")).convexReact());
@@ -101,26 +101,80 @@ describe("a comma in an amount", () => {
 });
 
 describe("an amount stored with more decimals than its currency has", () => {
-  test("is shown with all of them in the list, in a window and in what paying it does, and is sent as it is", async () => {
+  const CORRECT = "This has more decimals than the currency. Correct it here first, then the payment can be recorded.";
+  const POWER_LEFT = { amount: 1.234, taxAmount: 0.1234 };
+  const openStored = async (stored: Partial<typeof POWER>) => {
     server.settings = DOLLARS;
-    server.pages = [[{ ...POWER, amount: 1.234, taxAmount: 0.1234 }]];
+    server.pages = [[{ ...POWER, ...stored }]];
     openPage();
     await settled();
+  };
+  const figures = () => server.sent.map(({ args }) => [args.status, args.amount, args.taxAmount]);
+  const saidBeside = (question: string) => words(document.getElementById(field(question).getAttribute("aria-describedby") ?? "none"));
+
+  test("is shown with all of them in the list and in a window", async () => {
+    await openStored(POWER_LEFT);
     expect(words(waiting())).toContain("1.234 USD");
     expect(words(rowOf("Electricity").querySelector("summary"))).toContain("1.234 USD");
     expect(facts(openRow("Electricity"))["Tax included in it"]).toBe("0.1234 USD");
-    await openWindow(openRow("Electricity"), "Delete");
-    expect(words(dialog())).toContain("1.234 USD");
-    press(dialog(), "Go back");
-    await windowGone();
+    for (const act of ["Delete", "Pay it"]) {
+      await openWindow(openRow("Electricity"), act);
+      expect(words(dialog()), act).toContain("1.234 USD");
+      press(dialog(), "Go back");
+      await windowGone();
+    }
+    expect(server.sent).toEqual([]);
+  });
 
+  test("is not paid until it is corrected, and the payment window opens where that is done", async () => {
+    await openStored(POWER_LEFT);
     await openWindow(waiting()!, /^Pay it/);
-    expect(words(dialog())).toContain("Electricity1.234 USD");
     pick("Cash box");
-    expect(words(dialog())).toContain("1.234 USD leaves the cash box.");
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Record the payment" }));
+    // The books would take 1.23, so nothing here says that 1.234 leaves.
+    expect(words(dialog())).not.toContain("leaves the cash box");
+    press(dialog(), "Record the payment");
+    await waitFor(() => expect(alerts()).toEqual([CORRECT, CORRECT]));
+    expect([saidBeside("How much? (USD)"), saidBeside("Tax included in it")]).toEqual([CORRECT, CORRECT]);
+    expect([field("How much? (USD)").value, field("Tax included in it").value]).toEqual(["1.234", "0.1234"]);
+    expect(server.sent).toEqual([]);
+
+    fill("How much? (USD)", "1.23");
+    expect(words(dialog())).toContain("1.23 USD leaves the cash box.");
+    press(dialog(), "Record the payment");
+    await waitFor(() => expect(alerts()).toEqual([CORRECT]));
+    expect(server.sent).toEqual([]);
+
+    fill("Tax included in it", "0.12");
+    press(dialog(), "Record the payment");
     await windowGone();
-    expect(server.sent.map(({ args }) => [args.amount, args.taxAmount])).toEqual([[1.234, 0.1234]]);
+    expect(figures()).toEqual([["PAID", 1.23, 0.12]]);
+  });
+
+  test.each([
+    ["amount", { amount: 1.234, taxAmount: 0 }, "How much? (USD)"],
+    ["tax", { amount: 95.5, taxAmount: 0.1234 }, "Tax included in it"],
+  ])("an edit does not change it to paid while its %s is that fine", async (_, stored, question) => {
+    await openStored(stored);
+    await openWindow(openRow("Electricity"), "Edit");
+    pick("Cash box");
+    press(dialog(), "Save");
+    await waitFor(() => expect(saidBeside(question)).toBe(CORRECT));
+    expect(alerts()).toEqual([CORRECT]);
+    expect(server.sent).toEqual([]);
+  });
+
+  test("an edit that leaves it not paid, or already paid, sends it as it is", async () => {
+    await openStored(POWER_LEFT);
+    await openWindow(openRow("Electricity"), "Edit");
+    expect(words(dialog())).toContain("1.234 USD is written down as not paid yet.");
+    press(dialog(), "Save");
+    await windowGone();
+    cleanup();
+    await openStored({ ...POWER_LEFT, status: "PAID", paymentMethod: "CASH" });
+    await openWindow(openRow("Electricity"), "Edit");
+    press(dialog(), "Save");
+    await windowGone();
+    expect(figures()).toEqual([["PENDING", 1.234, 0.1234], ["PAID", 1.234, 0.1234]]);
   });
 
   test("the decimals shown are never fewer than those stored, nor than those of the currency", () => {

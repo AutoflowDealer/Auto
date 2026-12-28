@@ -17,8 +17,9 @@ shown in English to an Arabic reader.
    the page says so. There is no asked, approved or refused state to show.
 3. "Nothing is waiting", "no expenses" and a count without "at least" are said only when the list was read to its end.
    Loading, read in part, failed and empty are four different sentences.
-4. Recording, editing, paying, deleting and reversing send the arguments they sent before. A second try after a lost answer
-   keeps its command identity and must carry the same details.
+4. Recording, editing, paying, deleting and reversing send the arguments they sent before, with one difference: changing a
+   paid expense back to not paid sends `bankAccountId: null`. The old form left the bank out, and the server refuses an unpaid
+   expense that still has one. A second try after a lost answer keeps its command identity and must carry the same details.
 5. A window about one expense compares it at the moment of pressing with the newest row the page holds. If it is gone or
    changed, the page says so and sends nothing.
 
@@ -51,12 +52,19 @@ The server decides every action again. The page only leaves out buttons that can
   another where the currency has three decimals: the window asks to write it clearly and sends nothing.
 - **A stored amount is shown whole.** The server keeps any number of decimals, so an amount with more of them than its currency has
   is shown with all of them, in the list and in every window. The old list did so up to three.
+- **Such an amount is not paid until it is corrected.** The books take a payment at the currency's scale
+  (`convex/utils/expenses/paidExpensePosting.ts`), so 1.234 USD would be booked as 1.23. When the amount or its tax is finer than the
+  currency, paying it and changing it to paid send nothing: the whole form opens at that field and says to correct it there first.
+  The old form sent it. Tests: "is not paid until it is corrected, and the payment window opens where that is done" and "an edit does
+  not change it to paid while its amount is that fine" (and its tax). An edit that leaves it not paid, or already paid, is sent as before.
 - **"It was already sent to the books".** The server gives one refusal for an expense that is written in the books and for one that
   still waits to be. Undoing the first writes an opposite entry, undoing the second cancels the waiting one. The window
   cannot know which it is, so its words are true of both and promise nothing about entries.
 - **A list a window needs can fail alone.** Cars, people and banks are read each inside a boundary of its own. A failed one is named
   in the window, which keeps what was typed, and the page behind it stays. A bank that is not among the banks to pay from is
   called just that, because the list does not say why.
+- **What was chosen stays when its list fails afterwards.** The person who paid and the car are still shown as chosen, and are what is
+  sent (`ExpenseChoices.test.tsx`).
 - **Refusals in plain words.** The server's sentences are looked up by their exact text; one that is not in the list is shown as before.
 
 ## Left out, and why

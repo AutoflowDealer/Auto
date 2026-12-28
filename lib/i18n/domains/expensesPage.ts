@@ -209,6 +209,10 @@ const expensesPageMessages = defineBilingualMessages({
     "This can be read as two different amounts. Write it without the comma, or with a point before the decimals.",
     "هالرقم بينقرأ بطريقتين. اكتبه بدون فاصلة، أو حط نقطة قبل الكسور.",
   ],
+  SpendNeedCorrect: [
+    "This has more decimals than the currency. Correct it here first, then the payment can be recorded.",
+    "هالرقم فيه كسور أكثر من كسور العملة. صلّحه هون أول، وبعدين بنسجّل الدفع.",
+  ],
   SpendNeedDay: ["Choose the day.", "اختار اليوم."],
   SpendNeedKind: ["Choose the kind.", "اختار النوع."],
   SpendNeedFrom: ["Say where it was paid from.", "احكيلنا من وين اندفع."],

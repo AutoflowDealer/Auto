@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { useMutation } from "convex/react";
 import { NON_PREPAID_EXPENSE_CATEGORIES, isNonPrepaidExpenseCategory } from "@autoflow/shared";
 import { NoteField, SelectField, TextField, type Match } from "@/components/tasks/TaskFields";
@@ -24,6 +24,7 @@ import {
   amountScale,
   amountSoFar,
   carName,
+  isTooFine,
   isoDay,
   openingDraft,
   readDraft,
@@ -64,7 +65,14 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
   const createExpense = useMutation(api.expenses.create);
   const updateExpense = useMutation(api.expenses.update);
   const [availableVehicles, setVehicles] = useState<Offered<Cars>>();
+  // The cars as last read. What is known about the chosen one stays when a later read fails.
+  const [lastCars, setLastCars] = useState<Cars>();
+  const onCars = useCallback((cars: Offered<Cars>) => {
+    setVehicles(cars);
+    if (cars) setLastCars(cars);
+  }, []);
   const [memberships, setMemberships] = useState<Offered<Team>>();
+  const [chosenPayer, setChosenPayer] = useState<Person | null>(null);
   const [bankOptions, setBankOptions] = useState<Offered<Banks>>();
 
   const [draft, setDraft] = useState<ExpenseDraft>(() => openingDraft(expense, assistantProposal, paying));
@@ -81,7 +89,8 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
   const needsBank = draft.source !== null && draft.source !== "UNPAID" && draft.source !== "CASH";
   const offeredBank = bankOptions?.banks.find((bank) => bank._id === draft.bankAccountId);
 
-  const selectedVehicle = availableVehicles?.find((car) => car._id === draft.vehicleId);
+  const people = peopleOf(memberships ?? [], [payerOf(expense), chosenPayer]);
+  const selectedVehicle = (availableVehicles ?? lastCars)?.find((car) => car._id === draft.vehicleId);
   // The choice exists only for a supplier's car. An expense a supplier bears keeps showing it when its car is no
   // longer among the ones for sale.
   const showBearer =
@@ -92,6 +101,7 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
 
   function change(part: Partial<ExpenseDraft>) {
     setDraft((before) => ({ ...before, ...part }));
+    if (part.payerId) setChosenPayer(people.find(([id]) => id === part.payerId) ?? null);
     const settled = (Object.keys(part) as (keyof ExpenseDraft)[]).flatMap((field) => SETTLES[field] ?? [field as keyof ExpenseMistakes]);
     setMistakes((before) => {
       const left = { ...before };
@@ -161,7 +171,8 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
           status: values.status,
           vendor: values.vendor,
           vendorSupplierId: payeeSupplierId,
-          payerId: parsedPayerId ?? null,
+          // Written out, not `?? null`: the contract check reads the kind of value through a condition and not through `??`.
+          payerId: parsedPayerId === undefined ? null : parsedPayerId,
           paymentMethod: values.status === "PAID" && !unchangedPaidExpense ? values.paymentMethod : undefined,
           bankAccountId: unchangedPaidExpense ? undefined : bankOrCleared,
           notes: values.notes,
@@ -238,7 +249,6 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
         paying={paying}
       />
     );
-  const people = peopleOf(memberships ?? [], expense);
   const day = (
     <DayField
       label={t("SpendWhichDay")}
@@ -275,7 +285,7 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
         // The short window has no question about a car. It only looks up the one the expense has.
         needsCars={!short || Boolean(expense?.vehicleId)}
         needsBank={needsBank}
-        onCars={setVehicles}
+        onCars={onCars}
         onTeam={setMemberships}
         onBanks={setBankOptions}
       />
@@ -325,7 +335,7 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
             cars={availableVehicles}
             chosen={draft.vehicleId === "none" ? null : chosenCar}
             onChoose={(car) => {
-              const sourced = availableVehicles?.find(({ _id }) => _id === car?.id)?.sourceType === "SOURCED";
+              const sourced = (availableVehicles ?? lastCars)?.find(({ _id }) => _id === car?.id)?.sourceType === "SOURCED";
               setChosenCar(car);
               change({ vehicleId: car?.id ?? "none", ...(sourced ? {} : { costBearer: "SHOWROOM" }) });
             }}
@@ -354,7 +364,7 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
           />
         </>
       )}
-      {!paid && amount !== null && draft.source !== null && (
+      {!paid && amount !== null && draft.source !== null && (draft.source === "UNPAID" || !isTooFine(amount, money.code)) && (
         <p role="status" className="rounded-[14px] bg-(--show-panel) px-4 py-3 font-semibold sm:col-span-full">
           {interpolate(t(`SpendWill_${draft.source}`), { amount: `${amountInFull(amount, money.code)} ${money.label}` })}
           {supplierBears && ` ${t("SpendWillSupplier")}`}
@@ -371,12 +381,20 @@ function carOf(expense: ExpenseDialogProps["expense"], unnamed: string): Match |
   return expense?.vehicleId ? { id: expense.vehicleId, name: expense.vehicleSummary ? carName(expense.vehicleSummary) : unnamed } : null;
 }
 
-/** The team, and whoever paid this expense when they are not in it any more: an edit does not take them off. */
-function peopleOf(team: readonly { userId: string; userName: string }[], expense: ExpenseDialogProps["expense"]) {
-  const people = team.map(({ userId, userName }) => [userId, userName] as const);
-  const payer = expense?.payerId;
-  if (!payer || team.some(({ userId }) => userId === payer)) return people;
-  return [...people, [payer, expense.payerName ?? "—"] as const];
+type Person = readonly [id: string, name: string];
+const payerOf = (expense: ExpenseDialogProps["expense"]): Person | null =>
+  expense?.payerId ? [expense.payerId, expense.payerName ?? "—"] : null;
+
+/**
+ * The team, and whoever is named on this expense but not in the team as it was read: someone who left it, or someone
+ * who was chosen before a later read failed. Who is sent as the payer is always one of those shown.
+ */
+function peopleOf(team: readonly { userId: string; userName: string }[], named: readonly (Person | null)[]): readonly Person[] {
+  const people = team.map(({ userId, userName }): Person => [userId, userName]);
+  for (const person of named) {
+    if (person && !people.some(([id]) => id === person[0])) people.push(person);
+  }
+  return people;
 }
 
 function wordsOf({ expense, paid, paying }: Readonly<{ expense: ExpenseDialogProps["expense"]; paid: boolean; paying: boolean }>) {

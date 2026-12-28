@@ -132,6 +132,9 @@ export function amountScale(amount: number, currency: string): number {
 /** The most that every browser's `Intl.NumberFormat` takes. */
 const MOST_DECIMALS = 20;
 
+/** Whether a stored amount has more decimals than its currency. The books would round it, so it cannot be paid as it is. */
+export const isTooFine = (amount: number, currency: string) => amountScale(amount, currency) > moneyDisplayScale(currency);
+
 /** An amount with every decimal, 1,250.000, so that what was typed can be compared with what was read. */
 export function amountInFull(amount: number, currency: string): string {
   const scale = amountScale(amount, currency);
@@ -166,6 +169,12 @@ export function readDraft(
   const tax = supplierBears || !draft.tax.trim() ? { value: 0 } : readNumber(draft.tax, scale, stored?.taxAmount);
   if ("problem" in tax) mistakes.tax = NUMBER_WORDS[tax.problem] ?? "SpendNeedTax";
   else if ("value" in amount && tax.value > amount.value) mistakes.tax = "SpendNeedTaxLess";
+
+  // Only a stored number can be this fine: one that is typed is read at the scale of the currency. The payment is booked
+  // rounded (convex/utils/expenses/paidExpensePosting.ts), so it would be another amount than the one shown here.
+  const becomesPaid = Boolean(stored) && !wasPaid(stored ?? {}) && draft.source !== "UNPAID";
+  if (becomesPaid && "value" in amount && isTooFine(amount.value, currency)) mistakes.amount ??= "SpendNeedCorrect";
+  if (becomesPaid && "value" in tax && isTooFine(tax.value, currency)) mistakes.tax ??= "SpendNeedCorrect";
 
   if (!draft.date || Number.isNaN(Date.parse(draft.date))) mistakes.date = "SpendNeedDay";
   if (!isNonPrepaidExpenseCategory(draft.category)) mistakes.category = "SpendNeedKind";
