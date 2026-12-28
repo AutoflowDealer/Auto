@@ -2,24 +2,20 @@
 
 /**
  * Pieces shared by the Suppliers screens (SCRUM-887): the field set, the duplicate and
- * legal-identity panels, the status badge and the query error boundary.
+ * legal-identity panels, and the query error boundary.
  *
  * RTL: only logical utilities (ms-, me-, ps-, text-start) are used, and values that are always
  * left-to-right (tax ids, phone numbers, emails) sit in `dir="ltr"` / `<bdi>` so they do not flip
  * inside an Arabic sentence (https://www.w3.org/International/questions/qa-html-dir).
  */
-import { Component, useState, type ReactNode } from "react";
+import { Component, useState, type ComponentProps, type ReactNode } from "react";
 import Link from "next/link";
-import { AlertTriangle } from "lucide-react";
 import type { Id } from "@/convex/_generated/dataModel";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { counted } from "@/components/dashboard/showroom/wording";
+import { outlineButton, panel } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { getCodedErrorMessage } from "@/lib/errors";
-import { interpolate } from "@/lib/i18n/interpolate";
+import { cn } from "@/lib/utils";
 import type { SupplierCandidate } from "../useSupplierCreateFlow";
 
 export type Translate = (key: string) => string;
@@ -31,7 +27,7 @@ export function useTranslate(): Translate {
 
 export function SupplierLoadError() {
   const translate = useTranslate();
-  return <p role="alert" className="py-4 text-sm text-destructive">{translate("SuppliersLoadError")}</p>;
+  return <p role="alert" className="py-4 font-bold">{translate("SuppliersLoadError")}</p>;
 }
 
 export function supplierHref(orgId: string, supplierId: string): string {
@@ -78,6 +74,39 @@ export function createFieldsFrom(values: SupplierFormValues) {
   };
 }
 
+const control =
+  "min-h-11 w-full min-w-0 rounded-xl border border-input bg-(--show-page) px-3.5 py-2 text-start font-medium focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--show-accent-text) disabled:opacity-60 aria-invalid:border-(--show-accent-text)";
+
+/** One labelled line of a supplier form. */
+export function SupplierField({ id, label, hint, error, wide = false, lines, className, ...input }: Readonly<{
+  id: string;
+  label: string;
+  hint?: string;
+  error?: string | null;
+  wide?: boolean;
+  /** For a text of several lines. */
+  lines?: number;
+}> & Pick<ComponentProps<"input">, "value" | "disabled" | "maxLength" | "required" | "type" | "dir" | "className"> & {
+  onChange: (event: { target: { value: string } }) => void;
+}) {
+  const wired = {
+    ...input,
+    id,
+    "aria-invalid": error ? true : undefined,
+    "aria-describedby": [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined,
+    className: cn(control, className),
+  };
+  const { type, ...shared } = wired;
+  return (
+    <div className={cn("min-w-0", wide && "sm:col-span-2")}>
+      <label htmlFor={id} className="mb-1.5 block font-bold">{label}</label>
+      {lines ? <textarea {...shared} rows={lines} /> : <input {...shared} type={type} />}
+      {hint && <p id={`${id}-hint`} className="mt-1 text-[0.9375rem] text-muted-foreground">{hint}</p>}
+      {error && <p id={`${id}-error`} role="alert" className="mt-1 text-[0.9375rem] font-bold text-(--show-accent-text)">{error}</p>}
+    </div>
+  );
+}
+
 export function SupplierFields({
   idPrefix,
   values,
@@ -92,101 +121,37 @@ export function SupplierFields({
   displayNameError?: string | null;
 }>) {
   const translate = useTranslate();
-  const set = (key: keyof SupplierFormValues) => (event: { target: { value: string } }) =>
-    onChange({ ...values, [key]: event.target.value });
-  const nameErrorId = `${idPrefix}-name-error`;
+  const wired = (key: keyof SupplierFormValues) => ({
+    value: values[key],
+    onChange: (event: { target: { value: string } }) => onChange({ ...values, [key]: event.target.value }),
+    disabled,
+  });
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <div className="space-y-1.5 sm:col-span-2">
-        <Label htmlFor={`${idPrefix}-name`}>{translate("SuppliersFieldDisplayName")}</Label>
-        <Input
-          id={`${idPrefix}-name`}
-          value={values.displayName}
-          onChange={set("displayName")}
-          disabled={disabled}
-          maxLength={200}
-          required
-          aria-invalid={displayNameError ? true : undefined}
-          aria-describedby={displayNameError ? nameErrorId : undefined}
-        />
-        {displayNameError && (
-          <p id={nameErrorId} role="alert" className="text-xs text-destructive">
-            {displayNameError}
-          </p>
-        )}
-      </div>
-      <div className="space-y-1.5 sm:col-span-2">
-        <Label htmlFor={`${idPrefix}-legal`}>{translate("SuppliersFieldLegalName")}</Label>
-        <Input id={`${idPrefix}-legal`} value={values.legalName} onChange={set("legalName")} disabled={disabled} maxLength={200} />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor={`${idPrefix}-phone`}>{translate("SuppliersFieldPhone")}</Label>
-        <Input
-          id={`${idPrefix}-phone`}
-          type="tel"
-          dir="ltr"
-          className="text-start"
-          value={values.phone}
-          onChange={set("phone")}
-          disabled={disabled}
-          maxLength={50}
-        />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor={`${idPrefix}-email`}>{translate("SuppliersFieldEmail")}</Label>
-        <Input
-          id={`${idPrefix}-email`}
-          type="email"
-          dir="ltr"
-          className="text-start"
-          value={values.email}
-          onChange={set("email")}
-          disabled={disabled}
-          maxLength={200}
-        />
-      </div>
-      <div className="space-y-1.5 sm:col-span-2">
-        <Label htmlFor={`${idPrefix}-address`}>{translate("SuppliersFieldAddress")}</Label>
-        <Textarea id={`${idPrefix}-address`} rows={2} value={values.address} onChange={set("address")} disabled={disabled} maxLength={500} />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor={`${idPrefix}-tax`}>{translate("SuppliersFieldTaxId")}</Label>
-        <Input
-          id={`${idPrefix}-tax`}
-          dir="ltr"
-          className="text-start"
-          value={values.taxId}
-          onChange={set("taxId")}
-          disabled={disabled}
-          maxLength={64}
-        />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor={`${idPrefix}-jur`}>{translate("SuppliersFieldTaxJurisdiction")}</Label>
-        <Input
-          id={`${idPrefix}-jur`}
-          dir="ltr"
-          className="text-start uppercase"
-          value={values.taxJurisdiction}
-          onChange={set("taxJurisdiction")}
-          disabled={disabled}
-          maxLength={16}
-          aria-describedby={`${idPrefix}-jur-hint`}
-        />
-        <p id={`${idPrefix}-jur-hint`} className="text-xs text-muted-foreground">
-          {translate("SuppliersTaxJurisdictionHint")}
-        </p>
-      </div>
+    <div className="grid gap-4 sm:grid-cols-2">
+      <SupplierField
+        id={`${idPrefix}-name`}
+        label={translate("SuppliersFieldDisplayName")}
+        {...wired("displayName")}
+        maxLength={200}
+        required
+        error={displayNameError}
+        wide
+      />
+      <SupplierField id={`${idPrefix}-legal`} label={translate("SuppliersFieldLegalName")} {...wired("legalName")} maxLength={200} wide />
+      <SupplierField id={`${idPrefix}-phone`} label={translate("SuppliersFieldPhone")} {...wired("phone")} type="tel" dir="ltr" maxLength={50} />
+      <SupplierField id={`${idPrefix}-email`} label={translate("SuppliersFieldEmail")} {...wired("email")} type="email" dir="ltr" maxLength={200} />
+      <SupplierField id={`${idPrefix}-address`} label={translate("SuppliersFieldAddress")} {...wired("address")} lines={2} maxLength={500} wide />
+      <SupplierField id={`${idPrefix}-tax`} label={translate("SuppliersFieldTaxId")} {...wired("taxId")} dir="ltr" maxLength={64} />
+      <SupplierField
+        id={`${idPrefix}-jur`}
+        label={translate("SuppliersFieldTaxJurisdiction")}
+        {...wired("taxJurisdiction")}
+        dir="ltr"
+        className="uppercase"
+        maxLength={16}
+        hint={translate("SuppliersTaxJurisdictionHint")}
+      />
     </div>
-  );
-}
-
-export function SupplierStatusBadge({ status }: Readonly<{ status: "ACTIVE" | "INACTIVE" }>) {
-  const translate = useTranslate();
-  return status === "ACTIVE" ? (
-    <Badge variant="outline">{translate("SuppliersStatusActive")}</Badge>
-  ) : (
-    <Badge variant="secondary">{translate("SuppliersStatusInactive")}</Badge>
   );
 }
 
@@ -208,49 +173,37 @@ export function DuplicateCandidatesPanel({
   const translate = useTranslate();
   const title = translate("SuppliersDupTitle");
   return (
-    <section
-      role="group"
-      aria-label={title}
-      className="space-y-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100"
-    >
-      <div className="flex items-start gap-2">
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-        <div className="space-y-1">
-          <p className="text-sm font-medium">{title}</p>
-          <p className="text-xs">{translate("SuppliersDupHint")}</p>
-        </div>
+    <section role="group" aria-label={title} className={cn(panel, "space-y-3 p-4")}>
+      <div>
+        <p className="font-extrabold">{title}</p>
+        <p className="text-muted-foreground">{translate("SuppliersDupHint")}</p>
       </div>
-      <ul className="space-y-2">
+      <ul>
         {candidates.map((candidate) => (
-          <li key={candidate.supplierId} className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm">
-              <bdi>{candidate.displayName}</bdi>
+          <li key={candidate.supplierId} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t py-3">
+            <span className="min-w-0">
+              <bdi className="font-bold">{candidate.displayName}</bdi>
               {candidate.status === "INACTIVE" && (
-                <span className="ms-2 text-xs">{translate("SuppliersStatusInactive")}</span>
+                <span className="ms-2 text-muted-foreground">{translate("SuppliersStatusInactive")}</span>
               )}
               {(candidate.reasons ?? []).map((reason) => (
-                <Badge key={reason} variant="outline" className="ms-2">
-                  {duplicateReasonLabel(reason, translate)}
-                </Badge>
+                <span key={reason} className="block text-[0.9375rem] text-muted-foreground">{duplicateReasonLabel(reason, translate)}</span>
               ))}
             </span>
-            <Button asChild type="button" size="sm" variant="outline">
-              <Link href={supplierHref(orgId, candidate.supplierId)} target="_blank" rel="noreferrer">
-                {translate("SuppliersDupOpenExisting")}
-              </Link>
-            </Button>
+            <Link href={supplierHref(orgId, candidate.supplierId)} target="_blank" rel="noreferrer" className={outlineButton}>
+              {translate("SuppliersDupOpenExisting")}
+            </Link>
           </li>
         ))}
       </ul>
-      <Button
+      <button
         type="button"
-        size="sm"
-        variant="secondary"
+        className={cn(outlineButton, "disabled:opacity-60")}
         disabled={busy}
         onClick={() => onConfirmDistinct(candidates.map((c) => c.supplierId))}
       >
         {translate("SuppliersDupConfirmDistinct")}
-      </Button>
+      </button>
     </section>
   );
 }
@@ -274,33 +227,31 @@ export function LegalIdentityPanel({
   const translate = useTranslate();
   const [reason, setReason] = useState("");
   return (
-    <section
-      role="group"
-      aria-label={translate("SuppliersLegalTitle")}
-      className="space-y-3 rounded-md border border-destructive/50 bg-destructive/5 p-3"
-    >
-      <div className="space-y-1">
-        <p className="text-sm font-medium">{translate("SuppliersLegalTitle")}</p>
-        <p className="text-xs text-muted-foreground">{translate("SuppliersLegalBody")}</p>
+    <section role="group" aria-label={translate("SuppliersLegalTitle")} className={cn(panel, "space-y-3 p-4")}>
+      <div>
+        <p className="font-extrabold">{translate("SuppliersLegalTitle")}</p>
+        <p className="text-muted-foreground">{translate("SuppliersLegalBody")}</p>
       </div>
-      <Button asChild type="button" size="sm" variant="outline">
-        <Link href={supplierHref(orgId, existingSupplierId)} target="_blank" rel="noreferrer">
-          {translate("SuppliersLegalOpenExisting")}
-        </Link>
-      </Button>
-      <div className="space-y-1.5 border-t pt-3">
-        <p className="text-xs text-muted-foreground">{translate("SuppliersLegalShareIntro")}</p>
-        <Label htmlFor="supplier-share-reason">{translate("SuppliersLegalShareReason")}</Label>
-        <Input id="supplier-share-reason" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
-        <Button
+      <Link href={supplierHref(orgId, existingSupplierId)} target="_blank" rel="noreferrer" className={cn(outlineButton, "w-fit")}>
+        {translate("SuppliersLegalOpenExisting")}
+      </Link>
+      <div className="space-y-3 border-t pt-3">
+        <p className="text-muted-foreground">{translate("SuppliersLegalShareIntro")}</p>
+        <SupplierField
+          id="supplier-share-reason"
+          label={translate("SuppliersLegalShareReason")}
+          value={reason}
+          onChange={(event) => setReason(event.target.value)}
+          maxLength={500}
+        />
+        <button
           type="button"
-          size="sm"
-          variant="secondary"
+          className={cn(outlineButton, "disabled:opacity-60")}
           disabled={busy || reason.trim() === ""}
           onClick={() => onShare(existingSupplierId, reason.trim())}
         >
           {translate("SuppliersLegalShareSubmit")}
-        </Button>
+        </button>
       </div>
     </section>
   );
@@ -320,7 +271,6 @@ export class QueryErrorBoundary extends Component<
   }
 }
 
-/** The localized line for a failed read: a coded refusal, else the generic load error. */
 /** A reason code this screen has no label for must not surface as a raw dictionary key. */
 function duplicateReasonLabel(reason: string, translate: Translate): string {
   const key = `SuppliersDupReason_${reason}`;
@@ -328,34 +278,19 @@ function duplicateReasonLabel(reason: string, translate: Translate): string {
   return label === key ? translate("SuppliersDupReason_UNKNOWN") : label;
 }
 
+/** The localized line for a failed read: a coded refusal, else the generic load error. */
 export function loadErrorMessage(error: unknown, translate: Translate): string {
   return getCodedErrorMessage(error, translate) ?? translate("SuppliersLoadError");
 }
 
-
-/** The same overdue condition and wording in statements and attention rows. */
-export function SupplierDaysOverdue({ days, badge = false }: Readonly<{ days: number | null; badge?: boolean }>) {
-  const translate = useTranslate();
+/** How late an amount is, beside its due day. Nothing when it is not late. */
+export function SupplierDaysOverdue({ days }: Readonly<{ days: number | null }>) {
+  const said = useLanguage();
   if (days === null || days <= 0 || Number.isNaN(days)) return null;
-  const label = interpolate(translate("SuppliersStmtDaysOverdue"), { days: String(days) });
-  if (badge) return <> · <Badge variant="outline" className="border-money-out/30 text-money-out">{label}</Badge></>;
-  return <span className="ms-2">{label}</span>;
+  return <span className="ms-2 font-bold text-(--show-amber-text)">{counted(said, "SupLateDays", days)}</span>;
 }
 
 export function SupplierStatementPlanGate() {
   const translate = useTranslate();
-  return (
-    <p role="note" className="py-4 text-center text-sm text-muted-foreground">
-      {translate("SuppliersStmtPlanGate")}
-    </p>
-  );
-}
-
-export function SupplierStatementError() {
-  const translate = useTranslate();
-  return (
-    <p role="alert" className="py-4 text-center text-sm text-destructive">
-      {translate("SuppliersStmtLoadError")}
-    </p>
-  );
+  return <p role="note" className="text-muted-foreground">{translate("SuppliersStmtPlanGate")}</p>;
 }

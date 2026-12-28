@@ -57,6 +57,11 @@ export function pendingReversal(over: Record<string, unknown> = {}) {
   };
 }
 
+/** Presses the coloured button of the window that asks before a decision is sent. */
+export function decide() {
+  fireEvent.click(screen.getByTestId("decide-btn"));
+}
+
 /** Radix Select needs these in jsdom. */
 export function installPointerStubs() {
   Element.prototype.hasPointerCapture = () => false;

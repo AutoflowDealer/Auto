@@ -5,7 +5,7 @@
     {
       "surface": "web",
       "file": "components/accounting/ManualJournalReversalAction.tsx",
-      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:84:13",
+      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:107:9",
       "functionId": "manualJournalReversal:requestManualJournalReversal",
       "contractPath": "idempotencyKey",
       "kind": "TYPE_UNKNOWN",
@@ -15,12 +15,12 @@
       "rationale": "New with the reversal-request dialog: idempotencyKey is a UUID string for required v.string().",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends crypto.randomUUID(); source components/accounting/ManualJournalReversalAction.tsx:89; Always a non-empty string.; evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"e4c942b2643c489425ef29b4773ffc6ea9217b12\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
+      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and now sends crypto.randomUUID() kept in a map of strings under what is being sent (useSameKey, components/accounting/journal/BooksWindow.tsx), so a second try of the same content repeats its key: always a string, for required v.string(). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"a7a35ff999613ea69241ce765c0335d94329b005\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/ManualJournalReversalAction.tsx",
-      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:84:13",
+      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:107:9",
       "functionId": "manualJournalReversal:requestManualJournalReversal",
       "contractPath": "journalEntryId",
       "kind": "TYPE_UNKNOWN",
@@ -30,12 +30,12 @@
       "rationale": "New: the id is that of the journal row shown in the lines dialog, read from the server; only the prop type widens it to string.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-711 review 2026-12-22 (PROVABLE; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends entry._id of the getJournalEntry query result, cast to Id<\"journalEntries\">; source components/accounting/ManualJournalReversalAction.tsx:86; The entry is the server row (JournalEntryLinesDialog.tsx:155). Proved by narrowing ReversibleJournalEntry._id (line 23) from Id|string to Id<\"journalEntries\"> and removing the cast.; evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"e4c942b2643c489425ef29b4773ffc6ea9217b12\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
+      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and still sends the _id of the entry that the server returned for the opened row, now from components/accounting/journal/EntryLines.tsx, for v.id(\"journalEntries\"). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"a7a35ff999613ea69241ce765c0335d94329b005\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/ManualJournalReversalAction.tsx",
-      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:84:13",
+      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:107:9",
       "functionId": "manualJournalReversal:requestManualJournalReversal",
       "contractPath": "reversalDate",
       "kind": "TYPE_UNKNOWN",
@@ -45,7 +45,7 @@
       "rationale": "New: reversalDate is a UTC ms number from a required date field, matching required v.number().",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends dateInputToUtcMs(date); empty date is stopped at line 78; source components/accounting/ManualJournalReversalAction.tsx:87; The date input yields a valid day or empty; empty returns early.; evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"e4c942b2643c489425ef29b4773ffc6ea9217b12\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
+      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and still sends dateInputToUtcMs(date), worked out just before the call, and an empty date still returns before it, for v.number(). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"a7a35ff999613ea69241ce765c0335d94329b005\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
     }
   ]
 }
