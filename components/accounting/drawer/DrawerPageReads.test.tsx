@@ -138,6 +138,9 @@ describe("earlier counts", () => {
 });
 
 describe("the currency of the cash that opens a box", () => {
+  /** The one opening that is sent, with the currency that was shown beside its amount. */
+  const opened = (openingFloatMinor: number, expectedCurrency: string) =>
+    [{ name: "cashDrawer:open", args: { orgId: "org-a", openingFloatMinor, expectedCurrency } }];
   const openWith = async (amount: string) => {
     const dialog = await openWindow(top(), "Open the box");
     type(dialog, "The cash in it now", amount);
@@ -153,7 +156,7 @@ describe("the currency of the cash that opens a box", () => {
         await openPart("drawer");
         await openWith(amount);
         await windowGone();
-        expect(server.sent).toEqual([{ name: "cashDrawer:open", args: { orgId: "org-a", openingFloatMinor } }]);
+        expect(server.sent).toEqual(opened(openingFloatMinor, currency));
         expect(askedFor(OWN_CURRENCY)[0]).toEqual({ orgId: "org-a" });
       },
     );
@@ -165,7 +168,7 @@ describe("the currency of the cash that opens a box", () => {
         await openPart("drawer");
         await openWith("12.34");
         await windowGone();
-        expect(server.sent).toEqual([{ name: "cashDrawer:open", args: { orgId: "org-a", openingFloatMinor } }]);
+        expect(server.sent).toEqual(opened(openingFloatMinor, now));
       },
     );
     test.each([
@@ -184,7 +187,6 @@ describe("the currency of the cash that opens a box", () => {
     const AMOUNT = "The cash in it now";
     const changedTo = (now: string, before: string) =>
       `The dealership's currency was ${before} when you wrote the amount, and it is ${now} now. Nothing was sent.`;
-    const opened = (openingFloatMinor: number) => [{ name: "cashDrawer:open", args: { orgId: "org-a", openingFloatMinor } }];
     const start = async (currency: unknown) => {
       server.permissions = BOOKKEEPER;
       server.answers[OWN_CURRENCY] = currency;
@@ -198,7 +200,7 @@ describe("the currency of the cash that opens a box", () => {
       expect(server.sent).toEqual([]);
       press(dialog, "Open it");
       await windowGone();
-      expect(server.sent).toEqual(opened(minor));
+      expect(server.sent).toEqual(opened(minor, now));
     };
 
     test.each([["USD", "JOD", 12_340], ["JOD", "USD", 1_234]])("from %s to %s", async (before, now, minor) => {
@@ -236,7 +238,7 @@ describe("the currency of the cash that opens a box", () => {
       type(box.dialog, AMOUNT, "5");
       press(box.dialog, "Open it");
       await windowGone();
-      expect(server.sent).toEqual(opened(5_000));
+      expect(server.sent).toEqual(opened(5_000, "JOD"));
     });
   });
   test("is the settings' for whoever can read them, whatever the newest box was in", async () => {
@@ -244,7 +246,7 @@ describe("the currency of the cash that opens a box", () => {
     server.answers[BOXES] = [countedBox({ status: "APPROVED", currency: "USD", openedAt: at(9) - DAY, closedAt: at(11) - DAY })];
     await openPart("drawer");
     await openWith("12.345");
-    await waitFor(() => expect(server.sent).toEqual([{ name: "cashDrawer:open", args: { orgId: "org-a", openingFloatMinor: 12_345 } }]));
+    await waitFor(() => expect(server.sent).toEqual(opened(12_345, "JOD")));
     expect(askedFor(OWN_CURRENCY)).toEqual([]);
   });
 });
