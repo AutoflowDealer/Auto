@@ -61,7 +61,7 @@ const messages = defineBilingualMessages({
   ManualJournalCurrencyDriftClear: ["Clear the amounts", "امسح المبالغ"],
   ManualJournalCurrencyDriftConfirm: ["Confirm the amounts in {currency}", "أكّد المبالغ بعملة {currency}"],
   ManualJournalDraftCurrencyNotRecorded: [
-    "This cannot be approved. It was written before its currency was saved, so we cannot say how much it is. Refuse it and write a new one.",
+    "This cannot be approved. The currency of its amounts was not recorded, so we cannot say how much it is. Reject it and enter it again.",
     "ما بتقدر توافق عليه. انكتب قبل ما نصير نحفظ العملة، فما بنعرف كم المبلغ. ارفضه واكتب واحد جديد.",
   ],
   ManualJournalOrgCurrencyLoading: [

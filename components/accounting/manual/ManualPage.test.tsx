@@ -37,7 +37,7 @@ const mine = { createdBy: "me", creatorName: "Sample" };
 describe("the sentence at the top", () => {
   test("says how many need this person, and that the books have not changed", async () => {
     await openPart("manual");
-    expect(top()).toContain("Two entries need your decision.");
+    expect(top()).toContain("2 entries need your decision.");
     expect(top()).toContain(en.ManYourTurn);
     expect(top()).toContain(en.ManYoursNote);
   });
@@ -57,7 +57,7 @@ describe("the sentence at the top", () => {
     server.answers[DRAFTS] = [draft(mine), draft({ _id: "draft_2" }), draft({ _id: "draft_3" })];
     server.answers[REVERSALS] = [reversal({ requestedBy: "me" })];
     await openPart("manual");
-    expect(top()).toContain("Two entries need your decision.");
+    expect(top()).toContain("2 entries need your decision.");
   });
 
   test("a list at the server's limit is said as at least", async () => {
@@ -233,5 +233,5 @@ test("Arabic: the sentence, the turn and the buttons are in Arabic", async () =>
   expect(top()).toContain(ar.ManYourTurn);
   expect(top()).toContain("قيدين ناطرين قرارك.");
   expect(words(drafts()[0])).toContain(ar.ManApprove);
-  expect(words(drafts()[0])).toContain("JOD 5.000");
+  expect(words(drafts()[0])).toContain("5.000 د.أ.");
 });

@@ -91,8 +91,8 @@ function Account({ account, id, locale }: Readonly<{ account: LedgerAccountLike 
   if (!account) return <bdi dir="ltr">{id}</bdi>;
   return (
     <span>
-      <bdi dir="ltr" className="font-bold">{account.code}</bdi>{" "}
-      <bdi dir="auto">({localizedAccountName(account, locale)})</bdi>
+      <bdi dir="auto">{localizedAccountName(account, locale)}</bdi>{" "}
+      <bdi dir="ltr" className="text-muted-foreground">{account.code}</bdi>
     </span>
   );
 }

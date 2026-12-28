@@ -19,7 +19,7 @@ vi.mock("next/navigation", () => ({
 
 beforeEach(() => {
   usualDay();
-  vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+  vi.stubGlobal("localStorage", { getItem: (key: string) => (key === "autoflow-locale" ? "en" : null), setItem: vi.fn() });
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {

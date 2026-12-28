@@ -71,7 +71,7 @@ function sample() {
   server.answers[ENTRY] = ({ journalEntryId }: Record<string, unknown>) =>
     journalEntryId === "je-manual"
       ? opened(written() as never, [line({ accountId: "acc_rent" }), line({ _id: "line-2", accountId: "acc_bank", debitMinor: 0, creditMinor: 316_854, bankAccountId: "bank_jod", display: { bankName: bank(), transferLeg: null, description: null, isReversalLine: false } })])
-      : opened(entry({ journalNumber: "000210" }), twoSides());
+      : opened(entry({ journalNumber: "000210", memo: say("Sale of a car", "بيع سيارة") }), twoSides());
   server.answers[PERIODS] = [opened(entry(), []).period];
   server.answers[MOVES] = pageOf([
     move({ description: say("Collection payment", "دفعة تحصيل") }),
@@ -201,7 +201,8 @@ test.each(CASES)("%s %s %s is whole: every text exists, in its own language", as
   const said = document.querySelector("main")!.textContent! + (document.querySelector('[role="dialog"]')?.textContent ?? "");
   // A missing text shows its key, and a place that was not filled shows its braces.
   expect(said).not.toMatch(/Jour[A-Z]|Man[A-Z]|ManualJournal|Journal[A-Z]|Books_|BooksB|WorkRetry|TransactionCategory|[{}[\]]|undefined|NaN/);
-  if (locale === "ar") expect(said.replace(/JOD/g, "")).not.toMatch(/[A-Za-z]/);
+  // "2026-P12" is the number that the books give a month.
+  if (locale === "ar") expect(said.replace(/JOD|\d{4}-P\d+/g, "")).not.toMatch(/[A-Za-z]/);
   else expect(said).not.toMatch(/[\u0621-\u064a]/);
 });
 

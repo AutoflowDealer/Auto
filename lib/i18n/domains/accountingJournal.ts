@@ -71,8 +71,8 @@ const accountingJournalMessages = defineBilingualMessages({
     "ما بيتغيّر إشي بالدفاتر قبل ما توافق.",
   ],
   ManOthersNote: [
-    "You wrote these, so another accountant decides. Nothing changes in the books until then.",
-    "إنت كتبتها، فالقرار لمحاسب ثاني. وما بيتغيّر إشي بالدفاتر قبلها.",
+    "What you write, another accountant decides. Nothing changes in the books until then.",
+    "اللي بتكتبه إنت، قراره لمحاسب ثاني. وما بيتغيّر إشي بالدفاتر قبل القرار.",
   ],
   ManSomeonesNote: [
     "Nothing changes in the books until they are approved.",
@@ -99,18 +99,18 @@ const accountingJournalMessages = defineBilingualMessages({
   ManEntryDate: ["The entry's date", "تاريخ القيد"],
   ManWhy: ["Why", "ليش"],
   ManApprove: ["Approve and record", "وافق وسجّله"],
-  ManRefuse: ["Refuse", "ارفضه"],
+  ManRefuse: ["Reject", "ارفضه"],
   ManApproveReversal: ["Approve and reverse", "وافق وارجعه"],
   ManOwnDraft: ["You wrote it, so another accountant decides.", "إنت كتبته، فالقرار لمحاسب ثاني."],
   ManCannotNoDate: [
-    "This cannot be approved. It was written before dates were required, so we cannot tell its month. Refuse it and write a new one.",
+    "This cannot be approved. It was written before dates were required, so we cannot tell its month. Reject it and enter it again.",
     "ما بتقدر توافق عليه. انكتب قبل ما يصير التاريخ ضروري، فما بنعرف لأي شهر. ارفضه واكتب واحد جديد.",
   ],
 
   // The windows that decide
   ManApproveTitle: ["Approve this entry?", "توافق على القيد؟"],
   ManApproveNote: ["It is recorded in the books on {date}.", "بيتسجّل بالدفاتر بتاريخ {date}."],
-  ManRefuseTitle: ["Refuse this entry?", "ترفض القيد؟"],
+  ManRefuseTitle: ["Reject this entry?", "ترفض القيد؟"],
   ManRefuseNote: ["No figure in the books changes.", "ما بيتغيّر أي رقم بالدفاتر."],
   ManRefuseWhy: ["Why?", "ليش؟"],
   ManRefuseWhyHint: ["The reason is kept in the history.", "السبب بيضل محفوظ بالسجل."],
@@ -130,7 +130,7 @@ const accountingJournalMessages = defineBilingualMessages({
   ],
   ManBack: ["Go back", "رجوع"],
   ManApproved: ["The entry was recorded in the books.", "انسجّل القيد بالدفاتر."],
-  ManRefused: ["The entry was refused.", "انرفض القيد."],
+  ManRefused: ["The entry was rejected.", "انرفض القيد."],
 
   // Writing an entry
   ManWrite: ["Write an entry", "اكتب قيد جديد"],

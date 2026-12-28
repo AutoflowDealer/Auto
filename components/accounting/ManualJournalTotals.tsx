@@ -23,7 +23,7 @@ export function ManualJournalTotals({ currency, debits, credits, balanced, total
       <dl className="flex flex-wrap gap-x-10 gap-y-2">
         <Fact name={t("TotalDebits")} testId="manual-journal-total-debits"><bdi dir="ltr">{debits}</bdi></Fact>
         <Fact name={t("TotalCredits")} testId="manual-journal-total-credits"><bdi dir="ltr">{credits}</bdi></Fact>
-        <Fact name={t("ManualJournalCurrency")} testId="manual-journal-currency"><bdi dir="ltr">{currency ?? "-"}</bdi></Fact>
+        <Fact name={t("ManualJournalCurrency")} testId="manual-journal-currency"><bdi dir="ltr">{currency ?? "—"}</bdi></Fact>
       </dl>
       <p className="font-bold">{t(balanced ? "ManWriteEven" : "ManWriteUneven")}</p>
       {totalTooLarge && (
