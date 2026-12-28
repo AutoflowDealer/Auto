@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "@/components/ui/sonner";
 import { ReceiptBankSelect, useReceiptBankOptions } from "../ReceiptBankSelect";
-import { collectionActionErrorMessage } from "./collectionActionErrorMessage";
+import { debtActionErrorMessage } from "./collectionActionErrorMessage";
 import { collectionLabel } from "./collectionLabels";
 import { todayInput, type ReceivableRow } from "./collectionShared";
 
@@ -36,7 +36,12 @@ type DisbursementMethod = "CASH" | "BANK_TRANSFER" | "CHEQUE" | "CARD";
 
 type ApprovalReceivable = Pick<ReceivableRow, "_id" | "customerName" | "title">;
 
-type ApprovalTarget = { receivable: ApprovalReceivable; type: "REFUND" | "RESCHEDULE" | "CANCEL_RECEIVABLE" } | null;
+type ApprovalRequestDialogProps = {
+  target: { receivable: ApprovalReceivable; type: "REFUND" | "RESCHEDULE" | "CANCEL_RECEIVABLE" } | null;
+  /** As in PaymentDialog. */
+  movedSince?: () => string | null;
+  onOpenChange: (open: boolean) => void;
+};
 
 /**
  * SCRUM-469: keyed by the target so every open is a NEW intent. The dialog is
@@ -44,11 +49,12 @@ type ApprovalTarget = { receivable: ApprovalReceivable; type: "REFUND" | "RESCHE
  * date) typed for one receivable survived Cancel into the next. The key returns
  * to "closed" when the dialog closes, so reopening the same receivable is fresh too.
  */
-export function KeyedApprovalRequestDialog({ target, onOpenChange }: { target: ApprovalTarget; onOpenChange: (open: boolean) => void }) {
-  return <ApprovalRequestDialog key={target ? `${target.receivable._id}:${target.type}` : "closed"} target={target} onOpenChange={onOpenChange} />;
+export function KeyedApprovalRequestDialog(props: ApprovalRequestDialogProps) {
+  const { target } = props;
+  return <ApprovalRequestDialog key={target ? `${target.receivable._id}:${target.type}` : "closed"} {...props} />;
 }
 
-export function ApprovalRequestDialog({ target, onOpenChange }: { target: { receivable: ApprovalReceivable; type: "REFUND" | "RESCHEDULE" | "CANCEL_RECEIVABLE" } | null; onOpenChange: (open: boolean) => void }) {
+export function ApprovalRequestDialog({ target, movedSince, onOpenChange }: ApprovalRequestDialogProps) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
   const requestApproval = useMutation(api.collections.requestApproval);
@@ -68,6 +74,8 @@ export function ApprovalRequestDialog({ target, onOpenChange }: { target: { rece
     if (!activeOrgId || !target) return;
     if (refundMethodMissing) return;
     if (refundNeedsBank && !refundBankOptions.chosenOffered) return;
+    const moved = movedSince?.();
+    if (moved) return void toast.error(moved);
     setSubmitting(true);
     try {
       await requestApproval({
@@ -87,7 +95,7 @@ export function ApprovalRequestDialog({ target, onOpenChange }: { target: { rece
       setDisbursementMethod(undefined);
       setRefundBankAccountId("");
     } catch (error) {
-      toast.error(collectionActionErrorMessage(error, locale, t));
+      toast.error(debtActionErrorMessage(error, locale, t));
     } finally {
       setSubmitting(false);
     }
