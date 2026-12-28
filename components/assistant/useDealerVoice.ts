@@ -43,7 +43,7 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
       if (!alive.current) return;
       const controller = new AbortController();
       decoding.current = controller;
-      setNote(l("Preparing on-device speech… First use downloads about 102 MB.", "جارٍ تجهيز التعرّف على الصوت على جهازك… أول استخدام يحمّل حوالي ١٠٢ ميغابايت."));
+      setNote(l("Preparing on-device speech… First use downloads about 274 MB.", "جارٍ تجهيز التعرّف على الصوت على جهازك… أول استخدام يحمّل حوالي ٢٧٤ ميغابايت."));
       const transcript = await localTranscript(audio, captureLanguage.current, controller.signal, () => {
         if (alive.current) setNote(l("Transcribing on this device…", "جارٍ تحويل الصوت إلى نص على جهازك…"));
       });
