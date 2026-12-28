@@ -14,6 +14,8 @@ import { formatExactMinorAmount, moneyDisplayScale } from "@/lib/moneyDisplay";
 import { cn } from "@/lib/utils";
 
 type SupplierPaymentDetails = {
+  /** What `vehicleDesc` is where it is not a car: a balance from before the system has its title there. */
+  aboutLabel?: string;
   vehicleDesc: string;
   sourcedFromName: string;
   amountDue: number;
@@ -99,7 +101,7 @@ export function SupplierPaymentDialog({
             <dd className="min-w-0 font-bold"><bdi>{payable.sourcedFromName}</bdi></dd>
           </div>
           <div className="flex flex-wrap justify-between gap-x-4">
-            <dt className="text-muted-foreground">{t("Vehicle")}</dt>
+            <dt className="text-muted-foreground">{payable.aboutLabel ?? t("Vehicle")}</dt>
             <dd className="min-w-0 font-bold"><bdi>{payable.vehicleDesc}</bdi></dd>
           </div>
           <div className="flex flex-wrap items-baseline justify-between gap-x-4">

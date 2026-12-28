@@ -21,6 +21,8 @@ const sourcingDeskMessages = defineBilingualMessages({
   OrdHeadPay_two: ["[2 payments to suppliers are waiting]. The longest is to {supplier}: {amount}.", "[دفعتين للمورّدين ناطرين]، أقدمهم لـ{supplier}: {amount}."],
   OrdHeadPay_few: ["[{n} payments to suppliers are waiting]. The longest is to {supplier}: {amount}.", "[{n} دفعات للمورّدين ناطرين]، أقدمهم لـ{supplier}: {amount}."],
   OrdHeadPay_other: ["[{n} payments to suppliers are waiting]. The longest is to {supplier}: {amount}.", "[{n} دفعة للمورّدين ناطرين]، أقدمهم لـ{supplier}: {amount}."],
+  // A balance from before the system is not the price of a car.
+  OrdHeadPayOld: ["[{supplier} is waiting for {amount}], on an account from before the system.", "[{supplier} ناطر {amount}]، عن حساب من قبل النظام."],
   OrdHeadCustomer_one: ["[{customer} is waiting for the {car}], and it has not arrived.", "[{customer} ناطر {car}]، ولسا ما وصلت."],
   OrdHeadCustomer_two: ["[2 cars that customers want have not arrived]. The longest is the {car} for {customer}.", "[سيارتين لعملاء لسا ما وصلوا]، أقدمهم {car} لـ{customer}."],
   OrdHeadCustomer_few: ["[{n} cars that customers want have not arrived]. The longest is the {car} for {customer}.", "[{n} سيارات لعملاء لسا ما وصلوا]، أقدمهم {car} لـ{customer}."],
@@ -31,6 +33,8 @@ const sourcingDeskMessages = defineBilingualMessages({
   OrdHeadComing_other: ["[{n} cars have not arrived yet]. The longest is the {car}.", "[{n} سيارة لسا ما وصلوا]، أقدمهم {car}."],
   OrdHeadPart: ["[{amount} is still owed to {supplier}] for the {car}.", "[باقي {amount} لـ{supplier}] من ثمن {car}."],
   OrdHeadDispute: ["[The account with {supplier} is under dispute], for the {car}.", "[في خلاف على حساب {supplier}]، عن {car}."],
+  OrdHeadPartOld: ["[{amount} is still owed to {supplier}], on an account from before the system.", "[باقي {amount} لـ{supplier}]، عن حساب من قبل النظام."],
+  OrdHeadDisputeOld: ["[The account with {supplier} is under dispute]. It is from before the system.", "[في خلاف على حساب {supplier}]، والحساب من قبل النظام."],
   OrdHeadCost: ["[{supplier} still owes us {amount}].", "[باقي النا {amount} عند {supplier}]."],
   OrdHeadCalm: ["No car is late, and no supplier is waiting.", "ما في سيارة متأخرة، ولا مورّد ناطر."],
   OrdHeadWait: ["Nothing is waiting so far. We are checking the costs suppliers owe us.", "لهلأ ما في شي ناطر. عم نتأكد من المصاريف اللي على المورّدين."],
@@ -184,6 +188,7 @@ const sourcingDeskMessages = defineBilingualMessages({
   OrdCar: ["Car", "السيارة"],
 
   // Paying the supplier.
+  OrdAccount: ["Account", "الحساب"],
   OrdPayFirst: ["Pay the supplier first, then record it here. It is always the whole amount left.", "ادفع للمورّد بالأول، وبعدها سجّلها هون. بتتسجّل دايماً بكل الباقي."],
   OrdPayMoved: ["The amount changed to {amount}. Check it, then press again.", "المبلغ تغيّر وصار {amount}. تأكّد منه واضغط مرة ثانية."],
   OrdPayDone: ["The payment to the supplier is recorded.", "تسجّلت الدفعة للمورّد."],

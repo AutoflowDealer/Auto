@@ -11,7 +11,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { Lines } from "./ArrivalDialog";
 import { payStop, type Live } from "./lineStop";
 import { refusalText } from "./orderRefusals";
-import type { Account } from "./orderRows";
+import { isFromBefore, type Account } from "./orderRows";
 import { minorText, supplierText, type Said } from "./orderWords";
 import type { RetryKeys } from "./useRetryKeys";
 
@@ -62,6 +62,7 @@ export function PaySupplierDialog({ orgId, opened, live, said, retries, onClose 
   const account = live.line ?? opened;
   const supplier = supplierText(account, said);
   const isTaxAllowed = account.vatReclassAllowed === true;
+  const aboutLabel = t(isFromBefore(account) ? "OrdAccount" : "Vehicle");
   // Opened with no readable amount, the window shows the first one that comes. No amount was seen before it.
   if (seenMinor === null && account.settlementAmountMinor !== null) setSeenMinor(account.settlementAmountMinor);
 
@@ -69,7 +70,7 @@ export function PaySupplierDialog({ orgId, opened, live, said, retries, onClose 
     return (
       <WorkDialog
         title={t("ConfirmSupplierPayment")}
-        about={<Lines lines={[[t("SourceDealer"), supplier], [t("Vehicle"), account.vehicleDesc]]} />}
+        about={<Lines lines={[[t("SourceDealer"), supplier], [aboutLabel, account.vehicleDesc]]} />}
         onClose={onClose}
       >
         <p role="status" className="font-bold">{t(stop)}</p>
@@ -120,6 +121,7 @@ export function PaySupplierDialog({ orgId, opened, live, said, retries, onClose 
     <SupplierPaymentDialog
       open
       payable={{
+        aboutLabel,
         vehicleDesc: account.vehicleDesc,
         sourcedFromName: supplier,
         amountDue: account.amountDue,

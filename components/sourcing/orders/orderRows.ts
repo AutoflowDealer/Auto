@@ -43,6 +43,11 @@ export function orderRows(orders: readonly Order[]): OrderRow[] {
     .map((order) => ({ kind: "order", key: `order:${order._id}`, place: order.hasArrived ? "here" : "coming", order }));
 }
 
+/** A balance the dealership brought into the system. The server sends its title where another account has a car. */
+export const isFromBefore = ({ origin }: Account) => origin === "OPENING";
+/** Null where only the day it was written into the system is known: the account itself is older. */
+export const openedAtOf = (account: Account) => (isFromBefore(account) ? null : account.createdAt);
+
 const isDone = ({ status }: Account) => status === "PAID" || status === "CANCELLED";
 const doneAt = (account: Account) => account.paidAt ?? account.createdAt;
 
@@ -52,9 +57,12 @@ function payRank(account: Account): number {
   return standing === "NOT_YET_DUE" ? 2 : 1;
 }
 
+/** Those from before the system are older than all others. */
+const byAge = (a: Account, b: Account) => (openedAtOf(a) ?? 0) - (openedAtOf(b) ?? 0) || a.createdAt - b.createdAt;
+
 /** Open accounts that wait for a payment first, the oldest of them on top; finished ones newest first. */
 export function accountRows(accounts: readonly Account[]): AccountRow[] {
-  const open = accounts.filter((one) => !isDone(one)).sort((a, b) => payRank(a) - payRank(b) || a.createdAt - b.createdAt);
+  const open = accounts.filter((one) => !isDone(one)).sort((a, b) => payRank(a) - payRank(b) || byAge(a, b));
   const done = accounts.filter(isDone).sort((a, b) => doneAt(b) - doneAt(a));
   return [...open, ...done].map((account) => ({
     kind: "account",

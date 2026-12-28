@@ -2,7 +2,7 @@
 import { counted, dayAndMonth, type Wording } from "@/components/dashboard/showroom/wording";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { formatExactMinorAmount, formatMoneyDisplay, moneyDisplayLabel } from "@/lib/moneyDisplay";
-import { lateness, standingOf, totalsOf, type Account, type Amount, type Order, type OrderRow, type Row } from "./orderRows";
+import { lateness, openedAtOf, standingOf, totalsOf, type Account, type Amount, type Order, type OrderRow, type Row } from "./orderRows";
 
 /** The reader's language, the present, the dealership's own currency and its clock. */
 export type Said = Wording & Readonly<{ now: number; currency: string; timeZone: string }>;
@@ -101,7 +101,8 @@ function accountNote(account: Account, said: Said): string | null {
   if (standingOf(account) === "NOT_YET_DUE") {
     return account.paymentDueDate ? `${t("OrdFactDue")} ${dayText(said, account.paymentDueDate)}` : null;
   }
-  return interpolate(t("OrdFactListedFor"), { time: daysText(said, daysSince(said, account.createdAt)) });
+  const openedAt = openedAtOf(account);
+  return openedAt === null ? null : interpolate(t("OrdFactListedFor"), { time: daysText(said, daysSince(said, openedAt)) });
 }
 
 /** The line under the status: how long, or the day it was settled. */

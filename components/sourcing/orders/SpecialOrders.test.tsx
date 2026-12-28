@@ -6,7 +6,7 @@ import { describe, expect, test } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 
 import {
-  ACCOUNTS, COSTS, DAY, NOW, ORDERS, SETTINGS, account, accounts, buttons, cars, cost, costs, lineOf, may, mayNot, open, openLine, openPart, order,
+  ACCOUNTS, COSTS, DAY, NOW, ORDERS, SETTINGS, account, accounts, buttons, cars, cost, costs, dialog, lineOf, may, mayNot, open, openLine, openPart, order,
   orders, page, press, read, server, settle, top, words,
 } from "./ordersTestFixture";
 
@@ -216,6 +216,60 @@ describe("suppliers' accounts", () => {
     const links = async (name: string) => (await openLine(name)).getAllByRole("link").map((link) => link.getAttribute("href"));
     expect(await links("Toyota Camry")).toEqual(["/org-a/suppliers/sup1", "/org-a/sales?highlightId=s1", "/org-a/vehicles/v9"]);
     expect(await links("Old balance")).toEqual(["/org-a/suppliers/sup1"]);
+  });
+
+  // The server sends the title a person wrote in the car's place. This one reads like a car, and is not one.
+  const oldBalance = (more: object = {}) =>
+    account({
+      _id: "p0", origin: "OPENING", vehicleDesc: "2012 Kia Picanto", supplierId: "sup2", sourcedFromName: "Omar Autos", vehicleId: undefined,
+      saleId: undefined, vehicleVin: null, customerName: null, createdAt: NOW - DAY, ...more,
+    });
+
+  test.each([
+    ["en", "PENDING", "Omar Autos is waiting for 9,250.500 JOD, on an account from before the system."],
+    ["en", "PARTIALLY_PAID", "9,250.500 JOD is still owed to Omar Autos, on an account from before the system."],
+    ["en", "DISPUTED", "The account with Omar Autos is under dispute. It is from before the system."],
+    ["ar", "PENDING", "Omar Autos ناطر 9,250.500 د.أ، عن حساب من قبل النظام."],
+    ["ar", "PARTIALLY_PAID", "باقي 9,250.500 د.أ لـOmar Autos، عن حساب من قبل النظام."],
+    ["ar", "DISPUTED", "في خلاف على حساب Omar Autos، والحساب من قبل النظام."],
+  ] as const)("the top calls a balance from before the system by what it is, and by no car: %s %s", (locale, status, sentence) => {
+    server.locale = locale;
+    accounts(oldBalance({ status }));
+    open();
+    expect(top()).toContain(sentence);
+    expect(read(screen.getByRole("heading", { level: 2, name: (name) => name.includes("Omar Autos") }))).not.toContain("Picanto");
+  });
+
+  test("a balance from before the system has no drawing of a car and no day it was opened, and is the oldest", async () => {
+    accounts(account(), oldBalance());
+    open();
+    expect(top()).toContain("2 payments to suppliers are waiting. The longest is to Omar Autos");
+    // Its stored day is the day it was written into the system.
+    expect(top()).not.toContain("The account has been open for");
+    // One in the road at the top, one on the line below.
+    const drawings = (name: string) =>
+      [...document.querySelectorAll("li")].filter((line) => read(line).includes(name) && line.querySelector("svg[data-car]")).length;
+    expect(drawings("Toyota Camry")).toBe(2);
+    expect(drawings("Kia Picanto")).toBe(0);
+    const line = await openLine("Kia Picanto");
+    expect(read(lineOf("Kia Picanto"))).not.toMatch(/For .* day|Account opened/);
+
+    press(line, "Pay the supplier");
+    const about = (name: string) => read(dialog().getByText(name).closest("div"));
+    expect(about("2012 Kia Picanto")).toBe("Account2012 Kia Picanto");
+    press(dialog(), "Cancel");
+    press(await openLine("Toyota Camry"), "Pay the supplier");
+    expect(about("2020 Toyota Camry")).toBe("Vehicle2020 Toyota Camry");
+  });
+
+  test("the window names an account from before the system that can no longer be paid as an account", async () => {
+    accounts(oldBalance());
+    const view = open();
+    press(screen, "Pay Omar Autos");
+    accounts(oldBalance({ status: "PAID", paidAt: NOW }));
+    view.look();
+    expect(dialog().getByText(words.OrdNo_paid)).toBeTruthy();
+    expect(read(screen.getByRole("dialog"))).toContain("Account2012 Kia Picanto");
   });
 });
 

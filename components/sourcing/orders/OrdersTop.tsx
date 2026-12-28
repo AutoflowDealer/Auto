@@ -1,14 +1,14 @@
 "use client";
 import Link from "next/link";
 import { counted } from "@/components/dashboard/showroom/wording";
-import { CarShape, carShapeFor, type CarTone } from "@/components/page-kit/CarShape";
+import { CarShape, type CarTone } from "@/components/page-kit/CarShape";
 import { StatusPanel, withValues } from "@/components/page-kit/StatusPanel";
 import { mainButton, outlineButton, panel, skeletonBar } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
-import type { Ask, OrdersPage } from "./OrderRowItem";
-import { paidThisMonth, type AccountRow, type Row } from "./orderRows";
+import { RowMark, type Ask, type OrdersPage } from "./OrderRowItem";
+import { isFromBefore, openedAtOf, paidThisMonth, type Account, type AccountRow, type Row } from "./orderRows";
 import type { Next } from "./orderTop";
 import { customerOf, daysSince, daysText, minorText, supplierOf, supplierText, type Said } from "./orderWords";
 
@@ -29,17 +29,21 @@ type Told = Readonly<{
   who?: string;
 }>;
 
+/** The sentences for a balance from before the system leave the car out. */
+const accountValues = (account: Account, said: Said) => ({
+  supplier: supplierText(account, said),
+  amount: minorText(said, account.settlementAmountMinor, account.currency),
+  car: account.vehicleDesc,
+});
+
 function payTold({ row, count }: Extract<Next, { kind: "pay" }>, { said, canPay }: OrdersPage): Told {
   const { account } = row;
+  const openedAt = openedAtOf(account);
   return {
-    values: {
-      supplier: supplierText(account, said),
-      amount: minorText(said, account.settlementAmountMinor, account.currency),
-      car: account.vehicleDesc,
-    },
+    values: accountValues(account, said),
     turn: canPay ? "OrdTurnPay" : "OrdTurnPayOther",
-    sentence: counted(said, "OrdHeadPay", count),
-    since: interpolate(said.t("OrdPaySince"), { time: daysText(said, daysSince(said, account.createdAt)) }),
+    sentence: count === 1 && isFromBefore(account) ? said.t("OrdHeadPayOld") : counted(said, "OrdHeadPay", count),
+    since: openedAt === null ? undefined : interpolate(said.t("OrdPaySince"), { time: daysText(said, daysSince(said, openedAt)) }),
     button: canPay ? { text: "OrdPayName", ask: { kind: "pay", key: row.key } } : undefined,
     who: canPay ? undefined : "OrdPayOther",
   };
@@ -58,14 +62,11 @@ function comingTold({ row, count, forCustomer }: Extract<Next, { kind: "coming" 
 }
 
 function openTold({ row: { account } }: Extract<Next, { kind: "open" }>, { said }: OrdersPage): Told {
+  const sentence = account.status === "DISPUTED" ? "OrdHeadDispute" : "OrdHeadPart";
   return {
-    values: {
-      supplier: supplierText(account, said),
-      amount: minorText(said, account.settlementAmountMinor, account.currency),
-      car: account.vehicleDesc,
-    },
+    values: accountValues(account, said),
     turn: "OrdTurnOpen",
-    sentence: said.t(account.status === "DISPUTED" ? "OrdHeadDispute" : "OrdHeadPart"),
+    sentence: said.t(isFromBefore(account) ? `${sentence}Old` : sentence),
   };
 }
 
@@ -177,7 +178,7 @@ function RoadStop({ stop, said }: Readonly<{ stop: Stop; said: Said }>) {
             return (
               <li key={row.key} className="flex items-center gap-3">
                 <span aria-hidden className="w-12 shrink-0">
-                  <CarShape shape={carShapeFor({ make: "", model: car.vehicleDesc })} tone={tone} />
+                  <RowMark row={row} tone={tone} />
                 </span>
                 <span className="min-w-0 text-[0.9375rem] leading-snug">
                   <b className="block"><bdi>{car.vehicleDesc}</bdi></b>

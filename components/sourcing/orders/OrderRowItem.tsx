@@ -1,13 +1,13 @@
 "use client";
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, FileText } from "lucide-react";
 import { CarShape, carShapeFor, type CarTone } from "@/components/page-kit/CarShape";
 import { outlineButton } from "@/components/page-kit/styles";
 import type { Id } from "@/convex/_generated/dataModel";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
-import { canPayHere, priceOf, type Account, type AccountRow, type OrderRow, type Row } from "./orderRows";
+import { canPayHere, isFromBefore, openedAtOf, priceOf, type Account, type AccountRow, type OrderRow, type Row } from "./orderRows";
 import { aboutLine, customerOf, dayText, majorText, minorText, statusNote, statusOf, supplierOf, type Said, type Tone } from "./orderWords";
 
 /** What was pressed, and on which line. */
@@ -51,6 +51,13 @@ function amountOf(row: Row, said: Said): { text: string; of?: string; quiet?: bo
   return account.amountPaid ? { ...left, of: interpolate(t("OrdOf"), { amount: whole }) } : left;
 }
 
+/** The drawing beside a name: its car, or a paper for a balance from before the system, which is no car. */
+export function RowMark({ row, tone }: Readonly<{ row: Row; tone: CarTone }>) {
+  if (row.kind === "account" && isFromBefore(row.account)) return <FileText className="mx-auto size-6 text-muted-foreground" />;
+  const { vehicleDesc } = row.kind === "order" ? row.order : row.account;
+  return <CarShape shape={carShapeFor({ make: "", model: vehicleDesc })} tone={tone} />;
+}
+
 /** One car: who it is for, from whom, and where it stands. Opening it shows its facts and what can be done. */
 export function OrderRowItem({ row, page }: Readonly<{ row: Row; page: OrdersPage }>) {
   const { said } = page;
@@ -64,7 +71,7 @@ export function OrderRowItem({ row, page }: Readonly<{ row: Row; page: OrdersPag
       <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)} className="group/row">
         <summary className="flex min-h-16 cursor-pointer list-none items-center gap-3 rounded-lg px-1 py-3 focus-visible:outline-2 focus-visible:outline-(--show-accent-text) @min-[560px]:gap-5 [&::-webkit-details-marker]:hidden">
           <span aria-hidden className="w-10 shrink-0 @min-[560px]:w-13">
-            <CarShape shape={carShapeFor({ make: "", model: car.vehicleDesc })} tone={CAR_TONES[status.tone]} />
+            <RowMark row={row} tone={CAR_TONES[status.tone]} />
           </span>
           <span className="grid min-w-0 flex-1 items-center gap-x-4 gap-y-0.5 [overflow-wrap:anywhere] @min-[680px]:grid-cols-[minmax(0,1.4fr)_minmax(0,1.1fr)_minmax(7.5rem,auto)]">
             <span className="min-w-0">
@@ -182,6 +189,7 @@ function AccountOpened({ row, page }: Readonly<{ row: AccountRow; page: OrdersPa
   const { account } = row;
   const isOpen = row.place === "open";
   const isPayable = canPayHere(account);
+  const openedAt = openedAtOf(account);
   // A balance from before the system names no car and no sale.
   const saleId = account.origin === "OPENING" ? undefined : account.saleId;
   const vehicleId = account.origin === "OPENING" ? undefined : account.vehicleId;
@@ -195,7 +203,7 @@ function AccountOpened({ row, page }: Readonly<{ row: AccountRow; page: OrdersPa
           [t("OrdFactPaid"), isOpen && account.amountPaid ? majorText(said, account.amountPaid, account.currency) : null],
           [t("OrdFactLeft"), isOpen && minorText(said, account.settlementAmountMinor, account.currency)],
           [t("OrdFactDue"), isOpen && account.paymentDueDate ? dayText(said, account.paymentDueDate) : null],
-          [t("OrdFactOpened"), dayText(said, account.createdAt)],
+          [t("OrdFactOpened"), openedAt !== null && dayText(said, openedAt)],
           [t("OrdFactPaidOn"), account.status === "PAID" && account.paidAt ? dayText(said, account.paidAt) : null],
           [t("OrdFactHow"), paidHow(account, said)],
           [t("OrdFactBy"), account.status === "PAID" && named(account.paidByName)],
