@@ -14,7 +14,7 @@ export type SaveAnswer = string | null | false;
  * "Are you sure?", or a few fields. While it saves, the button is busy and the dialog stays. When the
  * server refuses, it says why here and what was typed stays. Closing it gives the keyboard back.
  */
-export function SettingsDialog({ title, name, about, note, ok, onSave, onClose, sayRefusal, afterRefusal, children }: Readonly<{
+export function SettingsDialog({ title, name, about, note, ok, onSave, onClose, sayRefusal, afterRefusal, over, children }: Readonly<{
   title: string;
   /** The row it is about, by its name. */
   name?: string;
@@ -29,6 +29,8 @@ export function SettingsDialog({ title, name, about, note, ok, onSave, onClose, 
   sayRefusal?: (error: unknown) => string;
   /** What else can be done once the server refused. `clear` takes the reason away. */
   afterRefusal?: (clear: () => void) => ReactNode;
+  /** What it is about is gone: see WorkDialog. */
+  over?: boolean;
   children?: ReactNode;
 }>) {
   const refusalWords = useRefusalWords();
@@ -38,6 +40,13 @@ export function SettingsDialog({ title, name, about, note, ok, onSave, onClose, 
   useEffect(() => {
     if (refused) reason.current?.focus();
   }, [refused]);
+  const stays = useRef(false);
+  useEffect(() => {
+    stays.current = !over;
+    return () => {
+      stays.current = false;
+    };
+  }, [over]);
   async function submit(): Promise<boolean> {
     setRefused(null);
     try {
@@ -45,12 +54,23 @@ export function SettingsDialog({ title, name, about, note, ok, onSave, onClose, 
       if (answer) toast.success(answer);
       return answer !== false;
     } catch (error) {
-      setRefused((sayRefusal ?? refusalWords)(error));
+      const words = (sayRefusal ?? refusalWords)(error);
+      setRefused(words);
+      // The dialog closed while the server was answering, or closes now: the reason is told outside it.
+      if (!stays.current) toast.error(words);
       return false;
     }
   }
   return (
-    <WorkDialog title={title} about={about ?? (name && <bdi className="font-bold">{name}</bdi>)} note={note} ok={ok} onSubmit={submit} onClose={onClose}>
+    <WorkDialog
+      title={title}
+      about={about ?? (name && <bdi className="font-bold">{name}</bdi>)}
+      note={note}
+      ok={ok}
+      onSubmit={submit}
+      onClose={onClose}
+      over={over}
+    >
       {children}
       {refused && (
         <p ref={reason} role="alert" tabIndex={-1} className="font-bold text-(--show-accent-text) outline-none sm:col-span-full">
