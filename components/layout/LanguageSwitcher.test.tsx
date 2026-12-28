@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { beforeAll, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { LanguageProvider, useLanguage } from "@/components/providers/LanguageProvider";
 import { LanguageSwitcher } from "./LanguageSwitcher";
@@ -165,6 +165,30 @@ test("a failure that was said is not said again by a new bar, and the next failu
   expect(said).toHaveBeenCalledTimes(2);
   said.mockRestore();
   logged.mockRestore();
+});
+
+// In a browser the menu fades out after a choice. jsdom has no animations, so
+// this gives the menu the two animation names its styles give it there.
+test("a press on the button while the menu still fades out opens it again", async () => {
+  const styles = window.getComputedStyle.bind(window);
+  const faded = vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+    const own = styles(element, pseudo);
+    if (element.getAttribute("role") !== "menu") return own;
+    return new Proxy(own, {
+      get: (target, key) =>
+        key === "animationName" ? (element.getAttribute("data-state") === "open" ? "enter" : "exit") : Reflect.get(target, key, target),
+    });
+  });
+  onTestFinished(() => faded.mockRestore());
+  const button = await show();
+  await pick(button, "English");
+  expect(screen.getByRole("menu").getAttribute("data-state")).toBe("closed");
+  await act(async () => void fireEvent.pointerDown(button, { button: 0, ctrlKey: false }));
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  expect(marked(screen.getByRole("menu"))).toEqual(["English"]);
+  // A press anywhere else still closes it.
+  await act(async () => void fireEvent.pointerDown(document.body, { button: 0, ctrlKey: false }));
+  expect(button.getAttribute("aria-expanded")).toBe("false");
 });
 
 test("the arrow keys move through the choices and Escape closes without choosing", async () => {
