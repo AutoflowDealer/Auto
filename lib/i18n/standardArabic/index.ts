@@ -53,6 +53,7 @@ import { shellStandard } from "./shell";
 import { socialDeskStandard } from "./socialDesk";
 import { socialInboxStandard } from "./socialInbox";
 import { socialSmartReplyStandard } from "./socialSmartReply";
+import { sourcingDeskStandard } from "./sourcingDesk";
 import { supplierNavigationStandard } from "./supplierNavigation";
 import { supplierPagesStandard } from "./supplierPages";
 import { suppliersStandard } from "./suppliers";
@@ -134,6 +135,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...socialDeskStandard,
   ...customerPageStandard,
   ...marketDeskStandard,
+  ...sourcingDeskStandard,
   // Defined in two domains. The one on screen has no standard text, because its
   // Arabic is formal already, so the other domain's text must not take its place.
   ImportCustomersDesc: customersAr.ImportCustomersDesc,
@@ -143,7 +145,8 @@ export const standardArabic: Readonly<Record<string, string>> = {
   Salesperson: salesRecordsAr.Salesperson,
   // 11 to 99 take the accusative (99 يومًا); 100 to 102, 200 to 202 and so on
   // the genitive (100 يوم), which is `_other` in the domain files. Jordanian
-  // says both alike, so the present texts have no `_many` to translate.
+  // says both alike, so the domain files of the texts below have no `_many`. A
+  // domain file that has one is translated in its own file, like sourcingDesk.
   BillPeople_many: "{n} شخصًا",
   BooksTodoCheques_many: "{n} شيكًا موعده خلال أسبوع",
   BooksWaiting_many: "{n} طلبًا ينتظر قرارك",

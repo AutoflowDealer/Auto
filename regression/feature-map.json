@@ -2170,6 +2170,7 @@
         "app/(dashboard)/[orgId]/sourcing/client.tsx",
         "components/sourcing/**",
         "convex/memberships.ts",
+        "convex/orgSettings.ts",
         "convex/organizations.ts",
         "convex/sourcingPayables.ts",
         "convex/supplierCostRecoveries.ts",
@@ -2234,6 +2235,16 @@
           "covers": "interaction",
           "file": "playwright/tests/supplier-identity.spec.ts",
           "testName": "supplier identity survives opening, consignment and payable payment in ar"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/sourcing/orders/OrderWindows.test.tsx",
+          "testName": "a payment sends exactly what it sent before"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/sourcing/orders/OrderWindows.test.tsx",
+          "testName": "a receipt starts with no method, is read over, then sent"
         },
         {
           "covers": "interaction",

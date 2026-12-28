@@ -4,7 +4,6 @@
   "sizeCeilings": {
     "app/(dashboard)/[orgId]/commissions/page.tsx": 1204,
     "app/(dashboard)/[orgId]/reports/page.tsx": 1349,
-    "app/(dashboard)/[orgId]/sourcing/client.tsx": 632,
     "app/dealer-site/[[...slug]]/page.tsx": 1227,
     "app/dealer-site/[[...slug]]/themes/avant-theme.tsx": 1313,
     "app/dealer-site/[[...slug]]/themes/kinetic-inventory.tsx": 840,
@@ -357,16 +356,6 @@
     {
       "rule": "components-no-convex-utils",
       "from": "components/sales/wizard/steps/Step4QuoteSuccess.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/sourcing/SupplierCostRecoveriesSection.tsx",
-      "to": "convex/utils/money"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/sourcing/SupplierCostRecoveriesSection.tsx",
       "to": "convex/utils/permissions"
     },
     {
