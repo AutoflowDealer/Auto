@@ -373,6 +373,41 @@ describe("the end of the page", () => {
       expect(line).toContain(part);
   });
 
+  describe("an amount is said to the last fils", () => {
+    const fils = recorded({ originalAmount: 400.5, outstandingAmount: 316.854 });
+    beforeEach(() => {
+      server.answers[RECORDED] = { results: [fils, recorded({ _id: "row-least", customerName: "Aida Nassar", outstandingAmount: 0.004 })], status: "Exhausted" };
+      server.answers["collections:listReceivablesDueBetween"] = [{ ...fils, dueDate: NOW }];
+      server.answers[DEBTS] = () => debtsOf([item({ outstandingAmount: 316.854 })]);
+    });
+
+    test.each([
+      ["with the settings as they are first stored", "en", () => {}, "JOD"],
+      ["in Arabic", "ar", () => {}, "د.أ"],
+      ["in another currency of three decimals", "en", () => (server.settings = { ...server.settings!, currency: "KWD", currencySymbol: "د.ك" }), "KWD"],
+      ["before any settings were stored, in the server's own default", "en", () => (server.settings = null), "JOD"],
+      ["without a currency, for a reader who may not see the settings", "en", () => (server.permissions = server.permissions.filter((one) => one !== "view:settings")), ""],
+    ])("%s", async (_case, locale, set, currency) => {
+      vi.stubGlobal("localStorage", { getItem: () => locale, setItem: vi.fn() });
+      set();
+      await openPart();
+      const said = (amount: string) => (currency ? `${amount} ${currency}` : amount);
+      const row = openRow(locale === "ar" ? "كل الديون المسجّلة" : "All recorded debts");
+      const amounts = (name: string) => [...debtIn(row, name).querySelectorAll(".text-end p")].map(words);
+      expect(amounts("Omar Khalil")).toEqual([said("316.854"), said(locale === "ar" ? "من أصل 400.500" : "of 400.500")]);
+      expect(amounts("Aida Nassar")[0]).toBe(said("0.004"));
+      const month = openRow(locale === "ar" ? "حسب الشهر" : "By month");
+      expect(words(month.querySelector(".text-end .font-semibold"))).toBe(said("316.854"));
+    });
+
+    test("a debt is the same figure in its person's row and among the recorded ones", async () => {
+      await openPart();
+      const figure = (line: HTMLElement) => words(line.querySelector(".text-end p"));
+      expect(figure(debtIn(openRow("Omar Khalil"), "Instalment"))).toBe("316.854 JOD");
+      expect(figure(debtIn(openRow("All recorded debts"), "Omar Khalil"))).toBe("316.854 JOD");
+    });
+  });
+
   test("the recorded debts still loading are not said to be none, and none is said by status", async () => {
     server.answers[RECORDED] = undefined;
     const { changed } = await openPart();

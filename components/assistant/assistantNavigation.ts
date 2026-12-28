@@ -1,4 +1,4 @@
-import { ACCOUNTING_GROUPS, DUES_PARTS } from "@/components/accounting/accountingParts";
+import { ACCOUNTING_GROUPS, DUES_PARTS, mayOpenRequests } from "@/components/accounting/accountingParts";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import { isNavItemVisible, mainNavigation, navLabelKey, settingsEntry, settingsNavigation } from "@/lib/navigation";
 
@@ -64,8 +64,7 @@ export function assistantNavigation(orgId: string, permissions: readonly string[
     for (const part of [...Object.values(ACCOUNTING_GROUPS).flat(), ...DUES_PARTS]) {
       // Both pending approval queues on this page require manage:finance.
       if (part === "manual" && !has("manage:finance")) continue;
-      // As its own page guard: those who decide the requests, and those who send them.
-      if (part === "collection-requests" && !has("approve:requests") && !has("manage:finance")) continue;
+      if (part === "collection-requests" && !mayOpenRequests(permissions)) continue;
       pages.push(localized("/accounting/" + part, "Books_" + part, part.replaceAll("-", " ")));
     }
   }

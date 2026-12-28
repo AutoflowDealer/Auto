@@ -173,6 +173,21 @@ test("what is settled on a page this person may not open is not said to need the
   ]);
 });
 
+test("a request about a debt has a link only for someone its own page lets in", () => {
+  const seen = (permissions: string[]) => {
+    state.answers["memberships:getMyMembership"] = { userId: "me", permissions };
+    feed([notice("money", "collection.approval_requested", { needsAction: true, link: "/org1/accounting" })]);
+    const { container, unmount } = render(<NotificationsPage />);
+    const row = container.querySelector("[data-notice]")!;
+    const shown = [row.querySelector("a")?.getAttribute("href") ?? null, row.textContent!.includes("Still waiting, on a page you do not have permission to open.")];
+    unmount();
+    return shown;
+  };
+  expect(seen(["view:finance"])).toEqual([null, true]);
+  expect(seen(["view:finance", "approve:requests"])).toEqual(["/org1/accounting/collection-requests", false]);
+  expect(seen(["view:finance", "manage:finance"])).toEqual(["/org1/accounting/collection-requests", false]);
+});
+
 test("how many need this person is an exact number only when all are listed", () => {
   const { unmount } = render(<NotificationsPage />);
   expect(group("1 needs you")).toBeTruthy();

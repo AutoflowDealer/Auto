@@ -71,8 +71,12 @@ type Args = Record<string, unknown>;
 export const TOTALS = "customerFacts:totals";
 export const DEBTS = "customerFacts:forCustomer";
 export const RECORDED = "collections:listReceivables";
+/** What a dealership has stored that never changed its settings (convex/orgSettings.ts). The symbol is not a currency code. */
+const SETTINGS = { currency: "JOD", currencySymbol: "د.أ", timezone: "Asia/Amman" };
 export const server = {
   permissions: ACCOUNTANT,
+  /** The stored settings, or null for a dealership that stored none. */
+  settings: SETTINGS as typeof SETTINGS | null,
   /** What each read answers: a value, an Error it fails with, undefined while it is read, or a function of what was asked. */
   answers: {} as Record<string, unknown>,
   /** Every read that was asked for, with what it was asked. */
@@ -112,7 +116,7 @@ export async function convexReact() {
   const read = (ref: never, args: Args) => {
     const name = getFunctionName(ref);
     if (name === "memberships:getMyMembership") return { userId: "me", isSystemOwnerRole: false, permissions: server.permissions };
-    if (name === "orgSettings:get") return server.permissions.includes("view:settings") ? { currencySymbol: "JOD", timezone: "Asia/Amman" } : null;
+    if (name === "orgSettings:get") return server.permissions.includes("view:settings") ? server.settings : null;
     return name in server.answers ? answer(name, args) : (shell[name] ?? null);
   };
   return {
@@ -139,6 +143,7 @@ export async function convexReact() {
 /** A usual day: two people late, two not, and one person's debts for whoever is opened. */
 export function usualDay() {
   server.permissions = ACCOUNTANT;
+  server.settings = SETTINGS;
   server.asked = [];
   server.sent = [];
   server.command.mockReset().mockResolvedValue("done");

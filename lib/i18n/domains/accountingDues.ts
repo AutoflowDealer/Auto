@@ -38,6 +38,8 @@ const accountingDuesMessages = defineBilingualMessages({
     "We could not read every debt. Any amount here may be more, and somebody may be late without showing here.",
     "ما قدرنا نقرأ كل الديون. أي مبلغ هون ممكن يكون أكثر، وممكن حدا متأخر وما بيّن هون.",
   ],
+  // In the place of "nobody is late", while a newer answer is on its way
+  DuesAgain: ["Reading it again now", "عم نقرأها من جديد"],
   DuesStart: ["Start with {name}", "ابدأ بـ {name}"],
   DuesBarLate: ["Late", "متأخرة"],
   DuesBarNext: ["Not late yet", "لسا موعدها"],
@@ -105,9 +107,15 @@ const accountingDuesMessages = defineBilingualMessages({
     "This debt belongs to a sale, so it is paid from its deal. Nothing was recorded.",
     "هالدين تابع لبيعة، فبيندفع من صفقتها. ما تسجّل شي.",
   ],
+  // A payment that was sent and may be recorded: nothing was heard back, or sending it again was refused
+  DuesPaidUnheard: [
+    "We did not hear back about this payment, so it may already be recorded. Send the same one again: it is never recorded twice.",
+    "ما وصلنا جواب عن هالدفعة، فممكن تكون تسجّلت. ابعت نفس الدفعة كمان مرة: ما بتتسجّل مرتين.",
+  ],
+  DuesSendAgain: ["Send the same payment again", "ابعت نفس الدفعة كمان مرة"],
   DuesPaidBefore: [
-    "A payment for this debt was sent before with other details, and it may already be recorded. Check the payments of this debt before you record another.",
-    "انبعتت قبل هيك دفعة على هالدين بتفاصيل ثانية، وممكن تكون تسجّلت. راجع دفعات هالدين قبل ما تسجّل دفعة ثانية.",
+    "An earlier payment for this debt was sent, and it may already be recorded. Check the payments of this debt before you record another.",
+    "انبعتت قبل هيك دفعة على هالدين، وممكن تكون تسجّلت. راجع دفعات هالدين قبل ما تسجّل دفعة ثانية.",
   ],
   DuesRefusedMore: [
     "The amount is more than what is left on this debt. Nothing was recorded.",

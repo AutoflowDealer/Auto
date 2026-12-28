@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { outlineButton } from "@/components/page-kit/styles";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
@@ -18,14 +18,17 @@ export function openRow(place: Element | null) {
   row.querySelector("summary")?.focus();
 }
 
-/** Of a total read in part, nobody who was not seen late can be called on time: a late debt may lie past the read. */
-const wordOf = (one: Show, whole: boolean) => (one === "next" && !whole ? "unknown" : one);
+/**
+ * Of a total read in part, nobody who was not seen late can be called on time: a late debt may lie past the read. Nor
+ * while a newer answer is on its way: they may have become late since.
+ */
+const wordOf = (one: Show, sure: boolean) => (one === "next" && !sure ? "unknown" : one);
 
-function Tools({ show, onShow, bothGroups, whole, typed, onType, said: { t } }: Readonly<{
+function Tools({ show, onShow, bothGroups, sure, typed, onType, said: { t } }: Readonly<{
   show: Show;
   onShow: (show: Show) => void;
   bothGroups: boolean;
-  whole: boolean;
+  sure: boolean;
   typed: string;
   onType: (typed: string) => void;
   said: Said;
@@ -61,7 +64,7 @@ function Tools({ show, onShow, bothGroups, whole, typed, onType, said: { t } }: 
         <div role="group" aria-label={t("FolkFilter")} className="flex flex-wrap gap-2">
           {(["all", ...GROUPS] as const).map((one) => (
             <button key={one} type="button" aria-pressed={show === one} onClick={() => onShow(one)} className={cn(outlineButton, pressed, "px-4")}>
-              {t(`DuesShow_${wordOf(one, whole)}`)}
+              {t(`DuesShow_${wordOf(one, sure)}`)}
             </button>
           ))}
         </div>
@@ -73,8 +76,10 @@ function Tools({ show, onShow, bothGroups, whole, typed, onType, said: { t } }: 
 export type Choice = Readonly<{ show: Show; typed: string }>;
 
 /** Everyone the total names, late first, as the filter and the search keep them. */
-export function People({ owing, choice: { show, typed }, onChoice, onOpenAll, ...shared }: PersonShared & Readonly<{
+export function People({ owing, asking, choice: { show, typed }, onChoice, onOpenAll, ...shared }: PersonShared & Readonly<{
   owing: Owing;
+  /** A newer answer is on its way. */
+  asking: boolean;
   choice: Choice;
   onChoice: (choice: Choice) => void;
   onOpenAll: () => void;
@@ -82,6 +87,9 @@ export function People({ owing, choice: { show, typed }, onChoice, onOpenAll, ..
   const { said } = shared;
   const { t } = said;
   const { top, customers, complete } = owing;
+  const sure = complete && !asking;
+  // Once somebody searched, the field stays: a live update that leaves one person must not take it away with their words in it.
+  const [searched, setSearched] = useState(typed !== "");
 
   const bothGroups = new Set(top.map(groupOf)).size > 1;
   // Without two groups there are no filter buttons, and so no way back from a filter that keeps nobody.
@@ -98,15 +106,18 @@ export function People({ owing, choice: { show, typed }, onChoice, onOpenAll, ..
           </button>
         </div>
       )}
-      {top.length > 1 && (
+      {(top.length > 1 || searched) && (
         <Tools
           show={kept}
           bothGroups={bothGroups}
-          whole={complete}
+          sure={sure}
           typed={typed}
           said={said}
           onShow={(next) => onChoice({ show: next, typed })}
-          onType={(next) => onChoice({ show: kept, typed: next })}
+          onType={(next) => {
+            setSearched(true);
+            onChoice({ show: kept, typed: next });
+          }}
         />
       )}
       <p role="status" className="empty:hidden">
@@ -119,7 +130,7 @@ export function People({ owing, choice: { show, typed }, onChoice, onOpenAll, ..
           <section key={group} aria-labelledby={`dues-${group}`}>
             <div className="mb-2.5 flex flex-wrap items-baseline gap-x-3">
               <h2 id={`dues-${group}`} className="text-[1.1875rem] font-extrabold leading-snug">
-                {t(`DuesGroup_${wordOf(group, complete)}`)}
+                {t(`DuesGroup_${wordOf(group, sure)}`)}
               </h2>
               {complete && people.length > 1 && <p className={line}>{t(`DuesGroup_${group}_order`)}</p>}
             </div>

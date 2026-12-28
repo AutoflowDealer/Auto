@@ -6,7 +6,6 @@ import { format, startOfMonth, endOfMonth } from "date-fns";
 import { api } from "@/convex/_generated/api";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { useCurrencyFormatter } from "@/hooks/useCurrencyFormatter";
 import { buttonVariants } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { formatCollectionDate } from "@/lib/collectionDateFormat";
@@ -18,10 +17,10 @@ function dayKey(value: number): string {
   return format(new Date(value), "yyyy-MM-dd");
 }
 
-export function InstallmentCalendar() {
+/** `money`: an amount in words, as the page around it says its amounts. */
+export function InstallmentCalendar({ money }: Readonly<{ money: (amount: number) => string }>) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
-  const formatCurrency = useCurrencyFormatter();
   const [month, setMonth] = useState(() => new Date());
   const [selectedDay, setSelectedDay] = useState<Date | undefined>(new Date());
 
@@ -105,7 +104,7 @@ export function InstallmentCalendar() {
                   <div className="text-xs text-muted-foreground">{row.vehicleLabel || row.title}</div>
                 </div>
                 <div className="text-end">
-                  <div className="font-semibold">{formatCurrency(row.outstandingAmount)}</div>
+                  <div className="font-semibold">{money(row.outstandingAmount)}</div>
                   <div className="mt-1"><StatusBadge status={row.status} /></div>
                 </div>
               </div>

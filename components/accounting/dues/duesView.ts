@@ -18,6 +18,10 @@ export const money = ({ currency, locale }: Said, amount: number) =>
   `\u2068${currency ? formatMoneyDisplay(amount, currency, locale) : formatMoneyAmount(amount, "", 3)}\u2069`;
 export const atLeast = (said: Said, amount: number) => interpolate(said.t("BooksAtLeast"), { amount: money(said, amount) });
 
+/** What is left on a debt now: the figure, and its words. */
+export type Left = Readonly<{ amount: number; words: string }>;
+export const NOTHING_LEFT: Left = { amount: 0, words: "" };
+
 type Shown = Readonly<{
   sentence: string;
   values: Record<string, string>;
@@ -30,7 +34,7 @@ export type DuesView = Shown &
   (
     | { state: "loading" | "none" }
     | { state: "unread"; retry?: () => void }
-    | { state: "owed"; owing: Owing }
+    | { state: "owed"; owing: Owing; /** A newer answer is on its way. */ asking: boolean }
   );
 
 /** How many are late. The people are given with the most late first, so once one is not, all who are late were seen. */
@@ -49,8 +53,10 @@ function owedSentence(said: Said, { amount, late, complete }: Owing): Pick<Shown
 
 export function duesView(read: DuesRead<Totals>, said: Said): DuesView {
   const { t } = said;
-  if (read.state === "loading") return { state: "loading", sentence: t("DuesReading"), values: {}, calm: false };
+  const loading: DuesView = { state: "loading", sentence: t("DuesReading"), values: {}, calm: false };
+  if (read.state === "loading") return loading;
   const owing = read.state === "ready" ? read.data.owing : undefined;
+  const asking = read.state === "ready" && read.asking;
   // Refused, failed, or a part of nothing: "at least nothing" is not a figure.
   if (!owing || (owing.amount <= 0 && !owing.complete))
     return {
@@ -61,14 +67,17 @@ export function duesView(read: DuesRead<Totals>, said: Said): DuesView {
       note: t("DuesUnreadNote"),
       retry: read.state === "failed" ? read.retry : undefined,
     };
+  // The kept answer is not the last word while a newer one is on its way: neither "nothing" nor "nobody is late".
+  if (owing.amount <= 0 && asking) return loading;
   if (owing.amount <= 0) return { state: "none", sentence: t("DuesNone"), values: {}, turn: t("DuesCalm"), calm: true, note: t("DuesNoneNote") };
-  const calm = owing.complete && owing.late <= 0;
+  const onTime = owing.complete && owing.late <= 0;
   return {
     state: "owed",
     owing,
+    asking,
     ...owedSentence(said, owing),
-    turn: owing.late > 0 ? latePeople(said, owing) : calm ? t("DuesCalm") : undefined,
-    calm,
+    turn: owing.late > 0 ? latePeople(said, owing) : onTime ? t(asking ? "DuesAgain" : "DuesCalm") : undefined,
+    calm: onTime && !asking,
     note: owing.complete ? undefined : t("DuesPartNote"),
   };
 }
