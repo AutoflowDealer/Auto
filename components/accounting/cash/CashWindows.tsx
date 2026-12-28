@@ -17,6 +17,7 @@ import { DateField, Refusal } from "../page/DateField";
 import { minorMoney } from "../page/minorMoney";
 import { dayText, type Said } from "../page/said";
 import { useOwnCurrency } from "../page/useOwnCurrency";
+import { useTypedAmount, type TypedAmount } from "../page/useTypedAmount";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
 import { offerMoney } from "./Openings";
 import type { BankName } from "./Places";
@@ -47,13 +48,13 @@ type Bank = Readonly<{
   iban: string;
   /** Null until someone types one: the dealership's own. */
   currency: string | null;
-  balance: string;
+  balance: TypedAmount;
   day: string;
   target: "yes" | "no";
   notes: string;
 }>;
 const newBank = (): Bank => ({
-  name: "", bankName: "", accountNumber: "", iban: "", currency: null, balance: "0", day: todayDateInput(), target: "no", notes: "",
+  name: "", bankName: "", accountNumber: "", iban: "", currency: null, balance: { text: "0" }, day: todayDateInput(), target: "no", notes: "",
 });
 
 /** The balance on the statement, which may be below zero. Null when it is not an amount in that currency. */
@@ -72,15 +73,18 @@ function AddBank({ orgId, said: { t }, form, onForm, onClose }: Omit<Shared, "re
   const [tried, setTried] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const currency = (form.currency ?? own).trim().toUpperCase();
-  const minor = statementMinor(form.balance, currency);
+  const minor = statementMinor(form.balance.text, currency);
   const day = dateInputToUtcMs(form.day);
   const goodCurrency = /^[A-Z]{3}$/.test(currency);
   const change = (part: Partial<Bank>) => onForm({ ...form, ...part });
+  // A currency that somebody wrote does not change under the balance.
+  const filledIn = form.currency === null && own ? own : null;
+  const { write, stands, changed } = useTypedAmount(t, form.balance, (balance) => change({ balance }), filledIn);
 
   async function add(): Promise<boolean> {
     setTried(true);
     setRefusal(null);
-    if (!form.name.trim() || !goodCurrency || minor === null || !Number.isSafeInteger(day)) return false;
+    if (!stands() || !form.name.trim() || !goodCurrency || minor === null || !Number.isSafeInteger(day)) return false;
     try {
       await create({
         orgId,
@@ -134,8 +138,8 @@ function AddBank({ orgId, said: { t }, form, onForm, onClose }: Omit<Shared, "re
         label={t("CashPageStatement")}
         hint={t("CashPageStatementHint")}
         error={tried && goodCurrency && minor === null ? t("BankStatementAmountInvalid") : undefined}
-        value={form.balance}
-        onChange={(balance) => change({ balance })}
+        value={form.balance.text}
+        onChange={write}
       />
       <ChoiceField
         wide
@@ -145,7 +149,7 @@ function AddBank({ orgId, said: { t }, form, onForm, onClose }: Omit<Shared, "re
         options={[["no", t("CashPageNo")], ["yes", t("CashPageYes")]]}
       />
       <NoteField optional label={t("CashPageNotes")} value={form.notes} onChange={(notes) => change({ notes })} />
-      <Refusal>{refusal}</Refusal>
+      <Refusal>{changed ?? refusal}</Refusal>
     </WorkDialog>
   );
 }

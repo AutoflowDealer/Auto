@@ -19,6 +19,7 @@ import { Fact, facts, MinorAmount } from "../page/MoneyLine";
 import { minorMoney } from "../page/minorMoney";
 import type { Said } from "../page/said";
 import { useOwnCurrency } from "../page/useOwnCurrency";
+import { useTypedAmount, type TypedAmount } from "../page/useTypedAmount";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
 import { canOpen, counted, moment } from "./drawerView";
 import type { DrawerReads, Session } from "./useDrawerReads";
@@ -32,6 +33,7 @@ type Shared = Readonly<{
 }>;
 type OfBox = Shared & Readonly<{ session: Session }>;
 type Typed = Readonly<{ typed: string; onTyped: (typed: string) => void }>;
+const NO_FLOAT: TypedAmount = { text: "" };
 
 /** Whether the box is still where its window found it. While the boxes cannot be read, the server decides. */
 function stands(sessions: DrawerReads["sessions"], { _id, status }: Session): boolean {
@@ -67,21 +69,26 @@ const about = (said: Said, { openedAt }: Session) => (
   <p className="text-[0.9375rem] text-muted-foreground">{interpolate(said.t("BoxOpenedOn"), { when: moment(said, openedAt) })}</p>
 );
 
-function OpenBox({ orgId, said, sessions, onClose, typed, onTyped }: Shared & Typed) {
+type Opening = Shared & Readonly<{ float: TypedAmount; onFloat: (float: TypedAmount) => void }>;
+
+/** Reads the currency while this window is open only. */
+const OpenBox = (props: Opening) => <OpenBoxIn {...props} own={useOwnCurrency(props.orgId)} />;
+
+function OpenBoxIn({ orgId, said, sessions, onClose, float, onFloat, own }: Opening & Readonly<{ own: Read<string> }>) {
   const { t } = said;
   const openBox = useMutation(api.cashDrawer.open);
-  const own = useOwnCurrency(orgId);
   // Without it an amount cannot be put in its minor units, so nothing is sent.
   const currency = own.state === "ready" ? own.data : null;
   const [tried, setTried] = useState(false);
   const { refusal, send } = useSending(t);
-  const minor = currency === null ? null : parseKnownCurrencyMinor(typed, currency);
+  const { write, stands: amountStands, changed } = useTypedAmount(t, float, onFloat, currency);
+  const minor = currency === null ? null : parseKnownCurrencyMinor(float.text, currency);
   async function submit() {
     setTried(true);
-    if (minor === null) return false;
+    if (!amountStands() || minor === null) return false;
     const stillStands = sessions.state !== "ready" || canOpen(sessions.data);
     const sent = await send(stillStands, () => openBox({ orgId, openingFloatMinor: minor }), "CashDrawerOpened");
-    if (sent) onTyped("");
+    if (sent) onFloat(NO_FLOAT);
     return sent;
   }
   return (
@@ -92,12 +99,12 @@ function OpenBox({ orgId, said, sessions, onClose, typed, onTyped }: Shared & Ty
         label={t("BoxOpenAmount")}
         hint={t("BoxOpenHint")}
         error={tried && currency !== null && minor === null ? t("BoxNeedAmount") : undefined}
-        value={typed}
-        onChange={onTyped}
+        value={float.text}
+        onChange={write}
       />
       {currency !== null && minor !== null && <Effect>{interpolate(t("BoxOpenReview"), { amount: minorMoney(said, { minor, currency }) })}</Effect>}
       {own.state === "loading" && <p role="status" className="font-bold text-(--show-amber-text) sm:col-span-full">{t("BoxReadsCurrency")}</p>}
-      <Refusal>{own.state === "failed" || own.state === "off" ? t("BoxNoCurrency") : refusal}</Refusal>
+      <Refusal>{own.state === "failed" || own.state === "off" ? t("BoxNoCurrency") : changed ?? refusal}</Refusal>
     </WorkDialog>
   );
 }
@@ -301,13 +308,13 @@ export function DrawerWindows({ opened, onClose, banks, onRetryBanks, ...rest }:
   onRetryBanks: () => void;
 }>) {
   const command = useCommandIdentity();
-  const [float, setFloat] = useState("");
+  const [float, setFloat] = useState(NO_FLOAT);
   const [counts, setCounts] = useState<Readonly<Record<string, string>>>({});
   const [moves, setMoves] = useState<Readonly<Record<string, Move>>>({});
   if (!opened) return null;
   // The window this was drawn for: a save that ends late does not close the one opened since.
   const shared: Shared = { ...rest, onClose: () => onClose(opened) };
-  if (opened.kind === "open") return <OpenBox {...shared} typed={float} onTyped={setFloat} />;
+  if (opened.kind === "open") return <OpenBox {...shared} float={float} onFloat={setFloat} />;
   const { kind, session } = opened;
   const { _id: id } = session;
   switch (kind) {

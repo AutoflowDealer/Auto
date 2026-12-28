@@ -144,6 +144,39 @@ describe("a new bank's currency, for someone who may not read the settings", () 
     expect((within(dialog).getByLabelText(/^Currency/) as HTMLInputElement).value).toBe("");
     expect(server.sent).toEqual([]);
   });
+
+  /** A window filled in under one currency, and the dealership's currency changed before the press. */
+  const changedMeanwhile = async (before: string, now: string, own?: string) => {
+    server.permissions = BOOKKEEPER;
+    server.answers[OWN_CURRENCY] = before;
+    const view = await openPart();
+    const dialog = await openWindow(document.querySelector("main")!, "Add a bank account");
+    type(dialog, /Account name/, "Receiving bank");
+    // Key by key: the same letters at once over the ones that stand there would not be a change.
+    for (const written of own ? ["", own] : []) type(dialog, /^Currency/, written);
+    type(dialog, /^Balance/, "12.34");
+    view.changed(() => { server.answers[OWN_CURRENCY] = now; });
+    press(dialog, "Add it");
+    return dialog;
+  };
+  test.each([["USD", "JOD", 12_340], ["JOD", "USD", 1_234]])(
+    "that changes from %s to %s under a written balance is sent only after a second press",
+    async (before, now, openingBalanceMinor) => {
+      const dialog = await changedMeanwhile(before, now);
+      await waitFor(() => expect(words(dialog)).toContain(
+        `The dealership's currency was ${before} when you wrote the amount, and it is ${now} now. Nothing was sent.`));
+      expect((within(dialog).getByLabelText(/^Currency/) as HTMLInputElement).value).toBe(now);
+      expect(server.sent).toEqual([]);
+      press(dialog, "Add it");
+      await windowGone();
+      expect(sentTo("bankAccounts:create")).toMatchObject([{ currency: now, openingBalanceMinor }]);
+    },
+  );
+  test("does not touch a currency that somebody wrote", async () => {
+    await changedMeanwhile("USD", "JOD", "USD");
+    await windowGone();
+    expect(sentTo("bankAccounts:create")).toMatchObject([{ currency: "USD", openingBalanceMinor: 1_234 }]);
+  });
 });
 
 test("the keyboard keeps its place when the button for older transfers goes", async () => {

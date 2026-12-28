@@ -162,6 +162,11 @@ const accountingCashMessages = defineBilingualMessages({
     "We could not read the dealership's currency. Write the currency of this account.",
     "ما قدرنا نقرأ عملة المعرض. اكتب عملة هالحساب.",
   ],
+  // Also in the window that opens the box.
+  CashPageCurrencyChanged: [
+    "The dealership's currency was {before} when you wrote the amount, and it is {now} now. Nothing was sent. Check the amount, then press again.",
+    "عملة المعرض كانت {before} لما كتبت المبلغ، وهلأ صارت {now}. ما انبعت إشي. راجع المبلغ واضغط كمان مرة.",
+  ],
   CashPageStatement: ["Balance on the last statement", "الرصيد حسب آخر كشف"],
   CashPageStatementHint: [
     "In the account's currency. If the account is overdrawn, put a minus sign before the number.",
