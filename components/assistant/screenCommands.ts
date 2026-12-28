@@ -1,6 +1,7 @@
 import { preparedTransaction, registeredFinancialButton } from "./financialReview";
 import type { PageAccess } from "./assistantNavigation";
 import { normalized, ttl, pageSize, visible, label, protectedField, ownerOf, decisionTerms, writable, describe, page, type Page, snapshot } from "./screenContext";
+import { wordingFor } from "./standardWording";
 export { activeSurface } from "./screenContext";
 export type ScreenList = {
   scope: HTMLElement;
@@ -30,8 +31,8 @@ export type ScreenReply = {
 function same(p: Page, previous: { scope: HTMLElement; signature: string; expires: number }) {
   return previous.expires > Date.now() && previous.scope === p.scope && previous.signature === snapshot(p);
 }
-export function screenCommand(message: string, access: PageAccess, ar: boolean, listing?: ScreenList): ScreenReply {
-  const l = (en: string, arabic: string) => (ar ? arabic : en);
+export function screenCommand(message: string, access: PageAccess, ar: boolean, listing?: ScreenList, standard = false): ScreenReply {
+  const l = wordingFor(ar, standard);
   const p = page(access);
   const stale = {
     text: l("List the controls again on the current page.", "اعرض عناصر الصفحة من جديد."),
