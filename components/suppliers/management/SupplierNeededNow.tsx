@@ -7,7 +7,6 @@ import { isLate, KIND_KEY, type StatementRow, type StatementSide, type SupplierS
 import { dueDayText, minorText } from "./supplierMoney";
 
 const SENTENCE = "supplier-now";
-type Total = StatementSide["totals"][number];
 type Shown = Readonly<{ statement: SupplierStatementData; said: Wording; today: string; mayPay: boolean; onPay: (row: StatementRow) => void }>;
 
 const byDay = (row: StatementRow) => `${isLate(row) ? 0 : 1}${row.dueDate ?? "9999"}`;
@@ -21,25 +20,36 @@ export const payableRows = ({ payable }: SupplierStatementData) => (payable.comp
 
 function WeOwe({ statement: { payable }, said, today, mayPay, onPay, first }: Shown & Readonly<{ first: StatementRow }>) {
   const { t, locale } = said;
-  const mine = payable.totals.find(({ currency }) => currency === first.currency);
-  const late: Total | undefined = mine && mine.overdueMinor > 0 ? mine : payable.totals.find(({ overdueMinor }) => overdueMinor > 0);
-  const total = late ?? mine;
-  const amount = minorText(late ? late.overdueMinor : (mine?.grossMinor ?? first.outstandingMinor), total?.currency ?? first.currency, locale);
+  // The server's totals include what is in dispute, so what can be paid is added up from its own rows, read whole.
+  const mayBePaid = payable.rows.filter((row) => !inDispute(row));
+  const mine = mayBePaid.filter(({ currency }) => currency === first.currency);
+  // `first` is a late one whenever any that can be paid is late.
+  const late = isLate(first);
+  const meant = late ? mine.filter(isLate) : mine;
+  const amount = minorText(meant.reduce((sum, row) => sum + row.outstandingMinor, 0), first.currency, locale);
   // Days and a due day are said only where they are true of the whole amount in the sentence.
-  const lateRows = payable.rows.filter((row) => row.currency === late?.currency && isLate(row));
-  const days = lateRows.length > 0 && lateRows.every(({ daysOverdue }) => daysOverdue === lateRows[0].daysOverdue) ? lateRows[0].daysOverdue : null;
-  const alone = payable.rows.filter(({ currency }) => currency === first.currency).length === 1;
-  const places = { amount: "{amount}" };
+  const days = meant.every(({ daysOverdue }) => daysOverdue === first.daysOverdue) ? first.daysOverdue : null;
+  const undated = mine.filter(({ daysOverdue }) => daysOverdue === null).length;
+  // An amount without a recorded due date is not known to be on time.
+  const onTime = payable.rows.every(({ daysOverdue }) => daysOverdue !== null && daysOverdue <= 0);
+  const owe = t(mine.length === 1 && first.dueDate ? "SupOneOweBy" : "SupOneOwe");
+  const inOrder = mayBePaid.every(({ daysOverdue }) => daysOverdue !== null);
   const sentence = late
-    ? days === null ? t("SupOneLate") : counted(said, "SupOneLateDays", days, places)
-    : t(alone && first.dueDate ? "SupOneOweBy" : "SupOneOwe");
+    ? days === null ? t("SupOneLate") : counted(said, "SupOneLateDays", days, { amount: "{amount}" })
+    : onTime ? `${t("SupNotLate")} ${owe}` : owe;
   return (
     <StatusPanel
       id={SENTENCE}
-      turn={t(late ? "SupTurn" : "SupTurnNext")}
+      turn={late ? t("SupTurn") : inOrder && t("SupTurnNext")}
       sentence={sentence}
       values={{ amount, ...(first.dueDate && { date: dueDayText(first.dueDate, today, locale) }) }}
     >
+      {!late && undated > 0 && <p className="mb-4 text-muted-foreground">{t(undated === mine.length ? "SupNoDay" : "SupSomeNoDay")}</p>}
+      {payable.totals.filter(({ disputedMinor }) => disputedMinor > 0).map(({ currency, disputedMinor }) => (
+        <p key={currency} className="mb-4 font-bold">
+          {interpolate(t("SupAlsoDispute"), { amount: minorText(disputedMinor, currency, locale) })}
+        </p>
+      ))}
       {mayPay ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
           <button type="button" onClick={() => onPay(first)} className={cn(mainButton, "max-sm:w-full")}>

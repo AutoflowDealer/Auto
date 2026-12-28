@@ -69,15 +69,24 @@ function WhomWeOwe({ said, orgId, accounts }: Readonly<{ said: Wording; orgId: s
       </StatusPanel>
     );
   }
-  const { row, side } = lead;
+  const { row, side, inOrder, suppliers } = lead;
   const late = side.lateMinor > 0;
+  // Nobody is late for certain, and a due day is missing: naming one supplier would say that they come first.
+  if (!late && !inOrder && suppliers > 1) {
+    return (
+      <StatusPanel id={SENTENCE} sentence={counted(said, "SupLeadMany", suppliers)}>
+        <p className="mb-4 text-muted-foreground">{t("SupNoOrder")}</p>
+        <HowFar said={said} accounts={accounts} />
+      </StatusPanel>
+    );
+  }
   const sentence = late
     ? side.daysLate === null ? t("SupLeadLate") : counted(said, "SupLeadLateDays", side.daysLate, { name: "{name}", amount: "{amount}" })
     : t(side.dueDay ? "SupLeadOweBy" : "SupLeadOwe");
   return (
     <StatusPanel
       id={SENTENCE}
-      turn={t(late ? "SupTurn" : "SupTurnNext")}
+      turn={late ? t("SupTurn") : inOrder && t("SupTurnNext")}
       sentence={sentence}
       values={{
         name: row.supplier,
@@ -85,6 +94,9 @@ function WhomWeOwe({ said, orgId, accounts }: Readonly<{ said: Wording; orgId: s
         ...(side.dueDay && { date: dueDayText(side.dueDay, accounts.today, locale) }),
       }}
     >
+      {side.disputedMinor > 0 && (
+        <p className="mb-4 font-bold">{interpolate(t("SupInDispute"), { amount: minorText(side.disputedMinor, side.currency, locale) })}</p>
+      )}
       <Link prefetch={false} href={supplierHref(orgId, row.supplierId)} className={cn(mainButton, "mb-4")}>
         {t("SupOpenThem")}
       </Link>

@@ -9,7 +9,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { loadErrorMessage, QueryErrorBoundary } from "./shared";
 import { AccountMark, SupplierListRow } from "./SupplierListRow";
-import { matching, type MoneyFilter } from "./supplierMoney";
+import { lateUnclear, matching, type MoneyFilter } from "./supplierMoney";
 import type { Balances } from "./useSupplierBalances";
 
 type OrgId = Id<"organizations">;
@@ -121,6 +121,7 @@ function ByMoney({ said, orgId, balances, filter }: Shared & Readonly<{ filter: 
   if (balances.state !== "open") return balances.state === "waiting" ? <Bones label={t("SupChecking")} /> : <Empty><p>{t("SupCouldNot")}</p></Empty>;
   const { rows, checking, everything } = balances.accounts;
   const shown = matching(rows, filter);
+  const unclear = filter === "LATE" && lateUnclear(rows);
   return (
     <>
       {shown.length > 0 && (
@@ -133,7 +134,8 @@ function ByMoney({ said, orgId, balances, filter }: Shared & Readonly<{ filter: 
         </ul>
       )}
       {checking && <Bones label={t("SupChecking")} />}
-      {!checking && shown.length === 0 && <Empty><p>{t(everything ? NONE_AT_ALL[filter] : "SupNoneHere")}</p></Empty>}
+      {unclear && <p className="pt-4 text-muted-foreground">{t("SupLateDisputed")}</p>}
+      {!checking && shown.length === 0 && !unclear && <Empty><p>{t(everything ? NONE_AT_ALL[filter] : "SupNoneHere")}</p></Empty>}
     </>
   );
 }

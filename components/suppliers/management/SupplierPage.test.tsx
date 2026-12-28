@@ -40,17 +40,46 @@ describe("what is needed now", () => {
   });
 
   test("nothing late is said calmly, with the next due day", () => {
-    accounts([owed("pay-1", 9_500_000, { dueDate: "2026-12-30" })]);
+    accounts([owed("pay-1", 9_500_000, { dueDate: "2026-12-30", daysOverdue: -8 })]);
     openSupplier();
-    expect(leadOfSupplier()).toContain("We are not late. We owe them 9,500 JOD, due 30 Dec.");
+    expect(leadOfSupplier()).toContain("Next to payWe are not late. We owe them 9,500 JOD, due 30 Dec.");
   });
 
   test("being on time ourselves is not said of what they owe us", () => {
-    accounts([owed("pay-1", 9_500_000)], [theirs("claim-1", 3_000_000, { daysOverdue: 4, dueDate: "2026-12-18" })]);
+    accounts(
+      [owed("pay-1", 9_500_000, { dueDate: "2026-12-22", daysOverdue: 0 }), owed("pay-2", 500_000, { dueDate: "2026-12-30", daysOverdue: -8 })],
+      [theirs("claim-1", 3_000_000, { daysOverdue: 4, dueDate: "2026-12-18" })],
+    );
     openSupplier();
-    expect(leadOfSupplier()).toContain("We are not late. We owe them 9,500 JOD.");
-    expect(text()).not.toContain("Nothing is late");
+    expect(leadOfSupplier()).toContain("We are not late. We owe them 10,000 JOD.");
     expect(figures()).toContain("3,000 JOD of it is late");
+  });
+
+  test("an amount without a recorded due date is not said to be on time, nor to be next", () => {
+    const page = openSupplier();
+    page.changed(() => accounts([owed("pay-1", 9_500_000)]));
+    expect(leadOfSupplier()).toContain("We owe them 9,500 JOD.No due date is recorded for it.");
+    expect(leadOfSupplier()).not.toMatch(/not late|Next to pay/);
+    expect(payButton()).toBeTruthy();
+
+    page.changed(() => accounts([owed("pay-1", 9_500_000), owed("pay-2", 500_000, { dueDate: "2026-12-30", daysOverdue: -8 })]));
+    expect(leadOfSupplier()).toContain("We owe them 10,000 JOD.Part of it has no recorded due date.");
+    expect(leadOfSupplier()).not.toMatch(/not late|Next to pay/);
+  });
+
+  test("a late amount in dispute is named apart, and never as the one that is needed or late", () => {
+    const disputed = owed("pay-1", 5_000_000, { disputedMinor: 5_000_000, dueDate: "2026-12-02", daysOverdue: 20 });
+    accounts([disputed, owed("pay-2", 2_000_000, { dueDate: "2026-12-30", daysOverdue: -8 })]);
+    const page = openSupplier();
+    expect(leadOfSupplier()).toContain("Next to payWe owe them 2,000 JOD, due 30 Dec.");
+    expect(leadOfSupplier()).toContain("Another 5,000 JOD is in dispute. It is not paid until that is settled.");
+    expect(leadOfSupplier()).toContain("Pay 2,000 JOD");
+    expect(leadOfSupplier()).not.toMatch(/Needed from the accountant|late/);
+
+    // Beside one that is late and can be paid, only that one's amount and days are said.
+    page.changed(() => accounts([disputed, owed("pay-2", 2_000_000, { dueDate: "2026-12-19", daysOverdue: 3 })]));
+    expect(leadOfSupplier()).toContain("Needed from the accountantWe owe them 2,000 JOD, 3 days late.");
+    expect(leadOfSupplier()).toContain("Another 5,000 JOD is in dispute.");
   });
 
   test("what we owe and what they owe us stay two amounts", () => {

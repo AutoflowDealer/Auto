@@ -9,6 +9,7 @@ import { leadOfList, linkTo, openBalances, openList, openRow, text, textOf } fro
 vi.mock("convex/react", async () => (await import("./__fixtures__/suppliersServer")).convexReact);
 vi.mock("next/navigation", async () => (await import("./__fixtures__/suppliersServer")).nextNavigation);
 
+const NONE_LATE = "No recorded due date for what we owe has passed.";
 const failed = () => new Error("synthetic failure");
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 const rowOf = (name: string) => textOf(screen.getByRole("link", { name }).closest("li"));
@@ -50,8 +51,47 @@ describe("the top of the list", () => {
   test("before anything is late, the day is that of the first part", () => {
     list([named("Bloom")], [account("Bloom", [side({ payableMinor: 200_000, oldestDueDate: "2026-12-30" })])]);
     openList();
-    expect(leadOfList()).toContain("We owe Bloom 200 JOD. The first of it is due 30 Dec.");
+    expect(leadOfList()).toContain("Next to payWe owe Bloom 200 JOD. The first of it is due 30 Dec.");
     expect(rowOf("Bloom")).toContain("First due day 30 Dec");
+  });
+
+  // The server's due day covers both sides, so beside an amount that is coming to us ours is not known.
+  test("nobody is said to be next while a due day is not known", () => {
+    const known = account("Bloom", [side({ payableMinor: 200_000, oldestDueDate: "2027-02-20" })]);
+    const unknown = account("Aroma", [side({ payableMinor: 100_000, receivableMinor: 50_000, oldestDueDate: "2026-12-23" })]);
+    list([named("Aroma"), named("Bloom")], [known, unknown]);
+    const page = openList();
+    expect(leadOfList()).toContain("We owe 2 suppliers.");
+    expect(leadOfList()).toContain("Not every due day is known here, so we do not say who comes first.");
+    expect(leadOfList()).not.toMatch(/Next to pay|Bloom|Aroma/);
+
+    page.changed(() => { server.answers[BALANCES] = balancesOf([unknown]); });
+    expect(leadOfList()).toContain("We owe Aroma 100 JOD.");
+    expect(leadOfList()).not.toMatch(/Next to pay|due/);
+
+    // A late one leads whether or not the others have a day.
+    page.changed(() => { server.answers[BALANCES] = balancesOf([unknown, late("Cedar", 300_000, "2026-12-19")]); });
+    expect(leadOfList()).toContain("Needed from the accountantWe owe Cedar 300 JOD that is late.");
+  });
+
+  // The server sends the late amount and the amount in dispute, and not whether they are the same one.
+  test("a supplier with an amount in dispute is not said to be late, and does not come before one who is", () => {
+    const disputed = account("Bloom", [side({ payableMinor: 5_000_000, overduePayableMinor: 5_000_000, disputedPayableMinor: 5_000_000, oldestDueDate: "2026-12-02" })]);
+    list([named("Bloom"), named("Cedar")], [disputed]);
+    const page = openList();
+    expect(leadOfList()).toContain("We owe Bloom 5,000 JOD.5,000 JOD of it is in dispute");
+    expect(leadOfList()).not.toMatch(/late|Needed from the accountant|Next to pay/);
+    expect(rowOf("Bloom")).toContain("5,000 JOD of it is in dispute");
+    expect(rowOf("Bloom")).not.toContain("late");
+
+    press("We are late");
+    expect(rows()).toEqual([]);
+    expect(text()).toContain("Suppliers with an amount in dispute are not shown here: we do not know which part is late.");
+    expect(text()).not.toMatch(/No recorded due date|None among/);
+
+    page.changed(() => { server.answers[BALANCES] = balancesOf([disputed, late("Cedar", 300_000, "2026-12-19")]); });
+    expect(leadOfList()).toContain("Needed from the accountantWe owe Cedar 300 JOD that is late. The oldest of it is 3 days late.");
+    expect(rows()).toEqual(["Cedar"]);
   });
 
   test("nothing is said about all suppliers until every account was read", () => {
@@ -115,7 +155,7 @@ describe("a supplier in the list", () => {
   test("what we owe and what they owe us stay two amounts", () => {
     list([named("Bloom")], [
       account("Bloom", [
-        side({ payableMinor: 6_000_001, receivableMinor: 500_000, netMinor: 5_500_001, overduePayableMinor: 6_000_001, disputedPayableMinor: 250_000, oldestDueDate: "2026-12-12" }),
+        side({ payableMinor: 6_000_001, receivableMinor: 500_000, netMinor: 5_500_001, overduePayableMinor: 6_000_001, disputedReceivableMinor: 250_000, oldestDueDate: "2026-12-12" }),
         side({ currency: "USD", receivableMinor: 7_500, netMinor: -7_500 }),
       ]),
     ]);
@@ -168,17 +208,24 @@ describe("the filters", () => {
     const page = openList();
     press("We are late");
     expect(text()).toContain("None among the accounts we have checked so far.");
-    expect(text()).not.toContain("We are not late with any supplier.");
+    expect(text()).not.toContain(NONE_LATE);
     page.changed(() => { server.answers[BALANCES] = read; });
-    expect(text()).toContain("We are not late with any supplier.");
+    expect(text()).toContain(NONE_LATE);
+  });
+
+  test("an amount without a recorded due date is not said to be on time", () => {
+    list([named("Bloom")], [account("Bloom", [side({ payableMinor: 10_000 })])]);
+    openList();
+    press("We are late");
+    expect(text()).toContain(NONE_LATE);
+    expect(text()).not.toMatch(/not late/i);
   });
 
   test("the one for late amounts names its side, and what they are late with is not hidden by it", () => {
     list([named("Bloom")], [account("Bloom", [side({ receivableMinor: 5_000, overdueReceivableMinor: 5_000, oldestDueDate: "2026-12-12" })])]);
     openList();
     press("We are late");
-    expect(text()).toContain("We are not late with any supplier.");
-    expect(text()).not.toMatch(/Nothing is late/);
+    expect(text()).toContain(NONE_LATE);
     press("They owe us");
     expect(rowOf("Bloom")).toContain("They are late");
   });
@@ -215,17 +262,17 @@ describe("a new day on an open page", () => {
     expect(leadOfList()).toContain("No supplier has an open amount we owe.");
     expect(leadOfList()).toContain("All 12 accounts were checked.");
     press("We are late");
-    expect(text()).toContain("We are not late with any supplier.");
+    expect(text()).toContain(NONE_LATE);
 
     // Not one read has answered, then only the first of three.
     theNextDay(() => undefined);
-    const claims = /No supplier has|We are not late|accounts were checked|Nothing needed/;
+    const claims = /No supplier has|No recorded due date|accounts were checked|Nothing needed/;
     expect(text()).not.toMatch(claims);
     page.changed(() => { server.answers[BALANCES] = (args) => (args.cursor === null ? balancesOf(settled)(args) : undefined); });
     expect(text()).not.toMatch(claims);
 
     page.changed(() => { server.answers[BALANCES] = balancesOf(settled); });
-    expect(text()).toContain("We are not late with any supplier.");
+    expect(text()).toContain(NONE_LATE);
     expect(leadOfList()).toContain("All 12 accounts were checked.");
     expect(leadOfList()).toContain("As of 23 Dec");
   });
