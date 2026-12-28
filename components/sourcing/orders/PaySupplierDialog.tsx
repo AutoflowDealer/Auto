@@ -9,9 +9,9 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { Lines } from "./ArrivalDialog";
+import { payStop, type Live } from "./lineStop";
 import { refusalText } from "./orderRefusals";
 import type { Account } from "./orderRows";
-import { payStop, type Live } from "./orderStop";
 import { minorText, supplierText, type Said } from "./orderWords";
 import type { RetryKeys } from "./useRetryKeys";
 

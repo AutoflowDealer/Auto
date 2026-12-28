@@ -120,8 +120,10 @@ async function supplierJourney(page: Page, baseURL: string | undefined, locale: 
 
     // Choose the payable of that supplier. Its immutable identity is displayed, never re-selected.
     await page.goto(`/${orgId}/sourcing`);
-    const row = page.getByRole("row").filter({ hasText: supplierName });
-    await row.getByRole("button", { name: t.MarkPaid, exact: true }).click();
+    // The car on its way from the same supplier has a line too: the balance is the one from before the system.
+    const line = page.locator("main li").filter({ has: page.locator("details"), hasText: supplierName }).filter({ hasText: t.OrdOpening });
+    await line.locator("summary").click();
+    await line.getByRole("button", { name: t.OrdPay, exact: true }).click();
     const payment = page.getByRole("dialog");
     await expect(payment.getByText(supplierName, { exact: false })).toBeVisible();
     await expect(payment.getByTestId("supplier-payment-amount")).toHaveAttribute("dir", "ltr");

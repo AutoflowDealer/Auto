@@ -1,5 +1,4 @@
 "use client";
-import type { Read } from "@/components/leads/useLeadReads";
 import { MarketNotice } from "@/components/marketplace/requests/MarketTop";
 import { ClosedRow } from "@/components/page-kit/ClosedRow";
 import { outlineButton } from "@/components/page-kit/styles";
@@ -9,6 +8,7 @@ import { ShortList } from "./OrderLists";
 import { Facts, TEXT_TONES, type OrdersPage } from "./OrderRowItem";
 import { canCollect, type Cost, type CostList } from "./orderRows";
 import { minorText, supplierText, totalText, type Said, type Tone } from "./orderWords";
+import type { Read } from "./useSourcingReads";
 
 const TONES: Record<Cost["status"], Tone> = { OPEN: "warning", PARTIALLY_RECOVERED: "warning", RECOVERED: "good", REVERSED: "quiet" };
 

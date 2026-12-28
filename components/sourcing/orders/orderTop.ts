@@ -1,7 +1,6 @@
-import type { Read } from "@/components/leads/useLeadReads";
-import { dataOf } from "@/components/leads/useLeadReads";
 import { canCollect, standingOf, type AccountRow, type Cost, type CostList, type OrderRow, type Row } from "./orderRows";
 import { customerOf } from "./orderWords";
+import { dataOf, type Read } from "./useSourcingReads";
 
 /** The one thing that is needed next, and how many more like it there are. */
 export type Next =

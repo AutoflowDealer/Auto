@@ -1,6 +1,5 @@
 "use client";
 import { useState } from "react";
-import { dataOf } from "@/components/leads/useLeadReads";
 import { MarketNotice } from "@/components/marketplace/requests/MarketTop";
 import { ClosedRows } from "@/components/page-kit/ClosedRow";
 import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
@@ -25,7 +24,7 @@ import type { Said } from "./orderWords";
 import { PaySupplierDialog } from "./PaySupplierDialog";
 import { SupplierCosts } from "./SupplierCosts";
 import { useRetryKeys } from "./useRetryKeys";
-import { useSourcingReads } from "./useSourcingReads";
+import { dataOf, useSourcingReads } from "./useSourcingReads";
 
 /** The window that is open, and its line as it was when it opened. */
 type Opened =

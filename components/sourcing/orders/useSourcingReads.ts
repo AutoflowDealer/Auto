@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueries, type RequestForQueries } from "convex/react";
 import { reportWidgetError } from "@/components/layout/OptionalWidgetBoundary";
-import type { Read } from "@/components/leads/useLeadReads";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { Account, CostList, Order } from "./orderRows";
 
 type ListName = "orders" | "accounts" | "costs";
+
+/** A list's answer, or what stands in for it. A failure is never an empty answer. */
+export type Read<T> = { state: "loading" } | { state: "failed"; retry: () => void } | { state: "ready"; data: T };
+
+export const dataOf = <T>(read: Read<T>): T | null => (read.state === "ready" ? read.data : null);
 
 /** Convex keeps a failure while anything subscribes, so a read is asked again by letting go of it for one turn. */
 const LET_GO_MS = 50;
@@ -35,7 +39,7 @@ export function useSourcingReads(orgId: Id<"organizations">) {
   function read<T>(name: ListName): Read<T> {
     const answer = answers[name];
     if (answer === undefined) return { state: "loading" };
-    if (answer instanceof Error) return { state: "failed", error: answer, retry: () => askAgain(name) };
+    if (answer instanceof Error) return { state: "failed", retry: () => askAgain(name) };
     return { state: "ready", data: answer as T };
   }
   return { orders: read<Order[]>("orders"), accounts: read<Account[]>("accounts"), costs: read<CostList>("costs") };

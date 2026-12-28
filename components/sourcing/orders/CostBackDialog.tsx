@@ -14,9 +14,9 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { moneyDisplayScale, parseTypedAmount } from "@/lib/moneyDisplay";
 import { calendarDateInTimeZone } from "@/lib/orgBusinessDay";
 import { Lines, Problem } from "./ArrivalDialog";
+import { collectStop, type Live } from "./lineStop";
 import { refusalText } from "./orderRefusals";
 import type { Cost } from "./orderRows";
-import { collectStop, type Live } from "./orderStop";
 import { dayText, minorText, supplierText, type Said } from "./orderWords";
 import type { RetryKeys } from "./useRetryKeys";
 

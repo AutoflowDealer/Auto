@@ -6,8 +6,8 @@ import { toast } from "@/components/ui/sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { refusalText } from "./orderRefusals";
+import { arrivalStop, type Live } from "./lineStop";
 import type { Order } from "./orderRows";
-import { arrivalStop, type Live } from "./orderStop";
 import { customerOf, supplierOf, type Said } from "./orderWords";
 
 /** Records that a car the dealership ordered is here. */
