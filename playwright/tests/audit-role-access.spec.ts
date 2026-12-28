@@ -138,8 +138,10 @@ test("pilot Accounting traversal paints every section and nested reader", { tag:
       for (const [index, view] of PILOT_ACCOUNTING_VIEWS.entries()) {
         const path = `/${orgId}/accounting${view.part ? `/${view.part}` : ""}`;
         await openHuntPage(page, baseURL, path);
-        await pilotPaint(page, path, allowed, locale);
-        if (allowed) {
+        // The requests about debts open only for the people who had that tab on the old Collections screen.
+        const opens = allowed && (view.part !== "collection-requests" || permissions.some(permission => permission === "approve:requests" || permission === "manage:finance"));
+        await pilotPaint(page, path, opens, locale);
+        if (opens) {
           // Each page marks what it paints, so another page in its place is refused
           // (the marks are pinned in components/accounting/accountingRoutes.test.tsx).
           let scope: Locator = page.locator("main").locator(PILOT_ACCOUNTING_PAGE(view.part));
@@ -150,16 +152,22 @@ test("pilot Accounting traversal paints every section and nested reader", { tag:
           // Radix tab IDs encode the stable tab value in both locales.
           for (const tab of view.tabs) {
             const trigger = scope.locator(`[role="tab"][id$="-trigger-${tab}"]:visible`);
-            if (tab === "approvals" && !permissions.some(permission => permission === "approve:requests" || permission === "manage:finance")) {
-              await expect(trigger).toHaveCount(0);
-              continue;
-            }
             await trigger.click();
             await expect(trigger).toHaveAttribute("aria-selected", "true");
             const panelId = await trigger.getAttribute("aria-controls");
             expect(panelId).toBeTruthy();
             scope = page.locator(`[id="${panelId}"]`);
             await expect(scope).toBeVisible();
+          }
+          if (view.part === "dues") {
+            // What these two rows hold is read only once they are opened. Who may not read customers sees the debts at once.
+            const closed = [/^(By month|حسب الشهر)/];
+            if (permissions.includes("view:customers")) closed.push(/^(All recorded debts|كل الديون المسجّلة)/);
+            for (const title of closed) {
+              const row = scope.locator("details").filter({ has: page.locator("summary", { hasText: title }) });
+              await row.locator("summary").click();
+              await expect(row).toHaveAttribute("open");
+            }
           }
           await pilotPaint(page, path, true, locale);
           if (view.part === "manual") {

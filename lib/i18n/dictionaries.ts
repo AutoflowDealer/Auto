@@ -31,6 +31,7 @@ import { supportInboxEn, supportInboxAr } from "./domains/supportInbox";
 import { suppliersEn, suppliersAr } from "./domains/suppliers";
 import { chartOfAccountsEn, chartOfAccountsAr } from "./domains/chartOfAccounts";
 import { accountingFrontEn, accountingFrontAr } from "./domains/accountingFront";
+import { accountingDuesEn, accountingDuesAr } from "./domains/accountingDues";
 import { aiAdminEn, aiAdminAr } from "./domains/aiAdmin";
 import { expenseAssistantEn, expenseAssistantAr } from "./domains/expenseAssistant";
 import { treasuryEn, treasuryAr } from "./domains/treasury";
@@ -63,6 +64,7 @@ import { leadDeskEn, leadDeskAr } from "./domains/leadDesk";
 import { customerDeskEn, customerDeskAr } from "./domains/customerDesk";
 import { socialDeskEn, socialDeskAr } from "./domains/socialDesk";
 import { customerPageEn, customerPageAr } from "./domains/customerPage";
+import { teamEn, teamAr } from "./domains/team";
 import { marketDeskEn, marketDeskAr } from "./domains/marketDesk";
 
 export type Locale = "en" | "ar";
@@ -87,6 +89,7 @@ const en = {
   ...settingsNetworkEn,
   ...settingsWebsiteEn,
   ...settingsSocialEn,
+  ...teamEn,
   ...expensesEn,
   ...expensesPageEn,
   ...reportsEn,
@@ -101,6 +104,7 @@ const en = {
   ...suppliersEn,
   ...chartOfAccountsEn,
   ...accountingFrontEn,
+  ...accountingDuesEn,
   ...aiAdminEn,
   ...expenseAssistantEn,
   ...treasuryEn,
@@ -176,6 +180,7 @@ const ar: Record<keyof typeof en, string> = {
   ...settingsNetworkAr,
   ...settingsWebsiteAr,
   ...settingsSocialAr,
+  ...teamAr,
   ...expensesAr,
   ...expensesPageAr,
   ...reportsAr,
@@ -190,6 +195,7 @@ const ar: Record<keyof typeof en, string> = {
   ...suppliersAr,
   ...chartOfAccountsAr,
   ...accountingFrontAr,
+  ...accountingDuesAr,
   ...aiAdminAr,
   ...expenseAssistantAr,
   ...treasuryAr,

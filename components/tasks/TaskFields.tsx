@@ -47,7 +47,7 @@ export function TextField({ value, onChange, placeholder, inputMode, ...field }:
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
-  inputMode?: "decimal" | "numeric";
+  inputMode?: "decimal" | "numeric" | "email";
 }>) {
   return (
     <Field {...field}>

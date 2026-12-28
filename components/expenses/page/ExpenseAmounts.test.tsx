@@ -147,7 +147,7 @@ describe("the dealership's own currency", () => {
       server.permissions = without(NO_SETTINGS, "view:finance");
     });
     /** The press was answered: by a refusal beside a field, or by a call. */
-    const answered = () => waitFor(() => expect(alerts().length + server.sent.length).toBeGreaterThan(0));
+    const answered = () => waitFor(() => expect(server.sent.length || alerts().length).toBeGreaterThan(0));
 
     test("a third decimal is refused, because the server could round it away, and nothing is sent", async () => {
       await record();

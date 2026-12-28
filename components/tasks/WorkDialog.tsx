@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
  * dialogs, so no part of the dialog has a scroller of its own. It opens outside
  * <PageFrame>, so it carries the page's colours itself.
  */
-export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose, returnTo, onOpenFocus }: Readonly<{
+export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose, returnTo, onOpenFocus, over = false }: Readonly<{
   title: string;
   /** The task it is about. */
   about?: ReactNode;
@@ -29,9 +29,13 @@ export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose
   returnTo?: RefObject<HTMLElement | null>;
   /** Where the keyboard starts, for a dialog that does not start at its first control. */
   onOpenFocus?: (event: Event) => void;
+  /** What it is about is gone. It closes then, after an answer it still waits for. */
+  over?: boolean;
 }>) {
   const { t, isRtl } = useLanguage();
   const [saving, setSaving] = useState(false);
+  // `saving` reaches a second press only once the page is drawn again; this reaches it at once.
+  const busy = useRef(false);
   const [refused, setRefused] = useState(0);
   const content = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(returnTo);
@@ -39,9 +43,13 @@ export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!onSubmit || saving) return;
+    if (!onSubmit || busy.current) return;
+    busy.current = true;
     setSaving(true);
-    const saved = await onSubmit().finally(() => setSaving(false));
+    const saved = await onSubmit().finally(() => {
+      busy.current = false;
+      setSaving(false);
+    });
     if (saved) onClose();
     else setRefused((count) => count + 1);
   }
@@ -49,6 +57,9 @@ export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose
   useEffect(() => {
     if (refused) content.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
   }, [refused]);
+  useEffect(() => {
+    if (over && !saving) onClose();
+  }, [over, saving, onClose]);
 
   return (
     <DialogPrimitive.Root open onOpenChange={(open) => !open && !saving && onClose()}>
