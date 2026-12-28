@@ -178,9 +178,9 @@ describe("GeneralLedgerTab - Currency and Scale Invariants", () => {
 
     // Verify account code and name are rendered together
     expect(screen.getByText("1010")).toBeDefined();
-    expect(screen.getByText("(Cash on Hand)")).toBeDefined();
+    expect(screen.getByText("Cash on Hand")).toBeDefined();
     expect(screen.getByText("4000")).toBeDefined();
-    expect(screen.getByText("(Vehicle Sales Revenue)")).toBeDefined();
+    expect(screen.getByText("Vehicle Sales Revenue")).toBeDefined();
 
     // Verify JOD amounts render with 3 decimal places: 123.456 JOD
     expect(opened.textContent).toMatch(/123\.456.*JOD|JOD.*123\.456/i);

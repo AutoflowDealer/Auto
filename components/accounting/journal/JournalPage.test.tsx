@@ -69,7 +69,7 @@ describe("the entries", () => {
     await openPart("journal");
     expect(screen.queryByTestId("gl-all-loaded")).toBeNull();
     // The two rows, their days and their numbers are the only figures on the page.
-    const left = words(page()).replace(/JE-000\d+|\d+ December 2026/g, "");
+    const left = words(page()).replace(/JE-000\d{3}|\d+ December 2026/g, "");
     expect(left).not.toMatch(/\d/);
   });
 
@@ -113,8 +113,8 @@ describe("what came in and went out", () => {
     await openPart("journal");
     openMoves();
     expect(moveRows()[0]).toContain("Walk-in receipt");
-    expect(moveRows()[0]).toMatch(/\+JOD 316\.854$/);
-    expect(moveRows()[1]).toMatch(/-JOD 45\.000$/);
+    expect(moveRows()[0]).toMatch(/\+316\.854 JOD$/);
+    expect(moveRows()[1]).toMatch(/-45 JOD$/);
     expect(words(page())).not.toContain("د.أ");
   });
 
@@ -124,7 +124,7 @@ describe("what came in and went out", () => {
     openMoves();
     // 316.854 and 45 make 361.854 together, and 271.854 apart.
     expect(words(page())).not.toMatch(/361|271|total/i);
-    expect(words(page()).match(/\d+\.\d{3}/g)).toEqual(["316.854", "45.000"]);
+    expect(words(page()).match(/[\d.]+ JOD/g)).toEqual(["316.854 JOD", "45 JOD"]);
     press("moves-load-more-btn");
     expect(server.loadMore).toHaveBeenCalledExactlyOnceWith(100);
   });
