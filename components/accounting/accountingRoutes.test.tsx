@@ -46,8 +46,8 @@ vi.mock("./dues/DuesPage", () => ({ DuesPage: () => <p>the dues page</p> }));
 vi.mock("./cheques/ChequesPage", () => ({ ChequesPage: () => <p>the cheques page</p> }));
 vi.mock("./ClaimsTab", () => ({ ClaimsTab: () => <p>claims</p> }));
 vi.mock("./BankAccountsTab", () => ({ BankAccountsTab: () => <p>banks</p> }));
-vi.mock("./GeneralLedgerTab", () => ({ GeneralLedgerTab: () => <p>ledger</p> }));
-vi.mock("./ManualJournalTab", () => ({ ManualJournalTab: () => <p>manual</p> }));
+vi.mock("./journal/JournalPage", () => ({ JournalPage: () => <p>the journal page</p> }));
+vi.mock("./manual/ManualPage", () => ({ ManualPage: () => <p>the manual page</p> }));
 vi.mock("./AccountingSetupTab", () => ({ AccountingSetupTab: ({ view }: { view?: string }) => <p>setup {view}</p> }));
 vi.mock("./FinancialReportsTab", () => ({ FinancialReportsTab: () => <p>reports</p> }));
 vi.mock("./FixedAssetsTab", () => ({ FixedAssetsTab: () => <p>assets</p> }));
@@ -59,8 +59,6 @@ const PARTS = [
   ["drawer", "collections cashDrawer"],
   ["finance-dues", "claims"],
   ["cash", "banks"],
-  ["journal", "ledger"],
-  ["manual", "manual"],
   ["close", "setup close"],
   ["setup", "setup settings"],
   ["statements", "reports"],
@@ -68,6 +66,8 @@ const PARTS = [
   ["prepaid", "prepaid"],
   ["partners", "partners"],
 ] as const;
+/** Redesigned pages. Each has a frame, a way back, a title and the mark of its own: its own test checks them. */
+const OWN_PAGES = ["dues", "cheques", "journal", "manual"];
 /** Reached from the page of money owed to us, and back to it. The tabs of the old Collections screen. */
 const FROM_DUES = [
   ["payments", "collections payments"],
@@ -75,8 +75,6 @@ const FROM_DUES = [
   ["collection-reports", "collections reports"],
   ["collection-requests", "collections approvals"],
 ] as const;
-/** Pages with a frame, a title and a way back of their own. */
-const OWN_PAGES = ["dues", "cheques"];
 const ADDRESSES = [...OWN_PAGES, ...PARTS.map(([part]) => part), ...FROM_DUES.map(([part]) => part)];
 
 const frontPage = (section?: string | string[]) =>
@@ -118,12 +116,6 @@ test.each([...PARTS.map((row) => [...row, BACK] as const), ...FROM_DUES.map((row
   },
 );
 
-test.each(OWN_PAGES)("/accounting/%s is a page of its own, without the frame of the others", async (part) => {
-  mount(await partPage(part));
-  await screen.findByText(`the ${part} page`);
-  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
-});
-
 test.each([
   ["manage:finance", true],
   ["approve:requests", true],
@@ -134,6 +126,12 @@ test.each([
   if (opens) await screen.findByText("collections approvals");
   else expect(screen.getByText("Access Not Allowed")).toBeTruthy();
   expect(document.querySelectorAll(PILOT_ACCOUNTING_PAGE("collection-requests"))).toHaveLength(opens ? 1 : 0);
+});
+
+test.each(OWN_PAGES)("/accounting/%s is a page of its own, without the frame of the others", async (part) => {
+  mount(await partPage(part));
+  expect(await screen.findByText(`the ${part} page`)).toBeTruthy();
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
 });
 
 test.each([
