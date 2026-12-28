@@ -878,6 +878,8 @@
         "components/expenses/**",
         "components/suppliers/SupplierSelect.tsx",
         "components/suppliers/useSupplierCreateFlow.ts",
+        "components/tasks/TaskFields.tsx",
+        "components/tasks/WorkDialog.tsx",
         "convex/expenses.ts",
         "convex/memberships.ts",
         "convex/orgSettings.ts",
@@ -929,6 +931,16 @@
           "covers": "interaction",
           "file": "playwright/tests/expenses.spec.ts",
           "testName": "can record a new operational expense"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/expenses/page/ExpenseWindows.test.tsx",
+          "testName": "an expense in the books is reversed with a reason"
+        },
+        {
+          "covers": "access",
+          "file": "components/expenses/page/ExpensesPage.test.tsx",
+          "testName": "each button needs its own permission"
         },
         {
           "covers": "interaction",
