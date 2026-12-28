@@ -159,6 +159,16 @@ test("pilot Accounting traversal paints every section and nested reader", { tag:
             scope = page.locator(`[id="${panelId}"]`);
             await expect(scope).toBeVisible();
           }
+          if (view.part === "dues") {
+            // What these two rows hold is read only once they are opened. Who may not read customers sees the debts at once.
+            const closed = [/^(By month|حسب الشهر)/];
+            if (permissions.includes("view:customers")) closed.push(/^(All recorded debts|كل الديون المسجّلة)/);
+            for (const title of closed) {
+              const row = scope.locator("details").filter({ has: page.locator("summary", { hasText: title }) });
+              await row.locator("summary").click();
+              await expect(row).toHaveAttribute("open");
+            }
+          }
           await pilotPaint(page, path, true, locale);
           if (view.part === "manual") {
             // SCRUM-1057 c26401: manual journals are available; no "turned off" notice, New is enabled.

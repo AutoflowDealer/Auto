@@ -220,6 +220,7 @@ import type * as domains_ai_dealerBatch from "../domains/ai/dealerBatch.js";
 import type * as domains_ai_dealerBatchInput from "../domains/ai/dealerBatchInput.js";
 import type * as domains_ai_dealerFields from "../domains/ai/dealerFields.js";
 import type * as domains_ai_dealerIntake from "../domains/ai/dealerIntake.js";
+import type * as domains_ai_dealerLanguage from "../domains/ai/dealerLanguage.js";
 import type * as domains_ai_dealerLocal from "../domains/ai/dealerLocal.js";
 import type * as domains_ai_dealerReads from "../domains/ai/dealerReads.js";
 import type * as domains_ai_dealerReview from "../domains/ai/dealerReview.js";
@@ -1080,6 +1081,7 @@ declare const fullApi: ApiFromModules<{
   "domains/ai/dealerBatchInput": typeof domains_ai_dealerBatchInput;
   "domains/ai/dealerFields": typeof domains_ai_dealerFields;
   "domains/ai/dealerIntake": typeof domains_ai_dealerIntake;
+  "domains/ai/dealerLanguage": typeof domains_ai_dealerLanguage;
   "domains/ai/dealerLocal": typeof domains_ai_dealerLocal;
   "domains/ai/dealerReads": typeof domains_ai_dealerReads;
   "domains/ai/dealerReview": typeof domains_ai_dealerReview;

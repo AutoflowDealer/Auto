@@ -5,7 +5,7 @@
     {
       "surface": "web",
       "file": "components/accounting/collections/PaymentDialog.tsx",
-      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:80:13",
+      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:121:13",
       "functionId": "collections:recordPayment",
       "contractPath": "bankAccountId",
       "kind": "TYPE_UNKNOWN",
@@ -15,12 +15,12 @@
       "rationale": "Payment bankAccountId is conditionally spread when needsBank and asserted from selection state. Native optional bankAccounts ID matches intended optionality. Namespace and financial attribution remain UNKNOWN.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 dues page moved-debt check 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the window asks whether the debt moved before it sends; the lines that build this argument are unchanged and moved lines only. Before it, on 2026-12-25 (the same kind of session):the window now says when a payment was sent before with other details, and stays open while it sends; the lines that build this argument are unchanged and moved lines only. Earlier review history is in this shard at commit 26b12952d. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"dd8a89048c30fa6965dcafee36755ff1cc2f4cab\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page review fixes 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence). renewBaselineReviewed.mjs refused a mechanical renewal: \"free Reflect reference cannot be traced\" in the import closure. So the call was read: it moved from line 80 to line 121, its arguments are the same text as before, and they were compared with the args of recordPayment in convex/collections.ts. The method and the bank account are chosen from lists, and the bank account is sent only for a bank transfer or a card. The payment date is typed, or today by default. The idempotency key is made by the page for the debt. A payment whose answer was lost is sent again with the values and the key of the first send. Kind (UNKNOWN), cause, fingerprint, multiplicity and expiry are unchanged. Earlier review history is in this shard at commit 52a0971ad. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"30f259465c99b242e3fcf73eed87931cd9186905\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/collections/PaymentDialog.tsx",
-      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:80:13",
+      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:121:13",
       "functionId": "collections:recordPayment",
       "contractPath": "idempotencyKey",
       "kind": "TYPE_UNKNOWN",
@@ -30,12 +30,12 @@
       "rationale": "Payment key is minted by useCommandIdentity for the debt's intent and kept until the payment succeeds. Native requires string. No concrete wrong primitive is shown; economic replay behavior is not certified here.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 dues page moved-debt check 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the window asks whether the debt moved before it sends; the lines that build this argument are unchanged and moved lines only. Before it, on 2026-12-25 (the same kind of session):the window now says when a payment was sent before with other details, and stays open while it sends; the lines that build this argument are unchanged and moved lines only. Earlier review history is in this shard at commit 26b12952d. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"dd8a89048c30fa6965dcafee36755ff1cc2f4cab\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page review fixes 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence). renewBaselineReviewed.mjs refused a mechanical renewal: \"free Reflect reference cannot be traced\" in the import closure. So the call was read: it moved from line 80 to line 121, its arguments are the same text as before, and they were compared with the args of recordPayment in convex/collections.ts. The method and the bank account are chosen from lists, and the bank account is sent only for a bank transfer or a card. The payment date is typed, or today by default. The idempotency key is made by the page for the debt. A payment whose answer was lost is sent again with the values and the key of the first send. Kind (UNKNOWN), cause, fingerprint, multiplicity and expiry are unchanged. Earlier review history is in this shard at commit 52a0971ad. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"30f259465c99b242e3fcf73eed87931cd9186905\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/collections/PaymentDialog.tsx",
-      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:80:13",
+      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:121:13",
       "functionId": "collections:recordPayment",
       "contractPath": "method",
       "kind": "TYPE_UNKNOWN",
@@ -45,12 +45,12 @@
       "rationale": "The actual payment invocation asserts method to the recorded collection-payment union and no unsupported concrete choice was established. The picker's native method literals were CASH, BANK_TRANSFER, CARD and OTHER; PR #868 narrows them to CASH, BANK_TRANSFER and CARD (OTHER is refused by the backend), so the sent value is a subset of the literals the fingerprint was taken against. SCRUM-711/2026-11-01 resolve the missing tracking fields; the assertion still does not prove runtime membership.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 dues page moved-debt check 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the window asks whether the debt moved before it sends; the lines that build this argument are unchanged and moved lines only. Before it, on 2026-12-25 (the same kind of session):the window now says when a payment was sent before with other details, and stays open while it sends; the lines that build this argument are unchanged and moved lines only. Earlier review history is in this shard at commit 26b12952d. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"dd8a89048c30fa6965dcafee36755ff1cc2f4cab\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page review fixes 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence). renewBaselineReviewed.mjs refused a mechanical renewal: \"free Reflect reference cannot be traced\" in the import closure. So the call was read: it moved from line 80 to line 121, its arguments are the same text as before, and they were compared with the args of recordPayment in convex/collections.ts. The method and the bank account are chosen from lists, and the bank account is sent only for a bank transfer or a card. The payment date is typed, or today by default. The idempotency key is made by the page for the debt. A payment whose answer was lost is sent again with the values and the key of the first send. Kind (UNKNOWN), cause, fingerprint, multiplicity and expiry are unchanged. Earlier review history is in this shard at commit 52a0971ad. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"30f259465c99b242e3fcf73eed87931cd9186905\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/collections/PaymentDialog.tsx",
-      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:80:13",
+      "callSiteId": "components/accounting/collections/PaymentDialog.tsx:121:13",
       "functionId": "collections:recordPayment",
       "contractPath": "paymentDate",
       "kind": "TYPE_UNKNOWN",
@@ -60,7 +60,7 @@
       "rationale": "Collection paymentDate uses the shared UTC parser wrapper, with native required number. No specific wrong primitive is identified; valid dates, open periods and financial posting semantics remain unproved.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 dues page moved-debt check 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the window asks whether the debt moved before it sends; the lines that build this argument are unchanged and moved lines only. Before it, on 2026-12-25 (the same kind of session):the first value of the date is now read when the window opens, not when the page loaded; it is still the day text of the same date field, turned into a number by the same function. Earlier review history is in this shard at commit 26b12952d. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"dd8a89048c30fa6965dcafee36755ff1cc2f4cab\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page review fixes 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence). renewBaselineReviewed.mjs refused a mechanical renewal: \"free Reflect reference cannot be traced\" in the import closure. So the call was read: it moved from line 80 to line 121, its arguments are the same text as before, and they were compared with the args of recordPayment in convex/collections.ts. The method and the bank account are chosen from lists, and the bank account is sent only for a bank transfer or a card. The payment date is typed, or today by default. The idempotency key is made by the page for the debt. A payment whose answer was lost is sent again with the values and the key of the first send. Kind (UNKNOWN), cause, fingerprint, multiplicity and expiry are unchanged. Earlier review history is in this shard at commit 52a0971ad. evidence-blobs [[\"components/accounting/collections/PaymentDialog.tsx\",\"30f259465c99b242e3fcf73eed87931cd9186905\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     }
   ]
 }

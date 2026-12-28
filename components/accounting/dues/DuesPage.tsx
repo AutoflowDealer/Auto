@@ -160,12 +160,13 @@ function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
     window.replace({ ...asked, debt: { ...debt, outstandingAmount: now.amount } });
     return interpolate(t("DuesMovedAmount"), { amount: now.words });
   }
-  const actFrom = (from: List): OnAct | undefined => (records ? (act, debt) => open({ act, debt, from }) : undefined);
+  const actOnPersons: OnAct = (act, debt) => open({ act, debt, from: "person" });
+  const actOnRecorded: OnAct = (act, debt) => open({ act, debt, from: "recorded" });
   const watching = window.opened && window.opened.act !== "new" ? window.opened : null;
   const recorded = {
     orgId,
     said,
-    onAct: actFrom("recorded"),
+    onAct: records ? actOnRecorded : undefined,
     watched: watching?.from === "recorded" ? { id: watching.debt._id, onNow } : undefined,
   };
 
@@ -197,7 +198,7 @@ function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
       {/* Around what was read, without the title: the role audit must not accept the title as the page. */}
       <div data-accounting-page="dues" className="space-y-7">
         {seesCustomers ? (
-          <Owed orgId={orgId} said={said} onAct={actFrom("person")} onOpenAll={() => openRow(document.getElementById("dues-recorded"))} />
+          <Owed orgId={orgId} said={said} onAct={records ? actOnPersons : undefined} onOpenAll={() => openRow(document.getElementById("dues-recorded"))} />
         ) : (
           <section aria-labelledby="dues-recorded-title">
             <h2 id="dues-recorded-title" className="text-[1.1875rem] font-extrabold leading-snug">
