@@ -1,6 +1,7 @@
 import { customersAr } from "../domains/customers";
 import { reportsAr } from "../domains/reports";
 import { salesRecordsAr } from "../domains/sales/salesRecords";
+import { accountingDuesStandard } from "./accountingDues";
 import { accountingFrontStandard } from "./accountingFront";
 import { adsStandard } from "./ads";
 import { aiAdminStandard } from "./aiAdmin";
@@ -99,6 +100,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...marketplaceStandard,
   ...supportInboxStandard,
   ...accountingFrontStandard,
+  ...accountingDuesStandard,
   ...aiAdminStandard,
   ...cashFlowStandard,
   ...manualJournalScreenStandard,
@@ -133,7 +135,9 @@ export const standardArabic: Readonly<Record<string, string>> = {
   BooksWaiting_many: "{n} طلبًا ينتظر قرارك",
   CarDepositsHere_many: "{n} عربونًا لدينا",
   CarExpenseCount_many: "{n} مصروفًا",
-  LotDays_many: "{n} يومًا",
+  DuesLateDays_many: "متأخرة {n} يومًا",
+  DuesLatePeople_many: "{n} عميلًا متأخرًا",
+  LotDays_many:"{n} يومًا",
   LotEntered_many: "أُضيفت منذ {n} يومًا",
   LotHere_many: "لدينا منذ {n} يومًا",
   LotRequests_many: "[{n} طلبًا] بشأن سياراتك بانتظار موافقتك",

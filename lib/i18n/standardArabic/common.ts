@@ -12,7 +12,6 @@ export const commonStandard: Partial<Record<keyof typeof commonAr, string>> = {
   LoadingCashDrawers: "جارٍ تحميل جلسات صندوق النقد...",
   CashDrawerLoadingBanks: "جارٍ تحميل الحسابات المصرفية...",
   LoadingExpectedCash: "جارٍ تحميل النقد المتوقع...",
-  LoadingReceivables: "جارٍ تحميل الذمم...",
   LoadingCheques: "جارٍ تحميل الشيكات...",
   LoadingPayments: "جارٍ تحميل الدفعات...",
   OnboardingCreating: "جارٍ الإنشاء...",
