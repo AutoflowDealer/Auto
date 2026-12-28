@@ -73,7 +73,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
       return l("Recordings go to your configured transcription server.", "التسجيلات تُرسل لخادم تحويل الصوت المخصّص للمعرض.");
     }
     if (canCapture && !entries.length) {
-      return l("On-device speech · About 102 MB on first use", "التعرّف على جهازك · حوالي ١٠٢ ميغابايت عند أول استخدام");
+      return l("On-device speech · About 274 MB on first use", "التعرّف على جهازك · حوالي ٢٧٤ ميغابايت عند أول استخدام");
     }
     return null;
   }
@@ -206,6 +206,11 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
             {!pressed && <ArrowUp className="size-5" aria-hidden />}
           </button>
         </div>
+        {!screen && !pending && !!text.trim() && (
+          <p className="text-sm text-muted-foreground">
+            {l("When you send, Claude may process your text for AutoFlow.", "عند الإرسال، قد يعالج Claude نصّ طلبك لأوتوفلو.")}
+          </p>
+        )}
         <p role="status" className="text-sm text-muted-foreground empty:hidden">
           {recording
             ? listening

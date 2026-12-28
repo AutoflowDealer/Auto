@@ -1,6 +1,8 @@
 import { calendarDateInTimeZone, getOrgTimeZone, orgDayInstantRange, startOfCalendarDateInZone } from "../../utils/orgBusinessDay";
 import { getOrgCurrency } from "../../accounting/workflowHooks";
 import { scaleForCurrency } from "../../utils/money";
+import { dayStarts } from "../../utils/taskRows";
+import { PERMISSIONS } from "../../utils/permissions";
 import { api } from "../../_generated/api";
 import type { Id } from "../../_generated/dataModel";
 import type { MutationCtx } from "../../_generated/server";
@@ -36,6 +38,9 @@ export async function readRecords(
     "كم مصاريف الشهر": "spending",
     "lead conversion this month": "conversion",
     "تحويل الفرص هذا الشهر": "conversion",
+    "tasks today": "today",
+    "tasks tomorrow": "tomorrow",
+    "overdue tasks": "overdue",
     "my tasks": "tasks",
     مهامي: "tasks",
     المهام: "tasks",
@@ -144,6 +149,28 @@ export async function readRecords(
         field("Recognized revenue", "الإيراد المعترف به", amount(report.totalRevenue)),
         field("Deal costs", "تكاليف الصفقات", amount(report.totalCost)),
         field("Profit before commissions", "الربح قبل العمولات", amount(report.totalProfit)));
+    }
+    case "today":
+    case "tomorrow":
+    case "overdue": {
+      await requireTenantAuth(ctx, orgId, [PERMISSIONS.VIEW_TASKS]);
+      const start = dayStarts(await getOrgTimeZone(ctx, orgId), Date.now());
+      const period = choices[command];
+      const offset = period === "today" ? 0 : 1;
+      const due = period === "today" ? label("My tasks due today", "مهامي اليوم") : label("My tasks due tomorrow", "مهامي بكرا");
+      heading = period === "overdue" ? label("My overdue tasks", "مهامي المتأخرة") : due;
+      // Apply the business-day range before limiting, even with a backlog.
+      const scanned = await ctx.db.query("tasks").withIndex("by_org_assignedTo_status_due", q => {
+        const mine = q.eq("orgId", orgId).eq("assignedTo", user._id).eq("status", "PENDING");
+        return period === "overdue" ? mine.lt("dueDate", start(0))
+          : mine.gte("dueDate", start(offset)).lt("dueDate", start(offset + 1));
+      }).take(61);
+      const rows = scanned.slice(0, 60).filter(row => !row.isDeleted).slice(0, 6);
+      if (rows.length < 6 && scanned.length > 60) return answer(heading, unavailable);
+      // A filtered position is never a selection from the unfiltered task list.
+      listing = "task-period";
+      for (const row of rows) lines.push(row.title + " · " + (await dealershipToday(ctx, orgId, row.dueDate)));
+      break;
     }
     case "tasks": {
       heading = label("My open tasks", "مهامي المفتوحة");
