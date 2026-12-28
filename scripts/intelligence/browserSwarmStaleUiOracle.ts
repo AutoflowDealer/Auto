@@ -13,6 +13,9 @@
  * reconciliation of browserSwarmBoundaryOracle.ts, reused unchanged). What the
  * screen announced is judged beside it and never alone: a toast cannot make a
  * pass, only a silent, unclassified or missing one makes the mission unjudged.
+ * The screen may also notice by itself that the expense is gone and say that it
+ * sent nothing: that sentence is a claim, and holds only when the page's own
+ * connection was watched and carried no reversal request.
  * A premise that was not established is unjudged, never clean.
  */
 import {
@@ -22,8 +25,8 @@ import {
   type LedgerSnapshot,
 } from "./browserSwarmBoundaryOracle";
 
-/** How the stale screen answered the late click. */
-export type StaleScreenAnswer = "SUCCESS_TOAST" | "REFUSAL_TOAST" | "UNCLASSIFIED_TOAST" | "SILENT";
+/** How the stale screen answered the late click. WITHHELD_TOAST: it said that the expense is gone and nothing was sent. */
+export type StaleScreenAnswer = "SUCCESS_TOAST" | "REFUSAL_TOAST" | "WITHHELD_TOAST" | "UNCLASSIFIED_TOAST" | "SILENT";
 
 export interface StaleReversalObservation {
   /** "Reverse & Delete" was visible AND enabled (reason entered) before the server-side reversal. */
@@ -32,6 +35,8 @@ export interface StaleReversalObservation {
   actionAfterChange: "OFFERED" | "WITHDRAWN";
   /** What the screen announced when the stale action was used; null when it was not used. */
   screenAnswer: StaleScreenAnswer | null;
+  /** Reversal requests the page itself sent, up to the last ledger read; null when none was seen but one could have been missed. */
+  staleRequestsSent: number | null;
   /** The expense's ledger after it was posted, after the server-side reversal, and after the stale request. */
   posted: LedgerSnapshot;
   reversed: LedgerSnapshot;
@@ -84,6 +89,14 @@ export function evaluateStaleReversal(observation: StaleReversalObservation): Ju
     violations.push("the stale screen announced a reversal although the expense had already been reversed");
   } else if (observation.screenAnswer === "UNCLASSIFIED_TOAST") {
     unjudged.push('the stale screen answered the late reversal with a message that is not the product\'s "Expense not found" refusal');
+  } else if (observation.screenAnswer === "WITHHELD_TOAST") {
+    if (observation.staleRequestsSent === null) {
+      unjudged.push("the stale screen said that nothing was sent, but the page has no open connection on which the server was heard, so that is not proven");
+    } else if (observation.staleRequestsSent !== 0) {
+      violations.push(
+        `the stale screen said that nothing was sent, but ${observation.staleRequestsSent} reversal request(s) left the page`,
+      );
+    }
   } else if (observation.screenAnswer !== "REFUSAL_TOAST") {
     unjudged.push("the stale screen gave no answer to the late reversal, so what it told the user is unknown");
   }

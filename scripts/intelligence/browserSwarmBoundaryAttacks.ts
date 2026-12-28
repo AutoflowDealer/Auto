@@ -37,12 +37,9 @@ import {
   type ProbeOutcome,
 } from "./browserSwarmBoundaryOracle";
 import { runBoundaryMission, type BoundaryMissionEnv } from "./browserSwarmBoundaryHarness";
-import {
-  UI_STEP_TIMEOUT_MS,
-  gotoExpenses,
-  untilAborted,
-  type MissionBrowserRuntime,
-} from "./browserSwarmEconomicAttacks";
+import { EXPENSE_SCREEN } from "../../playwright/fixtures/expenseEither";
+import { untilAborted, type MissionBrowserRuntime } from "./browserSwarmEconomicAttacks";
+import { UI_STEP_TIMEOUT_MS, expenseRowButtons, gotoExpense, gotoExpenses } from "./browserSwarmExpenseScreen";
 import { BrowserSwarmOracleInconclusiveError } from "./browserSwarmEconomicOracle";
 import { depositVoidTransitionSpec } from "./browserSwarmLifecycleAttack";
 
@@ -907,12 +904,12 @@ export async function armReversalOnExpenseScreen(
   expenseId: string,
   reason: string,
 ): Promise<void> {
-  const row = page.locator(`#row-${expenseId}`);
-  await untilAborted(signal, row.waitFor({ state: "visible", ...UI_STEP }));
-  await untilAborted(signal, row.getByRole("button").last().click(UI_STEP));
+  const { remove } = await untilAborted(signal, expenseRowButtons(page.locator(`#row-${expenseId}`)));
+  await untilAborted(signal, remove.click(UI_STEP));
   const dialog = page.getByRole("dialog");
-  await untilAborted(signal, dialog.getByRole("button", { name: "Delete Permanently", exact: true }).click(UI_STEP));
-  const reasonField = dialog.locator("#reversal-reason");
+  await untilAborted(signal, dialog.getByRole("button", { name: EXPENSE_SCREEN.remove }).click(UI_STEP));
+  // The reason is the only thing to write there, on either screen.
+  const reasonField = dialog.getByRole("textbox");
   await untilAborted(signal, reasonField.waitFor({ state: "visible", ...UI_STEP }));
   await untilAborted(signal, reasonField.fill(reason, UI_STEP));
 }
@@ -921,7 +918,7 @@ export async function armReversalOnExpenseScreen(
 export async function reverseOnExpenseScreen(page: Page, signal: AbortSignal, expenseId: string, reason: string): Promise<void> {
   await armReversalOnExpenseScreen(page, signal, expenseId, reason);
   const dialog = page.getByRole("dialog");
-  await untilAborted(signal, dialog.getByRole("button", { name: "Reverse & Delete", exact: true }).click(UI_STEP));
+  await untilAborted(signal, dialog.getByRole("button", { name: EXPENSE_SCREEN.reverse }).click(UI_STEP));
   await untilAborted(signal, dialog.waitFor({ state: "hidden", ...UI_STEP }));
 }
 
@@ -1011,6 +1008,7 @@ function lifecycleReversalSpec(options: Required<BoundaryAttackOptions>) {
       // be completed means the attack could not be exercised, never a pass, and
       // never a direct call that would sidestep the screen.
       try {
+        await untilAborted(signal, gotoExpense(page, orgId, expenseId));
         await reverseOnExpenseScreen(page, signal, expenseId, `${nonce} canonical reversal`);
       } catch (error) {
         if (signal.aborted) throw error;
