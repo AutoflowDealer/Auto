@@ -6,7 +6,7 @@ import type { ChequeRow } from "./collectionShared";
 import { ReplaceChequeDialog } from "./ReplaceChequeDialog";
 
 const send = vi.hoisted(() => vi.fn());
-vi.mock("convex/react", () => ({ useMutation: () => send, useQuery: () => "JOD" }));
+vi.mock("convex/react", () => ({ useMutation: () => send, useQueries: () => ({ currency: "JOD" }) }));
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org1" }) }));
 vi.mock("@/components/providers/LanguageProvider", () => ({ useLanguage: () => ({ t: (key: string) => key, locale: "en" }) }));
 vi.mock("@/components/ui/sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));

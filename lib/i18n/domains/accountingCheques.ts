@@ -125,6 +125,13 @@ const accountingChequesMessages = defineBilingualMessages({
   ],
   ChequesDepositDo: ["Yes, I deposited it", "أه، حطيته"],
 
+  // The window of a replacement
+  ChequesCurrencyReading: ["Checking the currency", "عم نشوف العملة"],
+  ChequesCurrencyFailed: [
+    "We could not read the currency of the dealership, so the replacement cannot be recorded yet.",
+    "ما قدرنا نقرأ عملة المعرض، فما بنقدر نسجّل الشيك البديل لسا.",
+  ],
+
   // The end of the page
   ChequesOther: ["Other cheques", "شيكات ثانية"],
   ChequesOtherHint: ["By status, with the cleared, replaced and cancelled ones", "حسب حالتها، ومعها المصروفة والمبدّلة والملغية"],

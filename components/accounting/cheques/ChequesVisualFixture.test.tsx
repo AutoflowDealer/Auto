@@ -16,7 +16,7 @@ import { accountingChequesEn } from "@/lib/i18n/domains/accountingCheques";
 import { december, LOOKS_ONLY, NOW, server } from "../dues/__fixtures__/duesServer";
 import { told } from "../dues/__fixtures__/openDues";
 import {
-  AT_BANK, BACK, cheque, CLEARED, FAR, FINANCE, financeCheque, LATE, lists, NEXT, page, TODAY, usualCheques,
+  AT_BANK, BACK, cheque, CLEARED, FAR, FINANCE, financeCheque, LATE, lists, NEXT, OWN_CURRENCY, page, TODAY, usualCheques,
 } from "./__fixtures__/chequesServer";
 import type { ChequeRow } from "./chequesView";
 
@@ -121,6 +121,7 @@ const STATES: Record<string, { set?: () => void; then?: () => void }> = {
   },
   "deposit-window": { then: press("today", 0) },
   "replace-window": { then: press("today", 3) },
+  "replace-unread": { set: () => (server.answers[OWN_CURRENCY] = new Error("synthetic")), then: press("today", 3) },
 };
 
 function capture(name: string) {

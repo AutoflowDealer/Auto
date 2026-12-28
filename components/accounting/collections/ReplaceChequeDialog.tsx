@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
-import { useMutation, useQuery } from "convex/react";
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQueries, type RequestForQueries } from "convex/react";
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { dateInputToUtcMs as dateInputToMs } from "@/lib/dateInput";
 import { moneyDisplayScale } from "@/lib/moneyDisplay";
+import { reportWidgetError } from "@/components/layout/OptionalWidgetBoundary";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { Button } from "@/components/ui/button";
@@ -19,6 +21,7 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/sonner";
 import type { Track } from "../cheques/useUnanswered";
+import { useLetGo } from "../page/useLetGo";
 import { reviewedChequeRow, toastChequeActionError } from "./collectionActionErrorMessage";
 import { todayInput, type ChequeRow } from "./collectionShared";
 
@@ -30,6 +33,25 @@ type Props = Readonly<{
   onOpenChange: (open: boolean) => void;
 }>;
 
+/**
+ * The dealership's currency. It needs `view:finance` only: accountants may not read the settings. `useQueries` hands a
+ * failure back where `useQuery` throws it, so that one stays in the window, with what was typed there.
+ */
+function useDealershipCurrency(orgId: Id<"organizations"> | null) {
+  const [letGo, askAgain] = useLetGo();
+  const queries = useMemo(
+    (): RequestForQueries =>
+      letGo || !orgId ? {} : { currency: { query: api.manualJournalCurrency.getManualJournalOrgCurrency, args: { orgId } } },
+    [orgId, letGo],
+  );
+  const answer: string | Error | undefined = useQueries(queries).currency;
+  const failure = answer instanceof Error ? answer : null;
+  useEffect(() => {
+    if (failure) reportWidgetError("cheque-replacement-currency", failure);
+  }, [failure]);
+  return { dealership: answer instanceof Error ? undefined : answer, failed: failure !== null, askAgain };
+}
+
 /** What replaces one cheque. It lives as long as the window is open for that cheque, so nothing typed reaches the next one. */
 function Replacement({ cheque, track, onOpenChange }: Omit<Props, "cheque"> & Readonly<{ cheque: ChequeRow }>) {
   const { activeOrgId } = useOrg();
@@ -40,8 +62,7 @@ function Replacement({ cheque, track, onOpenChange }: Omit<Props, "cheque"> & Re
   const [chequeDate, setChequeDate] = useState(todayInput);
   const [amount, setAmount] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  // Needs `view:finance` only: accountants may not read the settings.
-  const dealership = useQuery(api.manualJournalCurrency.getManualJournalOrgCurrency, activeOrgId ? { orgId: activeOrgId } : "skip");
+  const { dealership, failed, askAgain } = useDealershipCurrency(activeOrgId);
   const currency = cheque.currency || dealership;
   const factorOf = (code: string) => 10 ** moneyDisplayScale(code);
   const isWorth = (code: string | undefined) => {
@@ -80,6 +101,13 @@ function Replacement({ cheque, track, onOpenChange }: Omit<Props, "cheque"> & Re
         <label className={field}>{t("ChequesField_date")}<Input type="date" value={chequeDate} onChange={(event) => setChequeDate(event.target.value)} /></label>
         <label className={field}>{t("Amount" as any)}<Input type="number" min="0" step={currency ? 1 / factorOf(currency) : "any"} value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
       </div>
+      {failed && (
+        <div className="grid justify-items-start gap-2">
+          <p role="alert" className="text-sm text-destructive">{t("ChequesCurrencyFailed")}</p>
+          <Button variant="outline" onClick={askAgain}>{t("WorkRetry")}</Button>
+        </div>
+      )}
+      {!failed && !dealership && <p role="status" className="text-sm text-muted-foreground">{t("ChequesCurrencyReading")}</p>}
       <DialogFooter>
         <Button variant="outline" onClick={() => onOpenChange(false)}>{t("Cancel" as any)}</Button>
         <Button onClick={submit} disabled={submitting || !bank || !chequeNumber || !amountCounts}>{submitting ? t("Saving" as any) : t("Replace" as any)}</Button>

@@ -5,6 +5,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { getDictionary } from "@/lib/i18n/dictionaries";
 import { ACCOUNTANT, NOW, server } from "../dues/__fixtures__/duesServer";
 import { openPart, openRow, openWindow, press, windowGone, words } from "../dues/__fixtures__/openDues";
 import { AT_BANK, BACK, cheque, FINANCE, lists, only, OWN_CURRENCY, page, TODAY, usualCheques } from "./__fixtures__/chequesServer";
@@ -186,6 +187,54 @@ test("a replacement waits for the currency, and someone who may not read the set
   expect(replace.disabled).toBe(false);
   await send(window, "Replace");
   expect(sent("replaceCheque")).toMatchObject([{ chequeId: "today", amount: 450 }]);
+});
+
+/** What the window of a replacement says about the currency it needs: on its way, and not read. */
+const CURRENCY = [
+  ["en", "Checking the currency", "We could not read the currency of the dealership, so the replacement cannot be recorded yet."],
+  ["ar", "عم نشوف العملة", "ما قدرنا نقرأ عملة المعرض، فما بنقدر نسجّل الشيك البديل لسا."],
+] as const;
+
+test.each(CURRENCY)("a currency that cannot be read is said in the window, and asked again without losing what was typed: %s", async (locale, reading, failed) => {
+  const say = getDictionary(locale);
+  const typed = [[say.Bank, "Second Example Bank"], [say.ChequeNumber, "77"], [say.Amount, "450"]] as const;
+  vi.stubGlobal("localStorage", { getItem: () => locale, setItem: vi.fn() });
+  server.answers[OWN_CURRENCY] = new Error("synthetic");
+  only(TODAY);
+  const { changed } = await open();
+  await waitFor(() => expect(document.querySelector("[data-cheque]")).not.toBeNull());
+  const window = await openWindow(openRow("Omar Khalil"), new RegExp(`^${say.ChequesDo_replace}`));
+  const replace = () => within(window).getByRole<HTMLButtonElement>("button", { name: say.Replace });
+  const alert = () => words(within(window).queryByRole("alert"));
+  for (const [name, value] of typed) fill(window, name, value);
+  expect(document.querySelector('[data-cheque="today"]')).not.toBeNull();
+  expect(alert()).toBe(failed);
+  expect(replace().disabled).toBe(true);
+
+  // It lets go of the failure and asks again, and the second failure is said too.
+  press(window, say.WorkRetry);
+  expect([alert(), words(within(window).queryByRole("status"))]).toEqual(["", reading]);
+  await waitFor(() => expect(alert()).toBe(failed));
+
+  changed(() => (server.answers[OWN_CURRENCY] = undefined));
+  expect(words(within(window).queryByRole("status"))).toBe(reading);
+  expect(replace().disabled).toBe(true);
+  changed(() => (server.answers[OWN_CURRENCY] = "JOD"));
+  expect([alert(), within(window).queryByRole("status")]).toEqual(["", null]);
+  expect(typed.map(([name]) => field(window, name).value)).toEqual(typed.map(([, value]) => value));
+  await send(window, say.Replace);
+  await windowGone();
+  expect(sent("replaceCheque")).toMatchObject([{ chequeId: "today", bank: "Second Example Bank", chequeNumber: "77", amount: 450 }]);
+});
+
+test("a window whose currency could not be read can be left, and the list behind it still works", async () => {
+  server.answers[OWN_CURRENCY] = new Error("synthetic");
+  await open();
+  const row = openRow("Omar Khalil");
+  press(await openWindow(row, /^They replaced it/), "Cancel");
+  await windowGone();
+  await send(await openWindow(row, /^I deposited it/), "Yes, I deposited it");
+  expect(server.sent.map(({ name, args }) => [name, args.chequeId])).toEqual([["collections:depositCheque", "today"]]);
 });
 
 /** Each action, and the button of its window that sends it. */
