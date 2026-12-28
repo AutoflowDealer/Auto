@@ -17,6 +17,7 @@ import { customersStandard } from "./customers";
 import { dashboardStandard } from "./dashboard";
 import { dealsDeskStandard } from "./dealsDesk";
 import { expensesStandard } from "./expenses";
+import { expensesPageStandard } from "./expensesPage";
 import { financeCompaniesStandard } from "./financeCompanies";
 import { leadDeskStandard } from "./leadDesk";
 import { leadsStandard } from "./leads";
@@ -103,6 +104,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...settingsSocialStandard,
   ...teamStandard,
   ...expensesStandard,
+  ...expensesPageStandard,
   ...socialInboxStandard,
   ...socialSmartReplyStandard,
   ...notificationsStandard,
@@ -176,6 +178,9 @@ export const standardArabic: Readonly<Record<string, string>> = {
   SetSocOwn_many: "{n} نصًا كتبتها أنت",
   SetSocReadySum_many: "{n} ردًا، بالتناوب",
   ShowDays_many: "{n} يومًا",
+  SpendCount_many: "{n} مصروفًا",
+  SpendMonths_many: "{n} شهرًا",
+  SpendWaiting_many: "[{n} مصروفًا] لم يُدفع بعد",
   SupAllChecked_many: "تحققنا من كل الحسابات، وهي {n} حسابًا.",
   SupLateDays_many: "متأخرة {n} يومًا",
   SupLeadLateDays_many: "علينا {amount} متأخرة لـ {name}. [أقدمها متأخرة {n} يومًا.]",

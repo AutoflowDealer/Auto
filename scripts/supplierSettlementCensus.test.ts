@@ -75,6 +75,6 @@ describe("the pilot switch file and the two correction guards are pinned", () =>
     expect(read("convex/expenses.ts")).toMatch(/assertSupplierSettlementDoorAllowed\(\s*"SUPPLIER_COST_EXPENSE_REVERSAL_PILOT_DISABLED"/);
   });
   test("the expenses screen disables reversing a supplier-borne expense", () => {
-    expect(read("app/(dashboard)/[orgId]/expenses/page.tsx")).toMatch(/costBearer === "SUPPLIER"/);
+    expect(read("components/expenses/page/ExpenseDelete.tsx")).toMatch(/costBearer === "SUPPLIER"/);
   });
 });

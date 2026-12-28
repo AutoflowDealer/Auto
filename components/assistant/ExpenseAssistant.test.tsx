@@ -52,6 +52,7 @@ vi.mock("convex/react", async () => {
       if (name === "orgSettings:get") return { currency: "JOD" };
       return undefined;
     },
+    useQueries: () => ({}),
     usePaginatedQuery: () => ({ results: [], status: "Exhausted", loadMore: vi.fn() }),
     useMutation: (ref: Parameters<typeof getFunctionName>[0]) => {
       const name = getFunctionName(ref);
@@ -261,7 +262,7 @@ describe("ExpenseAssistant panel", () => {
     await ask("en", "paid 120 rent", {status:"ready", requestCurrency:"USD",
       proposal:{amount:120, category:"RENT", date:"2026-11-28", title:"Office rent"}}, rerender);
     await screen.findByText(/Currency changed/);
-    expect(screen.queryByRole("button", {name:copy("en").RecordExpense})).toBeNull();
+    expect(screen.queryByRole("button", {name:copy("en").SpendRecordOk})).toBeNull();
     expect(stubs.create).not.toHaveBeenCalled();
   });
 
@@ -273,18 +274,20 @@ describe("ExpenseAssistant panel", () => {
       proposal: { amount: 120, category: "RENT", date: "2026-11-28", title: "Office rent", vendorName: "Al Noor", paymentMethod: "CASH" },
     }, rerender);
 
-    const form = await screen.findByRole("dialog", { name: c.RecordExpense });
+    const form = await screen.findByRole("dialog", { name: c.SpendRecord });
     expect(screen.queryByRole("dialog", { name: c.ExpenseAssistantTitle })).toBeNull();
     expect(screen.getByText(c.ExpenseAssistantNoticeTitle)).toBeTruthy();
-    await waitFor(() => expect((screen.getByPlaceholderText("e.g. Brake pad replacement") as HTMLInputElement).value).toBe("Office rent"));
-    expect((screen.getByPlaceholderText("250") as HTMLInputElement).value).toBe("120");
-    expect((screen.getByPlaceholderText("e.g. Joe's Repair Shop") as HTMLInputElement).value).toBe("Al Noor");
+    // An optional field says so after its name, and the amount names its currency there, in the reader's language.
+    const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label.replace("{currency})", ""), { exact: false });
+    await waitFor(() => expect(field(c.SpendWhat).value).toBe("Office rent"));
+    expect(field(c.SpendHowMuch).value).toBe("120");
+    expect(field(c.SpendToWhom).value).toBe("Al Noor");
     expect(screen.getByDisplayValue("2026-11-28")).toBeTruthy();
     expect(form).toBeTruthy();
 
     // The assistant never saves: nothing called create on the way here.
     expect(stubs.create).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: c.RecordExpense }));
+    fireEvent.click(screen.getByRole("button", { name: c.SpendRecordOk }));
     await waitFor(() => expect(stubs.create).toHaveBeenCalledTimes(1));
     expect(stubs.create.mock.calls[0][0]).toMatchObject({
       orgId: "org_c1039", title: "Office rent", amount: 120, category: "RENT", date: Date.UTC(2026, 10, 28),
