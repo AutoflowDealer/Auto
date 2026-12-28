@@ -127,11 +127,18 @@ const lineOf = (name: string): HTMLElement => {
 };
 /** Opens a line or a closed part of the page. */
 const unfold = async (element: Element | null | undefined) => {
-  const summary = element?.closest("details")?.querySelector("summary") ?? element?.querySelector("summary");
-  if (!summary) throw new Error("Nothing to open");
+  // A line of the finished orders is itself inside a part that opens, so its own comes first.
+  const part = element?.querySelector("details") ?? element?.closest("details");
+  const summary = part?.querySelector("summary");
+  if (!part || !summary) throw new Error("Nothing to open");
   fireEvent.click(summary);
+  // jsdom says that it opened only a timer later.
+  fireEvent(part, new Event("toggle"));
   await settle();
 };
+/** The cars that a list on the page shows, from top to bottom. */
+const cars = () =>
+  [...document.querySelectorAll("section[aria-labelledby^='orders-'] li summary")].map((line) => read(line.querySelector("bdi")));
 const openLine = async (name: string) => {
   await unfold(lineOf(name));
   return within(lineOf(name));
@@ -151,5 +158,5 @@ const pick = (label: string, option: string) => {
 
 export {
   ORDERS, ACCOUNTS, COSTS, PAY_BANKS, COST_BANKS, SETTINGS, server, words, NOW, DAY, order, account, cost, bank, may, mayNot, orders,
-  accounts, costs, open, settle, read, page, top, lineOf, openLine, openPart, dialog, press, buttons, write, pick,
+  accounts, costs, open, settle, read, page, top, cars, lineOf, openLine, openPart, dialog, press, buttons, write, pick,
 };

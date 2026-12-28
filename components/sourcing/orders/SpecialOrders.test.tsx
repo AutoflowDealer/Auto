@@ -3,15 +3,15 @@
  * from whom, amounts as the server holds them, and nothing said that was not read.
  */
 import { describe, expect, test } from "vitest";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 
 import {
-  ACCOUNTS, COSTS, DAY, NOW, ORDERS, SETTINGS, account, accounts, buttons, cost, costs, lineOf, may, mayNot, open, openLine, openPart, order,
+  ACCOUNTS, COSTS, DAY, NOW, ORDERS, SETTINGS, account, accounts, buttons, cars, cost, costs, lineOf, may, mayNot, open, openLine, openPart, order,
   orders, page, press, read, server, settle, top, words,
 } from "./ordersTestFixture";
 
 const failed = () => new Error("Server Error");
-const heading = (name: string) => screen.queryByRole("heading", { name: (text) => text.startsWith(name) });
+const heading = (name: string) => screen.queryByRole("heading", { level: 2, name: (text) => text.startsWith(name) });
 /** The heading of a list and the total beside it. */
 const listHead = (name: string) => read(heading(name)?.parentElement ?? null);
 
@@ -68,8 +68,7 @@ describe("orders", () => {
       order({ _id: "c", vehicleDesc: "2022 Kia Picanto", daysWaiting: 20 }),
     );
     open();
-    const shown = [...document.querySelectorAll("li summary")].map((line) => /\d{4} \w+ \w+/.exec(read(line))?.[0]);
-    expect(shown).toEqual(["2022 Kia Picanto", "2020 Kia Rio", "2018 Ford Focus"]);
+    expect(cars()).toEqual(["2022 Kia Picanto", "2020 Kia Rio", "2018 Ford Focus"]);
     expect(top()).toContain("2 cars that customers want have not arrived. The longest is the 2022 Kia Picanto for Basel Haddad.");
   });
 
@@ -225,7 +224,6 @@ describe("finding one", () => {
     orders(order(), order({ _id: "v2", vehicleDesc: "2017 Nissan Sunny", hasArrived: true, customerName: "أحمد", sourcedFromName: null }));
     accounts(account(), account({ _id: "p2", vehicleDesc: "2016 Kia Cerato", status: "PAID", paidAt: NOW - DAY }));
     open();
-    const cars = () => [...document.querySelectorAll("section[aria-labelledby^='orders-'] li summary")].map((line) => /\d{4} \w+ \w+/.exec(read(line))?.[0]);
     const search = (value: string) => fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
     expect(cars()).toEqual(["2021 Kia Sorento", "2017 Nissan Sunny", "2020 Toyota Camry"]);
 
@@ -257,13 +255,13 @@ test.each([
   ["مُصطفى", "مصطفي"],
   ["José Müller", "jose muller"],
   ["Jose", "JOSÉ"],
-  ["٢٠٢١", "2021"],
+  ["خالد ٣٦", "36"],
 ])("a customer written %s is found by %s", (customerName, typed) => {
-  orders(order({ customerName }), order({ _id: "v2", vehicleDesc: "Nissan Sunny", customerName: "Rana سلمى" }));
+  orders(order({ customerName }), order({ _id: "v2", vehicleDesc: "Nissan Sunny", vin: null, customerName: "Rana سلمى" }));
   open();
+  expect(cars()).toHaveLength(2);
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: typed } });
-  expect(read(lineOf("Kia Sorento"))).toContain("Kia Sorento");
-  expect(page()).not.toContain("Nissan Sunny");
+  expect(cars()).toEqual(["2021 Kia Sorento"]);
 });
 
 test("a vowel sign of Hindi stays a part of the name", () => {
@@ -271,8 +269,7 @@ test("a vowel sign of Hindi stays a part of the name", () => {
   orders(order({ customerName: "दिन" }), order({ _id: "v2", vehicleDesc: "Nissan Sunny", customerName: "दान" }));
   open();
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "दिन" } });
-  expect(read(lineOf("Kia Sorento"))).toContain("Kia Sorento");
-  expect(page()).not.toContain("Nissan Sunny");
+  expect(cars()).toEqual(["2021 Kia Sorento"]);
 });
 
 describe("costs suppliers owe us", () => {
@@ -394,9 +391,8 @@ describe("what was not read", () => {
 
     accounts(account());
     press(screen, words.WorkRetry);
-    await settle();
-    view.look();
-    expect(page()).not.toContain(words.OrdFailAccounts);
+    // The read is let go of for a moment, and then asked again.
+    await waitFor(() => expect(page()).not.toContain(words.OrdFailAccounts));
     expect(read(lineOf("Toyota Camry"))).toContain("Zaid Cars");
   });
 
