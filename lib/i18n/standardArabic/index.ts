@@ -1,6 +1,7 @@
 import { customersAr } from "../domains/customers";
 import { reportsAr } from "../domains/reports";
 import { salesRecordsAr } from "../domains/sales/salesRecords";
+import { accountingChequesStandard } from "./accountingCheques";
 import { accountingDuesStandard } from "./accountingDues";
 import { accountingFrontStandard } from "./accountingFront";
 import { accountingJournalStandard } from "./accountingJournal";
@@ -110,6 +111,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...supplierPagesStandard,
   ...accountingFrontStandard,
   ...accountingDuesStandard,
+  ...accountingChequesStandard,
   ...accountingJournalStandard,
   ...aiAdminStandard,
   ...cashFlowStandard,
@@ -145,6 +147,9 @@ export const standardArabic: Readonly<Record<string, string>> = {
   BooksWaiting_many: "{n} طلبًا ينتظر قرارك",
   CarDepositsHere_many: "{n} عربونًا لدينا",
   CarExpenseCount_many: "{n} مصروفًا",
+  ChequesBack_many: "{n} شيكًا رجع من البنك",
+  ChequesHeld_many: "معك {n} شيكًا.",
+  ChequesPassed_many: "مضى على موعده {n} يومًا",
   CrewPeople_many: "{n} شخصًا",
   CrewRoleGone_many: "حُذف دور [{n} شخصًا].",
   DuesLateDays_many: "متأخرة {n} يومًا",
