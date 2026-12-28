@@ -15,6 +15,8 @@ export function useQuery(reference: FunctionReference<"query">, args: unknown) {
 export function usePaginatedQuery() {
   return { results: [], status: "LoadingFirstPage", isLoading: true, loadMore: () => undefined };
 }
+/** Nothing here has answered yet: a key that is missing is a read still on its way. */
+export function useQueries() { return {}; }
 export function useMutation() { return (args: Record<string, unknown>) => {
   if (args.displayName === "Duplicate supplier") return Promise.reject(new ConvexError({ code: "SUPPLIER_DUPLICATE_CANDIDATES", message: "Confirm identity", candidates: [{ supplierId: "existing", displayName: "Existing supplier", status: "ACTIVE", reasons: ["SAME_NAME"] }] }));
   return Promise.resolve({ supplierId: "created", version: 1, revision: 2 });

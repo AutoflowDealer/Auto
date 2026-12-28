@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { api } from "../../convex/_generated/api";
 import { dictionaries } from "../../lib/i18n/dictionaries";
+import { paySupplierOpeningBalance } from "../fixtures/supplierPaymentEither";
 import { authenticatedConvexClient, resolveOrgId, testVin } from "../utils";
 
 const LOCAL_BACKEND = "http://127.0.0.1:3210";
@@ -120,13 +121,7 @@ async function supplierJourney(page: Page, baseURL: string | undefined, locale: 
 
     // Choose the payable of that supplier. Its immutable identity is displayed, never re-selected.
     await page.goto(`/${orgId}/sourcing`);
-    const row = page.getByRole("row").filter({ hasText: supplierName });
-    await row.getByRole("button", { name: t.MarkPaid, exact: true }).click();
-    const payment = page.getByRole("dialog");
-    await expect(payment.getByText(supplierName, { exact: false })).toBeVisible();
-    await expect(payment.getByTestId("supplier-payment-amount")).toHaveAttribute("dir", "ltr");
-    await payment.getByRole("button", { name: t.ConfirmPayment, exact: true }).click();
-    await expect(payment).not.toBeVisible();
+    await paySupplierOpeningBalance(page, locale, supplierName);
     await page.reload();
     const paid = await client.query(api.sourcingPayables.get, { orgId, payableId: payable._id });
     expect(paid?.supplierId).toBe(supplierId); expect(paid?.sourcedFromName).toBe(supplierName);

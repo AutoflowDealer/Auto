@@ -107,34 +107,11 @@ beforeEach(() => {
     supplierId: "sup_1",
     payable: section({
       rows: [row({})],
-      totals: [
-        {
-          currency: "JOD",
-          grossMinor: 9_500_000,
-          disputedMinor: 0,
-          overdueMinor: 9_500_000,
-        },
-      ],
+      totals: [{ currency: "JOD", grossMinor: 9_500_000, disputedMinor: 0, overdueMinor: 9_500_000 }],
     }),
     receivable: section({
-      rows: [
-        row({
-          kind: "RECEIVABLE",
-          id: "r2",
-          outstandingMinor: 3_000_000,
-          dueDate: null,
-          daysOverdue: null,
-          bucket: "NO_DUE_DATE",
-        }),
-      ],
-      totals: [
-        {
-          currency: "JOD",
-          grossMinor: 3_000_000,
-          disputedMinor: 0,
-          overdueMinor: 0,
-        },
-      ],
+      rows: [row({ kind: "RECEIVABLE", id: "r2", outstandingMinor: 3_000_000, dueDate: null, daysOverdue: null, bucket: "NO_DUE_DATE" })],
+      totals: [{ currency: "JOD", grossMinor: 3_000_000, disputedMinor: 0, overdueMinor: 0 }],
     }),
   };
 });
@@ -142,15 +119,29 @@ afterEach(cleanup);
 
 const renderIt = () => {
   const result = render(<SupplierStatementSection orgId={ORG} supplierId={SUP} />);
-  // The same assertions now select the section through its tab.
-  const dict = world.locale === "ar" ? ar : en;
-  const key = world.recon !== undefined ? "SuppliersTabPayments" : "SuppliersTabSettled";
-  if (world.recon !== undefined || world.settled !== undefined) {
-    const tab = screen.queryByRole("tab", { name: dict[key] });
-    if (tab) fireEvent.mouseDown(tab, { button: 0, ctrlKey: false });
-  }
+  // What was paid before and the check against the books are closed rows, read when opened.
+  if (world.recon !== undefined) openRow("SupBooks");
+  else if (world.settled !== undefined) openRow("SupPaid");
   return result;
 };
+const words = () => (world.locale === "ar" ? ar : en);
+const rowOf = (key: string) => {
+  const details = screen.getByText(words()[key]).closest("details");
+  if (!details) throw new Error(`no closed row called ${key}`);
+  return details;
+};
+const openRow = (key: string) => {
+  const details = rowOf(key);
+  act(() => {
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+  });
+  return details;
+};
+/** The two figures at the top, which carry the totals. */
+const figures = () => within(screen.getByRole("region", { name: words().SupShort }));
+/** One figure: the "we owe" one or the "they owe us" one. */
+const figure = (key: "SupOwe" | "SupOwed") => figures().getByText(words()[key]).parentElement?.textContent ?? "";
 
 describe("supplier statement section", () => {
   test("shows A/P and A/R in two separate regions with their own totals and no net figure", () => {
@@ -165,14 +156,20 @@ describe("supplier statement section", () => {
     expect(within(ap).queryByText(/3,000/)).toBeNull();
     expect(within(ar_).getAllByText(/3,000/).length).toBeGreaterThan(0);
     expect(within(ar_).queryByText(/9,500/)).toBeNull();
-    expect(screen.getByText(en.SuppliersStmtNoNetNote)).toBeTruthy();
+    expect(screen.getByText(new RegExp(en.SuppliersStmtNoNetNote))).toBeTruthy();
+    expect(figure("SupOwe")).toContain("9,500");
+    expect(figure("SupOwed")).toContain("3,000");
     expect(document.body.textContent).not.toMatch(/6,500|net position|balance/i);
   });
 
-  test("the total label says it counts linked lines only, so it cannot be read as the supplier's whole balance (SCRUM-879 L3)", () => {
-    expect(en.SuppliersStmtTotal).toMatch(/linked/i);
-    expect(ar.SuppliersStmtTotal).not.toBe("إجمالي المستحق");
-    expect(ar.SuppliersStmtTotal).toMatch(/المرتبط/);
+  test("the page says beside the totals that it counts linked records only, so a total cannot be read as the supplier's whole balance (SCRUM-879 L3)", () => {
+    for (const locale of ["en", "ar"] as const) {
+      world.locale = locale;
+      const { unmount } = renderIt();
+      expect(words().SuppliersStmtScopeNote).toMatch(locale === "en" ? /not linked to a supplier/i : /مش مربوطة/);
+      expect(document.body.textContent).toContain(words().SuppliersStmtScopeNote);
+      unmount();
+    }
   });
 
   test("asks the server for this supplier only, with a validated clock argument", () => {
@@ -194,8 +191,7 @@ describe("supplier statement section", () => {
       receivable: section(),
     };
     const second = renderIt();
-    expect(screen.getByText(en.SuppliersStmtPayableEmpty)).toBeTruthy();
-    expect(screen.getByText(en.SuppliersStmtReceivableEmpty)).toBeTruthy();
+    expect(screen.getByText(en.SupNothing)).toBeTruthy();
     second.unmount();
 
     world.statement = {
@@ -229,6 +225,8 @@ describe("supplier statement section", () => {
       const outstanding = renderIt();
       expect(screen.queryByText(dict.SuppliersStmtPayableEmpty), `${locale} payable not empty`).toBeNull();
       expect(screen.queryByText(dict.SuppliersStmtReceivableEmpty), `${locale} receivable not empty`).toBeNull();
+      expect(document.body.textContent, `${locale} nothing is called empty`).not.toContain(dict.SupNothing);
+      expect(figures().queryByText(dict.SupNone), `${locale} no figure says none`).toBeNull();
       expect(screen.getAllByText(dict.SuppliersStmtIncompleteBudget)).toHaveLength(2);
       expect(screen.queryByText(dict.SuppliersStmtIncomplete)).toBeNull();
       outstanding.unmount();
@@ -252,7 +250,7 @@ describe("supplier statement section", () => {
       const history = renderIt();
       expect(screen.queryByText(dict.SuppliersStmtHistoryPaidEmpty), `${locale} paid not empty`).toBeNull();
       expect(screen.queryByText(dict.SuppliersStmtHistoryReceivedEmpty), `${locale} received not empty`).toBeNull();
-      expect(screen.getAllByText(dict.SuppliersStmtIncompleteBudget).length).toBeGreaterThanOrEqual(2);
+      expect(within(rowOf("SupPaid")).getAllByText(dict.SuppliersStmtIncompleteBudget)).toHaveLength(2);
       history.unmount();
       world.settled = undefined;
     }
@@ -284,13 +282,13 @@ describe("supplier statement section", () => {
     world.statement = { supplierId: "sup_1", payable: section(), receivable: section() };
     renderIt();
     expect(screen.getByText(en.SuppliersStmtScopeNote)).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/Nothing is outstanding|owes us nothing/i);
+    expect(document.body.textContent).not.toMatch(/Nothing is outstanding|owes? (us|them) nothing/i);
     // The settled-history empty states carry the same linked-lines-only scope (opening payments are not listed).
     world.settled = { supplierId: "sup_1", payable: { rows: [], totals: [], complete: true, unverifiedCount: 0 }, receivable: { rows: [], totals: [], complete: true, unverifiedCount: 0 } };
     cleanup();
     renderIt();
     expect(document.body.textContent).not.toMatch(/Nothing has been (paid|received)/i);
-    expect(en.SuppliersStmtScopeNote).toMatch(/opening/i);
+    expect(en.SuppliersStmtScopeNote).toMatch(/older records/i);
     expect(ar.SuppliersStmtScopeNote).toBeTruthy();
     expect(ar.SuppliersStmtScopeNote).not.toBe(en.SuppliersStmtScopeNote);
   });
@@ -301,7 +299,7 @@ describe("supplier statement section", () => {
     expect(ar.SuppliersStmtPayableTitle).not.toBe(en.SuppliersStmtPayableTitle);
     expect(screen.getByRole("region", { name: ar.SuppliersStmtPayableTitle })).toBeTruthy();
     expect(screen.getByRole("region", { name: ar.SuppliersStmtReceivableTitle })).toBeTruthy();
-    expect(screen.getByText(ar.SuppliersStmtNoNetNote)).toBeTruthy();
+    expect(screen.getByText(new RegExp(ar.SuppliersStmtNoNetNote))).toBeTruthy();
     expect(screen.getAllByText(/د\.أ/).length).toBeGreaterThan(0);
   });
 
@@ -326,7 +324,9 @@ describe("supplier statement section", () => {
       name: en.SuppliersStmtPayableTitle,
     });
     expect(within(ap).getAllByText(new RegExp(en.SuppliersStmtDisputed)).length).toBeGreaterThan(0);
-    expect(within(ap).getAllByText(new RegExp(en.SuppliersStmtOverdue)).length).toBeGreaterThan(0);
+    expect(within(ap).getByText("10 days late")).toBeTruthy();
+    // The figure keeps the gross and names each part of it.
+    expect(figure("SupOwe")).toMatch(/1,000 JOD1,000 JOD of it is late1,000 JOD of it is in dispute$/);
   });
 
   test("an incomplete section shows no total: an explicit unavailable line replaces the number (W14), in EN and AR", () => {
@@ -360,18 +360,13 @@ describe("supplier statement section", () => {
       world.locale = locale;
       const dict = locale === "en" ? en : ar;
       const { unmount } = renderIt();
-      const ap = screen.getByRole("region", {
-        name: dict.SuppliersStmtPayableTitle,
-      });
-      const arRegion = screen.getByRole("region", {
-        name: dict.SuppliersStmtReceivableTitle,
-      });
-      expect(dict.SuppliersStmtTotalUnavailable, `${locale} string exists`).toBeTruthy();
-      expect(within(ap).queryByText(dict.SuppliersStmtTotal)).toBeNull();
-      expect(within(ap).getByText(dict.SuppliersStmtTotalUnavailable)).toBeTruthy();
+      expect(dict.SupUnknown, `${locale} string exists`).toBeTruthy();
+      // The server's partial 9,500 is not a total, so the figure carries no number at all.
+      expect(figure("SupOwe")).toBe(`${dict.SupOwe}${dict.SupUnknown}`);
+      expect(document.getElementById("supplier-now")?.textContent).not.toMatch(/9,500/);
       // The complete section still shows its own total.
-      expect(within(arRegion).getByText(dict.SuppliersStmtTotal)).toBeTruthy();
-      expect(within(arRegion).queryByText(dict.SuppliersStmtTotalUnavailable)).toBeNull();
+      expect(figure("SupOwed")).toContain("3,000");
+      expect(figure("SupOwed")).not.toContain(dict.SupUnknown);
       unmount();
     }
   });
@@ -411,7 +406,6 @@ describe("supplier statement section", () => {
       world.locale = locale;
       const dict = locale === "en" ? en : ar;
       const { unmount } = renderIt();
-      expect(screen.getByRole("heading", { name: dict.SuppliersStmtHistoryTitle })).toBeTruthy();
       const paid = screen.getByRole("region", { name: dict.SuppliersStmtHistoryPaidTitle });
       const received = screen.getByRole("region", { name: dict.SuppliersStmtHistoryReceivedTitle });
       expect(within(paid).getAllByText(/13,500/).length).toBeGreaterThan(0);
@@ -540,8 +534,9 @@ describe("supplier statement section", () => {
     first.unmount();
     world.settled = undefined;
     renderIt();
-    fireEvent.mouseDown(screen.getByRole("tab", { name: en.SuppliersTabSettled }), { button: 0, ctrlKey: false });
-    expect(screen.getAllByRole("status").length).toBeGreaterThan(0);
+    const waiting = openRow("SupPaid");
+    expect(within(waiting).getByRole("status").textContent).toContain(en.SuppliersStmtLoading);
+    expect(waiting.textContent).not.toContain(en.SuppliersStmtHistoryPaidEmpty);
   });
 
   test("payments check: reconciled, differing and unavailable are told apart, in EN and AR, and the credit side is never given a number", () => {
@@ -566,7 +561,6 @@ describe("supplier statement section", () => {
       for (const c of cases) {
         world.recon = c.recon;
         const { unmount } = renderIt();
-        expect(screen.getByRole("heading", { name: dict.SuppliersStmtReconTitle })).toBeTruthy();
         expect(screen.getByText(new RegExp(dict[c.key].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))).toBeTruthy();
         expect(screen.getByText(dict.SuppliersStmtReconCreditNote)).toBeTruthy();
         // SCRUM-879 L2: the check compares paid amounts only, so an overpaid payable is not flagged and the note says so.
@@ -574,9 +568,12 @@ describe("supplier statement section", () => {
         unmount();
       }
     }
+    // Not answered yet: the row says it is loading and gives no verdict.
     world.recon = undefined;
     renderIt();
-    expect(screen.queryByRole("heading", { name: en.SuppliersStmtReconTitle })).toBeNull();
+    const waiting = openRow("SupBooks");
+    expect(within(waiting).getByRole("status").textContent).toContain(ar.SuppliersStmtLoading);
+    for (const { key } of cases) expect(waiting.textContent).not.toContain(ar[key]);
   });
 
   test("the time window is refreshed while the page stays open, so a long-lived tab never trips the server clock check", () => {

@@ -24,6 +24,10 @@ export const shellMessages = defineBilingualMessages({
   ShellFeedback: ["Send Feedback", "ابعت ملاحظة"],
   ShellWhatsNew: ["What's New", "شو الجديد"],
 
+  LanguageLoading: ["Loading Standard Arabic…", "عم نحمّل العربية الفصحى…"],
+  LanguageFailed: ["We could not load Standard Arabic.", "ما قدرنا نحمّل العربية الفصحى."],
+  LanguageRetry: ["Try again", "جرّب مرة ثانية"],
+
   SettingsQuestion: ["What do you want to change?", "شو بدك تغيّر؟"],
   BackToSettings: ["Settings", "الإعدادات"],
   SettingsDealership: ["The dealership", "المعرض"],

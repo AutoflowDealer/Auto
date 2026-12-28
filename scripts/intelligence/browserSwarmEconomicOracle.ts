@@ -259,6 +259,13 @@ export interface RaceOrderingRow {
   responseSeq: number | null;
 }
 
+/**
+ * NOT_SENT: the screen said that the expense had changed and that nothing was sent. `leftLater` is the number of saves
+ * the tab did send after that press, counted on its socket once the ledger had settled; only zero proves the sentence,
+ * and null, when none was seen but one could have been missed, proves nothing.
+ */
+export type StaleRetryOutcome = TabOutcome | { outcome: "NOT_SENT"; leftLater: number | null };
+
 export interface ConcurrentEditRaceInput {
   /**
    * Evidence that the race was actually run: both saves were in flight before
@@ -269,10 +276,11 @@ export interface ConcurrentEditRaceInput {
   tabs: readonly ({ tab: string; intendedAmount: number } & TabOutcome)[];
   authoritative: { amount: number; status: string };
   /** The losing tab submitting its stale form again after the race. */
-  staleRetry: TabOutcome;
+  staleRetry: StaleRetryOutcome;
 }
 
 export interface ConcurrentEditRaceVerdict {
+  /** False without a violation: nothing was breached, but the retry that was "not sent" is not proven. */
   passed: boolean;
   violations: string[];
   winner: string | null;
@@ -289,8 +297,9 @@ const POSTING_LOCK_REFUSAL = /Posted expenses are locked/;
 /**
  * CONC-1 / ECON-2: two tabs edited the same pending expense into PAID with
  * different amounts and saved concurrently. Exactly one may win; the backend
- * must hold exactly the winner's value; the loser and its stale retry must be
- * refused by the posting lock rather than silently overwrite posted money.
+ * must hold exactly the winner's value; the loser must be refused by the
+ * posting lock, and its stale retry refused by it too or never sent, rather
+ * than silently overwrite posted money.
  */
 export function evaluateConcurrentEditRace(
   input: ConcurrentEditRaceInput,
@@ -365,8 +374,14 @@ export function evaluateConcurrentEditRace(
       "the losing tab's stale retry was accepted after the expense had been posted",
     );
   }
+  const leftLater = input.staleRetry.outcome === "NOT_SENT" ? input.staleRetry.leftLater : 0;
+  if (leftLater !== null && leftLater !== 0) {
+    violations.push(
+      `the losing tab said that nothing was sent, but ${leftLater} save(s) left it after the stale retry`,
+    );
+  }
   return {
-    passed: violations.length === 0,
+    passed: violations.length === 0 && leftLater !== null,
     violations,
     winner: winner?.tab ?? null,
     winningAmount: winner?.intendedAmount ?? null,

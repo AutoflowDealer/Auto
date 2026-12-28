@@ -47,8 +47,8 @@ vi.mock("./ClaimsTab", () => ({ ClaimsTab: () => <p>claims</p> }));
 vi.mock("./cash/CashPage", () => ({ CashPage: () => <p>the cash page</p> }));
 vi.mock("./drawer/DrawerPage", () => ({ DrawerPage: () => <p>the drawer page</p> }));
 vi.mock("./match/MatchPage", () => ({ MatchPage: () => <p>the match page</p> }));
-vi.mock("./GeneralLedgerTab", () => ({ GeneralLedgerTab: () => <p>ledger</p> }));
-vi.mock("./ManualJournalTab", () => ({ ManualJournalTab: () => <p>manual</p> }));
+vi.mock("./journal/JournalPage", () => ({ JournalPage: () => <p>the journal page</p> }));
+vi.mock("./manual/ManualPage", () => ({ ManualPage: () => <p>the manual page</p> }));
 vi.mock("./AccountingSetupTab", () => ({ AccountingSetupTab: ({ view }: { view?: string }) => <p>setup {view}</p> }));
 vi.mock("./FinancialReportsTab", () => ({ FinancialReportsTab: () => <p>reports</p> }));
 vi.mock("./FixedAssetsTab", () => ({ FixedAssetsTab: () => <p>assets</p> }));
@@ -59,8 +59,6 @@ vi.mock("./PartnerEquityTab", () => ({ PartnerEquityTab: () => <p>partners</p> }
 const PARTS = [
   ["cheques", "collections cheques"],
   ["finance-dues", "claims"],
-  ["journal", "ledger"],
-  ["manual", "manual"],
   ["close", "setup close"],
   ["setup", "setup settings"],
   ["statements", "reports"],
@@ -68,8 +66,8 @@ const PARTS = [
   ["prepaid", "prepaid"],
   ["partners", "partners"],
 ] as const;
-/** Each has a frame, a title and a mark of its own, which its own test looks for. */
-const OWN_PAGES = ["dues", "cash", "drawer", "match"];
+/** Redesigned pages. Each has a frame, a way back, a title and the mark of its own: its own test checks them. */
+const OWN_PAGES = ["dues", "cash", "drawer", "match", "journal", "manual"];
 /** Reached from the page of money owed to us, and back to it. The tabs of the old Collections screen. */
 const FROM_DUES = [
   ["payments", "collections payments"],
@@ -118,12 +116,6 @@ test.each([
   expect(screen.getByRole("link", { name: back.name }).getAttribute("href")).toBe(back.href);
 });
 
-test.each(OWN_PAGES)("/accounting/%s is a page of its own, without the frame of the others", async (part) => {
-  mount(await partPage(part));
-  await screen.findByText(`the ${part} page`);
-  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
-});
-
 test.each([
   ["manage:finance", true],
   ["approve:requests", true],
@@ -134,6 +126,12 @@ test.each([
   if (opens) await screen.findByText("collections approvals");
   else expect(screen.getByText("Access Not Allowed")).toBeTruthy();
   expect(document.querySelectorAll(PILOT_ACCOUNTING_PAGE("collection-requests"))).toHaveLength(opens ? 1 : 0);
+});
+
+test.each(OWN_PAGES)("/accounting/%s is a page of its own, without the frame of the others", async (part) => {
+  mount(await partPage(part));
+  expect(await screen.findByText(`the ${part} page`)).toBeTruthy();
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
 });
 
 test.each([
@@ -178,6 +176,7 @@ test("the role audit finds each page it opens, and visits all of them", async ()
   expect([...visited].sort()).toEqual(["", ...ADDRESSES].sort());
   state.permissions = ["view:finance", "manage:finance"];
   for (const part of visited) {
+    // Each has a mark of its own, which its own test looks for.
     if (OWN_PAGES.includes(part)) continue;
     mount(part ? await partPage(part) : await frontPage());
     expect(document.querySelectorAll(PILOT_ACCOUNTING_PAGE(part)), part).toHaveLength(1);

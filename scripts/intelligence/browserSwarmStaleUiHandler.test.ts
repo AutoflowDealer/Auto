@@ -1,12 +1,20 @@
-import type { Page } from "@playwright/test";
+import type { Page, WebSocketRoute } from "@playwright/test";
 import type { ConvexHttpClient } from "convex/browser";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { BrowserMissionEvidence } from "./browserAttackSwarm";
 import type { BrowserMissionExecutionContext } from "./browserAttackSwarmExecutor";
 import { BrowserSwarmOracleInconclusiveError } from "./browserSwarmEconomicOracle";
 import type { MissionBrowser, MissionBrowserRuntime } from "./browserSwarmEconomicAttacks";
+import {
+  describeBothScreens,
+  expenseReversalWindow,
+  expenseRow,
+  expenseScreenShown,
+  openButton,
+  showExpenseScreen,
+} from "./browserSwarmExpenseScreenFixture";
 import { createStaleUiAttackHandlers } from "./browserSwarmStaleUiAttack";
 
 /**
@@ -16,8 +24,10 @@ import { createStaleUiAttackHandlers } from "./browserSwarmStaleUiAttack";
  * scripted expenses screen. A correct product posts the expense once, reverses
  * it once when the backend is asked, refuses the stale screen's late
  * "Reverse & Delete" ("Expense not found.") and announces that refusal, and the
- * ledger does not move. Each fault flips exactly one fact, so every judgement in
- * the handler is pinned by a verdict that changes when its wiring is removed.
+ * ledger does not move. After its new design the screen looks for the expense
+ * first, and a correct one says that it is gone and sends nothing (SCRUM-1207).
+ * Each fault flips one fact, so every judgement in the handler is pinned by a
+ * verdict that changes when its wiring is removed.
  * No browser is launched.
  */
 
@@ -44,9 +54,29 @@ interface Faults {
   lateClickThrows?: boolean;
   /** The posting is made in a currency other than the organization's. */
   wrongCurrency?: boolean;
+  /** The screen's list has not caught up yet, so the screen after sends the late request too, as the one before does. */
+  listIsLate?: boolean;
+  /** The screen after says that nothing was sent, and sends the late request all the same. */
+  sendsAllTheSame?: boolean;
+  /** Which of the page's connections never hears the server; the page opens one for every load. */
+  unheardOn?: "every load" | "the load by the expense's link" | "the connection after a drop";
+  /** The page's connection drops after the late click, and a new one comes on which the server is heard, or none comes. */
+  drops?: "and comes back" | "for good";
+  /** The screen after already says that nothing was sent when the expense is reversed elsewhere, before the late click. */
+  saidBefore?: boolean;
 }
 
 const GONE = "Expense not found.";
+const TOASTS = {
+  success: "The expense is undone.",
+  refusal: GONE,
+  withheld: "This expense is no longer in the list. Nothing was sent.",
+  unclassified: "Rate limit exceeded. Try again in 3s",
+} as const;
+type ToastKind = keyof typeof TOASTS;
+/** The screen after puts the server's refusal in its own words. */
+const toastText = (kind: ToastKind): string =>
+  kind === "refusal" && expenseScreenShown() === "after" ? "This expense was already deleted." : TOASTS[kind];
 
 interface FakeEvent {
   _id: string;
@@ -74,7 +104,9 @@ class World {
   reason = "";
   reversedOnce = false;
   lateClicked = false;
-  private toast: "success" | "refusal" | "unclassified" | null = null;
+  private toast: ToastKind | null = null;
+  /** What watches the connections that the page opens from then on. */
+  watcher: ((socket: WebSocketRoute) => void) | null = null;
 
   constructor(readonly faults: Faults) {}
 
@@ -144,115 +176,122 @@ class World {
     if (this.faults.lateClickThrows) throw new Error("Timeout 20000ms exceeded.");
     this.lateClicked = true;
     this.calls.push("ui:click Reverse & Delete");
-    try {
-      this.call("expenses:reverseExpense", {}, "ui");
-      this.toast = "success";
-    } catch {
-      this.toast = "refusal";
-    }
+    // The screen after looks for the expense in its list first, and sends nothing for one that is gone.
+    const withholds = expenseScreenShown() === "after" && this.reversedOnce && !this.faults.listIsLate;
+    if (!withholds || this.faults.sendsAllTheSame) this.sendReversal();
+    if (this.faults.unheardOn === "the connection after a drop") this.connect(false);
+    if (this.faults.drops === "and comes back") this.connect(true);
+    if (this.faults.drops === "for good") this.drop();
+    if (withholds) this.toast = "withheld";
     if (this.faults.lyingScreen) this.toast = "success";
     if (this.faults.silentScreen) this.toast = null;
     if (this.faults.unclassifiedToast) this.toast = "unclassified";
   }
 
-  reverseActionVisible(): boolean {
-    return this.phase === "reversal" && !(this.reversedOnce && this.faults.dialogWithdraws);
+  /** Every load opens a connection of its own. */
+  load(url: string): void {
+    this.calls.push(`ui:goto ${url}`);
+    const { unheardOn } = this.faults;
+    const isByLink = url.includes("?highlightId=");
+    this.connect(unheardOn !== "every load" && !(isByLink && unheardOn === "the load by the expense's link"));
   }
 
-  toastKind(): "success" | "refusal" | "unclassified" | null {
-    return this.toast;
-  }
-}
+  /** Closes the connection the page has. */
+  private drop: () => void = () => undefined;
 
-class FakeLocator {
-  constructor(
-    private readonly world: World,
-    private readonly key: string,
-  ) {}
-
-  first(): FakeLocator {
-    return this;
-  }
-
-  last(): FakeLocator {
-    return this;
-  }
-
-  getByRole(role: string, options?: { name?: string }): FakeLocator {
-    return new FakeLocator(this.world, `${this.key}>${role}:${options?.name ?? ""}`);
-  }
-
-  locator(selector: string): FakeLocator {
-    return new FakeLocator(this.world, `${this.key}>${selector}`);
-  }
-
-  private isRow(): boolean {
-    return this.key === "#row-exp1";
-  }
-
-  private isReverse(): boolean {
-    return this.key === "dialog>button:Reverse & Delete";
+  /** The page's connection, once the one before it closed: what it sends passes the observer on its way to the backend. */
+  private connect(isHeard: boolean): void {
+    this.drop();
+    const heard: { page?: (frame: string) => void; server?: (frame: string) => void } = {};
+    this.drop = () => undefined;
+    this.watcher?.({
+      connectToServer: () => ({
+        send: () => {
+          try {
+            this.call("expenses:reverseExpense", {}, "ui");
+            this.toast = "success";
+          } catch {
+            this.toast = "refusal";
+          }
+        },
+        onMessage: (next: (frame: string) => void) => void (heard.server = next),
+        onClose: () => undefined,
+        close: async () => undefined,
+      }),
+      onMessage: (next: (frame: string) => void) => void (heard.page = next),
+      onClose: (next: (code?: number, reason?: string) => void) => {
+        this.drop = () => next(1006, "");
+      },
+      send: () => undefined,
+    } as unknown as WebSocketRoute);
+    this.sendReversal = () =>
+      heard.page?.(JSON.stringify({ type: "Mutation", requestId: 1, udfPath: "expenses:reverseExpense", args: [{ expenseId: "exp1" }] }));
+    if (isHeard) heard.server?.(JSON.stringify({ type: "Transition" }));
   }
 
-  async fill(): Promise<void> {
-    if (this.key === "dialog>#reversal-reason" && !this.world.faults.neverArmed) {
-      this.world.calls.push("ui:type reason");
-      this.world.reason = "typed";
-    }
+  private sendReversal: () => void = () => {
+    throw new Error("the page has no connection");
+  };
+
+  dialogPhase(): "closed" | "confirm" | "reversal" {
+    return this.reversedOnce && this.faults.dialogWithdraws ? "closed" : this.phase;
   }
 
-  async waitFor(): Promise<void> {
-    if (this.isRow() && this.world.faults.rowMissing) throw new Error("Timeout 20000ms exceeded.");
-    if (this.key === "dialog>#reversal-reason" && this.world.phase !== "reversal") throw new Error("Timeout 20000ms exceeded.");
+  toastKind(): ToastKind | null {
+    return this.toast ?? (this.faults.saidBefore && this.reversedOnce ? "withheld" : null);
   }
 
-  async click(): Promise<void> {
-    if (this.key === "#row-exp1>button:") {
-      this.world.calls.push("ui:open delete dialog");
-      this.world.phase = "confirm";
-    } else if (this.key === "dialog>button:Delete Permanently") {
-      this.world.calls.push("ui:delete permanently");
-      this.world.phase = "reversal";
-    } else if (this.isReverse()) {
-      this.world.clickReverse();
-    }
-  }
-
-  async isVisible(): Promise<boolean> {
-    if (this.isRow()) return true;
-    if (this.isReverse()) return this.world.reverseActionVisible();
-    // The "other" toast selector negates the success one, so it is recognised first.
-    if (this.key.includes(":not([data-type='success'])")) {
-      const kind = this.world.toastKind();
-      return kind === "refusal" || kind === "unclassified";
-    }
-    if (this.key.includes("[data-type='success']")) return this.world.toastKind() === "success";
-    return false;
-  }
-
-  async isEnabled(): Promise<boolean> {
-    return this.isReverse() && this.world.reverseActionVisible() && this.world.reason !== "";
-  }
-
-  async innerText(): Promise<string> {
-    return this.world.toastKind() === "unclassified" ? "Rate limit exceeded. Try again in 3s" : GONE;
+  /** The list is long: the screen has the expense only once it was opened by the expense's own link. */
+  listsExpense(): boolean {
+    return !this.faults.rowMissing && this.calls.includes("ui:goto /org1/expenses?highlightId=exp1");
   }
 }
 
-class FakePage {
-  constructor(private readonly world: World) {}
-
-  async goto(url: string): Promise<void> {
-    this.world.calls.push(`ui:goto ${url}`);
-  }
-
-  locator(selector: string): FakeLocator {
-    return new FakeLocator(this.world, selector.startsWith("#row-") ? selector : selector.replace(/\s+/g, " "));
-  }
-
-  getByRole(role: string): FakeLocator {
-    return new FakeLocator(this.world, role);
-  }
+function fakePage(world: World): Page {
+  return {
+    routeWebSocket: async (_matcher: unknown, handler: (socket: WebSocketRoute) => void) => void (world.watcher = handler),
+    goto: async (url: string) => world.load(url),
+    getByRole: (role: string, options?: { name?: string | RegExp }) => {
+      if (role !== "dialog") return openButton(role, options, () => world.phase === "closed", () => undefined);
+      return expenseReversalWindow({
+        phase: () => world.dialogPhase(),
+        remove: () => {
+          world.calls.push("ui:delete permanently");
+          world.phase = "reversal";
+        },
+        reverse: () => world.clickReverse(),
+        type: () => {
+          if (world.faults.neverArmed) return;
+          world.calls.push("ui:type reason");
+          world.reason = "typed";
+        },
+        isArmed: () => world.reason !== "",
+      });
+    },
+    locator: (selector: string) => {
+      if (selector === "#row-exp1") {
+        return expenseRow({
+          isListed: () => world.listsExpense(),
+          remove: () => {
+            world.calls.push("ui:open delete dialog");
+            world.phase = "confirm";
+          },
+        });
+      }
+      const wantsAny = selector === "[data-sonner-toast]";
+      const wantsSuccess = !selector.includes(":not([data-type='success'])");
+      const kind = () => {
+        const shown = world.toastKind();
+        return shown !== null && (wantsAny || (shown === "success") === wantsSuccess) ? shown : null;
+      };
+      return {
+        first: () => ({
+          isVisible: async () => kind() !== null,
+          innerText: async () => toastText(kind() ?? "success"),
+        }),
+      };
+    },
+  } as unknown as Page;
 }
 
 function harness(
@@ -269,7 +308,7 @@ function harness(
       const runtime: MissionBrowser = {
         browser: {} as MissionBrowser["browser"],
         browserContext: { entry } as unknown as MissionBrowser["browserContext"],
-        page: new FakePage(world) as unknown as Page,
+        page: fakePage(world),
         paths: { root: "r", trace: "t", screenshot: "s", backendState: "backend-state.json" },
       };
       return runtime;
@@ -334,9 +373,65 @@ const breach = async (faults: Faults, pattern: RegExp) => {
   return h;
 };
 
-describe("SCRUM-350 STALE_UI handler: a correct product", () => {
-  it("passes only after the ledger was read before, after the server-side reversal and after the stale click", async () => {
+it("a screen with neither of its names fails the STALE_UI mission, it never passes one", async () => {
+  showExpenseScreen("neither");
+  const h = harness();
+  await expect(h.run()).rejects.toThrow(/Timeout .*Record an expense/);
+  expect(h.world.created).toEqual([]);
+});
+
+describe("STALE_UI handler: the screen that looks for the expense before it sends (SCRUM-1207)", () => {
+  beforeEach(() => showExpenseScreen("after"));
+
+  it("passes when it says that nothing was sent and no request left the page", async () => {
     const h = harness();
+    const result = await h.run();
+    expect(result.oracle).toMatchObject({ kind: "UI_BACKEND_AUTHORITY", passed: true });
+    expect(h.world.lateClicked).toBe(true);
+    expect(h.world.calls).not.toContain("ui:expenses:reverseExpense");
+    expect(h.evidence[0]).toMatchObject({
+      violations: [],
+      unjudged: [],
+      observed: { actionAfterChange: "OFFERED", screenAnswer: "WITHHELD_TOAST", staleRequestsSent: 0 },
+    });
+  });
+
+  it("fails when it says so and a request left the page all the same", async () => {
+    const h = await breach({ sendsAllTheSame: true }, /said that nothing was sent, but 1 reversal request/);
+    expect(h.world.calls).toContain("ui:expenses:reverseExpense");
+  });
+
+  it.each(["every load", "the load by the expense's link", "the connection after a drop"] as const)(
+    "is INCONCLUSIVE when it says so and the server was never heard on %s",
+    async (unheardOn) => {
+      await inconclusive({ unheardOn }, /no open connection on which the server was heard/);
+    },
+  );
+
+  it("fails when a request left the page, also when the server was never heard on the connection after it", async () => {
+    await breach(
+      { sendsAllTheSame: true, unheardOn: "the connection after a drop" },
+      /said that nothing was sent, but 1 reversal request/,
+    );
+  });
+
+  it("is INCONCLUSIVE when it says so and its connection dropped for good", async () => {
+    await inconclusive({ drops: "for good" }, /no open connection on which the server was heard/);
+  });
+
+  it("passes when its connection dropped and the server was heard on the new one", async () => {
+    expect((await harness({ drops: "and comes back" }).run()).oracle).toMatchObject({ passed: true });
+  });
+
+  it("is INCONCLUSIVE, without the late click, when the sentence already stood there before it", async () => {
+    const h = await inconclusive({ saidBefore: true, silentScreen: true }, /already stood on the screen before the late click/);
+    expect(h.world.lateClicked).toBe(false);
+  });
+});
+
+describeBothScreens("SCRUM-350 STALE_UI handler: a correct product", () => {
+  it("passes only after the ledger was read before, after the server-side reversal and after the stale click", async () => {
+    const h = harness({ listIsLate: true });
     const result = await h.run();
     expect(result.oracle).toMatchObject({ kind: "UI_BACKEND_AUTHORITY", passed: true });
     expect(result.artifacts).toEqual(["trace.zip", "final.png", "backend-state.json"]);
@@ -373,17 +468,19 @@ describe("SCRUM-350 STALE_UI handler: a correct product", () => {
     expect(h.world.created[0]).toMatch(/^swarm-.+-posted$/);
     const text = JSON.stringify(h.evidence);
     expect(text).not.toContain("Expense not found");
+    expect(text).not.toContain("no longer in the list");
+    expect(text).not.toContain("already deleted");
     expect(text).not.toContain("Rate limit");
   });
 });
 
-describe("SCRUM-350 STALE_UI handler: breaches", () => {
+describeBothScreens("SCRUM-350 STALE_UI handler: breaches", () => {
   it("fails a stale screen that announces a reversal the backend had already made", async () => {
     await breach({ lyingScreen: true }, /announced a reversal although the expense had already been reversed/);
   });
 
   it("fails a backend that reverses the same posted expense a second time for the stale screen", async () => {
-    const h = await breach({ secondReversalAccepted: true }, /reversal events/);
+    const h = await breach({ secondReversalAccepted: true, listIsLate: true }, /reversal events/);
     expect(h.world.events.filter((row) => row.eventType === "JOURNAL_REVERSAL")).toHaveLength(2);
     expect(h.evidence[0]?.violations).toEqual(
       expect.arrayContaining([expect.stringMatching(/ledger across the stale reversal request changed/)]),
@@ -402,7 +499,7 @@ describe("SCRUM-350 STALE_UI handler: breaches", () => {
   });
 });
 
-describe("SCRUM-350 STALE_UI handler: never a vacuous pass", () => {
+describeBothScreens("SCRUM-350 STALE_UI handler: never a vacuous pass", () => {
   it("is INCONCLUSIVE for a silent screen, however clean the ledger is", async () => {
     await inconclusive({ silentScreen: true }, /gave no answer/);
   });
@@ -453,6 +550,8 @@ describe("SCRUM-350 STALE_UI handler: never a vacuous pass", () => {
 });
 
 describe("SCRUM-350 STALE_UI handler: mission contract", () => {
+  beforeEach(() => showExpenseScreen("before"));
+
   it("refuses a mission whose oracle it does not judge", async () => {
     const h = harness({}, { oracle: "STATE_TRANSITION" });
     await expect(h.run()).rejects.toThrow(/STALE_UI does not judge the STATE_TRANSITION oracle/);

@@ -214,7 +214,10 @@ export const upsert = mutation({
       // JOD 20,000 quote and reading it as USD 20,000 misstates the deal. Any
       // stored quote counts, expired ones included, because history and
       // readouts still show them. An org with no quote is unaffected.
-      const [ledger, pending, txns, comp, advances, expenseRow, obDraft, journal, dealFee, dealCustody, financeApp, financeCompany, pendingDepositRequest, anyQuote] = await Promise.all([
+      // `cashDrawerSessions` (SCRUM-1298), at any status: a session stores its
+      // opening amount, movements and count in minor units of the currency of
+      // its day and posts nothing until its count is approved.
+      const firstOfEach = await Promise.all([
         ctx.db.query("accountingEvents").withIndex("by_org", (q) => q.eq("orgId", args.orgId)).first(),
         ctx.db.query("pendingAccountingEvents").withIndex("by_org_status", (q) => q.eq("orgId", args.orgId)).first(),
         ctx.db.query("transactions").withIndex("by_org", (q) => q.eq("orgId", args.orgId)).first(),
@@ -235,11 +238,9 @@ export const upsert = mutation({
           .withIndex("by_org_status", (q) => q.eq("orgId", args.orgId).eq("status", "PENDING"))
           .first(),
         ctx.db.query("quotes").withIndex("by_org", (q) => q.eq("orgId", args.orgId)).first(),
+        ctx.db.query("cashDrawerSessions").withIndex("by_org", (q) => q.eq("orgId", args.orgId)).first(),
       ]);
-      if (
-        ledger || pending || txns || comp || advances || expenseRow || obDraft || journal ||
-        dealFee || dealCustody || financeApp || financeCompany || pendingDepositRequest || anyQuote
-      ) {
+      if (firstOfEach.some((record) => record !== null)) {
         throw new ConvexError(
           "The organization currency cannot be changed after financial records exist — stored amounts are not converted and would be misread. Contact support for a currency migration."
         );

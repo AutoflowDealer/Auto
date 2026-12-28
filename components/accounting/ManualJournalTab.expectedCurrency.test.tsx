@@ -9,10 +9,9 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
-import { toast } from "@/components/ui/sonner";
-import { ManualJournalTab } from "./ManualJournalTab";
+import { ManualPage as ManualJournalTab } from "./manual/ManualPage";
 import {
-  ACCOUNTS, BANKS, ar, en, installPointerStubs, openCreateDialog, pendingDraft, pickOption, setAmount, setDate, setMemo,
+  ACCOUNTS, BANKS, ar, decide, en, installPointerStubs, openCreateDialog, pendingDraft, pickOption, setAmount, setDate, setMemo,
   setSideCredit, submitCreate,
 } from "./__fixtures__/manualJournalScreenKit";
 
@@ -66,12 +65,16 @@ vi.mock("convex/react", async () => {
 const CREATE = "financialAudit:createManualJournal";
 const APPROVE = "financialAudit:approveManualJournal";
 const calls = (name: string) => state.mutations.get(name)?.mock.calls ?? [];
-const toastError = toast.error as unknown as ReturnType<typeof vi.fn>;
+/** What the open window says was refused. */
+async function refusedWith(expected: string) {
+  const said = await within(screen.getByRole("dialog")).findByRole("alert");
+  expect(said.textContent).toContain(expected);
+  expect(said.textContent).not.toContain("raw english");
+}
 
 beforeEach(() => {
   installPointerStubs();
   Object.assign(state, { drafts: [], mutations: new Map(), locale: "en", orgCurrency: "JOD", accounts: ACCOUNTS });
-  toastError.mockClear();
 });
 afterEach(() => cleanup());
 
@@ -141,9 +144,7 @@ describe("create sends the currency the form scaled the amounts with", () => {
     render(<ManualJournalTab />);
     await fillTwoLines(locale === "ar" ? /تسوية الدولار/ : /Dollar clearing/, locale === "ar" ? /مبيعات المركبات/ : /Vehicle sales/);
     await submitCreate();
-    await waitFor(() => expect(toastError).toHaveBeenCalled());
-    expect(String(toastError.mock.calls[0][0])).toContain(expected);
-    expect(String(toastError.mock.calls[0][0])).not.toContain("raw english");
+    await refusedWith(expected);
   }
   test("a NOT_AS_ENTERED refusal is shown in English with both currencies filled in", () =>
     notAsEnteredIsShown("en", "These amounts were entered in USD, but this journal would be saved in JOD."));
@@ -555,7 +556,7 @@ describe("amounts keep the currency they were entered in (SCRUM-1146 seat findin
     const { rerender } = render(<ManualJournalTab />);
     await fillTwoLines(/Cash on hand/, /Vehicle sales/);
     fireEvent.click(screen.getByTestId("add-line-btn"));
-    const removes = () => screen.getAllByLabelText(en.ManualJournalRemoveLine) as HTMLButtonElement[];
+    const removes = () => screen.getAllByLabelText(new RegExp(`^${en.ManualJournalRemoveLine}`)) as HTMLButtonElement[];
     await waitFor(() => expect(removes()).toHaveLength(3));
     expect(removes().every((b) => !b.disabled)).toBe(true);
     cashBecomesUsd();
@@ -584,9 +585,8 @@ describe("approval refusals show the translated message", () => {
     );
     render(<ManualJournalTab />);
     fireEvent.click(screen.getByTestId("approve-draft-btn"));
-    await waitFor(() => expect(toastError).toHaveBeenCalled());
-    expect(String(toastError.mock.calls[0][0])).toContain(expected);
-    expect(String(toastError.mock.calls[0][0])).not.toContain("raw english");
+    decide();
+    await refusedWith(expected);
   }
   const changed = { savedCurrency: "USD", currentCurrency: "JOD" };
   test("an approval refused because the currency changed is shown in English with both currencies", () =>
