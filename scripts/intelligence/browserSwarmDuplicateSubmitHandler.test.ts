@@ -1,8 +1,8 @@
-import type { Page, WebSocketRoute } from "@playwright/test";
+import type { WebSocketRoute } from "@playwright/test";
 import type { ConvexHttpClient } from "convex/browser";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import type { BrowserMissionExecutionContext } from "./browserAttackSwarmExecutor";
 import {
   createEconomicAttackHandlers,
@@ -11,6 +11,7 @@ import {
   type MissionBrowserRuntime,
 } from "./browserSwarmEconomicAttacks";
 import { BrowserSwarmOracleInconclusiveError } from "./browserSwarmEconomicOracle";
+import { describeBothScreens, newExpensePage, showExpenseScreen } from "./browserSwarmExpenseScreenFixture";
 import { CreateExpenseSchema } from "../../convex/validations/expenses";
 
 /**
@@ -422,70 +423,6 @@ class FakeApp {
   }
 }
 
-class FakeLocator {
-  constructor(
-    private readonly app: FakeApp,
-    private readonly path: string,
-  ) {}
-
-  getByRole(role: string, options?: { name?: string | RegExp }): FakeLocator {
-    return new FakeLocator(this.app, `${this.path}>${role}:${String(options?.name ?? "")}`);
-  }
-
-  getByLabel(label: string | RegExp): FakeLocator {
-    const field = label === "Title / Description" ? "title" : "amount";
-    return new FakeLocator(this.app, `${this.path}>label:${field}`);
-  }
-
-  locator(selector: string): FakeLocator {
-    return new FakeLocator(this.app, `${this.path}>${selector}`);
-  }
-
-  async waitFor(options?: { state?: string; timeout?: number }): Promise<void> {
-    if (this.path === "dialog" && options?.state === "hidden") {
-      await this.app.waitHidden(options.timeout ?? 30_000);
-      return;
-    }
-    if (this.path === "dialog>heading:Record Expense" && !this.app.dialogOpen) {
-      throw new Error("Timeout: the dialog heading never appeared");
-    }
-  }
-
-  async isVisible(): Promise<boolean> {
-    return this.path === "dialog" ? this.app.dialogOpen : true;
-  }
-
-  async click(): Promise<void> {
-    if (this.path === "page>button:Record Expense") this.app.clickTrigger();
-    else if (this.path === "dialog>button:Record Expense") this.app.clickSubmit();
-    else if (this.path === "dialog>button:Cancel") this.app.cancel();
-    else throw new Error("unexpected click " + this.path);
-  }
-
-  async fill(value: string): Promise<void> {
-    this.app.fill(this.path.endsWith("label:title") ? "title" : "amount", value);
-  }
-
-  async inputValue(): Promise<string> {
-    return this.app.inputValue(this.path.endsWith("label:title") ? "title" : "amount");
-  }
-
-  async evaluate(fn: (form: { requestSubmit(): void }) => void): Promise<void> {
-    fn({ requestSubmit: () => this.app.submit() });
-  }
-}
-
-function fakePage(app: FakeApp): Page {
-  const root = new FakeLocator(app, "page");
-  return {
-    routeWebSocket: (matcher: unknown, handler: (socket: WebSocketRoute) => void) =>
-      app.routeWebSocket(matcher, handler),
-    goto: async () => null,
-    getByRole: (role: string, options?: { name?: string }) =>
-      role === "dialog" ? new FakeLocator(app, "dialog") : root.getByRole(role, options),
-  } as unknown as Page;
-}
-
 function fakeClient(backend: FakeBackend): ConvexHttpClient {
   return {
     mutation: async (ref: FunctionReference<"mutation">, args: Record<string, unknown>) => {
@@ -544,7 +481,7 @@ function harness(faults: Faults = {}, options: HarnessOptions = {}): Harness {
   const runtime: MissionBrowser = {
     browser: {} as MissionBrowser["browser"],
     browserContext: {} as MissionBrowser["browserContext"],
-    page: fakePage(app),
+    page: newExpensePage(app),
     paths: { root: "r", trace: "t", screenshot: "s", backendState: "backend-state.json" },
   };
   const runtimeApi: MissionBrowserRuntime = {
@@ -592,7 +529,14 @@ function harness(faults: Faults = {}, options: HarnessOptions = {}): Harness {
   return entry;
 }
 
-describe("SCRUM-826 DUPLICATE_SUBMIT handler", () => {
+it("a screen with neither of its names fails the DUPLICATE_SUBMIT mission, it never passes one", async () => {
+  showExpenseScreen("neither");
+  const h = harness();
+  await expect(h.run()).rejects.toThrow(/Timeout .*Record an expense/);
+  expect(h.backend.expenses).toEqual([]);
+});
+
+describeBothScreens("SCRUM-826 DUPLICATE_SUBMIT handler", () => {
   it("passes a correct product and writes backend evidence (control)", async () => {
     const h = harness();
     const evidence = await h.run();
@@ -898,7 +842,7 @@ describe("SCRUM-826 DUPLICATE_SUBMIT handler", () => {
  * the conclusion contract (D4) and bounded, abortable recovery (D5), all on
  * the modal-faithful fake (D6). Each case reproduces a reviewer finding.
  */
-describe("SCRUM-826 DUPLICATE_SUBMIT phase state machine", () => {
+describeBothScreens("SCRUM-826 DUPLICATE_SUBMIT phase state machine", () => {
   it("F1-R: a session lapse over the lost save and the control's first click is never a shared-identity breach", async () => {
     const h = harness({ sessionLapseFromLost: 2 });
     const outcome = await h.run().then(
@@ -1118,7 +1062,7 @@ describe("SCRUM-826 DUPLICATE_SUBMIT phase state machine", () => {
     const app = new FakeApp(backend);
     app.clickTrigger();
     app.fill("title", "previous intent");
-    const opening = await openFreshDialog(fakePage(app), "Phase D", 200, new AbortController().signal);
+    const opening = await openFreshDialog(newExpensePage(app),"Phase D", 200, new AbortController().signal);
     expect(opening.kind).toBe("REFUSED");
     expect(opening.kind === "REFUSED" ? opening.reason : "").toMatch(/a dialog was still open/);
     // Nothing was clicked: the open dialog was neither resubmitted nor reused.

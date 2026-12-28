@@ -2,7 +2,7 @@ import type { Page, WebSocketRoute } from "@playwright/test";
 import type { ConvexHttpClient } from "convex/browser";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { BrowserMissionExecutionContext } from "./browserAttackSwarmExecutor";
 import {
   createEconomicAttackHandlers,
@@ -10,6 +10,16 @@ import {
   type MissionBrowser,
   type MissionBrowserRuntime,
 } from "./browserSwarmEconomicAttacks";
+import { BrowserSwarmOracleInconclusiveError } from "./browserSwarmEconomicOracle";
+import {
+  controlNamed,
+  describeBothScreens,
+  expenseRow,
+  expenseScreenShown,
+  nowhere,
+  openButton,
+  showExpenseScreen,
+} from "./browserSwarmExpenseScreenFixture";
 
 /**
  * SCRUM-826 (CodeRabbit 4250443729) — handler-level tests for MULTI_TAB_RACE.
@@ -27,6 +37,8 @@ import {
  */
 
 const LOCKED = "Posted expenses are locked";
+const CHANGED = "This expense changed after you opened it. Nothing was sent. Close this and open it again.";
+const CANNOT_CHECK = "We cannot check this expense right now. Nothing was sent. Try again.";
 
 interface Faults {
   /** The backend accepts both concurrent saves (no posting lock): a breach. */
@@ -41,6 +53,8 @@ interface Faults {
   abortAtSetupClient?: boolean;
   /** Abort the mission this many ms after the first update is transmitted. */
   abortAfterUpdateMs?: number;
+  /** The screen after: what the losing tab does with its stale save, where a right one says CHANGED and sends nothing. */
+  staleSave?: "sent" | "said, and sent at once" | "said, and sent later" | "said before it" | "cannot check";
 }
 
 interface ExpenseRecord {
@@ -123,6 +137,8 @@ class FakeTab {
   private fromServer: ((frame: string) => void) | null = null;
   private nextRequestId = 0;
   dialog: { id: string; title: string; amount: number; status: string } | null = null;
+  /** The sentence the tab shows. */
+  said = "";
 
   constructor(
     private readonly backend: FakeBackend,
@@ -162,6 +178,7 @@ class FakeTab {
         const parsed = JSON.parse(frame) as { type: string; success?: boolean };
         // The edit dialog closes on a successful save and stays open on refusal.
         if (parsed.type === "MutationResponse" && parsed.success) this.dialog = null;
+        else if (this.backend.faults.staleSave === "said before it") this.said = CHANGED;
       },
       close: async () => undefined,
     } as unknown as WebSocketRoute;
@@ -174,9 +191,24 @@ class FakeTab {
     this.dialog = { id, title: row.title, amount: row.amount, status: row.status };
   }
 
+  lists(id: string): boolean {
+    return this.backend.expenses.some((expense) => expense._id === id);
+  }
+
   save(): void {
     const dialog = this.dialog;
-    if (!dialog) throw new Error("Timeout: no Save Changes button");
+    if (!dialog) throw new Error("Timeout: no save button");
+    // The screen after compares the expense with the list first, and this tab has it open as one that is not paid.
+    const isStale = this.backend.expenses.some((row) => row._id === dialog.id && row.status === "PAID");
+    if (!isStale || expenseScreenShown() !== "after") return this.send(dialog);
+    const { staleSave } = this.backend.faults;
+    if (staleSave === "sent") return this.send(dialog);
+    this.said = staleSave === "cannot check" ? CANNOT_CHECK : CHANGED;
+    if (staleSave === "said, and sent at once") this.send(dialog);
+    if (staleSave === "said, and sent later") setTimeout(() => this.send(dialog), 5);
+  }
+
+  private send(dialog: NonNullable<FakeTab["dialog"]>): void {
     this.nextRequestId += 1;
     this.fromPage?.(
       JSON.stringify({
@@ -189,55 +221,54 @@ class FakeTab {
   }
 }
 
-class FakeLocator {
-  constructor(
-    private readonly tab: FakeTab,
-    private readonly path: string,
-  ) {}
-
-  getByRole(role: string, options?: { name?: string | RegExp }): FakeLocator {
-    return new FakeLocator(this.tab, `${this.path}>${role}:${String(options?.name ?? "")}`);
-  }
-
-  getByLabel(label: string | RegExp): FakeLocator {
-    const field = label === "Payment Status" ? "status" : label === "Title / Description" ? "title" : "amount";
-    return new FakeLocator(this.tab, `${this.path}>label:${field}`);
-  }
-
-  first(): FakeLocator {
-    return this;
-  }
-
-  /** Visibility is checked where it matters: opening a missing row throws. */
-  async waitFor(): Promise<void> {}
-
-  async fill(value: string): Promise<void> {
-    if (this.path.endsWith("label:amount") && this.tab.dialog) this.tab.dialog.amount = Number(value);
-  }
-
-  async click(): Promise<void> {
-    const row = /^page>#row-([^>]+)>button:$/.exec(this.path);
-    if (row) return this.tab.openRow(row[1]);
-    if (this.path === "dialog>button:Save Changes") return this.tab.save();
-    if (this.path === "dialog>label:status") return;
-    if (this.path === "page>option:Paid") {
-      if (this.tab.dialog) this.tab.dialog.status = "PAID";
-      return;
-    }
-    throw new Error("unexpected click " + this.path);
-  }
+/** The window that changes an expense. Before, a list says whether it is paid; after, naming where it was paid from does. */
+function editWindow(tab: FakeTab) {
+  const pay = async () => {
+    if (tab.dialog) tab.dialog.status = "PAID";
+  };
+  return {
+    getByRole: (role: string, options?: { name?: string | RegExp }) =>
+      tab.dialog && role === "button" && controlNamed(["save"], options?.name)
+        ? { waitFor: async () => undefined, click: async () => tab.save() }
+        : nowhere(`${role} ${String(options?.name)} in the window of an expense`),
+    getByLabel: (label: string | RegExp) => {
+      if (label === "Payment Status" && expenseScreenShown() === "before") return { click: async () => undefined };
+      const control = tab.dialog ? controlNamed(["what", "amount"], label) : null;
+      if (control === null) return nowhere(`the field ${String(label)}`);
+      return {
+        waitFor: async () => undefined,
+        fill: async (value: string) => {
+          if (control === "amount" && tab.dialog) tab.dialog.amount = Number(value);
+        },
+      };
+    },
+    getByText: (text: string) =>
+      text === "Cash box" && expenseScreenShown() === "after" ? { count: async () => 1, click: pay } : nowhere(text),
+  };
 }
 
 function fakePage(tab: FakeTab): Page {
-  const root = new FakeLocator(tab, "page");
   return {
     routeWebSocket: (matcher: unknown, handler: (socket: WebSocketRoute) => void) =>
       tab.routeWebSocket(matcher, handler),
     goto: async () => null,
-    getByRole: (role: string, options?: { name?: string }) =>
-      role === "dialog" ? new FakeLocator(tab, "dialog") : root.getByRole(role, options),
-    getByPlaceholder: () => new FakeLocator(tab, "page>search"),
-    locator: (selector: string) => new FakeLocator(tab, "page>" + selector),
+    getByRole: (role: string, options?: { name?: string | RegExp }) => {
+      if (role === "dialog") return editWindow(tab);
+      if (role !== "option") return openButton(role, options, () => tab.dialog === null, () => undefined);
+      if (options?.name !== "Paid" || expenseScreenShown() !== "before") return nowhere(`the option ${String(options?.name)}`);
+      return {
+        click: async () => {
+          if (tab.dialog) tab.dialog.status = "PAID";
+        },
+      };
+    },
+    getByPlaceholder: (words: string | RegExp) =>
+      controlNamed(["search"], words) ? { fill: async () => undefined } : nowhere(`the search ${String(words)}`),
+    getByText: (sentence: RegExp) => ({ first: () => ({ isVisible: async () => sentence.test(tab.said) }) }),
+    locator: (selector: string) => {
+      const id = selector.replace(/^#row-/, "");
+      return expenseRow({ isListed: () => tab.lists(id), edit: () => tab.openRow(id) });
+    },
   } as unknown as Page;
 }
 
@@ -263,7 +294,7 @@ interface Harness {
   queriesAtAbort: () => number | null;
 }
 
-function harness(faults: Faults = {}): Harness {
+function harness(faults: Faults = {}, uiStepMs = 5_000): Harness {
   const backend = new FakeBackend(faults);
   const controller = new AbortController();
   let queriesAtAbort: number | null = null;
@@ -318,7 +349,7 @@ function harness(faults: Faults = {}): Harness {
     signal: controller.signal,
   } as unknown as BrowserMissionExecutionContext;
   const handler = createEconomicAttackHandlers(runtimeApi, {
-    multiTabRaceTimeouts: { uiStepMs: 5_000, barrierMs: 2_000, settleMs: 25 },
+    multiTabRaceTimeouts: { uiStepMs, barrierMs: 2_000, settleMs: 25 },
   }).MULTI_TAB_RACE;
   return {
     run: () => handler(context),
@@ -329,7 +360,46 @@ function harness(faults: Faults = {}): Harness {
   };
 }
 
-describe("SCRUM-826 MULTI_TAB_RACE handler", () => {
+it("a screen with neither of its names fails the MULTI_TAB_RACE mission, it never passes one", async () => {
+  showExpenseScreen("neither");
+  const h = harness();
+  await expect(h.run()).rejects.toThrow(/Timeout .*Record an expense/);
+  expect(h.backend.expenses.map((row) => row.status)).toEqual(["PENDING"]);
+});
+
+describe("MULTI_TAB_RACE: the stale save on the screen that compares with the list first (SCRUM-1207)", () => {
+  beforeEach(() => showExpenseScreen("after"));
+
+  it("a tab that says nothing was sent, and sent nothing, passes", async () => {
+    const h = harness();
+    const { oracle } = await h.run();
+    expect(oracle).toMatchObject({ passed: true, summary: expect.stringContaining("its stale retry was never sent") });
+    expect(h.evidence[0].staleRetry).toEqual({ outcome: "NOT_SENT", leftLater: 0 });
+  }, 30_000);
+
+  it("a tab that sends it is judged by the backend's refusal, as before", async () => {
+    const h = harness({ staleSave: "sent" });
+    const { oracle } = await h.run();
+    expect(oracle).toMatchObject({ passed: true, summary: expect.stringContaining("its stale retry was refused by it too") });
+  }, 30_000);
+
+  it.each(["said, and sent at once", "said, and sent later"] as const)("the sentence is not believed: %s", async (staleSave) => {
+    const { oracle } = await harness({ staleSave }).run();
+    expect(oracle.passed).toBe(false);
+    expect(oracle.summary).toMatch(/said that nothing was sent, but 1 save\(s\) left it after the stale retry/);
+  }, 30_000);
+
+  it.each([
+    ["said before it", /already said that nothing was sent before its stale retry/],
+    ["cannot check", /the stale retry produced no observable outcome/],
+  ] as const)("no answer to the retry is unjudged, never a pass: %s", async (staleSave, reason) => {
+    const error = await harness({ staleSave }, 500).run().catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(BrowserSwarmOracleInconclusiveError);
+    expect((error as Error).message).toMatch(reason);
+  }, 30_000);
+});
+
+describeBothScreens("SCRUM-826 MULTI_TAB_RACE handler", () => {
   it("passes a backend that enforces the posting lock (control)", async () => {
     const h = harness();
     const evidence = await h.run();

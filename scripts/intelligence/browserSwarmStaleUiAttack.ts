@@ -42,7 +42,9 @@ import {
 } from "./browserSwarmBoundaryAttacks";
 import { runBoundaryMission, type BoundaryMissionEnv } from "./browserSwarmBoundaryHarness";
 import { REPLAY_REFUSAL, describeError, probe } from "./browserSwarmBoundaryOracle";
-import { UI_STEP_TIMEOUT_MS, gotoExpenses, untilAborted, type MissionBrowserRuntime } from "./browserSwarmEconomicAttacks";
+import { EXPENSE_SCREEN, EXPENSE_WITHHELD } from "../../playwright/fixtures/expenseEither";
+import { ConvexSyncObserver, untilAborted, type MissionBrowserRuntime } from "./browserSwarmEconomicAttacks";
+import { UI_STEP_TIMEOUT_MS, gotoExpenses } from "./browserSwarmExpenseScreen";
 import { evaluateStaleReversal, type StaleScreenAnswer } from "./browserSwarmStaleUiOracle";
 
 export interface StaleUiAttackOptions {
@@ -61,6 +63,8 @@ const UI_STEP = { timeout: UI_STEP_TIMEOUT_MS };
 /** A probe's refusal pattern that matches nothing: any failure of the call stays unclassified. */
 const NO_REFUSAL = /(?!)/;
 const SEEDED_AMOUNT = 53;
+const REVERSE_EXPENSE_UDF = /^expenses(\.js)?:reverseExpense$/;
+const PAGE_LABEL = "tab-1";
 
 function realSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -68,14 +72,15 @@ function realSleep(ms: number): Promise<void> {
 
 /** The reversal action's own button: visible and enabled, not merely "a dialog is open". */
 async function reversalActionOffered(env: BoundaryMissionEnv): Promise<boolean> {
-  const action = env.page.getByRole("dialog").getByRole("button", { name: "Reverse & Delete", exact: true });
+  const action = env.page.getByRole("dialog").getByRole("button", { name: EXPENSE_SCREEN.reverse });
   return (await untilAborted(env.signal, action.isVisible())) && (await untilAborted(env.signal, action.isEnabled()));
 }
 
 /**
  * What the screen announced after the late click; the toast is read by kind, then
  * by the product's own words (the anchored refusal `reverseExpense` raises for a
- * reversed expense). The wait is bounded by `uiSettleMs`.
+ * reversed expense, or the screen's own sentence that the expense is gone and that
+ * it sent nothing, SCRUM-1207). The wait is bounded by `uiSettleMs`.
  */
 async function readScreenAnswer(env: BoundaryMissionEnv, options: Required<StaleUiAttackOptions>): Promise<StaleScreenAnswer> {
   const { page, signal } = env;
@@ -87,8 +92,9 @@ async function readScreenAnswer(env: BoundaryMissionEnv, options: Required<Stale
     if (await untilAborted(signal, success.isVisible())) {
       answer = "SUCCESS_TOAST";
     } else if (await untilAborted(signal, other.isVisible())) {
-      const text = await untilAborted(signal, other.innerText(UI_STEP));
-      answer = REPLAY_REFUSAL.test(text.trim()) ? "REFUSAL_TOAST" : "UNCLASSIFIED_TOAST";
+      const text = (await untilAborted(signal, other.innerText(UI_STEP))).trim();
+      if (REPLAY_REFUSAL.test(text)) answer = "REFUSAL_TOAST";
+      else answer = EXPENSE_WITHHELD.gone.test(text) ? "WITHHELD_TOAST" : "UNCLASSIFIED_TOAST";
     } else if (Date.now() >= deadline) {
       answer = "SILENT";
     } else {
@@ -104,12 +110,15 @@ function staleUiSpec(options: Required<StaleUiAttackOptions>) {
     seat: "primary" as const,
     oracles: ["UI_BACKEND_AUTHORITY" as const],
     passSummary:
-      "After the backend reversed a posted expense, the expenses screen's still-open Reverse & Delete was used: the ledger kept the original posting, held exactly one linked mirror reversal in the organization's currency and gained no event from the stale request, and the screen announced the product's 'Expense not found' refusal.",
+      "After the backend reversed a posted expense, the expenses screen's still-open Reverse & Delete was used: the ledger kept the original posting, held exactly one linked mirror reversal in the organization's currency and gained no event from the stale request, and the screen announced either the backend's refusal 'Expense not found', or that the expense is no longer listed and nothing was sent, with no reversal request seen on the page's own connection.",
     breachSummary: "A stale screen's lifecycle action disagreed with backend authority",
     async run(env: BoundaryMissionEnv): Promise<void> {
       const { client, orgId, nonce, signal, detail, page } = env;
       const org = orgId as Id<"organizations">;
 
+      // Listening starts before the load, whose connection then carries every request the screen makes.
+      const observer = new ConvexSyncObserver(REVERSE_EXPENSE_UDF);
+      await untilAborted(signal, observer.attach(page, PAGE_LABEL));
       await untilAborted(signal, gotoExpenses(page, orgId));
 
       // The posting's denomination is the organization's own, never read from the journal being judged.
@@ -173,7 +182,7 @@ function staleUiSpec(options: Required<StaleUiAttackOptions>) {
         try {
           await untilAborted(
             signal,
-            page.getByRole("dialog").getByRole("button", { name: "Reverse & Delete", exact: true }).click(UI_STEP),
+            page.getByRole("dialog").getByRole("button", { name: EXPENSE_SCREEN.reverse }).click(UI_STEP),
           );
           screenAnswer = await readScreenAnswer(env, options);
         } catch (error) {
@@ -184,7 +193,13 @@ function staleUiSpec(options: Required<StaleUiAttackOptions>) {
       }
       const afterStale = await readSettledLedger(env, options, expenseId);
 
-      const observed = { actionArmedBeforeChange, actionAfterChange: offered ? "OFFERED" : "WITHDRAWN", screenAnswer } as const;
+      const observed = {
+        actionArmedBeforeChange,
+        actionAfterChange: offered ? "OFFERED" : "WITHDRAWN",
+        screenAnswer,
+        // Counted after the ledger settled, so a request that left late is in it.
+        staleRequestsSent: observer.heardFrom(PAGE_LABEL) ? observer.mutations.length : null,
+      } as const;
       detail.ledger = { posted, reversed, afterStale };
       detail.observed = observed;
       env.judge(

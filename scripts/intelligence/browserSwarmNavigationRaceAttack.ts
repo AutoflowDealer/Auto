@@ -43,7 +43,9 @@ import {
 } from "./browserSwarmBoundaryAttacks";
 import { runBoundaryMission, type BoundaryMissionEnv } from "./browserSwarmBoundaryHarness";
 import { describeError, type LedgerSnapshot } from "./browserSwarmBoundaryOracle";
-import { UI_STEP_TIMEOUT_MS, gotoExpenses, untilAborted, type MissionBrowserRuntime } from "./browserSwarmEconomicAttacks";
+import { EXPENSE_SCREEN } from "../../playwright/fixtures/expenseEither";
+import { untilAborted, type MissionBrowserRuntime } from "./browserSwarmEconomicAttacks";
+import { UI_STEP_TIMEOUT_MS, gotoExpenses } from "./browserSwarmExpenseScreen";
 import { evaluateNavigationRace, raceOutcome } from "./browserSwarmNavigationRaceOracle";
 
 export interface NavigationRaceAttackOptions {
@@ -99,7 +101,8 @@ const onExpensesScreen = (env: BoundaryMissionEnv): boolean => /\/expenses\/?(?:
  * and the product's `expenses.list` is one paginated `by_org` query read in ascending (creation) order. So a
  * visible sentinel implies the page holding the target has loaded; a sentinel pushed to a later page (a large
  * organization) only makes the listing unread. If the list's order or paging changes, this reading is invalid
- * and the handler and its tests must change with it.
+ * and the handler and its tests must change with it. The screen of SCRUM-1207 draws the 50 newest rows, and the
+ * target and the sentinel, both dated now, are first among them.
  */
 async function readRowListing(
   env: BoundaryMissionEnv,
@@ -197,7 +200,7 @@ function navigationRaceSpec(options: Required<NavigationRaceAttackOptions>) {
       try {
         await untilAborted(
           signal,
-          page.getByRole("dialog").getByRole("button", { name: "Reverse & Delete", exact: true }).click(UI_STEP),
+          page.getByRole("dialog").getByRole("button", { name: EXPENSE_SCREEN.reverse }).click(UI_STEP),
         );
         clickIssued = true;
         // Recorded, not required: a fast backend may already have closed the dialog, and this read is itself racy.
@@ -207,7 +210,7 @@ function navigationRaceSpec(options: Required<NavigationRaceAttackOptions>) {
         await untilAborted(signal, page.goForward(NAVIGATION));
         await untilAborted(
           signal,
-          page.getByRole("button", { name: "Record Expense", exact: true }).waitFor({ state: "visible", ...UI_STEP }),
+          page.getByRole("button", { name: EXPENSE_SCREEN.open }).waitFor({ state: "visible", ...UI_STEP }),
         );
         returned = onExpensesScreen(env);
       } catch (error) {
@@ -274,7 +277,7 @@ function navigationRaceSpec(options: Required<NavigationRaceAttackOptions>) {
         await untilAborted(signal, page.reload(NAVIGATION));
         await untilAborted(
           signal,
-          page.getByRole("button", { name: "Record Expense", exact: true }).waitFor({ state: "visible", ...UI_STEP }),
+          page.getByRole("button", { name: EXPENSE_SCREEN.open }).waitFor({ state: "visible", ...UI_STEP }),
         );
         screenRow = await readRowListing(env, options, expenseId, sentinelId, outcome === "NOT_APPLIED");
       } catch (error) {

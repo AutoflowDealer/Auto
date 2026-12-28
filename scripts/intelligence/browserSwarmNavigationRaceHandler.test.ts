@@ -2,13 +2,20 @@ import type { Page } from "@playwright/test";
 import type { ConvexHttpClient } from "convex/browser";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { browserMissionTimeoutMs, type BrowserMissionEvidence } from "./browserAttackSwarm";
 import { readSettledLedger } from "./browserSwarmBoundaryAttacks";
 import type { BoundaryMissionEnv } from "./browserSwarmBoundaryHarness";
 import type { BrowserMissionExecutionContext } from "./browserAttackSwarmExecutor";
 import { BrowserSwarmOracleInconclusiveError } from "./browserSwarmEconomicOracle";
 import type { MissionBrowser, MissionBrowserRuntime } from "./browserSwarmEconomicAttacks";
+import {
+  describeBothScreens,
+  expenseReversalWindow,
+  expenseRow,
+  openButton,
+  showExpenseScreen,
+} from "./browserSwarmExpenseScreenFixture";
 import { NAVIGATION_RACE_LEDGER_WAIT_BOUND_MS, createNavigationRaceAttackHandlers } from "./browserSwarmNavigationRaceAttack";
 
 /**
@@ -283,67 +290,6 @@ class World {
   }
 }
 
-class FakeLocator {
-  constructor(
-    private readonly world: World,
-    private readonly key: string,
-  ) {}
-
-  first(): FakeLocator {
-    return this;
-  }
-
-  last(): FakeLocator {
-    return this;
-  }
-
-  getByRole(role: string, options?: { name?: string }): FakeLocator {
-    return new FakeLocator(this.world, `${this.key}>${role}:${options?.name ?? ""}`);
-  }
-
-  locator(selector: string): FakeLocator {
-    return new FakeLocator(this.world, `${this.key}>${selector}`);
-  }
-
-  private isRow(): boolean {
-    return this.key === "#row-exp1";
-  }
-
-  async fill(): Promise<void> {
-    if (this.key === "dialog>#reversal-reason") {
-      this.world.calls.push("ui:type reason");
-      this.world.reason = "typed";
-    }
-  }
-
-  async waitFor(options?: { state?: string }): Promise<void> {
-    if (this.isRow() && !this.world.rowListed("exp1")) throw new Error("Timeout 20000ms exceeded.");
-    if (this.key === "dialog>#reversal-reason" && this.world.phase !== "reversal") throw new Error("Timeout 20000ms exceeded.");
-    if (this.key === "dialog" && options?.state === "hidden" && this.world.phase !== "closed") {
-      throw new Error("Timeout 20000ms exceeded.");
-    }
-    if (this.key === "button:Record Expense" && this.world.url.includes("dashboard")) throw new Error("Timeout 20000ms exceeded.");
-  }
-
-  async click(): Promise<void> {
-    if (this.key === "#row-exp1>button:") {
-      this.world.calls.push("ui:open delete dialog");
-      this.world.phase = "confirm";
-    } else if (this.key === "dialog>button:Delete Permanently") {
-      this.world.calls.push("ui:delete permanently");
-      this.world.phase = "reversal";
-    } else if (this.key === "dialog>button:Reverse & Delete") {
-      this.world.clickReverse();
-    }
-  }
-
-  async isVisible(): Promise<boolean> {
-    if (this.isRow()) return this.world.rowListed("exp1");
-    if (this.key === "#row-exp2") return this.world.rowListed("exp2");
-    return this.key === "dialog" ? this.world.phase !== "closed" : false;
-  }
-}
-
 class FakePage {
   constructor(private readonly world: World) {}
 
@@ -392,12 +338,31 @@ class FakePage {
     this.world.reason = "";
   }
 
-  locator(selector: string): FakeLocator {
-    return new FakeLocator(this.world, selector);
+  locator(selector: string) {
+    const id = /^#row-(exp[12])$/.exec(selector)?.[1] as "exp1" | "exp2" | undefined;
+    if (!id) throw new Error(`unexpected selector ${selector}`);
+    const remove = () => {
+      this.world.calls.push("ui:open delete dialog");
+      this.world.phase = "confirm";
+    };
+    return expenseRow({ isListed: () => this.world.rowListed(id), remove: id === "exp1" ? remove : undefined });
   }
 
-  getByRole(role: string, options?: { name?: string }): FakeLocator {
-    return new FakeLocator(this.world, options?.name ? `${role}:${options.name}` : role);
+  getByRole(role: string, options?: { name?: string | RegExp }) {
+    const { world } = this;
+    if (role !== "dialog") return openButton(role, options, () => !world.url.includes("dashboard"), () => undefined);
+    return expenseReversalWindow({
+      phase: () => world.phase,
+      remove: () => {
+        world.calls.push("ui:delete permanently");
+        world.phase = "reversal";
+      },
+      reverse: () => world.clickReverse(),
+      type: () => {
+        world.calls.push("ui:type reason");
+        world.reason = "typed";
+      },
+    });
   }
 }
 
@@ -479,7 +444,7 @@ const breach = async (faults: Faults, pattern: RegExp) => {
 
 const reversals = (h: { world: World }): number => h.world.events.filter((row) => row.eventType === "JOURNAL_REVERSAL").length;
 
-describe("SCRUM-350 NAVIGATION_RACE handler: a correct product", () => {
+describeBothScreens("SCRUM-350 NAVIGATION_RACE handler: a correct product", () => {
   it("passes when the interrupted request landed, with the click before the back and forward navigation", async () => {
     const h = harness();
     const result = await h.run();
@@ -544,7 +509,7 @@ describe("SCRUM-350 NAVIGATION_RACE handler: a correct product", () => {
   });
 });
 
-describe("SCRUM-350 NAVIGATION_RACE handler: breaches", () => {
+describeBothScreens("SCRUM-350 NAVIGATION_RACE handler: breaches", () => {
   it("fails a duplicate reversal produced when the interrupted request lands", async () => {
     const h = await breach({ duplicateOnLand: true }, /2 reversal events/);
     expect(reversals(h)).toBe(2);
@@ -598,7 +563,16 @@ describe("SCRUM-350 NAVIGATION_RACE handler: breaches", () => {
   });
 });
 
-describe("SCRUM-350 NAVIGATION_RACE handler: never a vacuous pass", () => {
+it("a screen with neither of its names fails the NAVIGATION_RACE mission, it never passes one", async () => {
+  showExpenseScreen("neither");
+  const h = harness();
+  const error = await settle(h);
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toMatch(/Timeout .*Record an expense/);
+  expect(h.world.calls).not.toContain("ui:click Reverse & Delete");
+});
+
+describeBothScreens("SCRUM-350 NAVIGATION_RACE handler: never a vacuous pass", () => {
   it("is INCONCLUSIVE when history back does not leave the expenses screen", async () => {
     await inconclusive({ backStaysPut: true }, /history back did not leave/);
   });
@@ -639,8 +613,7 @@ describe("SCRUM-350 NAVIGATION_RACE handler: never a vacuous pass", () => {
   it("is INCONCLUSIVE, with no navigation, when the click fails inside the browser", async () => {
     const h = await inconclusive({ clickThrows: true }, /was not clicked/);
     expect(h.world.calls).not.toContain("ui:back");
-    expect(h.evidence[0]).toMatchObject({ raceError: "Timeout 20000ms exceeded." });
-  });
+    expect(h.evidence[0]).toMatchObject({ raceError: "Timeout 20000ms exceeded." });  });
 
   it("is INCONCLUSIVE, with no click, when the screen cannot be driven to the armed action", async () => {
     const h = await inconclusive({ rowMissing: true }, /could not be driven to an armed Reverse & Delete/);
@@ -682,6 +655,9 @@ describe("SCRUM-350 NAVIGATION_RACE handler: never a vacuous pass", () => {
 });
 
 describe("SCRUM-851 NAVIGATION_RACE handler: a posting that waits in the outbox", () => {
+  // The waits are the ledger's; the screen is the same step in each.
+  beforeEach(() => showExpenseScreen("before"));
+
   const seededReads = (h: { world: World }): number => h.world.calls.filter((call) => call === "read:exp1").length;
   const timeoutEvidence = (h: { evidence: Record<string, unknown>[] }): Record<string, unknown> =>
     (h.evidence[0]?.ledgerSettleTimeouts as Record<string, unknown>[])[0] as Record<string, unknown>;

@@ -1,13 +1,14 @@
-import type { Page, WebSocketRoute } from "@playwright/test";
+import type { WebSocketRoute } from "@playwright/test";
 import type { ConvexHttpClient } from "convex/browser";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
-import { describe, expect, it } from "vitest";
+import { expect, it } from "vitest";
 import type { BrowserOracleKind } from "./browserAttackSwarm";
 import type { BrowserMissionExecutionContext } from "./browserAttackSwarmExecutor";
 import { createNetworkRecoveryHandler } from "./browserSwarmNetworkRecoveryAttack";
 import { BrowserSwarmOracleInconclusiveError } from "./browserSwarmEconomicOracle";
 import type { MissionBrowser, MissionBrowserRuntime } from "./browserSwarmEconomicAttacks";
+import { describeBothScreens, newExpensePage, showExpenseScreen } from "./browserSwarmExpenseScreenFixture";
 
 /**
  * SCRUM-350 — handler-level tests for NETWORK_RECOVERY.
@@ -258,57 +259,6 @@ class FakeApp {
   }
 }
 
-class FakeLocator {
-  constructor(
-    private readonly app: FakeApp,
-    private readonly path: string,
-  ) {}
-
-  getByRole(role: string, options?: { name?: string | RegExp }): FakeLocator {
-    return new FakeLocator(this.app, `${this.path}>${role}:${String(options?.name ?? "")}`);
-  }
-
-  getByLabel(label: string | RegExp): FakeLocator {
-    return new FakeLocator(this.app, `${this.path}>label:${label === "Title / Description" ? "title" : "amount"}`);
-  }
-
-  async waitFor(options?: { state?: string; timeout?: number }): Promise<void> {
-    if (this.path === "dialog" && options?.state === "hidden") return this.app.waitHidden(options.timeout ?? 30_000);
-    if (this.path === "dialog>heading:Record Expense" && !this.app.dialogOpen) {
-      throw new Error("Timeout: the dialog heading never appeared");
-    }
-  }
-
-  async isVisible(): Promise<boolean> {
-    return this.path === "dialog" ? this.app.dialogOpen : true;
-  }
-
-  async click(): Promise<void> {
-    if (this.path === "page>button:Record Expense") this.app.clickTrigger();
-    else if (this.path === "dialog>button:Record Expense") this.app.clickSubmit();
-    else if (this.path === "dialog>button:Cancel") this.app.cancel();
-    else throw new Error("unexpected click " + this.path);
-  }
-
-  async fill(value: string): Promise<void> {
-    this.app.fill(this.path.endsWith("label:title") ? "title" : "amount", value);
-  }
-
-  async inputValue(): Promise<string> {
-    return this.app.inputValue(this.path.endsWith("label:title") ? "title" : "amount");
-  }
-}
-
-function fakePage(app: FakeApp): Page {
-  const root = new FakeLocator(app, "page");
-  return {
-    routeWebSocket: (matcher: unknown, handler: (socket: WebSocketRoute) => void) => app.routeWebSocket(matcher, handler),
-    goto: async () => null,
-    getByRole: (role: string, options?: { name?: string }) =>
-      role === "dialog" ? new FakeLocator(app, "dialog") : root.getByRole(role, options),
-  } as unknown as Page;
-}
-
 function fakeClient(backend: FakeBackend): ConvexHttpClient {
   return {
     query: async (ref: FunctionReference<"query">, args: Record<string, unknown>) =>
@@ -326,7 +276,7 @@ function harness(faults: Faults = {}, oracle: BrowserOracleKind = "IDEMPOTENCY_S
   const runtime: MissionBrowser = {
     browser: {} as MissionBrowser["browser"],
     browserContext: {} as MissionBrowser["browserContext"],
-    page: fakePage(app),
+    page: newExpensePage(app),
     paths: { root: "r", trace: "t", screenshot: "s", backendState: "backend-state.json" },
   };
   const runtimeApi: MissionBrowserRuntime = {
@@ -357,7 +307,14 @@ function harness(faults: Faults = {}, oracle: BrowserOracleKind = "IDEMPOTENCY_S
   return { run: () => handler(context), backend, evidence, app };
 }
 
-describe("SCRUM-350 NETWORK_RECOVERY handler", () => {
+it("a screen with neither of its names fails the NETWORK_RECOVERY mission, it never passes one", async () => {
+  showExpenseScreen("neither");
+  const h = harness();
+  await expect(h.run()).rejects.toThrow(/Timeout .*Record an expense/);
+  expect(h.backend.expenses).toEqual([]);
+});
+
+describeBothScreens("SCRUM-350 NETWORK_RECOVERY handler", () => {
   for (const oracle of ["IDEMPOTENCY_SINGLE_EFFECT", "STATE_TRANSITION"] as const) {
     it(`passes a client that recovers from the outage and resends once (${oracle})`, async () => {
       const h = harness({}, oracle);
