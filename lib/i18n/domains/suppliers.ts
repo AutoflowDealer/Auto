@@ -254,7 +254,7 @@ const suppliersMessages = defineBilingualMessages({
     "Only payments are checked. The books do not keep what is owed for each supplier, and this does not notice an overpayment.",
     "بنفحص الدفعات بس. الدفاتر ما بتفصّل اللي علينا لكل مورّد، وهالفحص ما بيكشف إذا دفعنا أكثر من اللي علينا.",
   ],
-  SuppliersStmtReconOpeningNote: ["Records from before the system that are not checked: {count}.", "سجلات من قبل النظام مش مشمولة بالفحص: {count}."],
+  SuppliersStmtReconOpeningNote: ["Records from before the system that are not checked: {count}.", "سجلات من قبل ما يبلّش النظام مش مشمولة بالفحص: {count}."],
   SuppliersStmtHistoryInferred: ["From an old record marked as paid. It has no payment details.", "من سجل قديم مكتوب عليه مدفوع. ما إله تفاصيل دفعة."],
   SuppliersStmtHistoryUnverified: [
     "Amounts received that are not in the books yet: {count}. We cannot show them, so there is no total.",

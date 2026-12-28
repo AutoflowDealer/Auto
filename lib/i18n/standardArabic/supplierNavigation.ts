@@ -13,7 +13,7 @@ export const supplierNavigationStandard: Record<keyof typeof supplierNavigationA
   SuppliersRowSourceSALE: "عملية البيع",
   SuppliersRowSourceAPPLICATION: "الصفقة",
   SuppliersRowSourceEXPENSE: "المصروف",
-  SuppliersRowSourceOPENING: "من قبل النظام",
+  SuppliersRowSourceOPENING: "ما قبل النظام",
   SuppliersRelationshipsTitle: "سيارات المورّد",
   SuppliersRelationshipsSourcedTitle: "سيارات تركها لدينا للبيع",
   SuppliersRelationshipsOwnedTitle: "سيارات اشتريناها منه بالدين",
