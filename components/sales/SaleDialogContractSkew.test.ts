@@ -52,8 +52,8 @@ const HOOK_BEFORE = /\b(useQuery|usePaginatedQuery|useMutation)\(\s*$/;
 /** `{ query: api.x.y, args }` is how `useQueries` is given a query, when it reaches that hook. */
 const QUERY_OBJECT_BEFORE = /\{\s*query:\s*$/;
 
-const isCallOf = (node: ts.Node, hook: string): node is ts.CallExpression =>
-  ts.isCallExpression(node) && node.expression.getText() === hook;
+const isFirstArgumentOf = (hook: string, node: ts.Node): boolean =>
+  ts.isCallExpression(node.parent) && node.parent.expression.getText() === hook && node.parent.arguments[0] === node;
 
 /** The variable is handed to `useQueries(name)`, and its name stands nowhere else in the source. */
 function goesOnlyToUseQueries(name: ts.BindingName): boolean {
@@ -63,12 +63,22 @@ function goesOnlyToUseQueries(name: ts.BindingName): boolean {
     ts.forEachChild(node, visit);
   };
   visit(name.getSourceFile());
-  return others.length > 0 && others.every(({ parent }) => isCallOf(parent, "useQueries"));
+  return others.length > 0 && others.every((other) => isFirstArgumentOf("useQueries", other));
+}
+
+/** The value of `node` is, or is held by, the value of its parent. Only the forms named here are known to do that. */
+function parentCarries(node: ts.Node): boolean {
+  const { parent } = node;
+  if (ts.isObjectLiteralExpression(parent) || ts.isParenthesizedExpression(parent)) return true;
+  if (ts.isPropertyAssignment(parent)) return parent.initializer === node;
+  if (ts.isConditionalExpression(parent)) return parent.condition !== node;
+  if (ts.isArrowFunction(parent)) return parent.body === node && isFirstArgumentOf("useMemo", parent);
+  return ts.isArrowFunction(node) && isFirstArgumentOf("useMemo", node);
 }
 
 /**
- * Whether the object around position `at` is proven to reach `useQueries`: it is written inside the call, or
- * inside a variable (through `useMemo` or not) that goes only there.
+ * Whether the object around position `at` is proven to reach `useQueries`: its value is carried into the first
+ * argument of the call, or into a variable that goes only there.
  */
 function reachesUseQueries(source: string, at: number): boolean {
   const file = ts.createSourceFile("source.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -78,13 +88,10 @@ function reachesUseQueries(source: string, at: number): boolean {
   };
   let node = innermost(file);
   while (!ts.isObjectLiteralExpression(node) && node.parent) node = node.parent;
-  for (node = node.parent; node; node = node.parent) {
-    if (isCallOf(node, "useQueries")) return true;
-    if (ts.isVariableDeclaration(node)) return goesOnlyToUseQueries(node.name);
-    const takenOut = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
-    if (takenOut || (ts.isCallExpression(node) && !isCallOf(node, "useMemo"))) return false;
-  }
-  return false;
+  while (node.parent && parentCarries(node)) node = node.parent;
+  if (!node.parent) return false;
+  if (ts.isVariableDeclaration(node.parent)) return node.parent.initializer === node && goesOnlyToUseQueries(node.parent.name);
+  return isFirstArgumentOf("useQueries", node);
 }
 
 function hookKind(source: string, at: number): HookKind | null {
@@ -240,6 +247,15 @@ describe("SCRUM-724 mount: every backend function the mounted money UI calls exi
       `const queries = { one: { query: api.collections.summary } }; useQueries(queries); useMutation(queries.one.query);`],
     ["taken out on the spot, beside a call of the hook", null,
       `const queries = {}; useQueries(queries); useMutation({ query: api.collections.summary }.query);`],
+    ["thrown away in the body of the memo", null,
+      `const queries = useMemo(() => { ({ query: api.collections.summary }); return {}; }, []); useQueries(queries);`],
+    ["on the left of a comma", null, `useQueries(({ query: api.collections.summary }, {}));`],
+    ["in the condition of a choice", null, `useQueries({ query: api.collections.summary } ? {} : {});`],
+    ["in the dependencies of the memo", null,
+      `const queries = useMemo(() => ({}), [{ query: api.collections.summary }]); useQueries(queries);`],
+    ["in the second argument of the hook", null, `useQueries({}, { query: api.collections.summary });`],
+    ["in a variable that is the second argument of the hook", null,
+      `const spare = { one: { query: api.collections.summary } }; useQueries({}, spare);`],
   ])("a query object counts only when it reaches useQueries: %s", (_, hook, source) => {
     expect(apiReferences(source)).toEqual([{ path: "collections:summary", hook }]);
   });
