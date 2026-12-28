@@ -21,7 +21,7 @@ const STANDARD = { id: "standard", code: "فصحى", name: "العربية ال�
 const ENGLISH = { id: "en", code: "EN", name: "English", locale: "en", wording: null } as const;
 const CHOICES = [JORDANIAN, STANDARD, ENGLISH];
 export function LanguageSwitcher() {
-  const { locale, setLocale, arabicWording, standardArabic, setArabicWording, t } = useLanguage();
+  const { locale, setLocale, arabicWording, standardArabic, setArabicWording, failureNoticeRef, t } = useLanguage();
   const arabic = arabicWording === "standard" ? STANDARD : JORDANIAN;
   const current = locale === "en" ? ENGLISH : arabic;
   const loading = standardArabic === "loading";
@@ -29,21 +29,21 @@ export function LanguageSwitcher() {
   const standardNote = (loading && t("LanguageLoading")) || (failed && t("LanguageFailed"));
 
   useEffect(() => {
-    if (!failed) return;
-    let notice: string | number | undefined;
+    if (!failed) {
+      if (failureNoticeRef.current !== null) toast.dismiss(failureNoticeRef.current);
+      failureNoticeRef.current = null;
+      return;
+    }
     // After this commit, because the Toaster of the same commit does not listen
     // before. Each failure has a notice of its own: dismissing takes a moment,
     // and with a shared id it would take away the notice of the next failure.
     const timer = setTimeout(() => {
-      notice = toast.error(t("LanguageFailed"), {
+      failureNoticeRef.current ??= toast.error(t("LanguageFailed"), {
         action: { label: t("LanguageRetry"), onClick: () => setArabicWording("standard") },
       });
     });
-    return () => {
-      clearTimeout(timer);
-      if (notice !== undefined) toast.dismiss(notice);
-    };
-  }, [failed, setArabicWording, t]);
+    return () => clearTimeout(timer);
+  }, [failed, failureNoticeRef, setArabicWording, t]);
 
   const choose = (id: string) => {
     const choice = CHOICES.find((c) => c.id === id);

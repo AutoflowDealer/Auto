@@ -4,7 +4,7 @@ import { LanguageProvider, useLanguage } from "@/components/providers/LanguagePr
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import { loadStandardArabic } from "@/lib/i18n/loadStandardArabic";
-import { Toaster } from "sonner";
+import { Toaster, toast } from "sonner";
 
 vi.mock("@/lib/i18n/loadStandardArabic", () => ({ loadStandardArabic: vi.fn() }));
 const load = vi.mocked(loadStandardArabic);
@@ -144,6 +144,26 @@ test("a failure from before the bar appeared is said when it does", async () => 
   await waitFor(() => expect(logged).toHaveBeenCalled());
   rerender(page(true));
   await newNotice();
+  logged.mockRestore();
+});
+
+// Changing the dealership mounts the bar again. The provider stays.
+test("a failure that was said is not said again by a new bar, and the next failure is", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const said = vi.spyOn(toast, "error");
+  load.mockRejectedValue(new Error("offline"));
+  saved.set("autoflow-arabic", "standard");
+  const page = (bar: string) => <LanguageProvider><LanguageSwitcher key={bar} /><Toaster /></LanguageProvider>;
+  const { rerender } = render(page("first"));
+  const first = await newNotice();
+  rerender(page("second"));
+  // The bar says a failure in a timer. This one was set after it, so it ends after it.
+  await act(async () => void (await new Promise((done) => setTimeout(done))));
+  expect(said).toHaveBeenCalledTimes(1);
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: dictionaries.ar.LanguageRetry })));
+  await newNotice(first);
+  expect(said).toHaveBeenCalledTimes(2);
+  said.mockRestore();
   logged.mockRestore();
 });
 

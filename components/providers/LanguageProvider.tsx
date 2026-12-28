@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { DirectionProvider } from "@radix-ui/react-direction";
 import { Locale, dictionaries } from "@/lib/i18n/dictionaries";
 import { loadStandardArabic } from "@/lib/i18n/loadStandardArabic";
@@ -21,6 +21,8 @@ type LanguageContextType = {
   standardArabic: "idle" | "loading" | "failed";
   /** Choosing Standard Arabic again after a failure loads it again. */
   setArabicWording: (wording: ArabicWording) => void;
+  /** The notice of the present failure. Kept here because the bar that shows it is mounted again with each dealership. */
+  failureNoticeRef: React.RefObject<string | number | null>;
 };
 
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
@@ -54,6 +56,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   const [standardTexts, setStandardTexts] = useState<Readonly<Record<string, string>> | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const failureNoticeRef = useRef<string | number | null>(null);
 
   useEffect(() => {
     const saved = readSaved("autoflow-locale");
@@ -123,7 +126,7 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   }, [locale, appliedTexts]);
 
   const value = useMemo<LanguageContextType>(
-    () => ({ locale, setLocale, t, isRtl, dir, arabicWording, standardArabic, setArabicWording }),
+    () => ({ locale, setLocale, t, isRtl, dir, arabicWording, standardArabic, setArabicWording, failureNoticeRef }),
     [locale, setLocale, t, isRtl, dir, arabicWording, standardArabic, setArabicWording],
   );
 
