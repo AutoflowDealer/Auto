@@ -16,25 +16,29 @@ const LOCKED = /The organization currency cannot be changed after financial reco
 
 type Harness = ReturnType<typeof convexTestWithComponents>;
 
-/** One dealership with its settings and an owner, and no financial record of any kind. */
+/** One dealership with its settings, an owner and a second person who may approve, and no financial record of any kind. */
 async function freshDealer(t: Harness, tag: string, currency: string) {
-  const { orgId, clerkId } = await t.run(async (ctx) => {
+  const clerkIds = { owner: `scrum1298_${tag}_owner`, approver: `scrum1298_${tag}_approver` };
+  const orgId = await t.run(async (ctx) => {
     const now = Date.now();
     const orgId = await ctx.db.insert("organizations", { name: `Drawer ${tag}`, createdAt: now });
     await ctx.db.insert("subscriptions", { orgId, plan: "professional", status: "active", createdAt: now, updatedAt: now });
-    const clerkId = `scrum1298_${tag}`;
-    const userId = await ctx.db.insert("users", { clerkId, email: `${clerkId}@example.com`, name: "Owner" });
     const roleId = await ctx.db.insert("roles", {
       orgId, name: "Owner", permissions: ["view:finance", "manage:finance", "approve:requests"], isSystemOwnerRole: true,
     });
-    await ctx.db.insert("memberships", { orgId, userId, roleId });
+    for (const clerkId of Object.values(clerkIds)) {
+      const userId = await ctx.db.insert("users", { clerkId, email: `${clerkId}@example.com`, name: clerkId });
+      await ctx.db.insert("memberships", { orgId, userId, roleId });
+    }
     await ctx.db.insert("orgSettings", { orgId, currency, currencySymbol: currency, enabledPaymentTypes: ["CASH"] });
-    return { orgId, clerkId };
+    return orgId;
   });
-  const owner = t.withIdentity({ subject: clerkId, clerkId });
+  const as = (clerkId: string) => t.withIdentity({ subject: clerkId, clerkId });
+  const owner = as(clerkIds.owner);
   return {
     orgId,
     owner,
+    approver: as(clerkIds.approver),
     open: (openingFloatMinor: number, expectedCurrency?: string) =>
       owner.mutation(api.cashDrawer.open, {
         orgId, openingFloatMinor, ...(expectedCurrency === undefined ? {} : { expectedCurrency }),
@@ -110,19 +114,17 @@ describe("SCRUM-1298 a drawer opens only in the currency its amount was written 
 });
 
 describe("SCRUM-1298 a drawer session locks the dealership's currency", () => {
-  test("an open session", async () => {
-    const dealer = await freshDealer(newHarness(), "lock_open", "JOD");
-    await dealer.open(12_340);
-    await expect(dealer.switchTo("USD")).rejects.toThrow(LOCKED);
-    expect(await dealer.storedCurrency()).toBe("JOD");
-  });
-
-  test("a closed session", async () => {
-    const dealer = await freshDealer(newHarness(), "lock_closed", "JOD");
-    const sessionId = await dealer.open(12_340);
-    await dealer.owner.mutation(api.cashDrawer.beginCount, { orgId: dealer.orgId, sessionId });
-    await dealer.owner.mutation(api.cashDrawer.close, { orgId: dealer.orgId, sessionId, closingCountMinor: 12_340 });
-    expect(await dealer.sessions()).toMatchObject([{ status: "CLOSED" }]);
+  // An empty drawer: its approval deposits nothing, so no other record can be what locks the currency.
+  test.each(["OPEN", "COUNTING", "CLOSED", "APPROVED"] as const)("a session that is %s", async (status) => {
+    const dealer = await freshDealer(newHarness(), `lock_${status}`, "JOD");
+    const session = { orgId: dealer.orgId, sessionId: await dealer.open(0) };
+    const steps = [
+      () => dealer.owner.mutation(api.cashDrawer.beginCount, session),
+      () => dealer.owner.mutation(api.cashDrawer.close, { ...session, closingCountMinor: 0 }),
+      () => dealer.approver.mutation(api.cashDrawer.approveVariance, session),
+    ];
+    for (const step of steps.slice(0, ["OPEN", "COUNTING", "CLOSED", "APPROVED"].indexOf(status))) await step();
+    expect(await dealer.sessions()).toMatchObject([{ status }]);
 
     await expect(dealer.switchTo("USD")).rejects.toThrow(LOCKED);
     expect(await dealer.storedCurrency()).toBe("JOD");
