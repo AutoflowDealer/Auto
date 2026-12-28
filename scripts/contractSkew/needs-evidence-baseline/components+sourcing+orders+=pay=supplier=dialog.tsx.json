@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "file": "components/sourcing/orders/PaySupplierDialog.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/sourcing/orders/PaySupplierDialog.tsx",
+      "callSiteId": "components/sourcing/orders/PaySupplierDialog.tsx:100:13",
+      "functionId": "sourcingPayables:markPaid",
+      "contractPath": "bankAccountId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (id) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "eba9851517e7658f",
+      "multiplicity": 1,
+      "rationale": "The call sends bank?._id for a bank transfer and undefined for every other way. bank is the row of the answer of sourcingPayables.listPaymentBankOptions whose _id the reader chose. That query returns listEligibleBanks (convex/sourcingPayables.ts:102), which puts bank._id of a bankAccounts row in each option (convex/utils/bankAccountGuards.ts:36). Without such a row, or with a cut list, the window stops before the call. Native takes an optional bankAccounts id. Where in the server's code the scanner loses the value was not pinned down.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 special orders page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat). New entry: the payment call moved here from app/(dashboard)/[orgId]/sourcing/client.tsx:173 with the redesigned page. The entry of the old call had another cause, a `!` that is gone, so it was not carried over and the call was read again against the args of markPaid (convex/sourcingPayables.ts:357). Cause and fingerprint are the ones the live comparison printed for b58606347 against the function list of a0884c0a8. evidence-blobs [[\"components/sourcing/orders/PaySupplierDialog.tsx\",\"40c58c0028bcf0c4760c16da581fd07038e0340a\"],[\"convex/sourcingPayables.ts\",\"881e8584251de6d528180e879df0ad6028f1811f\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/sourcing/orders/PaySupplierDialog.tsx",
+      "callSiteId": "components/sourcing/orders/PaySupplierDialog.tsx:100:13",
+      "functionId": "sourcingPayables:markPaid",
+      "contractPath": "expectedSettlementAmountMinor",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "dab1c68ee4af02d8",
+      "multiplicity": 1,
+      "rationale": "The call sends seenMinor, the amount left in minor units as the payment window showed it. It is settlementAmountMinor of a row of sourcingPayables.list, which is supplierSettlementAmountMinor(p) (convex/sourcingPayables.ts:208), typed number or null. The window returns before the call while it is null or differs from the live row, so a number is sent. Native takes an optional number and compares it with the balance. The type leads into the server's own function, which uses Math.round, and the scanner does not trust the Math global.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 special orders page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat). New entry: the payment call moved here from app/(dashboard)/[orgId]/sourcing/client.tsx:173 with the redesigned page. The old call had no entry for this value, because the old page declared its type by hand. The call was read against the args of markPaid (convex/sourcingPayables.ts:357). Cause and fingerprint are the ones the live comparison printed for b58606347 against the function list of a0884c0a8. evidence-blobs [[\"components/sourcing/orders/PaySupplierDialog.tsx\",\"40c58c0028bcf0c4760c16da581fd07038e0340a\"],[\"convex/sourcingPayables.ts\",\"881e8584251de6d528180e879df0ad6028f1811f\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/sourcing/orders/PaySupplierDialog.tsx",
+      "callSiteId": "components/sourcing/orders/PaySupplierDialog.tsx:100:13",
+      "functionId": "sourcingPayables:markPaid",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "The call sends a template string: mark-paid: and the key useRetryKeys keeps for this payable. That key is a crypto.randomUUID() (components/sourcing/orders/useRetryKeys.ts:14), kept until the server takes the payment. A template string is always a string, which native requires. The scanner does not trust the crypto global. Economic replay behavior is not certified here.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 special orders page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat). New entry: the payment call moved here from app/(dashboard)/[orgId]/sourcing/client.tsx:173 with the redesigned page. The entry of the old call had the same cause and fingerprint, but it was removed with the old file and the key is made in another way now, so the call was read again against the args of markPaid (convex/sourcingPayables.ts:357). Cause and fingerprint are the ones the live comparison printed for b58606347 against the function list of a0884c0a8. evidence-blobs [[\"components/sourcing/orders/PaySupplierDialog.tsx\",\"40c58c0028bcf0c4760c16da581fd07038e0340a\"],[\"convex/sourcingPayables.ts\",\"881e8584251de6d528180e879df0ad6028f1811f\"]]"
+    }
+  ]
+}
