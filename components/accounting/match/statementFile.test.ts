@@ -38,6 +38,20 @@ describe("reading a bank's file", () => {
     });
   });
 
+  test.each([
+    ["1e308", 1000],
+    [9_007_199_254_741, 1000],
+    [Number.MAX_SAFE_INTEGER + 1, 1],
+    [-Number.MAX_SAFE_INTEGER - 1, 1],
+  ])("%s, which is too large to be held exactly, is left out and counted", (cell, factor) => {
+    expect(readLines([HEAD, [new Date(day), "In", cell]], USUAL_COLUMNS, factor)).toEqual({ lines: [], unread: 1, blank: 0 });
+  });
+
+  test("the largest amount that is held exactly is a line", () => {
+    const { lines } = readLines([HEAD, [new Date(day), "In", Number.MAX_SAFE_INTEGER]], USUAL_COLUMNS, 1);
+    expect(lines.map(({ amountMinor }) => amountMinor)).toEqual([Number.MAX_SAFE_INTEGER]);
+  });
+
   test("an empty amount is sent as zero, as it always was, and counted", () => {
     const rows = [HEAD, [new Date(day), "Went out", null], [new Date(day), "Went out", " "]];
     const line = { statementDate: day, description: "Went out", amountMinor: 0 };

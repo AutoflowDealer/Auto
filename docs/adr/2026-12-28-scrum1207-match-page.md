@@ -6,20 +6,22 @@ Risk: HIGH, because a wrong match hides a real difference with the bank. Matchin
 ## Problem
 
 Matching was a table under the list of banks, with a switch between two lists. It never said how many lines are left or
-whose turn it is. A line with more than one possible movement had no action, and a skipped line disappeared with its
-reason.
+whose turn it is. With several possible movements it showed only the one with the nearest date, with a button to confirm
+it. When two were equally near, the line could not be matched at all. A skipped line disappeared with its reason.
 
 ## Invariants
 
 1. The page never decides that two movements are the same. It offers only the server's own candidates, and a person
    chooses. With more than one candidate, none is chosen in advance.
-2. "Not in our records" is said only when the server has looked and found none. While it looks, or when it could not,
-   the page says that instead.
+2. "None found" is said only when the server has looked and found none that is free to match. It does not say that our
+   records have none: the server leaves out movements that are matched already and those with no bank. While it looks,
+   or when it could not, the page says that instead. The server returns five at most, so five are "5 or more".
 3. "Nothing is needed" is said only when the statement was read and no line is left.
 4. Amounts are the server's minor units in the bank's own currency, sign included. No figure is added up here.
 5. Each action sends what the old screen sent, to the same function.
-6. A window acts on the line it was opened from. The line is read again when the button is pressed. If it has moved,
-   nothing is sent and the window says so. An upload goes to the bank that its window names, or nowhere.
+6. A window acts on the line it was opened from. Match, skip and undo read the line again when the button is pressed. If
+   it has moved, or is matched with another movement by now, nothing is sent and the window says so. The two refund
+   windows leave that check to the server. An upload goes to the bank that its window names, or nowhere.
 7. A line is skipped only with a reason, and stays in view with it.
 
 ## Who sees what
@@ -41,10 +43,15 @@ The server decides every action again. The page only leaves out buttons that can
   it opens. The server collects the same rows for either request.
 - **Choosing among candidates** sends the same command with the chosen movement. The server checks the amount, the bank
   and the currency again.
-- **The preview shows what was read, not the text of the cell.** A date such as 05/12/2026 is read month first, as
+- **The server's suggestion is not used, on purpose.** It names the nearest date, which is not proof that two movements
+  are the same. The nearest one is first in the list, and a person chooses.
+- **Candidates that look the same are numbered**, and the window says that nothing here tells them apart. The server
+  sends no reference for them.
+- **The preview shows what was read, not the text of the cell**, for the first eight rows, with counts for all of them. A date such as 05/12/2026 is read month first, as
   before. The preview now says "12 May 2026", so a wrong reading is seen before it is saved.
 - **An empty amount is still sent as 0**, as before, so that this change moves no figure. The window now counts such
   lines and says so, because a bank that keeps money in and money out in two columns leaves one of them empty.
+- **An amount too large to be held exactly** counts as unread and is not sent.
 - **A repeated upload**: the server does not recognise a file it already has. The window counts the lines that are
   already here, and after a lost answer it says to look at the list first.
 - **One step, not two**: each window shows what it will do above the one button that does it.
@@ -54,15 +61,17 @@ The server decides every action again. The page only leaves out buttons that can
 - **The bank's closing balance and the difference with ours**: the server does not keep the statement's balance.
 - **Recording a bank fee from a line, and a search in our movements**: no such command or read.
 - **Bringing a skipped line back**: the old screen did not offer it.
+- **A check inside the server that an undo is for the match the window showed**: a change made in another session in the
+  same instant is caught by the server for match, not for undo. That needs a server change.
 
 ## Five ways this could be wrong, and the test that catches each
 
 1. A line is matched with a movement nobody chose: `MatchWindows.test.tsx`, "with several found, nothing is sent until
    one is chosen".
-2. "Not in our records" or "nothing is needed" while a read is pending or failed: `MatchPage.test.tsx`, "what was not
+2. "None found" or "nothing is needed" while a read is pending or failed: `MatchPage.test.tsx`, "what was not
    looked for is not said to be missing", "nothing is said before the statement is read".
 3. A line that moved meanwhile is matched, skipped or undone: `MatchWindows.test.tsx`, "a line that moved meanwhile is
-   sent nothing".
+   sent nothing", "a line that was undone and matched again with another movement is not undone from the old window".
 4. An upload goes to another bank, or the same file twice without a word: `MatchWindows.test.tsx`, "an upload does not
    follow a change of bank", "lines that are already here are counted before uploading".
 5. A line of the file is left out silently, or its amount changes: `statementFile.test.ts`, and `MatchWindows.test.tsx`,

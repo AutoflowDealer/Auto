@@ -62,11 +62,24 @@ const settled = () => {
   server.answers[LINES] = (server.answers[LINES] as ReturnType<typeof line>[]).filter(({ status }) => status !== "UNMATCHED");
   server.answers[FOUND] = [];
 };
+/** What the server finds for the deposit, and nothing for the other lines. */
+const depositHas = (...ofOurs: Parameters<typeof ours>[]) => () => {
+  const [rent, deposit, fee] = server.answers[LINES] as ReturnType<typeof line>[];
+  server.answers[FOUND] = [found(rent!), found(deposit!, ...ofOurs.map((one) => ours(...one))), found(fee!)];
+};
+const many = () => {
+  const names = [say("Sale of a car", "بيع سيارة"), say("Customer payment", "دفعة زبون"), say("Deposit", "عربون"), say("Late payment", "دفعة متأخرة"), say("Transfer", "حوالة"), say("Refund", "ردّ")];
+  depositHas(...names.map((name, index): Parameters<typeof ours> => [`j-${index}`, name, 21 - index]))();
+};
+const alike = () => {
+  const sale = say("Sale of a car", "بيع سيارة");
+  depositHas(["j-2", sale, 20], ["j-3", say("Customer payment", "دفعة زبون"), 20], ["j-4", sale, 20])();
+};
 async function chooseFile() {
   press("main button[aria-haspopup]");
   const text = say(
-    "Date,Description,Amount\n2026-12-23,Transfer in,1250.500\n2026-12-24,Fee,-2.5\n,Total,1248\n",
-    "التاريخ,البيان,المبلغ\n2026-12-23,حوالة واردة,1250.500\n2026-12-24,عمولة,-2.5\n,المجموع,1248\n",
+    "Date,Description,Amount\n2026-12-23,Transfer in,1250.500\n2026-12-24,Fee,-2.5\n2026-12-25,Reference,1e308\n,Total,1248\n",
+    "التاريخ,البيان,المبلغ\n2026-12-23,حوالة واردة,1250.500\n2026-12-24,عمولة,-2.5\n2026-12-25,رقم مرجعي,1e308\n,المجموع,1248\n",
   );
   fireEvent.change(document.querySelector('[role="dialog"] input[type="file"]')!, { target: { files: [new File([text], say("bank.csv", "2026-12.csv"))] } });
   await waitFor(() => expect(document.querySelectorAll('[role="dialog"] li')).toHaveLength(2));
@@ -90,6 +103,9 @@ const LOOKS: Record<string, Look> = {
   "view-empty": { set: () => { server.permissions = LOOKS_ONLY; Object.assign(server.answers, { [LINES]: [], [FOUND]: [] }); } },
   "window-match": { then: () => press("section:has(#match-status) button") },
   "window-pick": { then: () => press(`${LEFT}:nth-child(2) button`) },
+  many: { set: many },
+  "window-many": { set: many, then: () => press(`${LEFT}:nth-child(2) button`) },
+  "window-alike": { set: alike, then: () => press(`${LEFT}:nth-child(2) button`) },
   "window-skip": { then: () => pressLast(`${LEFT}:nth-child(3) button`) },
   "window-undo": { then: () => { openRows(); press("main details li button"); } },
   "window-upload": { then: () => press("main button[aria-haspopup]") },

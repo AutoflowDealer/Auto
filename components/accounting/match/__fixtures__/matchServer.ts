@@ -26,11 +26,20 @@ export const line = (id: string, amountMinor: number, more: Partial<StatementLin
 export const ours = (id: string, memo: string, day = 19): Candidate => ({
   journalLineId: id as Id<"journalLines">, accountingDate: december(day), amountMinor: 0, memo, score: 5,
 }) as Candidate;
-/** What was found for one line. */
-export const found = ({ _id, statementDate, description, amountMinor }: StatementLine, ...candidates: Candidate[]) => ({
-  statementLineId: _id, statementDate, description, amountMinor, candidates,
-  suggestedJournalLineId: candidates.length === 1 ? candidates[0]!.journalLineId : undefined,
-});
+/**
+ * What was found for one line, as `suggestMatches` in convex/bankReconciliation.ts answers it: the nearest day first,
+ * five at most, and the first one suggested when no other is as near.
+ */
+export function found({ _id, statementDate, description, amountMinor }: StatementLine, ...all: Candidate[]) {
+  const away = ({ accountingDate }: Candidate) => Math.abs(accountingDate - statementDate);
+  const near = [...all].sort((a, b) => away(a) - away(b));
+  const [first, second] = near;
+  return {
+    statementLineId: _id, statementDate, description, amountMinor,
+    candidates: near.slice(0, 5),
+    suggestedJournalLineId: first && (!second || away(first) < away(second)) ? first.journalLineId : undefined,
+  };
+}
 
 export const RENT = line("rent", -350_000, { description: "Transfer out 7731" });
 export const DEPOSIT = line("deposit", 1_500_000, { description: "Cash deposit" });

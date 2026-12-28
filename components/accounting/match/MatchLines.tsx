@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { MinorAmount, MoneyLine, type Tone } from "../page/MoneyLine";
 import { quietAction } from "../page/parts";
 import type { Said } from "../page/said";
-import { amountOf, dayAt, memoOf, nameOf, type Bank, type Found, type LeftLine, type MatchView } from "./matchView";
+import { amountOf, dayAt, memoOf, MOST_FOUND, nameOf, type Bank, type Found, type LeftLine, type MatchView } from "./matchView";
 import type { StatementLine } from "./useMatchReads";
 
 /** A month's statement can hold hundreds of lines. */
@@ -47,6 +47,7 @@ function foundWords(found: Found, said: Said): Readonly<{ tone: Tone; words: str
   if (found === "unread") return { tone: "waiting", words: t("MatchNotLooked") };
   const [first, ...rest] = found;
   if (!first) return { tone: "waiting", words: t("MatchFoundNone"), why: t("MatchFoundNoneWhy") };
+  if (found.length >= MOST_FOUND) return { tone: "done", words: interpolate(t("MatchFoundMost"), { n: MOST_FOUND }) };
   if (rest.length > 0) return { tone: "done", words: counted(said, "MatchFound", found.length) };
   return {
     tone: "done",

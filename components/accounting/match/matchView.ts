@@ -53,6 +53,12 @@ export function matchView({ chosen, lines, found }: Omit<MatchReads, "refund">):
   };
 }
 
+/**
+ * The most movements the server returns for one line, so this many can mean more: `candidates: scored.slice(0, 5)` in
+ * `suggestMatches`, convex/bankReconciliation.ts:172.
+ */
+export const MOST_FOUND = 5;
+
 /** The first line that has something to be matched with. */
 export const nextOf = (left: readonly LeftLine[]) => left.find(({ found }) => Array.isArray(found) && found.length > 0);
 

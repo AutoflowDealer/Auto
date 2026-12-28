@@ -16,7 +16,7 @@ import { MinorAmount } from "../page/MoneyLine";
 import type { Said } from "../page/said";
 import { amountOf, dayAt, nameOf, type Bank } from "./matchView";
 import type { Shared } from "./MatchWindows";
-import { alreadyHere, columnCount, readLines, USUAL_COLUMNS, type Columns, type FileRead } from "./statementFile";
+import { alreadyHere, columnCount, columnsFor, readLines, USUAL_COLUMNS, type Columns, type FileRead } from "./statementFile";
 
 /** The file that was chosen, and how its columns are read. */
 export type StatementFile = Readonly<{ name: string; rows: SpreadsheetRows; columns: Columns }>;
@@ -137,7 +137,7 @@ export function UploadStatement({ orgId, said, reads, bank, onClose, stands, fil
       const found = await parseSpreadsheetFile(next);
       // A large file can end after a small one that was chosen later.
       if (latest.current !== next) return;
-      if (found.length > 0) onFile({ name: next.name, rows: found, columns });
+      if (found.length > 0) onFile({ name: next.name, rows: found, columns: columnsFor(found, columns) });
       else setMissing(t("MatchFileBad"));
     } catch (error) {
       console.error(error);

@@ -12,12 +12,13 @@ import { toast } from "@/components/ui/sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { getLocalizedErrorMessage } from "@/lib/errors";
+import { interpolate } from "@/lib/i18n/interpolate";
 import { OpeningRefundReturnDialog } from "../bankAccounts/OpeningRefundReturnDialog";
 import { Refusal } from "../page/DateField";
 import { Fact, facts, MinorAmount, MoneyLine } from "../page/MoneyLine";
 import { minorMoney } from "../page/minorMoney";
 import type { Said } from "../page/said";
-import { amountOf, bankOf, dayAt, foundFor, memoOf, nameOf, type Bank } from "./matchView";
+import { amountOf, bankOf, dayAt, foundFor, memoOf, MOST_FOUND, nameOf, type Bank } from "./matchView";
 import { NO_FILE, UploadStatement, type StatementFile } from "./UploadStatement";
 import type { Candidate, MatchReads, StatementLine } from "./useMatchReads";
 
@@ -35,9 +36,15 @@ export type Shared = Readonly<{
 }>;
 type OfLine = Shared & Readonly<{ line: StatementLine }>;
 
-/** Whether the line is still where its window found it. While the statement cannot be read, the server decides. */
-function stands({ lines }: MatchReads, { _id, status }: StatementLine): boolean {
-  return lines.state !== "ready" || lines.data.some((now) => now._id === _id && now.status === status);
+/**
+ * Whether the line is still where its window found it, and matched with the same movement of ours if it was matched.
+ * While the statement cannot be read, the server decides.
+ */
+function stands({ lines }: MatchReads, { _id, status, matchedJournalLineId }: StatementLine): boolean {
+  return (
+    lines.state !== "ready" ||
+    lines.data.some((now) => now._id === _id && now.status === status && now.matchedJournalLineId === matchedJournalLineId)
+  );
 }
 
 /** Sends a command, and keeps the window open with the reason when it cannot be sent or is refused. */
@@ -67,6 +74,21 @@ const about = (said: Said, bank: Bank, line: StatementLine) => (
     <MinorAmount amount={amountOf(bank, line)} said={said} />
   </MoneyLine>
 );
+
+/** Our movements to choose from, in the server's order. Those that look the same are numbered, as nothing else tells them apart. */
+function choices(said: Said, found: readonly Candidate[]) {
+  const looks = found.map((one) => `\u2068${memoOf(said, one)}\u2069 · ${dayAt(said, one.accountingDate)}`);
+  const options = found.map(({ journalLineId }, index) => {
+    const look = looks[index]!;
+    const all = looks.filter((other) => other === look).length;
+    const n = looks.slice(0, index + 1).filter((other) => other === look).length;
+    return [journalLineId, all > 1 ? `${look} · ${interpolate(said.t("MatchPickAlike"), { n, all })}` : look] as const;
+  });
+  const hints = [said.t("MatchPickHint")];
+  if (found.length >= MOST_FOUND) hints.push(interpolate(said.t("MatchPickMost"), { n: MOST_FOUND }));
+  if (new Set(looks).size < looks.length) hints.push(said.t("MatchPickSame"));
+  return { options, hint: hints.join(" ") };
+}
 
 function MatchOne({ orgId, said, reads, bank, line, found, onClose }: OfLine & Readonly<{ found: readonly Candidate[] }>) {
   const { t } = said;
@@ -113,11 +135,10 @@ function MatchOne({ orgId, said, reads, bank, line, found, onClose }: OfLine & R
         <ChoiceField
           wide
           label={t("MatchAtUs")}
-          hint={t("MatchPickHint")}
           error={tried && !chosen ? t("MatchNeedPick") : undefined}
           value={picked}
           onChange={setPicked}
-          options={found.map((one) => [one.journalLineId, `\u2068${memoOf(said, one)}\u2069 · ${dayAt(said, one.accountingDate)}`] as const)}
+          {...choices(said, found)}
         />
       )}
       <Refusal>{refusal}</Refusal>

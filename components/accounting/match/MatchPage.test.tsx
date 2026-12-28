@@ -56,8 +56,16 @@ describe("the statement", () => {
     expect(buttons(rowOf("Transfer out 7731"))).toEqual(["Same one, match it", "Skip it with a reason"]);
     expect(words(rowOf("Cash deposit"))).toMatch(/2 found.*15,000 USD/);
     expect(buttons(rowOf("Cash deposit"))).toEqual(["Choose one", "Skip it with a reason"]);
-    expect(words(rowOf("Account fee"))).toMatch(/Nothing of ours has this amount near that day.*Not in our records/);
+    expect(words(rowOf("Account fee"))).toMatch(/No movement of ours that is free to match has this amount near that day.*None found/);
     expect(buttons(rowOf("Account fee"))).toEqual(["Skip it with a reason"]);
+  });
+
+  test("the server returns five at most, so five are said to be five or more", async () => {
+    const several = (count: number) => Array.from({ length: count }, (_, index) => ours(`j-${index}`, `Sale ${index}`));
+    server.answers[FOUND] = [found(RENT, ...several(4)), found(DEPOSIT, ...several(7)), found(FEE)];
+    await openPart("match");
+    expect(words(rowOf("Transfer out 7731"))).toContain("4 found");
+    expect(words(rowOf("Cash deposit"))).toContain("5 or more found");
   });
 
   test("matched and skipped lines stay in view, closed, a skipped one with its reason", async () => {
@@ -124,18 +132,18 @@ describe("what is not known", () => {
     server.answers[FOUND] = undefined;
     const view = await openPart("match");
     expect(words(rowOf("Account fee"))).toContain("Looking for ours");
-    expect(words(main())).not.toContain("Not in our records");
+    expect(words(main())).not.toContain("None found");
     expect(filled()).toEqual([]);
     view.changed(() => { server.answers[FOUND] = new Error("Server Error"); });
     expect(words(rowOf("Account fee"))).toContain("We could not look for ours");
-    expect(words(main())).not.toContain("Not in our records");
+    expect(words(main())).not.toContain("None found");
     // A line may still be skipped: that does not depend on what was found.
     expect(buttons(rowOf("Account fee"))).toEqual(["Skip it with a reason"]);
     expect(buttons()).toContain("Try again");
     // A line that the server left out of its answer was not looked for either.
     view.changed(() => { server.answers[FOUND] = [found(RENT, ours("j-1", "Showroom rent")), found(DEPOSIT)]; });
     expect(words(rowOf("Account fee"))).toContain("We could not look for ours");
-    expect(words(rowOf("Cash deposit"))).toContain("Not in our records");
+    expect(words(rowOf("Cash deposit"))).toContain("None found");
   });
 });
 
@@ -166,7 +174,7 @@ describe("who sees what", () => {
     expect(words(panel("match-status"))).toContain("Needed from the accountant");
     openRow("Matched");
     expect(buttons()).toEqual([]);
-    expect(words(rowOf("Account fee"))).toContain("Not in our records");
+    expect(words(rowOf("Account fee"))).toContain("None found");
   });
 
   test.each([

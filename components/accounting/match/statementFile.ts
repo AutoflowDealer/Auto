@@ -20,11 +20,14 @@ function day(cell: SpreadsheetCell | undefined): number | null {
   return Number.isNaN(at) ? null : at;
 }
 
-/** An empty cell is read as zero, and a row that ends before the column has none. */
-function amount(cell: SpreadsheetCell | undefined): number | null {
+/**
+ * The amount in the currency's smallest unit. An empty cell is read as zero, and a row that ends before the column has
+ * none. One that is too large to be held exactly is not read.
+ */
+function amount(cell: SpreadsheetCell | undefined, factor: number): number | null {
   if (cell === undefined) return null;
-  const value = typeof cell === "number" ? cell : Number(typedAmount(cell));
-  return Number.isFinite(value) ? value : null;
+  const minor = Math.round((typeof cell === "number" ? cell : Number(typedAmount(cell))) * factor);
+  return Number.isSafeInteger(minor) ? minor : null;
 }
 const typedAmount = (cell: SpreadsheetCell) => text(cell).replace(/[,\s]/g, "");
 
@@ -35,16 +38,23 @@ export function readLines(rows: SpreadsheetRows, columns: Columns, factor: numbe
   const lines = own.flatMap((row) => {
     const cell = row[columns.amount];
     const statementDate = day(row[columns.date]);
-    const value = amount(cell);
-    if (statementDate === null || value === null) return [];
+    const amountMinor = amount(cell, factor);
+    if (statementDate === null || amountMinor === null) return [];
     if (typedAmount(cell) === "") blank += 1;
-    return [{ statementDate, description: text(row[columns.text]), amountMinor: Math.round(value * factor) }];
+    return [{ statementDate, description: text(row[columns.text]), amountMinor }];
   });
   return { lines, unread: own.length - lines.length, blank };
 }
 
 /** How many columns can be chosen from: some files have a short first row. */
 export const columnCount = (rows: SpreadsheetRows) => rows.reduce((most, row) => Math.max(most, row.length), 0);
+
+/** The columns chosen for the file before, for this one: a column it does not have becomes the usual one, or its last. */
+export function columnsFor(rows: SpreadsheetRows, chosen: Columns): Columns {
+  const last = Math.max(columnCount(rows) - 1, 0);
+  const fit = (name: "date" | "text" | "amount") => (chosen[name] <= last ? chosen[name] : Math.min(USUAL_COLUMNS[name], last));
+  return { ...chosen, date: fit("date"), text: fit("text"), amount: fit("amount") };
+}
 
 const mark = ({ statementDate, description, amountMinor }: FileLine) => JSON.stringify([statementDate, description, amountMinor]);
 /** How many of the file's lines are on the statement already. Two alike in the file need two alike here. */
