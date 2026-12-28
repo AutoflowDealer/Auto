@@ -5,7 +5,7 @@
     {
       "surface": "web",
       "file": "components/accounting/cash/CashWindows.tsx",
-      "callSiteId": "components/accounting/cash/CashWindows.tsx:84:13",
+      "callSiteId": "components/accounting/cash/CashWindows.tsx:85:13",
       "functionId": "bankAccounts:create",
       "contractPath": "currency",
       "kind": "TYPE_UNKNOWN",
@@ -15,12 +15,12 @@
       "rationale": "Sends the typed currency, or the code of the dealership while none is typed, as a trimmed string in capitals. add returns before the call unless it is three letters. The backend declares v.string() and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 second review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat): the code offered while none is typed now comes from the dealership's settings, or is empty when they cannot be read, and an empty one is still refused before the call. evidence-blobs [[\"components/accounting/cash/CashWindows.tsx\",\"0a71d6ad7fdf13d98f39706dd10ad948d1cad404\"],[\"convex/bankAccounts.ts\",\"09cc2484e5208fceea8c39516ba9d5e86038af25\"]]"
+      "renewal": "SCRUM-1207 third review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat): the code offered while none is typed now comes from the settings or, for someone who may not read them, from manualJournalCurrency.getManualJournalOrgCurrency, whose validators were read at the source (args orgId as v.id of organizations, returns v.string()); it is empty while that is read or when it failed, and an empty one is still refused before the call. evidence-blobs [[\"components/accounting/cash/CashWindows.tsx\",\"f0f333ea27d0dc462e11f3aaba3efa98ba55e1dd\"],[\"convex/bankAccounts.ts\",\"09cc2484e5208fceea8c39516ba9d5e86038af25\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/cash/CashWindows.tsx",
-      "callSiteId": "components/accounting/cash/CashWindows.tsx:84:13",
+      "callSiteId": "components/accounting/cash/CashWindows.tsx:85:13",
       "functionId": "bankAccounts:create",
       "contractPath": "openingBalanceDate",
       "kind": "TYPE_UNKNOWN",
@@ -30,12 +30,12 @@
       "rationale": "Sends dateInputToUtcMs of the typed day, declared number. add returns before the call unless it is a safe integer. The backend declares v.number() and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 second review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat): the call and the lines that build this argument are unchanged and moved lines only. evidence-blobs [[\"components/accounting/cash/CashWindows.tsx\",\"0a71d6ad7fdf13d98f39706dd10ad948d1cad404\"],[\"convex/bankAccounts.ts\",\"09cc2484e5208fceea8c39516ba9d5e86038af25\"]]"
+      "renewal": "SCRUM-1207 third review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat): the call and the lines that build this argument are unchanged and moved lines only. evidence-blobs [[\"components/accounting/cash/CashWindows.tsx\",\"f0f333ea27d0dc462e11f3aaba3efa98ba55e1dd\"],[\"convex/bankAccounts.ts\",\"09cc2484e5208fceea8c39516ba9d5e86038af25\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/cash/CashWindows.tsx",
-      "callSiteId": "components/accounting/cash/CashWindows.tsx:84:13",
+      "callSiteId": "components/accounting/cash/CashWindows.tsx:85:13",
       "functionId": "bankAccounts:create",
       "contractPath": "openingBalanceMinor",
       "kind": "TYPE_UNKNOWN",
@@ -45,12 +45,12 @@
       "rationale": "Sends the number that statementMinor read from the typed balance. It returns a number or null, and add returns before the call when it is null. The backend declares v.number() and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 second review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat): the call and the lines that build this argument are unchanged and moved lines only. evidence-blobs [[\"components/accounting/cash/CashWindows.tsx\",\"0a71d6ad7fdf13d98f39706dd10ad948d1cad404\"],[\"convex/bankAccounts.ts\",\"09cc2484e5208fceea8c39516ba9d5e86038af25\"]]"
+      "renewal": "SCRUM-1207 third review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat): the call and the lines that build this argument are unchanged and moved lines only. evidence-blobs [[\"components/accounting/cash/CashWindows.tsx\",\"f0f333ea27d0dc462e11f3aaba3efa98ba55e1dd\"],[\"convex/bankAccounts.ts\",\"09cc2484e5208fceea8c39516ba9d5e86038af25\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/cash/CashWindows.tsx",
-      "callSiteId": "components/accounting/cash/CashWindows.tsx:248:13",
+      "callSiteId": "components/accounting/cash/CashWindows.tsx:250:13",
       "functionId": "bankTransfers:reverse",
       "contractPath": "accountingDate",
       "kind": "TYPE_UNKNOWN",
@@ -60,7 +60,7 @@
       "rationale": "Sends the time the server gave for the transfer when its own day is chosen, and economicDateInputToMs of the chosen day otherwise; both are declared number. undo returns before the call unless it is a safe integer. The backend declares a number and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 second review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat): the call and the lines that build this argument are unchanged and moved lines only. evidence-blobs [[\"components/accounting/cash/CashWindows.tsx\",\"0a71d6ad7fdf13d98f39706dd10ad948d1cad404\"],[\"convex/bankTransfers.ts\",\"05110f3d6733fc3b5464b4c106e8f4a24cd78b2f\"]]"
+      "renewal": "SCRUM-1207 third review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat): the call and the lines that build this argument are unchanged and moved lines only. evidence-blobs [[\"components/accounting/cash/CashWindows.tsx\",\"f0f333ea27d0dc462e11f3aaba3efa98ba55e1dd\"],[\"convex/bankTransfers.ts\",\"05110f3d6733fc3b5464b4c106e8f4a24cd78b2f\"]]"
     }
   ]
 }

@@ -18,6 +18,7 @@ import { Refusal } from "../page/DateField";
 import { Fact, facts, MinorAmount } from "../page/MoneyLine";
 import { minorMoney } from "../page/minorMoney";
 import type { Said } from "../page/said";
+import { useOwnCurrency } from "../page/useOwnCurrency";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
 import { canOpen, counted, moment } from "./drawerView";
 import type { DrawerReads, Session } from "./useDrawerReads";
@@ -66,12 +67,12 @@ const about = (said: Said, { openedAt }: Session) => (
   <p className="text-[0.9375rem] text-muted-foreground">{interpolate(said.t("BoxOpenedOn"), { when: moment(said, openedAt) })}</p>
 );
 
-function OpenBox({ orgId, said, sessions, onClose, typed, onTyped, currency }: Shared & Typed & Readonly<{
-  /** Null when it could not be read: an amount cannot then be put in its minor units. */
-  currency: string | null;
-}>) {
+function OpenBox({ orgId, said, sessions, onClose, typed, onTyped }: Shared & Typed) {
   const { t } = said;
   const openBox = useMutation(api.cashDrawer.open);
+  const own = useOwnCurrency(orgId);
+  // Without it an amount cannot be put in its minor units, so nothing is sent.
+  const currency = own.state === "ready" ? own.data : null;
   const [tried, setTried] = useState(false);
   const { refusal, send } = useSending(t);
   const minor = currency === null ? null : parseKnownCurrencyMinor(typed, currency);
@@ -95,7 +96,8 @@ function OpenBox({ orgId, said, sessions, onClose, typed, onTyped, currency }: S
         onChange={onTyped}
       />
       {currency !== null && minor !== null && <Effect>{interpolate(t("BoxOpenReview"), { amount: minorMoney(said, { minor, currency }) })}</Effect>}
-      <Refusal>{currency === null ? t("BoxNoCurrency") : refusal}</Refusal>
+      {own.state === "loading" && <p role="status" className="font-bold text-(--show-amber-text) sm:col-span-full">{t("BoxReadsCurrency")}</p>}
+      <Refusal>{own.state === "failed" || own.state === "off" ? t("BoxNoCurrency") : refusal}</Refusal>
     </WorkDialog>
   );
 }
@@ -291,9 +293,7 @@ function Approve({ orgId, said, sessions, session, onClose, banks, onRetryBanks 
   );
 }
 
-export function DrawerWindows({ opened, onClose, currency, banks, onRetryBanks, ...rest }: Omit<Shared, "onClose"> & Readonly<{
-  /** What a new box is opened in, or null when it could not be read. */
-  currency: string | null;
+export function DrawerWindows({ opened, onClose, banks, onRetryBanks, ...rest }: Omit<Shared, "onClose"> & Readonly<{
   /** Null also when this person may not do it, or no longer. */
   opened: DrawerWindow | null;
   onClose: (window: DrawerWindow | null) => void;
@@ -307,7 +307,7 @@ export function DrawerWindows({ opened, onClose, currency, banks, onRetryBanks, 
   if (!opened) return null;
   // The window this was drawn for: a save that ends late does not close the one opened since.
   const shared: Shared = { ...rest, onClose: () => onClose(opened) };
-  if (opened.kind === "open") return <OpenBox {...shared} currency={currency} typed={float} onTyped={setFloat} />;
+  if (opened.kind === "open") return <OpenBox {...shared} typed={float} onTyped={setFloat} />;
   const { kind, session } = opened;
   const { _id: id } = session;
   switch (kind) {

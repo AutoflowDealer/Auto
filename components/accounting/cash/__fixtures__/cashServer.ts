@@ -71,6 +71,8 @@ export const BOXES = "cashDrawer:list";
 export const MOVES = "cashDrawer:listMovements";
 export const DEPOSIT_BANKS = "cashDrawer:listDepositBankOptions";
 export const TRANSFERS = "bankTransfers:recent";
+/** The dealership's currency, for someone who may not read the settings. */
+export const OWN_CURRENCY = "manualJournalCurrency:getManualJournalOrgCurrency";
 export const server = {
   permissions: ACCOUNTANT,
   /** What each read answers: a value, an Error it fails with, undefined while it is read, or a function of what was asked. */
@@ -149,6 +151,7 @@ export function usualDay() {
     [MOVES]: [],
     [DEPOSIT_BANKS]: { banks: [{ _id: MAIN, name: "Main account", currency: "JOD" }], truncated: false },
     [TRANSFERS]: { transfers: [transfer()], nextCursor: null },
+    [OWN_CURRENCY]: "JOD",
   };
 }
 export const askedFor = (name: string) => server.asked.filter((one) => one.name === name).map(({ args }) => args);

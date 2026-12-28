@@ -8,12 +8,11 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import type { Id } from "@/convex/_generated/dataModel";
 import { usePermissions } from "@/hooks/use-permissions";
-import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { PERMISSIONS } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { BackToAccounting } from "../page/parts";
 import type { Said } from "../page/said";
-import { useDealership } from "../page/useDealership";
+import { useDealership, zoneShown } from "../page/useDealership";
 import { useOpenWindow } from "../page/useOpenWindow";
 import { useAsOf } from "../useAsOf";
 import { CashNow } from "./CashNow";
@@ -53,7 +52,7 @@ function Cash({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
     t,
     locale: locale === "ar" ? "ar" : "en",
     currency: dealership.currency ?? "",
-    today: { asOf: useAsOf(), timeZone: dealership.timeZone ?? resolveOrgTimeZone(undefined) },
+    today: { asOf: useAsOf(), timeZone: zoneShown(dealership) },
   };
   const [pages, setPages] = useState<readonly string[]>([]);
   const { reads, askAgain } = useCashReads(orgId, { managesFinance: manages, cursor: pages.at(-1) });

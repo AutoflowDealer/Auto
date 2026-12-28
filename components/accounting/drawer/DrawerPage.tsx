@@ -6,12 +6,11 @@ import { useOrg } from "@/components/providers/OrgProvider";
 import { weekday } from "@/components/dashboard/showroom/wording";
 import type { Id } from "@/convex/_generated/dataModel";
 import { usePermissions } from "@/hooks/use-permissions";
-import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { PERMISSIONS } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { BackToAccounting } from "../page/parts";
 import { dayText, todayKey, type Said } from "../page/said";
-import { useDealership } from "../page/useDealership";
+import { useDealership, zoneShown } from "../page/useDealership";
 import { useOpenWindow } from "../page/useOpenWindow";
 import { useAsOf } from "../useAsOf";
 import { EarlierCounts, Moves, OtherBoxes } from "./DrawerDays";
@@ -30,7 +29,7 @@ function Drawer({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
     t,
     locale: locale === "ar" ? "ar" : "en",
     currency: "",
-    today: { asOf: useAsOf(), timeZone: dealership.timeZone ?? resolveOrgTimeZone(undefined) },
+    today: { asOf: useAsOf(), timeZone: zoneShown(dealership) },
   };
   /** Null when the time zone is not this person's to read: then nothing is said to be today's. */
   const today = dealership.timeZone ? said.today : null;
@@ -120,8 +119,6 @@ function Drawer({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
         sessions={sessions}
         opened={allowed}
         onClose={close}
-        // The server keeps every box in the dealership's currency, so the newest one says it when the settings cannot be read.
-        currency={dealership.currency ?? all[0]?.currency ?? null}
         banks={banks}
         onRetryBanks={askBanksAgain}
       />

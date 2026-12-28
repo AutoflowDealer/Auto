@@ -157,6 +157,11 @@ const accountingCashMessages = defineBilingualMessages({
   CashPageNameHint: ["For example: main account", "مثلاً: حساب المعرض"],
   CashPageNeedName: ["Write a name for the account.", "اكتب اسم للحساب."],
   CashPageNeedCurrency: ["Write the three letters of its currency, such as JOD.", "اكتب عملة الحساب بثلاث حروف، مثل JOD."],
+  CashPageReadsCurrency: ["Reading the dealership's currency", "عم نقرأ عملة المعرض"],
+  CashPageNoCurrency: [
+    "We could not read the dealership's currency. Write the currency of this account.",
+    "ما قدرنا نقرأ عملة المعرض. اكتب عملة هالحساب.",
+  ],
   CashPageStatement: ["Balance on the last statement", "الرصيد حسب آخر كشف"],
   CashPageStatementHint: [
     "In the account's currency. If the account is overdrawn, put a minus sign before the number.",

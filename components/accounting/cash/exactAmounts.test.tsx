@@ -44,6 +44,12 @@ test("the sample dealership stores a symbol that is not its currency code", () =
   expect(SETTINGS).toMatchObject({ currency: "JOD", currencySymbol: "د.أ" });
 });
 
+test("a sentence that ends in a figure does not hide the amount after it", () => {
+  const root = document.createElement("div");
+  root.append("316.854.", "JOD 316.85");
+  expect(amountsIn(root)).toEqual(["316.85"]);
+});
+
 const DAY = 86_400_000;
 const twice = EXACT * 2;
 describe.each(["en", "ar"] as const)("%s", (locale) => {
