@@ -21,9 +21,9 @@ export function RemoveDialog({ orgId, person, self, over, onClose }: Props & Rea
   const name = nameOf(person, t);
   async function save(): Promise<SaveAnswer> {
     const job = await remove({ orgId, membershipId: person._id });
-    // Access has stopped by now. The rest is a job of the server, and it answers before that has ended.
-    const rest = job.requiresClerkUserDeletion ? "CrewRemovingLogin" : "CrewRemovingRest";
-    return interpolate(t(job.status === "SUCCEEDED" ? "CrewRemoved" : rest), { name: inText(name) });
+    // Access has stopped by now. The rest is a job of the server. It decides about the login only when it runs,
+    // whatever this answer says about it, so until it has ended nothing is said about the login.
+    return interpolate(t(job.status === "SUCCEEDED" ? "CrewRemoved" : "CrewRemovedAccess"), { name: inText(name) });
   }
   return (
     <SettingsDialog

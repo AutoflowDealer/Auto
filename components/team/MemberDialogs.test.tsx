@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import MemberRoute from "@/app/(dashboard)/[orgId]/team/[membershipId]/page";
+import { dictionaries } from "@/lib/i18n/dictionaries";
 import {
   as, change, dialog, fill, held, isClosed, khaled, openRow, pageText, person, plain, press, pressAgain, rami, refuses, removal, roles, samer,
   server, SERVER_SAYS_NO, startAgain, team, words,
@@ -233,15 +234,21 @@ describe("removing", () => {
     expect(server.sent).toEqual([["memberships:remove", { orgId: "org-a", membershipId: "m-samer" }]]);
   });
 
+  // The job decides about the login when it runs, whatever the answer said before: until then nothing is said about it.
   test.each([
-    [removal(true), "Samer Nasser can no longer open this dealership. Their login is still being deleted."],
-    [removal(true, "RETRYING"), "Samer Nasser can no longer open this dealership. Their login is still being deleted."],
-    [removal(false), "Samer Nasser can no longer open this dealership. The last steps of the removal are still running."],
-    [removal(true, "SUCCEEDED"), "Samer Nasser was removed from the team."],
-  ])("the result says as much as the server's answer does: %o", async (answer, ours) => {
+    ["en", removal(true), "Samer Nasser can no longer open this dealership."],
+    ["en", removal(true, "RETRYING"), "Samer Nasser can no longer open this dealership."],
+    ["en", removal(false), "Samer Nasser can no longer open this dealership."],
+    ["en", removal(true, "SUCCEEDED"), "Samer Nasser was removed from the team."],
+    ["ar", removal(true), "Samer Nasser ما عاد يقدر يفتح هالمعرض."],
+    ["ar", removal(true, "RETRYING"), "Samer Nasser ما عاد يقدر يفتح هالمعرض."],
+    ["ar", removal(false), "Samer Nasser ما عاد يقدر يفتح هالمعرض."],
+    ["ar", removal(true, "SUCCEEDED"), "Samer Nasser انشال من الفريق."],
+  ] as const)("the result says no more than what has ended: %s, %o", async (locale, answer, ours) => {
+    server.locale = locale;
     server.answers["memberships:remove"] = async () => answer;
-    await openRemove();
-    press(words.CrewRemoveOk, dialog());
+    await open(samer, null, dictionaries[locale].CrewRemove);
+    press(dictionaries[locale].CrewRemoveOk, dialog());
     await isClosed();
     expect(server.said.map(plain)).toEqual([ours]);
   });

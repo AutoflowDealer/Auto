@@ -205,14 +205,7 @@ const teamMessages = defineBilingualMessages({
   CrewRemoveUndoSelf: ["This cannot be undone here. To come back, someone has to add you again.", "ما في رجعة من هون. إذا بدك ترجع، لازم حدا يضيفك من جديد."],
   CrewRemoveOk: ["Remove", "شيل"],
   CrewRemoved: ["{name} was removed from the team.", "{name} انشال من الفريق."],
-  CrewRemovingLogin: [
-    "{name} can no longer open this dealership. Their login is still being deleted.",
-    "{name} ما عاد يقدر يفتح هالمعرض. حسابه لسا عم ينحذف.",
-  ],
-  CrewRemovingRest: [
-    "{name} can no longer open this dealership. The last steps of the removal are still running.",
-    "{name} ما عاد يقدر يفتح هالمعرض. باقي خطوات الشيل لسا عم تخلص.",
-  ],
+  CrewRemovedAccess: ["{name} can no longer open this dealership.", "{name} ما عاد يقدر يفتح هالمعرض."],
 
   // Handing over ownership
   CrewHand: ["Ownership", "الملكية"],

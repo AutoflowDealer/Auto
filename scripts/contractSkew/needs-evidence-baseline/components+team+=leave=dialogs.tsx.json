@@ -15,7 +15,7 @@
       "rationale": "Sends the _id of the row chosen in the window, found again in the roles below the owner at the press; nothing is sent while no row is found. The rows are the answer of roles.list. The backend declares v.id(\"roles\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 first review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/team/LeaveDialogs.tsx\",\"c4fd425d6ade328d69aaf09616e3e388817b5dea\"],[\"convex/memberships.ts\",\"6f2de8c2af221ab03f75b7f4bfb67a47ba1f52bf\"]]"
+      "renewal": "SCRUM-1207 first review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/team/LeaveDialogs.tsx\",\"857ae7abadad382532120838af289adffe2f9c53\"],[\"convex/memberships.ts\",\"6f2de8c2af221ab03f75b7f4bfb67a47ba1f52bf\"]]"
     }
   ]
 }
