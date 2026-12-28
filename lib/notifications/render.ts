@@ -29,14 +29,24 @@ export interface RenderedNotification {
  * between them. Pure and defensive: an unknown type or missing template
  * falls back to the raw type string rather than throwing, since this runs
  * from contexts (scheduled actions) that shouldn't fail loudly over copy.
+ *
+ * `standard` is a screen's `t` while it shows Standard Arabic. A sentence it
+ * does not know (it answers with the key) keeps the usual Arabic.
  */
 export function renderNotification(
   locale: "en" | "ar",
   type: string,
-  data: Record<string, string | number> | undefined
+  data: Record<string, string | number> | undefined,
+  standard?: (key: string) => string
 ): RenderedNotification {
-  const strings =
+  const usual: Record<string, string> =
     locale === "ar" ? { ...notificationsAr, ...notificationsWithheldAr } : { ...notificationsEn, ...notificationsWithheldEn };
+  const inStandard = ([key, text]: [string, string]) => {
+    const found = standard?.(key) ?? key;
+    return [key, found === key ? text : found];
+  };
+  const strings: Record<string, string> =
+    locale === "ar" && standard ? Object.fromEntries(Object.entries(usual).map(inStandard)) : usual;
   const values = data ?? {};
 
   if (!isNotificationType(type)) {
