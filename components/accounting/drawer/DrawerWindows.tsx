@@ -85,9 +85,10 @@ function OpenBoxIn({ orgId, said, sessions, onClose, float, onFloat, own }: Open
   const minor = currency === null ? null : parseKnownCurrencyMinor(float.text, currency);
   async function submit() {
     setTried(true);
-    if (!amountStands() || minor === null) return false;
+    if (!amountStands() || currency === null || minor === null) return false;
     const stillStands = sessions.state !== "ready" || canOpen(sessions.data);
-    const sent = await send(stillStands, () => openBox({ orgId, openingFloatMinor: minor }), "CashDrawerOpened");
+    // The currency can still change on the way to the server, which refuses the amount then.
+    const sent = await send(stillStands, () => openBox({ orgId, openingFloatMinor: minor, expectedCurrency: currency }), "CashDrawerOpened");
     if (sent) onFloat(NO_FLOAT);
     return sent;
   }
