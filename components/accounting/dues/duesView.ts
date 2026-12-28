@@ -92,7 +92,8 @@ export const groupOf = (person: Person): Exclude<Show, "all"> => (person.late > 
 const plain = (text: string) =>
   text
     .normalize("NFKD")
-    .replace(/\p{M}|\u0640/gu, "")
+    .replaceAll("\u0640", "")
+    .replace(/([\p{Script=Latin}\p{Script=Arabic}])\p{M}+/gu, "$1")
     .replaceAll("ة", "ه")
     .replaceAll("ى", "ي")
     .toLowerCase();
