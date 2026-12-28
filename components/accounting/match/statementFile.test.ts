@@ -20,6 +20,15 @@ describe("reading a bank's file", () => {
     });
   });
 
+  test.each([
+    [1.001, 1000, 1_001],
+    ["-64.1", 1000, -64_100],
+    [4.35, 100, 435],
+  ])("%s, whose product is a hair away from a whole number, becomes a whole one", (cell, factor, amountMinor) => {
+    expect(Number.isInteger(Number(cell) * factor)).toBe(false);
+    expect(readLines([HEAD, [new Date(day), "In", cell]], USUAL_COLUMNS, factor).lines).toEqual([{ statementDate: day, description: "In", amountMinor }]);
+  });
+
   test("a line without a day or an amount is left out and counted", () => {
     const rows = [HEAD, ["Total", "", 5], [new Date(day), "A word", "x"], [new Date(day), "A short row"], [new Date(day), "Nothing moved", 0]];
     expect(readLines(rows, USUAL_COLUMNS, 1000)).toEqual({

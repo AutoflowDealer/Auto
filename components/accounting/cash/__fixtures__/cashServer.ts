@@ -95,7 +95,8 @@ function orThrow(value: unknown) {
   return value;
 }
 
-const SETTINGS = { currency: "JOD", currencySymbol: "JOD", timezone: "Asia/Amman" };
+/** The symbol is stored as it is by default, so that an amount which takes it for a currency code loses its decimals here too. */
+export const SETTINGS = { currency: "JOD", currencySymbol: "د.أ", timezone: "Asia/Amman" };
 export async function convexReact() {
   const { getFunctionName } = await import("convex/server");
   const shell: Record<string, unknown> = {
