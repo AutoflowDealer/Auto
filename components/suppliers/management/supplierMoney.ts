@@ -26,9 +26,16 @@ export function dueDayText(day: string, today: string, locale: MoneyLocale): str
 }
 
 /**
- * One currency of one account. The server's oldest due day covers both sides, so it says how late the dealership is
- * only where the other side is empty. Where a part is in dispute the server does not say whether that is the late part,
- * and an amount in dispute is not paid: then neither lateness nor a due day is known.
+ * What is late for certain and not in dispute. The server's late amount includes what is in dispute, and it does not say
+ * how much of it is: at most all of the dispute, so at least the difference is late and can be paid.
+ */
+const lateForCertain = (overdueMinor: number, disputedMinor: number) => Math.max(0, overdueMinor - disputedMinor);
+export const theyAreLate = (one: BalanceCurrency) => lateForCertain(one.overdueReceivableMinor, one.disputedReceivableMinor) > 0;
+
+/**
+ * One currency of one account. The server's oldest due day covers both sides and what is in dispute, so it is ours to
+ * keep only where the other side is empty and nothing is in dispute. It is the oldest recorded one: an amount beside it
+ * can have none. With a dispute, `lateMinor` is the least that is late.
  */
 export type Side = Readonly<{
   currency: string; oweMinor: number; lateMinor: number; disputedMinor: number; daysLate: number | null; dueDay: string | null;
@@ -36,7 +43,7 @@ export type Side = Readonly<{
 export function whatWeOwe(balance: BalanceCurrency, today: string): Side | null {
   if (balance.payableMinor <= 0) return null;
   const disputedMinor = balance.disputedPayableMinor;
-  const lateMinor = disputedMinor > 0 ? 0 : balance.overduePayableMinor;
+  const lateMinor = lateForCertain(balance.overduePayableMinor, disputedMinor);
   const dueDay = balance.receivableMinor === 0 && disputedMinor === 0 ? balance.oldestDueDate : null;
   const days = dueDay === null ? 0 : Math.round((Date.parse(today) - Date.parse(dueDay)) / DAY_MS);
   return {
@@ -50,15 +57,22 @@ export function whatWeOwe(balance: BalanceCurrency, today: string): Side | null 
 }
 
 type Owed = Readonly<{ row: BalanceRow; side: Side }>;
-/** `inOrder`: every due day is known, so it can be said who is next. `suppliers`: how many we owe among these rows. */
+/** `inOrder`: each of them has a day, so the earliest one can be named. `suppliers`: how many we owe among these rows. */
 export type Lead = Owed & Readonly<{ inOrder: boolean; suppliers: number }>;
-/** Late ones first, the longest wait before the others; then by due day. An account without a day comes last. */
+/**
+ * Late ones first, the longest wait before the others; then by due day. An account without a day comes after those with
+ * one, and where the day does not tell two apart, the larger late amount of one currency comes first.
+ */
 export function mostUrgent(rows: readonly BalanceRow[], today: string): Lead | null {
   const owed = rows.flatMap((row) =>
     row.complete ? row.currencies.flatMap((one) => { const side = whatWeOwe(one, today); return side ? [{ row, side }] : []; }) : [],
   );
   const order = ({ side }: Owed) => `${side.lateMinor > 0 ? 0 : 1}${side.dueDay ?? "9999"}`;
-  const first = owed.reduce<Owed | null>((lead, one) => (lead && order(lead) <= order(one) ? lead : one), null);
+  const before = (one: Owed, other: Owed) =>
+    order(one) === order(other)
+      ? one.side.currency === other.side.currency && one.side.lateMinor > other.side.lateMinor
+      : order(one) < order(other);
+  const first = owed.reduce<Owed | null>((lead, one) => (lead && !before(one, lead) ? lead : one), null);
   return first && {
     ...first,
     inOrder: owed.every(({ side }) => side.dueDay !== null),
@@ -69,11 +83,11 @@ export function mostUrgent(rows: readonly BalanceRow[], today: string): Lead | n
 export type MoneyFilter = "OWE" | "LATE" | "OWED";
 const kept: Record<MoneyFilter, (one: BalanceCurrency) => boolean> = {
   OWE: (one) => one.payableMinor > 0,
-  LATE: (one) => one.overduePayableMinor > 0 && one.disputedPayableMinor === 0,
+  LATE: (one) => lateForCertain(one.overduePayableMinor, one.disputedPayableMinor) > 0,
   OWED: (one) => one.receivableMinor > 0,
 };
-/** Something is late, and something is in dispute, and the server does not say whether they are the same amount. */
+/** In some currency a due day has passed, and all of what is late may be in dispute. */
 export const lateUnclear = (rows: readonly BalanceRow[]) =>
-  rows.some((row) => row.complete && row.currencies.some((one) => one.overduePayableMinor > 0 && one.disputedPayableMinor > 0));
+  rows.some((row) => row.complete && row.currencies.some((one) => one.overduePayableMinor > 0 && !kept.LATE(one)));
 export const matching = (rows: readonly BalanceRow[], filter: MoneyFilter) =>
   rows.filter((row) => row.complete && row.currencies.some(kept[filter]));

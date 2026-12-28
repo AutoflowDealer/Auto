@@ -58,12 +58,7 @@ function WhomWeOwe({ said, orgId, accounts }: Readonly<{ said: Wording; orgId: s
     // No supplier at all: the list below says so.
     if (accounts.reachedAll && accounts.rows.length === 0) return null;
     return (
-      <StatusPanel
-        id={SENTENCE}
-        turn={accounts.everything ? t("SupCalmTurn") : undefined}
-        calm
-        sentence={t(accounts.everything ? "SupOweNobody" : "SupNoneSoFar")}
-      >
+      <StatusPanel id={SENTENCE} calm sentence={t(accounts.everything ? "SupOweNobody" : "SupNoneSoFar")}>
         <HowFar said={said} accounts={accounts} />
         <p className="mt-2 text-muted-foreground">{t("SuppliersStmtScopeNote")}</p>
       </StatusPanel>
@@ -80,22 +75,24 @@ function WhomWeOwe({ said, orgId, accounts }: Readonly<{ said: Wording; orgId: s
       </StatusPanel>
     );
   }
-  const sentence = late
-    ? side.daysLate === null ? t("SupLeadLate") : counted(said, "SupLeadLateDays", side.daysLate, { name: "{name}", amount: "{amount}" })
-    : t(side.dueDay ? "SupLeadOweBy" : "SupLeadOwe");
+  const lateSentence = side.daysLate === null
+    ? t(side.disputedMinor > 0 ? "SupLeadLateAtLeast" : "SupLeadLate")
+    : counted(said, "SupLeadLateDays", side.daysLate, { name: "{name}", amount: "{amount}" });
   return (
     <StatusPanel
       id={SENTENCE}
-      turn={late ? t("SupTurn") : inOrder && t("SupTurnNext")}
-      sentence={sentence}
+      turn={late && t("SupTurn")}
+      sentence={late ? lateSentence : t(side.dueDay ? "SupLeadOweBy" : "SupLeadOwe")}
       values={{
         name: row.supplier,
         amount: minorText(late ? side.lateMinor : side.oweMinor, side.currency, locale),
         ...(side.dueDay && { date: dueDayText(side.dueDay, accounts.today, locale) }),
       }}
     >
+      {/* A recorded day can stand beside amounts without one, and other suppliers may not be read: it is the earliest of these. */}
+      {!late && inOrder && <p className="mb-4 text-muted-foreground">{t("SupEarliestHere")}</p>}
       {side.disputedMinor > 0 && (
-        <p className="mb-4 font-bold">{interpolate(t("SupInDispute"), { amount: minorText(side.disputedMinor, side.currency, locale) })}</p>
+        <p className="mb-4 font-bold">{interpolate(t("SupLeadDispute"), { amount: minorText(side.disputedMinor, side.currency, locale) })}</p>
       )}
       <Link prefetch={false} href={supplierHref(orgId, row.supplierId)} className={cn(mainButton, "mb-4")}>
         {t("SupOpenThem")}

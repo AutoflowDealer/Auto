@@ -5,7 +5,7 @@ import { skeletonBar } from "@/components/page-kit/styles";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { supplierHref } from "./shared";
-import { dueDayText, minorText, whatWeOwe, type BalanceRow } from "./supplierMoney";
+import { dueDayText, minorText, theyAreLate, whatWeOwe, type BalanceRow } from "./supplierMoney";
 import type { Balances } from "./useSupplierBalances";
 
 const quiet = "text-[0.9375rem] text-muted-foreground";
@@ -20,7 +20,9 @@ function Amounts({ said, account, today }: Readonly<{ said: Wording; account: Ba
   return open.map((one) => {
     const side = whatWeOwe(one, today);
     const text = (minor: number) => minorText(minor, one.currency, locale);
-    const disputed = one.disputedPayableMinor + one.disputedReceivableMinor > 0;
+    const inDispute = (minor: number) => minor > 0 && <p className={amberText}>{interpolate(t("SupInDispute"), { amount: text(minor) })}</p>;
+    // With a dispute only the least that is late is known.
+    const late = side && side.disputedMinor > 0 ? "SupLateAtLeast" : "SupLatePart";
     return (
       <div key={one.currency}>
         {side && (
@@ -30,30 +32,29 @@ function Amounts({ said, account, today }: Readonly<{ said: Wording; account: Ba
         )}
         {side && side.lateMinor > 0 && (
           <p className="text-[0.9375rem] font-bold text-(--show-accent-text)">
-            {side.lateMinor < side.oweMinor ? interpolate(t("SupLatePart"), { amount: text(side.lateMinor) }) : t("SupLateAll")}
+            {side.lateMinor < side.oweMinor ? interpolate(t(late), { amount: text(side.lateMinor) }) : t("SupLateAll")}
             {side.daysLate !== null && <> · {counted(said, "SupOldestLate", side.daysLate)}</>}
           </p>
         )}
+        {inDispute(one.disputedPayableMinor)}
         {one.receivableMinor > 0 && (
           <p>
             <span className={quiet}>{t("SupOwed")}</span> <bdi className="font-extrabold">{text(one.receivableMinor)}</bdi>
-            {one.overdueReceivableMinor > 0 && <span className={quiet}> · {t("SupTheirsLate")}</span>}
+            {theyAreLate(one) && <span className={quiet}> · {t("SupTheirsLate")}</span>}
           </p>
         )}
+        {inDispute(one.disputedReceivableMinor)}
         {one.oldestDueDate && !side?.daysLate && (
           <p className={quiet}>
             {interpolate(t("SupOldest"), { date: dueDayText(one.oldestDueDate, today, locale) })}
           </p>
         )}
-        {disputed && [one.disputedPayableMinor, one.disputedReceivableMinor].filter((minor) => minor > 0).map((minor, index) => (
-          <p key={index} className={amberText}>{interpolate(t("SupInDispute"), { amount: text(minor) })}</p>
-        ))}
       </div>
     );
   });
 }
 
-/** What is known about this supplier's account, or that nobody looked yet. It is never left to look like nothing. */
+/** What is known about this supplier's account, or that it is not among those read here. It is never left to look like nothing. */
 export function AccountMark({ said, balances, supplierId }: Readonly<{ said: Wording; balances: Balances; supplierId: string }>) {
   if (balances.state === "withheld" || balances.state === "plan") return null;
   const accounts = balances.state === "open" ? balances.accounts : null;

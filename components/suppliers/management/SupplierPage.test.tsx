@@ -92,9 +92,25 @@ describe("what is needed now", () => {
 
   test("currencies are not added", () => {
     accounts([owed("pay-1", 9_500_000), owed("pay-2", 100_000, { currency: "USD" })]);
-    openSupplier();
+    const page = openSupplier();
+    expect(leadOfSupplier()).toContain("We owe them 9,500 JOD.");
     expect(figures()).toContain("9,500 JOD");
     expect(figures()).toContain("1,000 USD");
+
+    const days = { dueDate: "2026-12-19", daysOverdue: 3 };
+    page.changed(() => accounts([owed("pay-1", 9_500_000, days), owed("pay-2", 100_000, { currency: "USD", ...days })]));
+    expect(leadOfSupplier()).toContain("We owe them 9,500 JOD, 3 days late.");
+  });
+
+  test("at the top, what they owe us and is in dispute is not said to be late", () => {
+    const disputed = theirs("claim-1", 3_000_000, { disputedMinor: 3_000_000, daysOverdue: 4, dueDate: "2026-12-18" });
+    accounts([], [disputed]);
+    const page = openSupplier();
+    expect(leadOfSupplier()).toContain("They owe us 3,000 JOD. No open amount is on us.3,000 JOD of what they owe us is in dispute.");
+    expect(leadOfSupplier()).not.toContain("late");
+
+    page.changed(() => accounts([], [disputed, theirs("claim-2", 500_000, { daysOverdue: 2, dueDate: "2026-12-20" })]));
+    expect(leadOfSupplier()).toContain("They owe us 500 JOD, and it is late.");
   });
 
   test("when only they owe us, it says where their money is recorded", () => {
@@ -186,7 +202,7 @@ describe("the rest of the page", () => {
   test("a stopped supplier says so with the reason, and what we owe them can still be paid", () => {
     server.answers[GET] = () => supplier({ status: "INACTIVE", deactivatedReason: "Closed down" });
     openSupplier();
-    expect(text()).toContain("We no longer get cars from them.");
+    expect(text()).toContain("No new car can be recorded from them.");
     expect(text()).toContain("Closed down");
     expect(payButton()).toBeTruthy();
   });

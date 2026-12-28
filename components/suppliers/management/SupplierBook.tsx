@@ -135,7 +135,12 @@ function ByMoney({ said, orgId, balances, filter }: Shared & Readonly<{ filter: 
       )}
       {checking && <Bones label={t("SupChecking")} />}
       {unclear && <p className="pt-4 text-muted-foreground">{t("SupLateDisputed")}</p>}
-      {!checking && shown.length === 0 && !unclear && <Empty><p>{t(everything ? NONE_AT_ALL[filter] : "SupNoneHere")}</p></Empty>}
+      {!checking && shown.length === 0 && !unclear && (
+        <Empty>
+          <p>{t(everything ? NONE_AT_ALL[filter] : "SupNoneHere")}</p>
+          <p className="text-muted-foreground">{t("SuppliersStmtScopeNote")}</p>
+        </Empty>
+      )}
     </>
   );
 }

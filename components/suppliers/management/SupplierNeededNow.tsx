@@ -15,6 +15,10 @@ const firstOf = (rows: readonly StatementRow[]) =>
   rows.reduce<StatementRow | null>((first, row) => (first && byDay(first) <= byDay(row) ? first : row), null);
 const inDispute = (row: StatementRow) => row.disputedMinor > 0;
 
+/** What is late in one currency and not in dispute, from the rows of a side that was read whole. */
+const lateIn = ({ rows }: StatementSide, currency: string) =>
+  rows.reduce((sum, row) => (row.currency === currency && isLate(row) && !inDispute(row) ? sum + row.outstandingMinor : sum), 0);
+
 /** The amounts that may be paid from this page: read whole, and not in dispute. */
 export const payableRows = ({ payable }: SupplierStatementData) => (payable.complete ? payable.rows.filter((row) => !inDispute(row)) : []);
 
@@ -68,14 +72,16 @@ function WeOwe({ statement: { payable }, said, today, mayPay, onPay, first }: Sh
 
 function TheyOwe({ statement: { receivable }, said }: Shown) {
   const { t, locale } = said;
-  const late = receivable.totals.find(({ overdueMinor }) => overdueMinor > 0);
+  const late = receivable.totals.find(({ currency }) => lateIn(receivable, currency) > 0);
   const total = late ?? receivable.totals[0];
+  const text = (minor: number) => (total ? minorText(minor, total.currency, locale) : "");
   return (
     <StatusPanel
       id={SENTENCE}
       sentence={t(late ? "SupTheyLate" : "SupTheyOwe")}
-      values={{ amount: total ? minorText(late ? late.overdueMinor : total.grossMinor, total.currency, locale) : "" }}
+      values={{ amount: text(late ? lateIn(receivable, late.currency) : total?.grossMinor ?? 0) }}
     >
+      {!late && total && total.disputedMinor > 0 && <p className="mb-4 font-bold">{interpolate(t("SupTheirDispute"), { amount: text(total.disputedMinor) })}</p>}
       <p className="text-muted-foreground">{t("SupReceiveWhere")}</p>
     </StatusPanel>
   );
@@ -118,7 +124,7 @@ function Figure({ name, side, said, dark }: Readonly<{ name: string; side: State
   );
 }
 
-/** The two sides of the account as the server totals them, each currency by itself. */
+/** The two sides of the account as the server totals them, each currency by itself. An amount can be late and in dispute. */
 export function SupplierFigures({ statement: { payable, receivable }, said }: Pick<Shown, "statement" | "said">) {
   const { t } = said;
   return (
