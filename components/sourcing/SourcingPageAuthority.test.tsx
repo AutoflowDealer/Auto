@@ -11,19 +11,22 @@ const state = vi.hoisted(() => ({ membership: undefined as { roleName: string; p
 // query does; internal guards, providers and the entire sourcing client are real.
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
+  const useQuery = (ref: never, args: unknown) => {
+    if (args === "skip") return undefined;
+    const name = getFunctionName(ref);
+    if (name === "organizations:listMine") return [{ _id: "org-a", name: "Synthetic Dealer" }];
+    if (name === "memberships:getMyMembership") return state.membership;
+    if (name.startsWith("sourcingPayables:") || name.startsWith("supplierCostRecoveries:")) {
+      if (!state.membership?.permissions.includes("view:finance")) throw new Error("Synthetic backend finance refusal");
+      return name === "supplierCostRecoveries:list" ? { complete: true, items: [] } : [];
+    }
+    return null;
+  };
   return {
     useConvexAuth: () => ({ isAuthenticated: true }),
-    useQuery: (ref: never, args: unknown) => {
-      if (args === "skip") return undefined;
-      const name = getFunctionName(ref);
-      if (name === "organizations:listMine") return [{ _id: "org-a", name: "Synthetic Dealer" }];
-      if (name === "memberships:getMyMembership") return state.membership;
-      if (name.startsWith("sourcingPayables:") || name.startsWith("supplierCostRecoveries:")) {
-        if (!state.membership?.permissions.includes("view:finance")) throw new Error("Synthetic backend finance refusal");
-        return name === "supplierCostRecoveries:list" ? { complete: true, items: [] } : [];
-      }
-      return null;
-    },
+    useQuery,
+    useQueries: (requests: Record<string, { query: never; args: unknown }>) =>
+      Object.fromEntries(Object.entries(requests).map(([key, { query, args }]) => [key, useQuery(query, args)])),
     useMutation: () => vi.fn(),
   };
 });
@@ -46,12 +49,12 @@ test("finance reader still sees the real sourcing page", () => {
   state.membership = { roleName: "Synthetic finance reader", permissions: ["view:finance"] };
   mount();
   expect(screen.queryByRole("heading", { name: "Access Not Allowed" })).toBeNull();
-  expect(screen.getByRole("heading", { name: /Special Orders/ })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Special orders" })).toBeTruthy();
 });
 
 test("unresolved membership does not mount protected sourcing subscriptions", () => {
   state.membership = undefined;
   expect(mount).not.toThrow();
   expect(screen.queryByRole("heading", { name: "Access Not Allowed" })).toBeNull();
-  expect(screen.queryByRole("heading", { name: /Special Orders/ })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Special orders" })).toBeNull();
 });
