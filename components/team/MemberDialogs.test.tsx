@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import MemberRoute from "@/app/(dashboard)/[orgId]/team/[membershipId]/page";
 import {
-  as, change, dialog, fill, held, isClosed, khaled, openRow, pageText, person, plain, press, rami, refuses, roles, samer, server,
+  as, change, dialog, fill, held, isClosed, khaled, openRow, pageText, person, plain, press, rami, refuses, removal, roles, samer, server,
   SERVER_SAYS_NO, startAgain, team, words,
 } from "./__fixtures__/teamKit";
 
@@ -122,6 +122,16 @@ describe("the role", () => {
     expect(pageText()).toContain(words.CrewRoleOwner);
   });
 
+  test("a role only called OWNER says what it allows, and not what an owner can do", async () => {
+    // No mark, and too few permissions: the server gives it as any other role, and so may a manager.
+    server.rows["roles:list"] = [{ ...roles.falseOwner, isSystemOwnerRole: undefined }, roles.manager, roles.sales];
+    as(khaled);
+    await openRole();
+    choose("Owner");
+    expect(pageText()).not.toContain(words.CrewRoleOwner);
+    expect(plain(dialog().getByRole("status").textContent)).toContain(plain(words.CrewRoleLoses.replace("{list}", "")));
+  });
+
   test.each([
     [SERVER_SAYS_NO, words.CrewRefAllowed],
     ["Cannot demote the last owner of the organization.", words.CrewRefLastOwner],
@@ -221,6 +231,19 @@ describe("removing", () => {
     await pressTwice(words.CrewRemoveOk);
     await isClosed();
     expect(server.sent).toEqual([["memberships:remove", { orgId: "org-a", membershipId: "m-samer" }]]);
+  });
+
+  test.each([
+    [removal(true), "Samer Nasser can no longer open this dealership. Their login is still being deleted."],
+    [removal(true, "RETRYING"), "Samer Nasser can no longer open this dealership. Their login is still being deleted."],
+    [removal(false), "Samer Nasser can no longer open this dealership. The last steps of the removal are still running."],
+    [removal(true, "SUCCEEDED"), "Samer Nasser was removed from the team."],
+  ])("the result says as much as the server's answer does: %o", async (answer, ours) => {
+    server.answers["memberships:remove"] = async () => answer;
+    await openRemove();
+    press(words.CrewRemoveOk, dialog());
+    await isClosed();
+    expect(server.said.map(plain)).toEqual([ours]);
   });
 
   test("a manager who removes themselves is told it is their own access", async () => {
@@ -325,9 +348,26 @@ describe("an action that stops being offered while its window is open", () => {
     press(words.CrewRemoveOk, dialog());
     await change({ "memberships:list": [rami] });
     expect(screen.queryByRole("dialog")).not.toBeNull();
-    await answer.give();
+    await answer.give(removal(true, "SUCCEEDED"));
     await isClosed();
     expect(server.said.map(plain)).toEqual([plain(fill(words.CrewRemoved, { name: "Samer Nasser" }))]);
+  });
+
+  test.each([
+    ["the person left", () => change({ "memberships:list": [rami] }), "Membership not found in this organization.", words.CrewRefGone],
+    ["the permission went", () => nowI(khaled, ["view:users"]), SERVER_SAYS_NO, words.CrewRefAllowed],
+  ])("a refusal that arrives after the window has nothing to stand on is still told: %s", async (_, meanwhile, said, ours) => {
+    const answer = held();
+    server.answers["memberships:updateRole"] = () => answer.answer().then(refuses(said));
+    as(khaled);
+    server.rows["roles:list"] = [roles.manager, roles.sales, roles.falseOwner];
+    await openRole();
+    choose("Manager");
+    press(words.CrewRoleChange, dialog());
+    await meanwhile();
+    await answer.give();
+    await isClosed();
+    expect(server.said).toEqual([ours]);
   });
 
   test("a person whose role is deleted meanwhile cannot be given another one, and the page says that", async () => {

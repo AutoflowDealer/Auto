@@ -16,13 +16,6 @@ const teamMessages = defineBilingualMessages({
   CrewPeople_few: ["{n} people", "{n} أشخاص"],
   CrewPeople_other: ["{n} people", "{n} شخص"],
   CrewCount: ["Your team is [{people}].", "فريقك [{people}]."],
-  CrewFull: ["The team is [full]: your plan takes {people}.", "الفريق [مليان]: باقتك بتسمح بـ {people}."],
-  CrewFullOwner: ["Nobody new can be added until there is room, or a bigger plan.", "ما بتقدر تضيف حدا جديد لحد ما يفضى مكان أو تكبّر الباقة."],
-  CrewFullAsk: [
-    "Nobody new can be added until there is room. An owner can get a bigger plan.",
-    "ما بتقدر تضيف حدا جديد لحد ما يفضى مكان. المالك بيقدر يكبّر الباقة.",
-  ],
-  CrewBigger: ["Get a bigger plan", "كبّر الباقة"],
   CrewAlone: ["You are the [only one] here", "إنت [لحالك] هون"],
   CrewAloneNote: [
     "Add the people who work with you. Each one sees only what their role allows.",
@@ -212,6 +205,14 @@ const teamMessages = defineBilingualMessages({
   CrewRemoveUndoSelf: ["This cannot be undone here. To come back, someone has to add you again.", "ما في رجعة من هون. إذا بدك ترجع، لازم حدا يضيفك من جديد."],
   CrewRemoveOk: ["Remove", "شيل"],
   CrewRemoved: ["{name} was removed from the team.", "{name} انشال من الفريق."],
+  CrewRemovingLogin: [
+    "{name} can no longer open this dealership. Their login is still being deleted.",
+    "{name} ما عاد يقدر يفتح هالمعرض. حسابه لسا عم ينحذف.",
+  ],
+  CrewRemovingRest: [
+    "{name} can no longer open this dealership. The last steps of the removal are still running.",
+    "{name} ما عاد يقدر يفتح هالمعرض. باقي خطوات الشيل لسا عم تخلص.",
+  ],
 
   // Handing over ownership
   CrewHand: ["Ownership", "الملكية"],
@@ -249,12 +250,6 @@ const teamMessages = defineBilingualMessages({
   ],
   CrewNewOk: ["Add to the team", "ضيفه للفريق"],
   CrewNewDone: ["{name} is on the team now.", "{name} صار بالفريق."],
-  CrewNewFull: ["There is no room for another person", "ما في مكان لشخص زيادة"],
-  CrewNewFilled: [
-    "The team became full while you were writing. It may not be saved until there is room.",
-    "الفريق صار مليان وإنت بتكتب. يمكن ما ينحفظ لحد ما يفضى مكان.",
-  ],
-
   CrewNewUnsure: [
     "This person may have been added. Look at the team first. If they are not there, check the email and try again.",
     "يمكن انضاف هالشخص. شوف الفريق أول. إذا مش موجود، راجع الإيميل وجرّب كمان مرة.",
@@ -279,7 +274,10 @@ const teamMessages = defineBilingualMessages({
     "An invitation to this email is still open, so the person cannot be added here now.",
     "في دعوة لسا مفتوحة لهالإيميل، فما بينضاف من هون هلأ.",
   ],
-  CrewRefFull: ["The team is full for your plan. Nobody was added.", "الفريق مليان حسب باقتك. ما انضاف حدا."],
+  CrewRefFull: [
+    "Your plan has no room for another person, so nobody was added. An owner can get a bigger plan.",
+    "باقتك ما فيها مكان لشخص زيادة، فما انضاف حدا. المالك بيقدر يكبّر الباقة.",
+  ],
   CrewRefFamily: ["Write both the first name and the family name.", "اكتب الاسم الأول واسم العائلة."],
 });
 

@@ -51,7 +51,7 @@ const byGuard: Record<string, string[]> = {
     "suppliers/[supplierId]",
     "suppliers/balances",
   ],
-  "view:users": ["team"],
+  "view:users": ["team", "team/[membershipId]"],
   "view:commissions": ["commissions"],
   "view:payroll": ["payroll"],
   "view:reports": ["reports"],

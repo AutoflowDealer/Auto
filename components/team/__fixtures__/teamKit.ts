@@ -28,6 +28,7 @@ export const server = {
   said: [] as string[],
   went: [] as string[],
   search: "",
+  locale: "en" as "en" | "ar",
 };
 
 function useRows(name: string): unknown {
@@ -98,7 +99,10 @@ export const navigation = {
   useRouter: () => ({ push: (href: string) => server.went.push(href) }),
 };
 export const language = {
-  useLanguage: () => ({ locale: "en", isRtl: false, t: (key: string) => (dictionaries.en as Record<string, string>)[key] ?? key }),
+  useLanguage: () => {
+    const { locale } = server;
+    return { locale, isRtl: locale === "ar", t: (key: string) => (dictionaries[locale] as Record<string, string>)[key] ?? key };
+  },
 };
 export const org = { useOrg: () => ({ activeOrgId: "org-a" }) };
 export const sonner = { toast: { success: (text: string) => server.said.push(text), error: (text: string) => server.said.push(text) } };
@@ -140,19 +144,18 @@ export const as = (who: typeof rami, permissions = Object.values(roles).find((on
 export const team = (...people: object[]) => {
   server.rows["memberships:list"] = people;
 };
-export const seats = (memberCount: number, maxUsers: number) => {
-  server.rows["subscriptions:getUsageStats"] = { vehicleCount: 1, maxVehicles: 50, memberCount, maxUsers };
-};
+/** What `memberships.remove` answers: the job it started, not the end of it. */
+export const removal = (requiresClerkUserDeletion: boolean, status = "PENDING") => ({ jobId: "j-1", status, requiresClerkUserDeletion });
 
 export function startAgain() {
-  Object.assign(server, { whole: true, moreAsked: 0, asked: new Set(), sent: [], answers: {}, said: [], went: [], search: "" });
+  Object.assign(server, { whole: true, moreAsked: 0, asked: new Set(), sent: [], said: [], went: [], search: "", locale: "en" });
+  server.answers = { "memberships:remove": async () => removal(false) };
   server.rows = {
     "roles:list": Object.values(roles),
     "orgSettings:get": { generatedLeadAutoAssignmentEnabled: true },
     "orgSettings:getCommissionMode": "AUTO_MEMBER",
     "tasks:dueSummary": { late: { count: 0, capped: false }, days: [], later: { count: 0, capped: false }, laterStart: 0, timeZone: "Asia/Amman" },
   };
-  seats(3, 10);
   team(rami, khaled, samer);
   as(rami);
 }

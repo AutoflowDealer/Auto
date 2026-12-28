@@ -1,6 +1,6 @@
 import type { FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
-import { PERMISSIONS as P } from "@/lib/permissions";
+import { isSystemOwnerRole, PERMISSIONS as P } from "@/lib/permissions";
 import { parseTypedAmount } from "@/lib/moneyDisplay";
 import { PERCENT_DECIMAL_PLACES } from "@/lib/financingEconomics";
 
@@ -8,7 +8,6 @@ export type ServerPerson = FunctionReturnType<typeof api.memberships.list>["page
 /** "unread": the list says "UNKNOWN", and the roles were not read, so nobody can say that it was deleted. */
 export type Person = ServerPerson & { roleState: "live" | "deleted" | "unread" };
 export type Role = FunctionReturnType<typeof api.roles.list>[number];
-export type Usage = FunctionReturnType<typeof api.subscriptions.getUsageStats>;
 export type Me = NonNullable<FunctionReturnType<typeof api.memberships.getMyMembership>>;
 type T = (key: string) => string;
 
@@ -66,11 +65,6 @@ const ABILITIES = [
 ] as const;
 type Ability = `CrewDo_${(typeof ABILITIES)[number][0]}`;
 
-/**
- * An owner's role, by the server's mark. An older one has no mark: the server knows it by its name and its permissions
- * (`isSystemOwnerRole` in convex), and here the name is enough. At worst the page offers one role too few.
- */
-export const isOwnerRole = (role: Pick<Role, "isSystemOwnerRole" | "name">) => role.isSystemOwnerRole ?? role.name === "OWNER";
 const allows = (role: Role, permission: string) => role.isSystemOwnerRole === true || role.permissions.includes(permission);
 
 export function abilitiesOf(role: Role): { can: Ability[]; cannot: Ability[] } {
@@ -90,9 +84,10 @@ export function abilitiesMoved(from: Role, to: Role): { gains: Ability[]; loses:
 /** `assertCanGrantRole` and `requireOwnerForOwnerRole` in convex/memberships.ts. */
 export function rolesIMayGive(me: Me, roles: readonly Role[]): Role[] {
   if (me.isSystemOwnerRole) return [...roles];
-  return roles.filter((role) => !isOwnerRole(role) && role.permissions.every((one) => me.permissions.includes(one)));
+  return roles.filter((role) => !isSystemOwnerRole(role) && role.permissions.every((one) => me.permissions.includes(one)));
 }
-export const rolesBelowOwner = (roles: readonly Role[]) => roles.filter((role) => !isOwnerRole(role));
+/** For the owner who hands over. More careful than the server: a role called OWNER without a mark is left out whatever it allows. */
+export const rolesBelowOwner = (roles: readonly Role[]) => roles.filter((role) => !(role.isSystemOwnerRole ?? role.name === "OWNER"));
 
 export type WhyNot = "CrewWhyOwnOwner" | "CrewWhyOwnRole" | "CrewWhyOwner" | "CrewWhyRoleGone";
 /** What the server would let me do to this person. A reason stands in for an action that is not offered. */

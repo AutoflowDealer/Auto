@@ -15,7 +15,7 @@ import { hasUnnamedRole, withRole, type Me } from "./teamFacts";
 import { TeamList } from "./TeamList";
 import { TeamNow } from "./TeamNow";
 import { TeamBones, TeamFrame } from "./TeamParts";
-import { usePeople, useRoles, useSeats } from "./useTeamReads";
+import { usePeople, useRoles } from "./useTeamReads";
 
 export function TeamPage() {
   const { activeOrgId } = useOrg();
@@ -46,7 +46,7 @@ function Team({ orgId, me }: Pick<Shared, "orgId" | "me">) {
 }
 
 function Adding(props: Omit<Shared, "manage" | "onAdd"> & Readonly<{ onClose: () => void }>) {
-  return <AddPersonDialog {...props} roles={useRoles(props.orgId)} seats={useSeats(props.orgId)} />;
+  return <AddPersonDialog {...props} roles={useRoles(props.orgId)} />;
 }
 
 function Everyone({ orgId, me, manage, onAdd }: Shared) {

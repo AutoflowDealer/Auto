@@ -4,7 +4,7 @@ import type { FunctionReturnType } from "convex/server";
 import { reportWidgetError } from "@/components/layout/OptionalWidgetBoundary";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import type { Role, SideRead, Usage } from "./teamFacts";
+import type { Role, SideRead } from "./teamFacts";
 
 type OrgId = Id<"organizations">;
 
@@ -38,12 +38,6 @@ export function useRoles(orgId: OrgId, needed = true): SideRead<Role[]> {
     return { read: { query: api.roles.list, args: { orgId } } };
   }, [orgId, needed]);
   return useSideRead<Role[]>("team-roles", useQueries(queries).read);
-}
-
-/** How many people the plan takes and how many count against it. It reads every car too: only for an open window. */
-export function useSeats(orgId: OrgId): SideRead<Usage> {
-  const queries = useMemo((): RequestForQueries => ({ read: { query: api.subscriptions.getUsageStats, args: { orgId } } }), [orgId]);
-  return useSideRead<Usage>("team-seats", useQueries(queries).read);
 }
 
 /** How the dealership works out commissions; null for someone who may not see commissions. */

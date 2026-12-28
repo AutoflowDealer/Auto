@@ -8,8 +8,9 @@ import { ChoiceField } from "@/components/tasks/TaskFields";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { interpolate } from "@/lib/i18n/interpolate";
+import { isSystemOwnerRole } from "@/lib/permissions";
 import {
-  abilitiesMoved, answered, isOwnerRole, nameOf, roleLabel, roleOf, rolesIMayGive, type Me, type Person, type Role, type SideRead,
+  abilitiesMoved, answered, nameOf, roleLabel, roleOf, rolesIMayGive, type Me, type Person, type Role, type SideRead,
 } from "./teamFacts";
 import { refusalKey } from "./teamRefusals";
 import { ChangedElsewhere, useAgreed } from "./useAgreed";
@@ -33,7 +34,7 @@ export function RolesUnread({ roles }: Readonly<{ roles: SideRead<Role[]> }>) {
 /** What the chosen role changes for this person. */
 function RoleEffect({ from, to }: Readonly<{ from: Role | undefined; to: Role }>) {
   const { t, locale } = useLanguage();
-  if (isOwnerRole(to)) return <p className="font-bold text-(--show-amber-text)">{t("CrewRoleOwner")}</p>;
+  if (isSystemOwnerRole(to)) return <p className="font-bold text-(--show-amber-text)">{t("CrewRoleOwner")}</p>;
   if (!from) return null;
   const { gains, loses } = abilitiesMoved(from, to);
   const list = (of: readonly string[]) => of.map((one) => t(one)).join(locale === "ar" ? "، " : ", ");

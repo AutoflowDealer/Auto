@@ -124,15 +124,12 @@ describe("who is offered what", () => {
   });
 });
 
-describe("the seats", () => {
-  // The server counts every car to answer this, and answers again after each change.
-  test("they are read only while the window for adding someone is open", () => {
-    render(<TeamPage />);
-    expect(names()).toHaveLength(3);
-    expect([...server.asked]).not.toContain("subscriptions:getUsageStats");
-    press(words.CrewAdd);
-    expect([...server.asked]).toContain("subscriptions:getUsageStats");
-  });
+test("the window for adding someone reads the roles, and nothing about the plan: that read counts every car", () => {
+  render(<TeamPage />);
+  expect([...server.asked]).not.toContain("roles:list");
+  press(words.CrewAdd);
+  expect([...server.asked]).toContain("roles:list");
+  expect([...server.asked].filter((name) => name.startsWith("subscriptions:"))).toEqual([]);
 });
 
 describe("the list", () => {

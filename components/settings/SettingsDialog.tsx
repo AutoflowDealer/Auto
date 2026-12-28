@@ -40,6 +40,13 @@ export function SettingsDialog({ title, name, about, note, ok, onSave, onClose, 
   useEffect(() => {
     if (refused) reason.current?.focus();
   }, [refused]);
+  const stays = useRef(false);
+  useEffect(() => {
+    stays.current = !over;
+    return () => {
+      stays.current = false;
+    };
+  }, [over]);
   async function submit(): Promise<boolean> {
     setRefused(null);
     try {
@@ -47,7 +54,10 @@ export function SettingsDialog({ title, name, about, note, ok, onSave, onClose, 
       if (answer) toast.success(answer);
       return answer !== false;
     } catch (error) {
-      setRefused((sayRefusal ?? refusalWords)(error));
+      const words = (sayRefusal ?? refusalWords)(error);
+      setRefused(words);
+      // The dialog closed while the server was answering, or closes now: the reason is told outside it.
+      if (!stays.current) toast.error(words);
       return false;
     }
   }

@@ -42,19 +42,21 @@ Where an action never applies the page says why in one line, not with a dead but
 - **The main action creates an account**: the person is on the team at once. The dialog says who gets an email. The server
   does not report delivery, so the page does not claim it. A failure without a known reason may come after the account
   was saved, so the page then says to look at the team first.
-- **The seat limit** comes from `subscriptions.getUsageStats`, which counts every car, so it is read only while the dialog
-  for adding is open. A slow or failed answer stops nobody: the server decides.
+- **The seat limit** is not shown beforehand: the one read that has it also counts every car. The server refuses past the
+  limit, and the dialog says so in our words. The line comes back with a server read that counts seats only.
 - **Rates are shown to whoever manages the team, and to the person themselves.** 0 and "not set" are one value to the page.
   It takes as many decimals as the commission settings, fewer than the server; a stored rate left alone goes back exactly.
 - **Leads:** the switch is the stored choice to leave someone out. Off promises no leads: the role still decides.
 - **A deleted role** is one the roles list has answered without. While that list is not read, the role is "not known yet".
-- **Choosing a role** leaves out one called OWNER that carries no mark: the server also knows older owner roles by their
-  permissions. At worst the page offers one role too few.
+- **An owner's role** is told by the server's own `isSystemOwnerRole`, which knows older ones by name and permissions. Only
+  the choice at handing over is more careful: it leaves out every role called OWNER that carries no mark.
 - **What someone changed meanwhile.** The page compares right before sending: a press on a changed value only shows it, and
   a second press is needed. A change that arrives while the answer is awaited is told afterwards.
 - **Handing over** ends its own offer by succeeding, so its dialog does not close for that.
 - **Removal** says: access ends at once; the login is deleted when this is their only dealership; it cannot be undone
   here; their work keeps their name on it and is handed to nobody. A manager may remove themselves, as the server allows.
+  The server answers with the job it started, so until that has ended the page says only that access has stopped.
+- **A refusal after its dialog has closed**, or is about to, is told as a passing message.
 - **Handing over ownership** asks which role the caller takes, with no answer chosen beforehand, and says that only an
   owner can give it back.
 - **"Last used"**, never "online": the stored time is when the web workspace was last opened or returned to.
@@ -76,10 +78,11 @@ Where an action never applies the page says why in one line, not with a dead but
 
 ## Known limits, and what is left for the server
 
-Comparing and saving are not one step: that needs an expected value on `updateRole` and `updateCommissionRate`. Removal is
-reported as done while the clean-up of the login can still be running. To find an open chat, the server looks through
-200 conversations of the dealership; past that it can start a second one. The server has no seat-only read, no reader for invitations, the joining date or a person's open leads and
-deals, no handover of work on removal, no set/not-set rate, and no codes on the refusals.
+Comparing and saving are not one step: that needs an expected value on `updateRole` and `updateCommissionRate`. The end of
+a removal's clean-up is not told: no reader sends it. To find an open chat, the server looks through 200 conversations of
+the dealership; past that it can start a second one. The server has no seat-only read, no reader for invitations, the
+joining date or a person's open leads and deals, no handover of work on removal, no set/not-set rate, and no codes on the
+refusals.
 
 Sources: React, "You might not need an effect" and `useRef`; Convex, "Paginated queries" and "Error handling"; WAI-ARIA
 Authoring Practices, dialog and switch patterns.
