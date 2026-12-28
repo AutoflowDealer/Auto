@@ -83,13 +83,32 @@ export function spokenExpense(part: string): string {
   return amount === undefined ? part : prefix + amount + rest.slice(word.length);
 }
 
+const dayPattern = /(?:^| )(today|yesterday|اليوم|امس|مبارح|\d{4}-\d\d-\d\d)(?= |$)/u;
+const paymentPattern = / (cash|نقدا|نقدي|كاش|bank transfer|card|حوالة|حواله|بطاقة|بطاقه)(?: ([\p{L}\d .-]{1,64}))?$/u;
+// Speech recognition can write "three salaries" as "3 salaries". Only
+// allow a bare number for descriptions that don't name countable units.
+const bareAmountTitles = new Set([
+  "fuel", "diesel", "transport", "maintenance", "cleaning", "rent", "office rent",
+  "showroom rent", "electricity", "internet", "water", "licensing",
+]);
+
+export function ambiguousQuantity(part: string): boolean {
+  if (movement.exec(part)?.[2]) return false;
+  const line = part.replace(dayPattern, "").replace(paymentPattern, "").trim();
+  const prefix = explicitExpensePrefix(line) ?? /^(?:سجل |اضف )?(?:expense|مصروف) /u.exec(line)?.[0] ?? "";
+  const [number, ...rest] = line.slice(prefix.length).split(" ");
+  if (!spokenAmounts.has(number) && !beforePluralDinars.has(number) && !/^\d+(?:[.٫]\d+)?$/u.test(number)) return false;
+  const title = rest.join(" ").replace(/^(?:from|من) /u, "");
+  return descriptions.has(title) && !bareAmountTitles.has(billDescription(title));
+}
+
 // Split only explicit separators and connectors followed by an operation.
 // A failure to parse even one clause rejects the whole request.
 export function clauses(input: string): string[] | null {
   const clean = words(input.replace(/\r?\n/gu, ";")).replace(/[.。]$/u, "");
   // words() collapses every run of whitespace to one space.
   const parts = clean.split(/(?:[;؛،]|,(?= )| then | ثم | (?:and |و ?)(?=(?:\d|قبض|استلم|صرف|دفعت|مصروف|معلومات|حالة |سجل |paid |spent |pending |unpaid |expense |receive|collect|deal info|show deal)))(?: ?(?:and |و(?=قبض|صرف|مصروف|دفعت|\d)|ثم ))?/u);
-  if (parts.length === 1 && !info.test(clean) && !movement.test(clean)) return null;
+  if (parts.length === 1 && !info.test(clean) && !movement.test(clean) && !ambiguousQuantity(clean)) return null;
   const result = parts.map(s => s.trim().replace(/[.]$/u, ""));
   // Check original short forms before either caller compares canonical text.
   // A marked fraction (عُشْر) must never become an integer, even with دنانير.
@@ -111,7 +130,7 @@ export function parseItem(raw: string, currency: string, today: string): Item | 
   const initial = movement.exec(line);
   // Never strip a date out of a bank's name. A date following the
   // bank method is ambiguous, so require it before the method.
-  const day = /(?:^| )(today|yesterday|اليوم|امس|مبارح|\d{4}-\d\d-\d\d)(?= |$)/u.exec(line);
+  const day = dayPattern.exec(line);
   if (day && / (?:bank transfer|card|حوالة|حواله|بطاقة|بطاقه)(?: |$)/u.test(line.slice(0, day.index))) return null;
   // A date can be part of a receivable name. Accept a date for a receipt
   // only immediately after the verb, before the amount.
@@ -122,7 +141,7 @@ export function parseItem(raw: string, currency: string, today: string): Item | 
     else if (!["اليوم","today"].includes(day[1])) date = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
   }
   if (calendarDayNumber(date) === null || date > today) return null;
-  const pay = / (cash|نقدا|نقدي|كاش|bank transfer|card|حوالة|حواله|بطاقة|بطاقه)(?: ([\p{L}\d .-]{1,64}))?$/u.exec(line);
+  const pay = paymentPattern.exec(line);
   const method = !pay ? null : /^(cash|نقدا|نقدي|كاش)$/u.test(pay[1]) ? "CASH" :
     /^(card|بطاقة|بطاقه)$/u.test(pay[1]) ? "CARD" : "BANK_TRANSFER";
   const bank = pay?.[2]?.trim();

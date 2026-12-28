@@ -34,7 +34,7 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
     if (!voice) cancelService();
   }, [voice, cancelService]);
   const preferred = useSyncExternalStore(subscribeLanguage, preferredLanguage, () => undefined);
-  const captureLanguage = useRef<"ar" | "en">(uiLanguage);
+  const [captureLanguage, setCaptureLanguage] = useState<"ar" | "en">(uiLanguage);
   const [transcribing, setTranscribing] = useState(false);
   const [note, setNote] = useState("");
   const alive = useRef(true);
@@ -57,7 +57,7 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
       const controller = new AbortController();
       decoding.current = controller;
       setNote(l("Preparing on-device speech… First use downloads about 274 MB.", "جارٍ تجهيز التعرّف على الصوت على جهازك… أول استخدام يحمّل حوالي ٢٧٤ ميغابايت."));
-      const transcript = await localTranscript(audio, captureLanguage.current, controller.signal, () => {
+      const transcript = await localTranscript(audio, captureLanguage, controller.signal, () => {
         if (alive.current) setNote(l("Transcribing on this device…", "جارٍ تحويل الصوت إلى نص على جهازك…"));
       });
       if (!alive.current) return;
@@ -84,7 +84,7 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
   const locked = chat.locked || capturing;
   // A preference change only applies to the next clip. Native-only fallback
   // uses the language pack already checked by useDealerChat.
-  const speechLanguage = capturing ? captureLanguage.current
+  const speechLanguage = capturing ? captureLanguage
     : chosen ?? (canCapture || !chat.engine ? preferred ?? uiLanguage : uiLanguage);
   function record() {
     if (recorder.state === "recording") return recorder.stop();
@@ -93,7 +93,7 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
     setNote("");
     if (speechLanguage === "service" && voice && browserCanRecordVoice()) return chat.record("service");
     if (speechLanguage !== "service" && canCapture) {
-      captureLanguage.current = speechLanguage;
+      setCaptureLanguage(speechLanguage);
       void recorder.start();
       return;
     }

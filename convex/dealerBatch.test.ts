@@ -32,8 +32,10 @@ async function setup() {
   const net = stubNetwork(() => { throw Error("Unexpected remote call"); });
   const employee = t.withIdentity({ subject: d.subject });
   const send = (message: string) => employee.action(api.dealerAssistant.send, { orgId, message, ar: true });
-  async function review(message: string) {
-    const reply = await send(message);
+  const requestId = crypto.randomUUID();
+  const resend = (message: string) => employee.action(api.dealerAssistant.send, { orgId, ar:true, message, requestId });
+  async function review(message: string, request = send) {
+    const reply = await request(message);
     if (reply.kind !== "review") throw Error(reply.text);
     const confirm = (command = "اعتمد الكل") => employee.mutation(api.dealerAssistant.confirm, { orgId, proposalId: reply.proposalId, command });
     return { reply, confirm };
@@ -43,27 +45,49 @@ async function setup() {
     orgId, customerId: d.customerId, amount: 100, dueDate: Date.now(), title: "Installment 7",
     sourceType: "INTERNAL_INSTALLMENT", creditSystemKey: "MISCELLANEOUS_INCOME", idempotencyKey: crypto.randomUUID(),
   });
-  return { t, roleId, send, review, expenses, net, debt, d };
+  return { t, roleId, send, resend, review, expenses, net, debt, d };
 }
 
+test("quantities cannot become money or replay a monetary review or receipt", async () => {
+  const { t, review, resend, send, expenses, net } = await setup();
+  const mixed = await send("paid five fuel cash then paid three salaries cash");
+  expect(mixed.kind).toBe("blocked");
+  expect(mixed.text).toContain("المبلغ مع العملة");
+  expect(mixed.text).toContain("راجع البند 2");
+  const amount = "paid three jod salaries cash";
+  const quantity = "paid three salaries cash";
+  for (const message of [
+    quantity, "دفعت ثلاثة رواتب كاش", "paid one phone bill cash", "paid 3 salaries cash", "paid two repairs cash",
+    "paid five fuel cash then paid 3 spare parts cash", "paid five fuel cash then pending expense three fees",
+    "دفعت ٥ بنزين كاش ثم مصروف معلق ٣ إعلانات", "pending expense three salaries", "مصروف معلق ٣ رواتب",
+  ]) expect((await send(message)).kind, message).toBe("blocked");
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  const { confirm } = await review(amount, resend);
+  expect((await send(quantity)).kind).toBe("blocked");
+  expect((await resend(quantity)).kind).toBe("blocked");
+  expect(await expenses()).toHaveLength(0);
+  const receipt = await confirm("confirm all");
+  expect(receipt.kind).toBe("done");
+  expect((await send(quantity)).kind).toBe("blocked");
+  expect((await resend(quantity)).kind).toBe("blocked");
+  expect(await send("دفعت ثلاثة دنانير رواتب كاش")).toEqual(receipt);
+  expect(await send("paid 3 for salaries cash")).toEqual(receipt);
+  expect(await expenses()).toHaveLength(1);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
 test("marked fractions cannot alias an integer list even in a bound retry", async () => {
-  const { t, d, expenses, send, net } = await setup();
-  const caller = t.withIdentity({ subject: d.subject });
-  const requestId = crypto.randomUUID();
-  const resend = (message: string) => caller.action(api.dealerAssistant.send, { orgId:d.orgId, ar:true, message, requestId });
+  const { t, review, resend, expenses, send, net } = await setup();
   const amount = "دفعت عشر دنانير تنظيف كاش";
   const fraction = "دفعت عُشْر دنانير تنظيف كاش";
   vi.setSystemTime(new Date("2026-12-27T20:59:00Z"));
   for (const message of [fraction, "دفعت خُمُس دنانير بنزين كاش", "paid five fuel cash then مصروف معلق سُبع دنانير تنظيف", "دفعت تُسْع دنانير صيانة كاش"])
     expect((await send(message)).kind, message).toBe("blocked");
   expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
-  const pending = await resend(amount);
-  if (pending.kind !== "review") throw Error(pending.text);
+  const { confirm } = await review(amount, resend);
   expect((await resend(fraction)).kind).toBe("blocked");
   expect((await send(fraction)).kind).toBe("blocked");
-  const receipt = await caller.mutation(api.dealerAssistant.confirm, {
-    orgId:d.orgId, proposalId:pending.proposalId, command:"confirm all",
-  });
+  const receipt = await confirm("confirm all");
   expect(receipt.kind).toBe("done");
   vi.setSystemTime(new Date("2026-12-27T21:02:00Z"));
   expect((await send(fraction)).kind).toBe("blocked");

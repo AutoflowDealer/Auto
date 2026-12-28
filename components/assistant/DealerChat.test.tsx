@@ -9,6 +9,11 @@ const api = vi.hoisted(() => ({ send: vi.fn(), confirm: vi.fn(), push: vi.fn(), 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: api.push }) }));
 vi.mock("convex/react", () => ({ useAction: () => api.send, useMutation: () => api.confirm }));
 let mounted: ReturnType<typeof render>;
+const grants = ["create:tasks", "view:tasks", "create:expenses"];
+function chatFor(permissions = grants, voice = false, org = "org1", locale?: string) {
+  return <LanguageProvider key={locale}><DealerChat orgId={org as Id<"organizations">}
+    permissions={permissions} voice={voice} owner={false} onExpenseForm={api.openExpense} /></LanguageProvider>;
+}
 beforeEach(() => {
   vi.resetAllMocks();
   vi.stubGlobal("localStorage", { getItem: () => "en", setItem: vi.fn() });
@@ -22,17 +27,7 @@ beforeEach(() => {
   );
   api.send.mockResolvedValue({ kind: "review", text: "Check Call Omar", proposalId: "p1" });
   api.confirm.mockResolvedValue({ kind: "done", text: "Saved." });
-  mounted = render(
-    <LanguageProvider>
-      <DealerChat
-        orgId={"org1" as Id<"organizations">}
-        permissions={["create:tasks", "view:tasks", "create:expenses"]}
-        voice={false}
-        owner={false}
-        onExpenseForm={api.openExpense}
-      />
-    </LanguageProvider>,
-  );
+  mounted = render(chatFor());
 });
 afterEach(() => {
   cleanup();
@@ -53,8 +48,7 @@ test("opens with a local greeting and keeps the page available beside the chat",
 
 test("an Arabic greeting and quick replies never supply a financial amount", async () => {
   vi.stubGlobal("localStorage", { getItem: () => "ar", setItem: vi.fn() });
-  mounted.rerender(<LanguageProvider key="arabic"><DealerChat orgId={"org1" as Id<"organizations">}
-    permissions={["create:expenses"]} voice={false} owner={false} onExpenseForm={api.openExpense} /></LanguageProvider>);
+  mounted.rerender(chatFor(["create:expenses"], false, "org1", "ar"));
   expect(screen.getByRole("log").textContent).toContain("المعرض");
   expect(screen.getByRole("log").textContent).not.toMatch(/\p{Nd}/u);
   type("مرحبا");
@@ -64,8 +58,7 @@ test("an Arabic greeting and quick replies never supply a financial amount", asy
 
 test.each(["en", "ar"])("%s correction guidance never invents example amounts", async language => {
   vi.stubGlobal("localStorage", { getItem: () => language, setItem: vi.fn() });
-  mounted.rerender(<LanguageProvider key={language}><DealerChat orgId={"org1" as Id<"organizations">}
-    permissions={["create:expenses"]} voice={false} owner={false} onExpenseForm={api.openExpense} /></LanguageProvider>);
+  mounted.rerender(chatFor(["create:expenses"], false, "org1", language));
   api.send.mockResolvedValueOnce({ kind:"blocked", text:"Check the amount" });
   type(language === "ar" ? "دفعت عشرين تنظيف كاش" : "paid twenty five cleaning cash");
   await screen.findByText("Check the amount");
@@ -201,8 +194,7 @@ test("unrelated messages get visible guidance without financial examples", async
 test.each(["دفعت ٥ بنزين كاش ثم دفعت ١٠ تنظيف كاش", "paid 5 fuel cash then paid 10 cleaning cash"])(
   "a single recorded list stays editable and cannot confirm itself: %s", async transcript => {
     stubRecorder(vi.fn());
-    mounted.rerender(<LanguageProvider><DealerChat orgId={"org1" as Id<"organizations">}
-      permissions={["create:expenses"]} voice owner={false} onExpenseForm={api.openExpense} /></LanguageProvider>);
+    mounted.rerender(chatFor(["create:expenses"], true));
     api.send.mockResolvedValueOnce({ status: "ready", text: transcript })
       .mockResolvedValueOnce({ kind: "review", batch: true, proposalId: "list", text: "1. Fuel\n2. Cleaning" });
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "service" } });
@@ -261,8 +253,7 @@ test.each(["Financial review", "كشف الحساب"])("authorization changes cl
   api.send.mockResolvedValueOnce({kind:"review", text, proposalId:"private"});
   type("pending expense 35 fuel");
   await screen.findByText(text);
-  mounted.rerender(<LanguageProvider><DealerChat orgId={"org1" as Id<"organizations">}
-    permissions={["view:tasks"]} owner={false} voice={false} onExpenseForm={api.openExpense}/></LanguageProvider>);
+  mounted.rerender(chatFor(["view:tasks"]));
   expect(screen.queryByText(text)).toBeNull();
   type("confirm");
   expect(api.confirm).not.toHaveBeenCalled();
@@ -538,8 +529,7 @@ test("late native discovery keeps the selected server label through Stop and bot
     abort() {}
   });
   stubRecorder(vi.fn());
-  const configure = (voice: boolean) => mounted.rerender(<LanguageProvider><DealerChat orgId={"org2" as Id<"organizations">}
-    permissions={["view:tasks"]} voice={voice} owner={false} onExpenseForm={api.openExpense} /></LanguageProvider>);
+  const configure = (voice: boolean) => mounted.rerender(chatFor(["view:tasks"], voice, "org2"));
   configure(true);
   api.send.mockResolvedValueOnce({status: "ready", text: "Tasks."});
   const language = screen.getByRole("combobox", {name: "Spoken language"});
@@ -581,10 +571,7 @@ test.each([false, true])("withdrawal invalidates conversion and consent, changed
   let finish!: (audio: ArrayBuffer) => void;
   const pending = new Promise<ArrayBuffer>((resolve) => { finish = resolve; });
   const convert = vi.spyOn(Blob.prototype, "arrayBuffer").mockReturnValueOnce(pending);
-  const renderVoice = (voice: boolean, restricted = false) => mounted.rerender(<LanguageProvider>
-    <DealerChat orgId={"org1" as Id<"organizations">} voice={voice} owner={false}
-      permissions={restricted ? ["view:tasks"] : ["create:tasks", "view:tasks", "create:expenses"]} onExpenseForm={api.openExpense} />
-  </LanguageProvider>);
+  const renderVoice = (voice: boolean, restricted = false) => mounted.rerender(chatFor(restricted ? ["view:tasks"] : grants, voice));
   try {
     renderVoice(true);
     fireEvent.change(screen.getByRole("textbox"), {target: {value: "draft"}});

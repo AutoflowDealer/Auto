@@ -9,7 +9,7 @@ import { resolveDealNumber } from "../../utils/dealNumber";
 import { activeEmployee, words } from "./assistantScope";
 import { dealershipToday } from "./expenseProposalRequest";
 import { isAiDraftEnabledForOrg } from "./settings";
-import { allowedInSpokenList, billDescription, clauses, parseItem, spokenExpense, type Item } from "./dealerBatchInput";
+import { allowedInSpokenList, ambiguousQuantity, billDescription, clauses, parseItem, spokenExpense, type Item } from "./dealerBatchInput";
 
 type Org = Id<"organizations">;
 type Step = { line: string; facts: unknown; execute?: (key: string) => Promise<unknown> };
@@ -156,6 +156,12 @@ export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, a
     return { kind: "blocked", text: ar
       ? "انحفظت القائمة الأصلية. ما طبّقت الرسالة الجديدة ولا ألغيت القائمة. راجع السجل قبل أي طلب جديد."
       : "The original list was saved. I didn’t apply the new message or cancel the list. Check the register before starting another request." };
+  }
+  const unclear = parts.findIndex(ambiguousQuantity);
+  if (unclear !== -1) {
+    const reply = failed(ar, parts.length, unclear + 1);
+    const clarify = ar ? "هل هذا عدد أم مبلغ؟ اكتب المبلغ مع العملة." : "Is that a count or an amount? Include the currency with the amount.";
+    return { ...reply, text: clarify + "\n" + reply.text };
   }
   const canonical = parts.join(";");
   const recent = row ? [] : await ctx.db.query("aiAssistantProposals").withIndex("by_requester_batch",
