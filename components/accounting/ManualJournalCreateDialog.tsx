@@ -152,8 +152,17 @@ function EntryForm({ orgId, sending, typed, onClose }: Readonly<{
   const shownTotal = (total: { ok: true; minor: number } | { ok: false }) =>
     total.ok && resolution.ok ? formatMinorExact(total.minor, scale, resolution.currency, figures(locale)) : "-";
 
+  // The accounts and the banks are read again after a failed read, and they do not answer together. Until the chosen ones
+  // are here, a line on the bank control account cannot be told from another, and its bank would be left out.
+  const choicesRead = watchLines.every((l) => {
+    if (!l?.accountId) return true; // not chosen yet: the form asks for it
+    const account = accountsById.get(l.accountId);
+    if (account?.systemKey !== BANK_CONTROL_KEY) return account !== undefined;
+    return l.bankAccountId ? banksById.has(l.bankAccountId) : !lookups.banksLoading;
+  });
+
   function onSubmit(values: ManualJournalFormValues) {
-    if (!resolution.ok) return;
+    if (!resolution.ok || !choicesRead) return;
     // Never send amounts scaled in a currency other than the one they were entered in.
     if (drift.drifted) return;
     if (!balanced) return setRefusal(t("ManWriteUneven"));
@@ -275,7 +284,7 @@ function EntryForm({ orgId, sending, typed, onClose }: Readonly<{
         <button
           type="submit"
           data-testid="submit-manual-journal-btn"
-          disabled={busy || !balanced || !resolution.ok || drift.drifted}
+          disabled={busy || !choicesRead || !balanced || !resolution.ok || drift.drifted}
           className={cn(mainButton, "disabled:opacity-50")}
         >
           {t("ManWriteSend")}

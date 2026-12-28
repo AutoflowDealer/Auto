@@ -1,10 +1,11 @@
 /** The manual entries through their real address (SCRUM-1207): whose turn it is, and what a decision sends. */
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
-  ACCOUNTS as CHART, ar, decide, en, installPointerStubs, pickOption, setAmount, setDate, setMemo, setSideCredit, submitCreate,
+  ACCOUNTS as CHART, ar, BANKS as BANK_LIST, decide, en, installPointerStubs, pickOption, setAmount, setDate, setMemo, setSideCredit,
+  submitCreate,
 } from "../__fixtures__/manualJournalScreenKit";
-import { ACCOUNTS, draft, DRAFTS, ME, reversal, REVERSALS, server, usualDay } from "../journal/__fixtures__/booksServer";
+import { ACCOUNTS, BANKS, draft, DRAFTS, ME, reversal, REVERSALS, server, usualDay } from "../journal/__fixtures__/booksServer";
 import { openPart, page, press, pressNamed, theWindow, type, windowGone, words } from "../journal/__fixtures__/openBooks";
 
 const state = vi.hoisted(() => ({ locale: "en" }));
@@ -289,13 +290,13 @@ describe("writing an entry", () => {
     await windowGone();
   });
 
-  const written = async () => {
+  const written = async (firstAccount = /Cash on hand/) => {
     installPointerStubs();
     const view = await openPart("manual");
     press("new-manual-journal-btn");
     setMemo("Rent put in the right month");
     setDate("2026-12-20");
-    await pickOption("journal-line-account-0", /Cash on hand/);
+    await pickOption("journal-line-account-0", firstAccount);
     await pickOption("journal-line-account-1", /Vehicle sales/);
     await setSideCredit(1);
     setAmount(0, "316.854");
@@ -337,6 +338,30 @@ describe("writing an entry", () => {
     expect(server.sent).toHaveLength(2);
     expect(server.sent[1]).toEqual({ name: "financialAudit:createManualJournal", args });
     expect(server.sent[1].args.idempotencyKey).toBe(server.sent[0].args.idempotencyKey);
+  });
+
+  test.each([
+    ["accounts", ACCOUNTS, CHART],
+    ["banks", BANKS, BANK_LIST],
+  ])("an entry on a bank is not sent while the %s are read again, and then it names its bank", async (_what, list, answer) => {
+    const { changed } = await written(/Bank control/);
+    await pickOption("journal-line-bank-0", /Main JOD bank/);
+    changed(() => { server.answers[list] = new Error("synthetic"); });
+    // The currency of the dealership is known at once, and this list is not.
+    server.answers[list] = undefined;
+    pressNamed(en.WorkRetry, theWindow()!);
+    expect.soft(button("submit-manual-journal-btn").disabled).toBe(true);
+    await act(async () => { fireEvent.submit(theWindow()!.querySelector("form")!); });
+    expect.soft(server.sent).toEqual([]);
+
+    changed(() => { server.answers[list] = answer; });
+    await submitCreate();
+    await windowGone();
+    const [bankLine, salesLine] = args.lines;
+    expect(server.sent).toEqual([{
+      name: "financialAudit:createManualJournal",
+      args: { ...args, lines: [{ ...bankLine, accountId: "acc_bank", bankAccountId: "bank_jod" }, salesLine] },
+    }]);
   });
 
   test("amounts typed in one currency are not sent in another that came with the accounts", async () => {

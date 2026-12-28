@@ -8,7 +8,7 @@
  * screen against the real dictionaries in both locales.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import { JournalPage } from "./journal/JournalPage";
 
@@ -222,7 +222,7 @@ describe("SCRUM-1013 General Ledger journal in English", () => {
     expect(original.textContent).toContain("Reversed by");
     expect(reversal.textContent).toContain("Reversal: Transfer between accounts");
     expect(reversal.textContent).toContain("Reverses");
-    expect(screen.getAllByTestId("journal-entry-source")[0].textContent).toBe("Treasury transfer");
+    expect(within(original).getByTestId("journal-entry-source").textContent).toBe("Treasury transfer");
     expect(statuses()).toEqual(["Reversed", "Posted", "Posted"]);
   });
 });

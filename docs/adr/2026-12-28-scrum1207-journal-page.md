@@ -58,6 +58,8 @@ The server decides every action again. The page only leaves out buttons that can
   again, so a lost answer cannot make two entries. The key ends with the window.
 - **The window holds what was typed**, the key and the currency the amounts were typed in, above the reads of the
   accounts and the banks. When one of those fails the form goes until it is read again, and then everything is there.
+  Nothing can be sent until the chosen accounts and banks have been read again, because they do not answer together:
+  `ManualPage.test.tsx`, "an entry on a bank is not sent while the accounts are read again, and then it names its bank".
 - **The test files of the manual page keep their names**, because the scenario library points at them.
 
 ## Left out, and why

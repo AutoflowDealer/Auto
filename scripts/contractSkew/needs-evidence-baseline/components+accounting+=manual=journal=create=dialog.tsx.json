@@ -5,7 +5,7 @@
     {
       "surface": "web",
       "file": "components/accounting/ManualJournalCreateDialog.tsx",
-      "callSiteId": "components/accounting/ManualJournalCreateDialog.tsx:171:9",
+      "callSiteId": "components/accounting/ManualJournalCreateDialog.tsx:180:9",
       "functionId": "financialAudit:createManualJournal",
       "contractPath": "accountingDate",
       "kind": "TYPE_UNKNOWN",
@@ -15,12 +15,12 @@
       "rationale": "Manual journal accountingDate uses numeric UTC conversion against optional native number. Acknowledgment is limited to unresolved static producer proof and excludes valid-period/finite-date claims.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and still sends dateInputToUtcMs(values.accountingDate), and the form still requires a date, for optional v.number(). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalCreateDialog.tsx\",\"d701622678e4305d98db7ab9589bfb5eb1e4e300\"],[\"convex/financialAudit.ts\",\"0fb2ba0946c8d3a87047b28d55970626298f1b8f\"]]"
+      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and still sends dateInputToUtcMs(values.accountingDate), and the form still requires a date, for optional v.number(). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalCreateDialog.tsx\",\"782d3e01d7422a1d0f397ffb172642075062bab1\"],[\"convex/financialAudit.ts\",\"0fb2ba0946c8d3a87047b28d55970626298f1b8f\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/ManualJournalCreateDialog.tsx",
-      "callSiteId": "components/accounting/ManualJournalCreateDialog.tsx:171:9",
+      "callSiteId": "components/accounting/ManualJournalCreateDialog.tsx:180:9",
       "functionId": "financialAudit:createManualJournal",
       "contractPath": "expectedCurrency",
       "kind": "TYPE_UNKNOWN",
@@ -30,12 +30,12 @@
       "rationale": "New: SCRUM-1142/1146 sends the currency the decimals were scaled in. It is a string from resolveJournalCurrency, sent only when resolution succeeded, matching optional v.string().",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and still sends resolution.currency, and the form still returns before the call unless the currency was resolved, for optional v.string(). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalCreateDialog.tsx\",\"d701622678e4305d98db7ab9589bfb5eb1e4e300\"],[\"convex/financialAudit.ts\",\"0fb2ba0946c8d3a87047b28d55970626298f1b8f\"]]"
+      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and still sends resolution.currency, and the form still returns before the call unless the currency was resolved, for optional v.string(). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalCreateDialog.tsx\",\"782d3e01d7422a1d0f397ffb172642075062bab1\"],[\"convex/financialAudit.ts\",\"0fb2ba0946c8d3a87047b28d55970626298f1b8f\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/ManualJournalCreateDialog.tsx",
-      "callSiteId": "components/accounting/ManualJournalCreateDialog.tsx:171:9",
+      "callSiteId": "components/accounting/ManualJournalCreateDialog.tsx:180:9",
       "functionId": "financialAudit:createManualJournal",
       "contractPath": "idempotencyKey",
       "kind": "TYPE_UNKNOWN",
@@ -45,12 +45,12 @@
       "rationale": "Manual journal idempotencyKey is crypto.randomUUID(), a string producer matching required native string. No statement about retry lifetime or exactly-once posting follows from this field review.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and now sends crypto.randomUUID() kept in a map of strings under what is being sent (useSameKey, components/accounting/journal/BooksWindow.tsx), so a second try of the same content repeats its key: always a string, for required v.string(). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalCreateDialog.tsx\",\"d701622678e4305d98db7ab9589bfb5eb1e4e300\"],[\"convex/financialAudit.ts\",\"0fb2ba0946c8d3a87047b28d55970626298f1b8f\"]]"
+      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and now sends crypto.randomUUID() kept in a map of strings under what is being sent (useSameKey, components/accounting/journal/BooksWindow.tsx), so a second try with the form unchanged repeats its key: always a string, for required v.string(). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalCreateDialog.tsx\",\"782d3e01d7422a1d0f397ffb172642075062bab1\"],[\"convex/financialAudit.ts\",\"0fb2ba0946c8d3a87047b28d55970626298f1b8f\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/ManualJournalCreateDialog.tsx",
-      "callSiteId": "components/accounting/ManualJournalCreateDialog.tsx:171:9",
+      "callSiteId": "components/accounting/ManualJournalCreateDialog.tsx:180:9",
       "functionId": "financialAudit:createManualJournal",
       "contractPath": "lines",
       "kind": "SHAPE_UNKNOWN",
@@ -60,7 +60,7 @@
       "rationale": "Manual-journal lines explicitly map accountId plus numeric debitMinor/creditMinor, with no arbitrary key spread. Native requires those fields and permits optional description. The new short date replaces prose/absent tracking; nested account namespace and numeric business properties remain unproved debt. SCRUM-1057 part 4: a line may also carry bankAccountId, added by a conditional spread of a literal object; the backend declares it optional.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and the lines are still mapped one by one to accountId, an optional bankAccountId, debitMinor and creditMinor, with the same integer amounts and no other key. Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalCreateDialog.tsx\",\"d701622678e4305d98db7ab9589bfb5eb1e4e300\"],[\"convex/financialAudit.ts\",\"0fb2ba0946c8d3a87047b28d55970626298f1b8f\"]]"
+      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and the lines are still mapped one by one to accountId, an optional bankAccountId, debitMinor and creditMinor, with the same integer amounts and no other key. Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalCreateDialog.tsx\",\"782d3e01d7422a1d0f397ffb172642075062bab1\"],[\"convex/financialAudit.ts\",\"0fb2ba0946c8d3a87047b28d55970626298f1b8f\"]]"
     }
   ]
 }
