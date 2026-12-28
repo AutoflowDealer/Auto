@@ -1,6 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import { beforeEach, expect, test, vi } from "vitest";
+import { assistantIntent } from "@/convex/domains/ai/assistantScope";
 import { eligible } from "@/convex/domains/ai/dealerLanguage";
 import { ALL_PERMISSIONS } from "@/convex/utils/permissions";
 import { dictionaries } from "@/lib/i18n/dictionaries";
@@ -10,9 +12,22 @@ import { assistantNavigation, resolvePage } from "./assistantNavigation";
 import { screenCommand } from "./screenCommands";
 import { STANDARD_WORDING, wordingFor } from "./standardWording";
 
-const sources = ["DealerChat.tsx", "ChatSuggestions.tsx", "useDealerChat.ts", "useDealerVoice.ts", "screenCommands.ts"]
-  .map((name) => readFileSync(join(__dirname, name), "utf8"))
-  .join("\n");
+/** Every Arabic text written in the assistant's own files, whichever quotes it has. */
+function arabicTexts() {
+  const files = readdirSync(__dirname).filter((name) => /(?<!\.test)\.tsx?$/u.test(name) && name !== "standardWording.ts");
+  const texts: string[] = [];
+  for (const name of files) {
+    const collect = (node: ts.Node) => {
+      if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node) || ts.isJsxText(node)) {
+        if (/[\u0621-\u064a]/u.test(node.text)) texts.push(node.text);
+      }
+      ts.forEachChild(node, collect);
+    };
+    collect(ts.createSourceFile(name, readFileSync(join(__dirname, name), "utf8"), ts.ScriptTarget.Latest));
+  }
+  return texts;
+}
+const said = arabicTexts();
 const present: Readonly<Record<string, string>> = dictionaries.ar;
 const standardT = (key: string) => standardArabic[key] ?? present[key] ?? key;
 
@@ -24,14 +39,13 @@ beforeEach(() => {
 
 test("each present sentence is really in the code, and its standard form is not colloquial", () => {
   for (const [arabic, standard] of Object.entries(STANDARD_WORDING)) {
-    expect(sources, arabic).toContain(`"${arabic}"`);
+    expect(said).toContain(arabic);
     expect(standard.trim(), arabic).not.toBe("");
     expect(colloquialWords(standard), standard).toEqual([]);
   }
 });
 
 test("every colloquial sentence in the assistant has a standard form", () => {
-  const said = [...sources.matchAll(/"([^"\n]*[\u0621-\u064a][^"\n]*)"/gu)].map((match) => match[1]);
   expect(said.length).toBeGreaterThan(50);
   expect(said.filter((text) => colloquialWords(text).length && !(text in STANDARD_WORDING))).toEqual([]);
 });
@@ -55,6 +69,15 @@ test("the standard question about today's tasks asks what the usual one asks", (
   const usual = "شو عندي مهام اليوم؟";
   expect(eligible(usual)).toEqual(["tasksToday"]);
   expect(eligible(wordingFor(true, true)("What tasks do I have today?", usual))).toEqual(["tasksToday"]);
+});
+
+test.each([
+  ["ذكرني أتصل بعمر بكرة", "task"],
+  ["جهز عرض سعر كاش لعلي", "quote"],
+])("the standard form of the example «%s» starts the same kind of request", (usual, kind) => {
+  const standard = wordingFor(true, true)("", usual);
+  expect(standard).not.toBe(usual);
+  expect([assistantIntent(usual), assistantIntent(standard)]).toEqual([kind, kind]);
 });
 
 test("a page is found by its standard name and by its usual Arabic name", () => {
