@@ -5,7 +5,7 @@
     {
       "surface": "web",
       "file": "components/expenses/ExpenseDialog.tsx",
-      "callSiteId": "components/expenses/ExpenseDialog.tsx:151:15",
+      "callSiteId": "components/expenses/ExpenseDialog.tsx:161:15",
       "functionId": "expenses:update",
       "contractPath": "bankAccountId",
       "kind": "TYPE_UNKNOWN",
@@ -15,12 +15,12 @@
       "rationale": "Expense update deliberately distinguishes omitted unchanged bank, cast selected bank, and null clearing. Native permits bankAccounts ID/null optionally. Shape intent matches; any supplied ID namespace and financial bank correctness remain unproved.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"96bb49b585167c132b81363e2c1626720e803c8b\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
+      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting, with one difference in expenses:update: changing a paid expense back to not paid now sends null for bankAccountId, where the old form left it out (and the server then refused one paid from a bank). The validator declares null for it, and expenseUpdatePlan.ts reads null as no bank. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"b684a44f84b3d232c80d7856b3e14ddd4ef94c62\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
     },
     {
       "surface": "web",
       "file": "components/expenses/ExpenseDialog.tsx",
-      "callSiteId": "components/expenses/ExpenseDialog.tsx:151:15",
+      "callSiteId": "components/expenses/ExpenseDialog.tsx:161:15",
       "functionId": "expenses:update",
       "contractPath": "payerId",
       "kind": "TYPE_UNKNOWN",
@@ -30,12 +30,12 @@
       "rationale": "Expense payer maps none to null and otherwise casts the chosen string to users ID. Native permits users ID/null. Explicit clearing is understood, but non-null namespace and payer authority remain UNKNOWN.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"96bb49b585167c132b81363e2c1626720e803c8b\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
+      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting, with one difference in expenses:update: changing a paid expense back to not paid now sends null for bankAccountId, where the old form left it out (and the server then refused one paid from a bank). The validator declares null for it, and expenseUpdatePlan.ts reads null as no bank. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"b684a44f84b3d232c80d7856b3e14ddd4ef94c62\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
     },
     {
       "surface": "web",
       "file": "components/expenses/ExpenseDialog.tsx",
-      "callSiteId": "components/expenses/ExpenseDialog.tsx:151:15",
+      "callSiteId": "components/expenses/ExpenseDialog.tsx:161:15",
       "functionId": "expenses:update",
       "contractPath": "vehicleId",
       "kind": "TYPE_UNKNOWN",
@@ -45,12 +45,12 @@
       "rationale": "Since SCRUM-868 P4b (#781) the update sends undefined when the selected vehicle equals the stored expense.vehicleId, otherwise the selected string cast to vehicles ID, or null for none. The extractor now reads that conditional value as any. Native permits an optional vehicles ID or null. The cast does not establish table identity, correct allocation or permissible financial edits; the server's vehicle ownership check refuses a foreign or deleted vehicle.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"96bb49b585167c132b81363e2c1626720e803c8b\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
+      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting, with one difference in expenses:update: changing a paid expense back to not paid now sends null for bankAccountId, where the old form left it out (and the server then refused one paid from a bank). The validator declares null for it, and expenseUpdatePlan.ts reads null as no bank. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"b684a44f84b3d232c80d7856b3e14ddd4ef94c62\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
     },
     {
       "surface": "web",
       "file": "components/expenses/ExpenseDialog.tsx",
-      "callSiteId": "components/expenses/ExpenseDialog.tsx:151:15",
+      "callSiteId": "components/expenses/ExpenseDialog.tsx:161:15",
       "functionId": "expenses:update",
       "contractPath": "vendorSupplierId",
       "kind": "TYPE_UNKNOWN",
@@ -60,12 +60,12 @@
       "rationale": "Added by SCRUM-868 P4b (#781). The update sends the SupplierSelect value cast to suppliers ID only for a supplier-borne expense with a selected payee, otherwise undefined. Native permits an optional suppliers ID. The cast does not establish table identity; the server checks that the supplier belongs to the caller's organization and is active for new use, and freezes the payee once the expense is PAID.",
       "issue": "SCRUM-868",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"96bb49b585167c132b81363e2c1626720e803c8b\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
+      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting, with one difference in expenses:update: changing a paid expense back to not paid now sends null for bankAccountId, where the old form left it out (and the server then refused one paid from a bank). The validator declares null for it, and expenseUpdatePlan.ts reads null as no bank. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"b684a44f84b3d232c80d7856b3e14ddd4ef94c62\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
     },
     {
       "surface": "web",
       "file": "components/expenses/ExpenseDialog.tsx",
-      "callSiteId": "components/expenses/ExpenseDialog.tsx:176:15",
+      "callSiteId": "components/expenses/ExpenseDialog.tsx:187:15",
       "functionId": "expenses:create",
       "contractPath": "bankAccountId",
       "kind": "TYPE_UNKNOWN",
@@ -75,12 +75,12 @@
       "rationale": "Expense create bankAccountId is omitted unless bankPayment, otherwise asserted from the selected string. Native optional bankAccounts ID permits omission; the assertion does not prove supplied table namespace.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"96bb49b585167c132b81363e2c1626720e803c8b\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
+      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting, with one difference in expenses:update: changing a paid expense back to not paid now sends null for bankAccountId, where the old form left it out (and the server then refused one paid from a bank). The validator declares null for it, and expenseUpdatePlan.ts reads null as no bank. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"b684a44f84b3d232c80d7856b3e14ddd4ef94c62\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
     },
     {
       "surface": "web",
       "file": "components/expenses/ExpenseDialog.tsx",
-      "callSiteId": "components/expenses/ExpenseDialog.tsx:176:15",
+      "callSiteId": "components/expenses/ExpenseDialog.tsx:187:15",
       "functionId": "expenses:create",
       "contractPath": "idempotencyKey",
       "kind": "TYPE_UNKNOWN",
@@ -90,12 +90,12 @@
       "rationale": "Expense create commandId.for(CREATE_EXPENSE_INTENT) uses the inspected string-minting hook. Native requires string; retain unresolved call proof without claiming economic replay correctness.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"96bb49b585167c132b81363e2c1626720e803c8b\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
+      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting, with one difference in expenses:update: changing a paid expense back to not paid now sends null for bankAccountId, where the old form left it out (and the server then refused one paid from a bank). The validator declares null for it, and expenseUpdatePlan.ts reads null as no bank. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"b684a44f84b3d232c80d7856b3e14ddd4ef94c62\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
     },
     {
       "surface": "web",
       "file": "components/expenses/ExpenseDialog.tsx",
-      "callSiteId": "components/expenses/ExpenseDialog.tsx:176:15",
+      "callSiteId": "components/expenses/ExpenseDialog.tsx:187:15",
       "functionId": "expenses:create",
       "contractPath": "payerId",
       "kind": "TYPE_UNKNOWN",
@@ -105,12 +105,12 @@
       "rationale": "Expense create parsedPayerId maps none to undefined or casts the selection as users ID. Native optional users ID fits omission, but actual namespace validity remains unproved.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"96bb49b585167c132b81363e2c1626720e803c8b\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
+      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting, with one difference in expenses:update: changing a paid expense back to not paid now sends null for bankAccountId, where the old form left it out (and the server then refused one paid from a bank). The validator declares null for it, and expenseUpdatePlan.ts reads null as no bank. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"b684a44f84b3d232c80d7856b3e14ddd4ef94c62\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
     },
     {
       "surface": "web",
       "file": "components/expenses/ExpenseDialog.tsx",
-      "callSiteId": "components/expenses/ExpenseDialog.tsx:176:15",
+      "callSiteId": "components/expenses/ExpenseDialog.tsx:187:15",
       "functionId": "expenses:create",
       "contractPath": "vehicleId",
       "kind": "TYPE_UNKNOWN",
@@ -120,12 +120,12 @@
       "rationale": "Expense create parsedVehicleId maps none to undefined or casts as vehicles ID. Sentinel removal is not table-ID validation; retain namespace proof debt.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"96bb49b585167c132b81363e2c1626720e803c8b\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
+      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting, with one difference in expenses:update: changing a paid expense back to not paid now sends null for bankAccountId, where the old form left it out (and the server then refused one paid from a bank). The validator declares null for it, and expenseUpdatePlan.ts reads null as no bank. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"b684a44f84b3d232c80d7856b3e14ddd4ef94c62\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
     },
     {
       "surface": "web",
       "file": "components/expenses/ExpenseDialog.tsx",
-      "callSiteId": "components/expenses/ExpenseDialog.tsx:176:15",
+      "callSiteId": "components/expenses/ExpenseDialog.tsx:187:15",
       "functionId": "expenses:create",
       "contractPath": "vendorSupplierId",
       "kind": "TYPE_UNKNOWN",
@@ -135,7 +135,7 @@
       "rationale": "Added by SCRUM-868 P4b (#781). The create sends the SupplierSelect value cast to suppliers ID only for a supplier-borne expense with a selected payee, otherwise undefined. Native permits an optional suppliers ID. The cast does not establish table identity; the server requires the payee for a SUPPLIER bearer and checks that the supplier belongs to the caller's organization and is active for new use.",
       "issue": "SCRUM-868",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"96bb49b585167c132b81363e2c1626720e803c8b\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
+      "renewal": "SCRUM-1207 expenses page 2026-12-28 (Claude Code implementer session, source review; not an independent review seat, not live-spec evidence): the window was rebuilt and this call moved. Each argument was read against the validator of the same function, whose file did not change: the same keys are sent with the same rules for leaving out, clearing and casting, with one difference in expenses:update: changing a paid expense back to not paid now sends null for bankAccountId, where the old form left it out (and the server then refused one paid from a bank). The validator declares null for it, and expenseUpdatePlan.ts reads null as no bank. The values reach the call from a typed parameter; the casts to document ids are the ones the call had before. The UNKNOWN is kept, not converted to PASS. Earlier review history is in this shard at commit 2abe29993. evidence-blobs [[\"components/expenses/ExpenseDialog.tsx\",\"b684a44f84b3d232c80d7856b3e14ddd4ef94c62\"],[\"convex/expenses.ts\",\"bd80770cc0293982a20c49c9f8769e730ec92fd6\"]]"
     }
   ]
 }
