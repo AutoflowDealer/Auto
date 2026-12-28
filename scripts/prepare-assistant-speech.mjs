@@ -4,9 +4,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 const runtime = "https://unpkg.com/@huggingface/transformers@3.8.1";
-const model = "https://huggingface.co/Xenova/whisper-base/resolve/64da57285918e20ea79ea5c88eed7197933abaa8";
+const model = "https://huggingface.co/Xenova/whisper-small/resolve/2d67713f236afa48a18992566e7647f6ca848e13";
 function modelFile(sha256, path) {
-  return { sha256, name: "whisper-base/" + path, url: model + "/" + path };
+  return { sha256, name: "whisper-small/" + path, url: model + "/" + path };
 }
 
 export const speechFiles = [
@@ -40,13 +40,13 @@ export const speechFiles = [
     name: "onnxruntime-LICENSE.txt",
     url: "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.22.0/LICENSE",
   },
-  modelFile("d1d347fdb422e6347c2f843a90d375aa67ea3f4b3e20d2c3075f9a9f6243685b", "config.json"),
-  modelFile("3bba359e33fdd6dc1c10f71846a477d339b0242f462f70ea1dd73274caa38d05", "generation_config.json"),
+  modelFile("5a6429d21d7a3379dd0861b74510f9f7076f32b563bffc9fcb072482d55ab3be", "config.json"),
+  modelFile("0b7407a4e53a677f826e03c75d409e6f830663932bf43dda3b08c5efa2223279", "generation_config.json"),
   modelFile("a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d", "preprocessor_config.json"),
   modelFile("2a4c4281cf9f51ac6ccc406fdc711a087afe6530f671fa7b80953edc498275ce", "tokenizer_config.json"),
   modelFile("27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566", "tokenizer.json"),
-  modelFile("a6beb6baabb66f00b6a686d828c95ffca6146d51900cbad0266cad38f64cf861", "onnx/decoder_model_merged_quantized.onnx"),
-  modelFile("3e345e977b55620a37c0c2b2af0644e019afdfad562dcf71eb929bb7274285f9", "onnx/encoder_model_quantized.onnx"),
+  modelFile("fcfc6100dc7339e7507e10f8b274350be7c4f8d8b575f0293f94cc0e156d6d24", "onnx/decoder_model_merged_quantized.onnx"),
+  modelFile("969f5ac12974340386bf7a02ea6626003e5e2dee396ffc6ab0eec282bf55ba06", "onnx/encoder_model_quantized.onnx"),
 ];
 
 function matches(bytes, digest) {
