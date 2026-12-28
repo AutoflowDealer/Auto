@@ -96,11 +96,11 @@ function NoticeRow({ notice, href, now, old, changes }: Readonly<{
   old: boolean;
   changes: Changes;
 }>) {
-  const { t, locale } = useLanguage();
+  const { t, locale, arabicWording } = useLanguage();
   const [more, setMore] = useState(false);
   const id = useId();
   const { title, message } = notice.type
-    ? renderNotification(locale, notice.type, notice.data)
+    ? renderNotification(locale, notice.type, notice.data, arabicWording === "standard" ? t : undefined)
     : { title: notice.title ?? "", message: notice.message ?? "" };
   const Icon = notice.category && CATEGORY_ICONS[notice.category as NotificationCategory];
   const text = (
