@@ -45,7 +45,7 @@ export const suppliersStandard: Partial<Record<keyof typeof suppliersAr, string>
   SuppliersSearchHint: "اكتب الاسم الآخر كاملًا. نعرض 25 على الأكثر.",
   SuppliersFilterLabel: "أي موردين",
   SuppliersFilterActive: "الحاليون",
-  SuppliersFilterInactive: "التعامل متوقف",
+  SuppliersFilterInactive: "المتوقف التعامل معهم",
   SuppliersFilterAll: "الكل",
   SuppliersColTaxId: "الرقم الضريبي",
   SuppliersStatusInactive: "التعامل متوقف",

@@ -26,13 +26,13 @@ export const manualJournalScreenStandard: Record<keyof typeof manualJournalScree
   ManualJournalCurrencyDrifted:
     "تغيّرت عملة القيد من {from} إلى {to} وأنت تكتب، فأصبحت مبالغك تُقرأ بعملة {to}. راجعها وأكّدها بعملة {to}، أو امسحها واكتبها من جديد.",
   ManualJournalCurrencyUndetermined:
-    "لا يمكن تحديد عملة القيد الآن، لذا المبالغ التي كتبتها بعملة {currency} مقفلة. عدّل السطور لتناسبها عملة واحدة، أو امسح المبالغ.",
+    "لا يمكن تحديد عملة القيد الآن، لذا فإن المبالغ التي كتبتها بعملة {currency} مقفلة. عدّل السطور لتناسبها عملة واحدة، أو امسح المبالغ.",
   ManualJournalCurrencyDriftClear: "مسح المبالغ",
   ManualJournalCurrencyDriftConfirm: "تأكيد المبالغ بعملة {currency}",
   ManualJournalDraftCurrencyNotRecorded: "لا يمكن الموافقة عليه. لم تُسجّل عملة مبالغه، لذا لا نعرف كم المبلغ. ارفضه وأدخله من جديد.",
   ManualJournalOrgCurrencyLoading: "جارٍ تحميل عملة المعرض. عملة القيد غير معروفة بعد.",
   ManualJournalOrgCurrencyUnknown:
-    "صلاحياتك لا تتيح رؤية عملة المعرض، لذا عملة القيد غير معروفة. اختر حسابًا له عملة محددة، أو اسأل المسؤول.",
+    "صلاحياتك لا تتيح رؤية عملة المعرض، لذا فإن عملة القيد غير معروفة. اختر حسابًا له عملة محددة، أو اسأل المسؤول.",
   ManualJournalRemoveLine: "إزالة السطر",
   ManualJournalAmount: "المبلغ",
   ManualJournalBankOnDraft: "البنك",
