@@ -5,7 +5,7 @@ import { internal } from "../../_generated/api";
 import { getOrgCurrency } from "../../accounting/workflowHooks";
 import { requireOwnedRow, requireTenantAuth } from "../../utils/tenancy";
 import { ANTHROPIC_DRAFT_MODEL } from "./anthropicAdapter";
-import { clauses } from "./dealerBatchInput";
+import { clauses, quantityFailure } from "./dealerBatchInput";
 import { batchPlan, BATCH_MODEL, presentBatch } from "./dealerBatch";
 import { localFields } from "./dealerLocal";
 import { authorizeQuestion, eligible, periodFollowUp, QUESTION_MODEL, questionCommand } from "./dealerLanguage";
@@ -152,7 +152,13 @@ export async function beginReview(ctx: MutationCtx, args: {
       }
       if (current.status !== "ready") return blocked(ar);
       if (current.model === BATCH_MODEL) {
-        if ((!bound.replayOf && clauses(message)?.join(";") !== current.message) || turn.state === "cancelled") return blocked(ar);
+        // A legacy reference stores the wording of the retry, which can
+        // differ from the original list. Check it before reusing that list.
+        const incoming = clauses(message);
+        if (!incoming?.length || turn.state === "cancelled") return blocked(ar);
+        if (!bound.replayOf && incoming.join(";") !== current.message) return blocked(ar);
+        const problem = bound.replayOf ? quantityFailure(incoming, ar) : null;
+        if (problem) return problem;
         const result = await batchPlan(ctx, orgId, current.message, ar, current);
         return result && "kind" in result ? result : blocked(ar);
       }

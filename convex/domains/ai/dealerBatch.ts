@@ -9,7 +9,7 @@ import { resolveDealNumber } from "../../utils/dealNumber";
 import { activeEmployee, words } from "./assistantScope";
 import { dealershipToday } from "./expenseProposalRequest";
 import { isAiDraftEnabledForOrg } from "./settings";
-import { allowedInSpokenList, ambiguousQuantity, billDescription, clauses, parseItem, spokenExpense, type Item } from "./dealerBatchInput";
+import { allowedInSpokenList, billDescription, clauses, failed, quantityFailure, parseItem, spokenExpense, type Item } from "./dealerBatchInput";
 
 type Org = Id<"organizations">;
 type Step = { line: string; facts: unknown; execute?: (key: string) => Promise<unknown> };
@@ -21,14 +21,6 @@ const lineSafe = (text: string) => text.length <= 140 && !/[\p{C}\p{Zl}\p{Zp}]/u
 const collectible = (status: Doc<"receivables">["status"]) =>
   ["OPEN", "PARTIALLY_PAID", "OVERDUE", "RESCHEDULED"].includes(status);
 const titleOf = (s: string) => words(s).replace(/\s+/gu, " ");
-function failed(ar: boolean, count: number, index?: number): Notice {
-  const head = index === undefined
-    ? (ar ? "تعذّر التحقق من القائمة. راجع التفاصيل والصلاحيات." : "Check the list, details and permissions.")
-    : (ar ? "راجع البند " + index + " والمبلغ والتاريخ وطريقة الدفع والتصنيف." :
-      "Check item " + index + ", amount, date, payment method and category.");
-  return { kind: "blocked", text: head + "\n" + (ar ? "لم يُحفظ أي بند." : "No items saved.") +
-    (count > 0 && count <= 10 ? "\n" + Array.from({length: count}, (_, i) => (i+1) + (ar ? " · لم يُنفذ" : " · Not executed")).join("\n") : "") };
-}
 async function info(ctx: MutationCtx, orgId: Org, number: number, ar: boolean): Promise<Step | null> {
   const target = await resolveDealNumber(ctx, orgId, number);
   if (!target) return null;
@@ -157,12 +149,8 @@ export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, a
       ? "انحفظت القائمة الأصلية. ما طبّقت الرسالة الجديدة ولا ألغيت القائمة. راجع السجل قبل أي طلب جديد."
       : "The original list was saved. I didn’t apply the new message or cancel the list. Check the register before starting another request." };
   }
-  const unclear = parts.findIndex(ambiguousQuantity);
-  if (unclear !== -1) {
-    const reply = failed(ar, parts.length, unclear + 1);
-    const clarify = ar ? "هل هذا عدد أم مبلغ؟ اكتب المبلغ مع العملة." : "Is that a count or an amount? Include the currency with the amount.";
-    return { ...reply, text: clarify + "\n" + reply.text };
-  }
+  const problem = quantityFailure(parts, ar);
+  if (problem) return problem;
   const canonical = parts.join(";");
   const recent = row ? [] : await ctx.db.query("aiAssistantProposals").withIndex("by_requester_batch",
     q => q.eq("orgId", orgId).eq("requestedBy", user._id).eq("model", BATCH_MODEL)

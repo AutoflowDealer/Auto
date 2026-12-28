@@ -4,6 +4,41 @@ import { setup } from "../test-utils/dealerAssistantFixture";
 import { api, internal } from "./_generated/api";
 import { anthropicMessage, stubNetwork } from "../test-utils/aiDraftsFixture";
 
+test.each([
+  [false, "paid 3 salaries cash"],
+  [true, "دفعت ثلاثة رواتب كاش"],
+] as const)("a legacy count alias cannot reopen a review or receipt, Arabic = %s", async (ar, quantity) => {
+  const { caller, t, orgId, net } = await setup({}, ["create:expenses", "view:expenses", "manage:finance"]);
+  const send = (requestId: string, message: string) => caller.action(api.dealerAssistant.send, { orgId, ar, requestId, message });
+  const originalId = crypto.randomUUID();
+  const aliasId = crypto.randomUUID();
+  const original = () => send(originalId, "paid 3 JOD salaries cash");
+  const retry = () => send(aliasId, quantity);
+  const review = await original();
+  if (review.kind !== "review") throw Error(review.text);
+  expect(await send(aliasId, "paid 3 for salaries cash")).toEqual(review);
+  // Simulate a pointer created before counts needed a currency or preposition.
+  await t.run(async ctx => {
+    const ref = (await ctx.db.query("aiAssistantProposals").collect()).find(row => row.requestId === aliasId);
+    if (ref?.replayOf !== review.proposalId) throw Error("missing reference");
+    await ctx.db.patch(ref._id, { message: quantity });
+  });
+  expect((await retry()).kind).toBe("blocked");
+  expect(await original()).toEqual(review);
+  const receipt = await caller.mutation(api.dealerAssistant.confirm, {orgId, proposalId:review.proposalId, command:"confirm all"});
+  expect(receipt.kind).toBe("done");
+  expect((await retry()).kind).toBe("blocked");
+  const expenses = () => t.run(ctx => ctx.db.query("expenses").collect());
+  const [bill] = await expenses();
+  await caller.mutation(api.expenses.reverseExpense, {orgId, expenseId:bill._id, reason:"Wrong payment"});
+  const reversed = await expenses();
+  expect(reversed).toHaveLength(1);
+  expect((await retry()).kind).toBe("blocked");
+  expect(await original()).toEqual(receipt);
+  expect(await expenses()).toEqual(reversed);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
 test("a repeated send recovers the same review and cannot be repurposed", async () => {
   const {caller, orgId, t} = await setup({});
   const args = {orgId, ar:false, message:"add task Call Ali tomorrow", requestId:crypto.randomUUID()};

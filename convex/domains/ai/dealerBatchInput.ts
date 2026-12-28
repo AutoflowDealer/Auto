@@ -92,7 +92,7 @@ const bareAmountTitles = new Set([
   "showroom rent", "electricity", "internet", "water", "licensing",
 ]);
 
-export function ambiguousQuantity(part: string): boolean {
+function ambiguousQuantity(part: string): boolean {
   if (movement.exec(part)?.[2]) return false;
   const line = part.replace(dayPattern, "").replace(paymentPattern, "").trim();
   const prefix = explicitExpensePrefix(line) ?? /^(?:سجل |اضف )?(?:expense|مصروف) /u.exec(line)?.[0] ?? "";
@@ -100,6 +100,25 @@ export function ambiguousQuantity(part: string): boolean {
   if (!spokenAmounts.has(number) && !beforePluralDinars.has(number) && !/^\d+(?:[.٫]\d+)?$/u.test(number)) return false;
   const title = rest.join(" ").replace(/^(?:from|من) /u, "");
   return descriptions.has(title) && !bareAmountTitles.has(billDescription(title));
+}
+
+export function failed(ar: boolean, count: number, index?: number): { kind: "blocked"; text: string } {
+  const head = index === undefined
+    ? (ar ? "تعذّر التحقق من القائمة. راجع التفاصيل والصلاحيات." : "Check the list, details and permissions.")
+    : (ar ? "راجع البند " + index + " والمبلغ والتاريخ وطريقة الدفع والتصنيف." :
+      "Check item " + index + ", amount, date, payment method and category.");
+  return { kind: "blocked", text: head + "\n" + (ar ? "لم يُحفظ أي بند." : "No items saved.") +
+    (count > 0 && count <= 10 ? "\n" + Array.from({length: count}, (_, i) => (i+1) + (ar ? " · لم يُنفذ" : " · Not executed")).join("\n") : "") };
+}
+
+export function quantityFailure(parts: readonly string[], ar: boolean) {
+  const unclear = parts.findIndex(ambiguousQuantity);
+  if (unclear !== -1) {
+    const reply = failed(ar, parts.length, unclear + 1);
+    const clarify = ar ? "هل هذا عدد أم مبلغ؟ اكتب المبلغ مع العملة." : "Is that a count or an amount? Include the currency with the amount.";
+    return { ...reply, text: clarify + "\n" + reply.text };
+  }
+  return null;
 }
 
 // Split only explicit separators and connectors followed by an operation.
