@@ -3,7 +3,7 @@
  * the page says each refusal in its own words.
  */
 import { beforeEach, expect, test, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import AdsSettingsPage from "@/app/(dashboard)/[orgId]/settings/ads/page";
 import { META_ADS_MESSAGES } from "@/convex/ads/metaConnectionErrors";
@@ -59,7 +59,8 @@ test("a connection read failure returns focus to the step through retry", async 
   server.availability = true;
   press(en.WorkRetry);
   await screen.findByText(en.SetAdsCheck);
-  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  // The form can be on the page before its effect has moved the keyboard to its new title.
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })));
   expect(tokenField().value).toBe("");
   expect(server.sent).toEqual([]);
 });
