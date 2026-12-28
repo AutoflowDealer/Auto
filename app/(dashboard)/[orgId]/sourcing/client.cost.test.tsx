@@ -9,20 +9,32 @@ import { dictionaries } from "@/lib/i18n/dictionaries";
 let locale: "en" | "ar" = "en";
 let permissions: string[] = [];
 let permissionsLoading = false;
-const queryArgs: Array<{ name: string; args: unknown }> = [];
+/** What the server was really asked: a skipped read is not asked. */
+const { asked, read } = vi.hoisted(() => {
+  const asked: string[] = [];
+  const read = ({ name }: { name: string }) => {
+    asked.push(name);
+    if (name === "supplierCostRecoveries:list") return { items: [], complete: true };
+    return name === "orgSettings:get" ? { currency: "JOD" } : [];
+  };
+  return { asked, read };
+});
+const LISTS = ["sourcingPayables:listPipeline", "sourcingPayables:list", "supplierCostRecoveries:list"];
 
 vi.mock("convex/react", () => ({
   useMutation: () => vi.fn(),
-  useQuery: (ref: { name?: string }, args: unknown) => {
-    queryArgs.push({ name: String(ref?.name), args });
-    if (args === "skip") return undefined;
-    if (String(ref?.name).includes("listPipeline")) return [];
-    if (String(ref?.name).includes("sourcingPayables:list")) return [];
-    return undefined;
-  },
+  useQuery: (ref: { name: string }, args: unknown) => (args === "skip" ? undefined : read(ref)),
+  useQueries: (requests: Record<string, { query: { name: string } }>) =>
+    Object.fromEntries(Object.entries(requests).map(([key, { query }]) => [key, read(query)])),
 }));
 vi.mock("@/convex/_generated/api", () => ({
   api: {
+    orgSettings: { get: { name: "orgSettings:get" } },
+    supplierCostRecoveries: {
+      list: { name: "supplierCostRecoveries:list" },
+      listReceiptBankOptions: { name: "supplierCostRecoveries:listReceiptBankOptions" },
+      recordReceipt: { name: "supplierCostRecoveries:recordReceipt" },
+    },
     sourcingPayables: {
       list: { name: "sourcingPayables:list" },
       listPipeline: { name: "sourcingPayables:listPipeline" },
@@ -39,12 +51,11 @@ vi.mock("@/hooks/use-permissions", () => ({
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({
     locale,
+    isRtl: locale === "ar",
     t: (key: string) => (dictionaries[locale] as Record<string, string>)[key] ?? key,
   }),
 }));
 vi.mock("@/components/ui/sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
-vi.mock("@/components/sourcing/SupplierCostRecoveriesSection", () => ({ SupplierCostRecoveriesSection: () => null }));
-vi.mock("@/components/payments/PaymentMethodSelect", () => ({ PaymentMethodSelect: () => null }));
 
 import { SourcingClient } from "./client";
 
@@ -54,7 +65,7 @@ beforeEach(() => {
   locale = "en";
   permissions = [];
   permissionsLoading = false;
-  queryArgs.length = 0;
+  asked.length = 0;
 });
 afterEach(cleanup);
 
@@ -65,10 +76,9 @@ describe("SCRUM-902 sourcing screen cost gate", () => {
     render(<SourcingClient />);
     expect(text(l)).toBeTruthy();
     expect(screen.getByRole("note").textContent).toBe(text(l));
-    expect(screen.queryByRole("table")).toBeNull();
-    const sourcingQueries = queryArgs.filter((q) => q.name === "sourcingPayables:list" || q.name === "sourcingPayables:listPipeline");
-    expect(sourcingQueries.length).toBeGreaterThan(0);
-    expect(sourcingQueries.every((q) => q.args === "skip")).toBe(true);
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    // The control below shows that these are asked with the permission.
+    expect(asked.filter((name) => LISTS.includes(name))).toEqual([]);
   });
 
   test("the English and Arabic notes differ", () => {
@@ -79,13 +89,13 @@ describe("SCRUM-902 sourcing screen cost gate", () => {
     permissions = ["view:finance", "view:cost_price"];
     render(<SourcingClient />);
     expect(screen.queryByRole("note")).toBeNull();
-    expect(queryArgs.some((q) => q.name === "sourcingPayables:list" && q.args !== "skip")).toBe(true);
+    expect(LISTS.filter((name) => !asked.includes(name))).toEqual([]);
   });
 
   test("while permissions load nothing is queried and the note is not shown yet", () => {
     permissionsLoading = true;
     render(<SourcingClient />);
     expect(screen.queryByRole("note")).toBeNull();
-    expect(queryArgs.filter((q) => q.name.startsWith("sourcingPayables:list")).every((q) => q.args === "skip")).toBe(true);
+    expect(asked.filter((name) => LISTS.includes(name))).toEqual([]);
   });
 });

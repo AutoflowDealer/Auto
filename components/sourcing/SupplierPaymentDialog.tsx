@@ -1,25 +1,43 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { useId } from "react";
+import { mainButton, outlineButton } from "@/components/page-kit/styles";
 import { PaymentMethodSelect, type Translate } from "@/components/payments/PaymentMethodSelect";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useLanguage } from "@/components/providers/LanguageProvider";
+import { WorkDialog } from "@/components/tasks/WorkDialog";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import type { Id } from "@/convex/_generated/dataModel";
-import { formatExactMinorAmount } from "@/lib/moneyDisplay";
 import { SUPPLIER_SETTLEMENT_PILOT_METHODS, type SupplierSettlementPilotMethod } from "@/convex/utils/supplierSettlementContainment";
+import { formatExactMinorAmount, moneyDisplayScale } from "@/lib/moneyDisplay";
+import { cn } from "@/lib/utils";
 
 type SupplierPaymentDetails = {
+  /** What `vehicleDesc` is where it is not a car: a balance from before the system has its title there. */
+  aboutLabel?: string;
   vehicleDesc: string;
   sourcedFromName: string;
   amountDue: number;
   settlementAmountMinor: number | null;
   currency: string;
 };
+type BankOptions = { banks: Array<{ _id: Id<"bankAccounts">; name: string; currency: string }>; truncated: boolean };
 
+const fieldName = "mb-1.5 block font-bold";
+const control = "min-h-11 rounded-xl text-base font-medium md:text-base";
+/** The method list draws its own button, so its size is set from here. */
+const tallList = "[&_button]:h-auto [&_button]:min-h-11 [&_button]:rounded-xl [&_button]:text-base";
+
+/** Why no bank account can be chosen, or null when one can. */
+function bankTrouble(options: BankOptions | undefined, isArabic: boolean): string | null {
+  if (!options) return isArabic ? "جاري تحميل الحسابات المصرفية..." : "Loading bank accounts...";
+  if (options.truncated) return isArabic ? "عدد الحسابات المصرفية أكبر من أن يُعرض هنا." : "Too many active bank accounts to list.";
+  if (options.banks.length > 0) return null;
+  return isArabic ? "لا يوجد حساب مصرفي نشط بهذه العملة." : "No active bank account is available in this currency.";
+}
+
+/** The window that records a payment to a supplier: whom, how much, how, and one button. */
 export function SupplierPaymentDialog({
   payable,
   open,
@@ -28,8 +46,10 @@ export function SupplierPaymentDialog({
   paymentMethod,
   bankAccountId,
   bankOptions,
+  banksFailed,
   taxAmount,
   vatAllowed,
+  problem,
   t,
   onOpenChange,
   onNotesChange,
@@ -44,10 +64,14 @@ export function SupplierPaymentDialog({
   notes: string;
   paymentMethod: SupplierSettlementPilotMethod;
   bankAccountId: Id<"bankAccounts"> | null;
-  bankOptions: { banks: Array<{ _id: Id<"bankAccounts">; name: string; currency: string }>; truncated: boolean } | undefined;
+  bankOptions: BankOptions | undefined;
+  /** Said in place of the bank accounts when they could not be read. */
+  banksFailed?: string | null;
   taxAmount: string;
   /** The server's verdict for this payable (`vatReclassAllowed`); false hides the VAT field. */
   vatAllowed: boolean;
+  /** Why the last press recorded nothing. */
+  problem?: string | null;
   t: Translate;
   onOpenChange: (open: boolean) => void;
   onNotesChange: (notes: string) => void;
@@ -57,88 +81,114 @@ export function SupplierPaymentDialog({
   onConfirm: () => void;
 }>) {
   const { locale } = useLanguage();
+  const id = useId();
+  if (!open || !payable) return null;
+  const { settlementAmountMinor, currency } = payable;
+  const isArabic = locale === "ar";
   // Cash or bank transfer only: a cheque or card payment has no issued-cheque / settlement lifecycle and the server refuses both.
   const bankMethod = paymentMethod === "BANK_TRANSFER";
+  const bankName = isArabic ? "الحساب المصرفي المدفوع منه" : "Bank account paid from";
+  const trouble = banksFailed ?? bankTrouble(bankOptions, isArabic);
+  const isBankChosen = !trouble && Boolean(bankOptions?.banks.some((bank) => bank._id === bankAccountId));
+  const optional = <span className="font-medium text-muted-foreground"> ({t("Optional")})</span>;
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>{t("ConfirmSupplierPayment" as any)}</DialogTitle>
-        </DialogHeader>
-        {payable && (
-          <div className="space-y-4">
-            <div className="rounded-lg bg-muted/50 p-3 text-sm space-y-1">
-              <p><strong>{t("Vehicle" as any)}:</strong> {payable.vehicleDesc}</p>
-              <p><strong>{t("SourceDealer" as any)}:</strong> {payable.sourcedFromName}</p>
-              <p>
-                <strong>{t("Amount" as any)}:</strong>{" "}
-                <span data-testid="supplier-payment-amount" dir="ltr" className="font-semibold text-orange-600">{payable.settlementAmountMinor == null ? "—" : formatExactMinorAmount(payable.settlementAmountMinor, payable.currency)} {payable.currency}</span>
-              </p>
-            </div>
-            <p className="text-sm text-muted-foreground">{t("MarkPaidWarning" as any)}</p>
-            {payable.settlementAmountMinor == null ? (
-              <p role="alert" className="text-sm text-destructive">{t("ServerError_SUPPLIER_AMOUNT_PRECISION")}</p>
-            ) : null}
-            <div className="space-y-1.5">
-              <Label>{t("PaymentMethodLabel" as any)}</Label>
-              <PaymentMethodSelect t={t} methods={SUPPLIER_SETTLEMENT_PILOT_METHODS} value={paymentMethod} onValueChange={onPaymentMethodChange} />
-            </div>
-            {bankMethod ? (
-              <div className="space-y-1.5">
-                <Label>{locale === "ar" ? "الحساب المصرفي المدفوع منه" : "Bank account paid from"}</Label>
-                <Select value={bankAccountId ?? undefined} onValueChange={(value) => onBankAccountChange(value as Id<"bankAccounts">)}>
-                  <SelectTrigger aria-label={locale === "ar" ? "الحساب المصرفي المدفوع منه" : "Bank account paid from"}>
-                    <SelectValue placeholder={locale === "ar" ? "اختر الحساب المصرفي" : "Select a bank account"} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(bankOptions?.banks ?? []).map((bank) => (
-                      <SelectItem key={bank._id} value={bank._id}>{bank.name} · {bank.currency}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {!bankOptions ? <p className="text-sm text-muted-foreground">{locale === "ar" ? "جاري تحميل الحسابات المصرفية..." : "Loading bank accounts..."}</p> : null}
-                {bankOptions?.truncated ? <p className="text-sm text-destructive">{locale === "ar" ? "عدد الحسابات المصرفية أكبر من أن يُعرض هنا." : "Too many active bank accounts to list."}</p> : null}
-                {bankOptions && !bankOptions.truncated && bankOptions.banks.length === 0 ? <p className="text-sm text-destructive">{locale === "ar" ? "لا يوجد حساب مصرفي نشط بهذه العملة." : "No active bank account is available in this currency."}</p> : null}
-              </div>
-            ) : null}
-            {vatAllowed ? (
-              <div className="space-y-1.5">
-                <Label>{t("VatAmount" as any)} ({t("Optional" as any)})</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  max={payable.amountDue}
-                  placeholder="0"
-                  value={taxAmount}
-                  onChange={(event) => onTaxAmountChange(event.target.value)}
-                />
-              </div>
-            ) : (
-              <p className="rounded-lg border bg-muted/50 p-3 text-sm text-muted-foreground" role="note">
-                {t("PayableNoVatReclass" as any)}
-              </p>
+    <WorkDialog
+      title={t("ConfirmSupplierPayment")}
+      about={
+        <dl className="grid gap-1">
+          <div className="flex flex-wrap justify-between gap-x-4">
+            <dt className="text-muted-foreground">{t("SourceDealer")}</dt>
+            <dd className="min-w-0 font-bold"><bdi>{payable.sourcedFromName}</bdi></dd>
+          </div>
+          <div className="flex flex-wrap justify-between gap-x-4">
+            <dt className="text-muted-foreground">{payable.aboutLabel ?? t("Vehicle")}</dt>
+            <dd className="min-w-0 font-bold"><bdi>{payable.vehicleDesc}</bdi></dd>
+          </div>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+            <dt className="text-muted-foreground">{t("Amount")}</dt>
+            <dd className="min-w-0 text-2xl font-extrabold">
+              <span data-testid="supplier-payment-amount" dir="ltr">{settlementAmountMinor == null ? "—" : formatExactMinorAmount(settlementAmountMinor, currency)} {currency}</span>
+            </dd>
+          </div>
+        </dl>
+      }
+      note={t("OrdPayFirst")}
+      onClose={() => !isPaying && onOpenChange(false)}
+    >
+      <fieldset disabled={isPaying} className="grid min-w-0 gap-4">
+        {settlementAmountMinor == null && (
+          <p role="alert" className="font-bold text-(--show-accent-text)">{t("ServerError_SUPPLIER_AMOUNT_PRECISION")}</p>
+        )}
+        <div className={cn("min-w-0", tallList)}>
+          <p className={fieldName}>{t("PaymentMethodLabel")}</p>
+          <PaymentMethodSelect
+            t={t}
+            ariaLabel={t("PaymentMethodLabel")}
+            methods={SUPPLIER_SETTLEMENT_PILOT_METHODS}
+            value={paymentMethod}
+            onValueChange={onPaymentMethodChange}
+          />
+        </div>
+        {bankMethod && (
+          <div className="min-w-0">
+            <p className={fieldName}>{bankName}</p>
+            {!trouble && (
+              <Select value={bankAccountId ?? undefined} onValueChange={(value) => onBankAccountChange(value as Id<"bankAccounts">)}>
+                <SelectTrigger aria-label={bankName} className="h-auto min-h-11 rounded-xl text-base">
+                  <SelectValue placeholder={isArabic ? "اختر الحساب المصرفي" : "Select a bank account"} />
+                </SelectTrigger>
+                <SelectContent>
+                  {(bankOptions?.banks ?? []).map((bank) => (
+                    <SelectItem key={bank._id} value={bank._id} className="min-h-11 text-base">{bank.name} · {bank.currency}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             )}
-            <div className="space-y-1.5">
-              <Label>{t("PaymentNotes" as any)} ({t("Optional" as any)})</Label>
-              <Textarea
-                value={notes}
-                onChange={(event) => onNotesChange(event.target.value)}
-                placeholder={t("PaymentNotesPlaceholder" as any)}
-                rows={2}
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => onOpenChange(false)}>
-                {t("Cancel" as any)}
-              </Button>
-              <Button className="bg-green-600 hover:bg-green-700 text-white" onClick={onConfirm} disabled={isPaying || payable.settlementAmountMinor == null || (bankMethod && (!bankAccountId || !bankOptions || bankOptions.truncated || !bankOptions.banks.some((bank) => bank._id === bankAccountId)))}>
-                {isPaying ? `${t("Processing" as any)}...` : t("ConfirmPayment" as any)}
-              </Button>
-            </div>
+            {trouble && <p role="status" className="font-bold text-(--show-amber-text)">{trouble}</p>}
           </div>
         )}
-      </DialogContent>
-    </Dialog>
+        {vatAllowed ? (
+          <div className="min-w-0">
+            <label htmlFor={`${id}-vat`} className={fieldName}>{t("VatAmount")}{optional}</label>
+            <Input
+              id={`${id}-vat`}
+              type="number"
+              step={10 ** -moneyDisplayScale(currency)}
+              min="0"
+              max={payable.amountDue}
+              placeholder="0"
+              value={taxAmount}
+              onChange={(event) => onTaxAmountChange(event.target.value)}
+              className={cn("h-auto", control)}
+            />
+          </div>
+        ) : (
+          <p role="note" className="text-muted-foreground">{t("PayableNoVatReclass")}</p>
+        )}
+        <div className="min-w-0">
+          <label htmlFor={`${id}-notes`} className={fieldName}>{t("PaymentNotes")}{optional}</label>
+          <Textarea
+            id={`${id}-notes`}
+            value={notes}
+            onChange={(event) => onNotesChange(event.target.value)}
+            placeholder={t("PaymentNotesPlaceholder")}
+            rows={2}
+            className={cn("field-sizing-content", control)}
+          />
+        </div>
+        {problem && <p role="alert" className="font-bold text-(--show-accent-text)">{problem}</p>}
+        <div className="mt-2 flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={isPaying || settlementAmountMinor == null || (bankMethod && !isBankChosen)}
+            className={cn(mainButton, "disabled:opacity-60 max-sm:flex-1")}
+          >
+            {isPaying ? `${t("Processing")}...` : t("ConfirmPayment")}
+          </button>
+          <button type="button" onClick={() => onOpenChange(false)} className={outlineButton}>{t("Cancel")}</button>
+        </div>
+      </fieldset>
+    </WorkDialog>
   );
 }

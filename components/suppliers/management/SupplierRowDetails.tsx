@@ -21,6 +21,17 @@ function SourceLabel({ source }: Readonly<{ source: Context["source"] }>) {
   </div>;
 }
 
+/** Only what the account is for: its car, or the deal, expense or opening record behind it. Nothing when the server named none. */
+export function SupplierRowSources({ context }: Readonly<{ context: Context | undefined }>) {
+  if (!context?.source && !context?.vehicleSource) return null;
+  return (
+    <div className="min-w-0 text-[0.9375rem] font-medium text-muted-foreground">
+      {context.source && <SourceLabel source={context.source} />}
+      {context.vehicleSource && <SourceLabel source={context.vehicleSource} />}
+    </div>
+  );
+}
+
 /** Server chooses the source and href; reactive queries revalidate membership changes. */
 export function SupplierRowDetails({ context }: Readonly<{ context: Context | undefined }>) {
   const translate = useTranslate();

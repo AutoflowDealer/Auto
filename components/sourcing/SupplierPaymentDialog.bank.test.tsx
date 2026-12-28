@@ -5,7 +5,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import type { SupplierSettlementPilotMethod } from "@/convex/utils/supplierSettlementContainment";
 
 let locale: "en" | "ar" = "en";
-vi.mock("@/components/providers/LanguageProvider", () => ({ useLanguage: () => ({ locale }) }));
+vi.mock("@/components/providers/LanguageProvider", () => ({ useLanguage: () => ({ locale, isRtl: locale === "ar", t: (key: string) => key }) }));
 vi.mock("@/components/payments/PaymentMethodSelect", () => ({
   PaymentMethodSelect: ({ value, onValueChange }: { value: string; onValueChange: (value: string) => void }) =>
     <select aria-label="method" value={value} onChange={(event) => onValueChange(event.target.value)}>

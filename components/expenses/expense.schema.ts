@@ -66,11 +66,18 @@ export interface ExpenseProposalValues {
   paymentMethod?: string;
 }
 
+/** Why nothing is sent about an expense that moved on while its window was open: the words for it. */
+export type Moved = "SpendMovedGone" | "SpendMovedChanged" | "SpendMovedUnknown";
+
 export interface ExpenseDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  expense?: Doc<"expenses"> | null;
-  /**
+  /** With the names `expenses.list` adds to it, where the caller has them. */
+  expense?: (Doc<"expenses"> & { vehicleSummary?: string | null; payerName?: string | null }) | null;
+  /** Only the payment of an expense that is not paid yet. Ignored without `expense`. */
+  paying?: boolean;
+  /** Asked at the moment of pressing. An answer means nothing is sent, and says why. */
+  movedSince?: () => Moved | null;  /**
    * Create mode only: fields the assistant proposed, applied once when the form
    * opens. The staff member checks them and saves with the normal button. Ignored
    * when `expense` is given.

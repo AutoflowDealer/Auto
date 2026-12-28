@@ -19,6 +19,7 @@ import { customersStandard } from "./customers";
 import { dashboardStandard } from "./dashboard";
 import { dealsDeskStandard } from "./dealsDesk";
 import { expensesStandard } from "./expenses";
+import { expensesPageStandard } from "./expensesPage";
 import { financeCompaniesStandard } from "./financeCompanies";
 import { leadDeskStandard } from "./leadDesk";
 import { leadsStandard } from "./leads";
@@ -55,6 +56,7 @@ import { shellStandard } from "./shell";
 import { socialDeskStandard } from "./socialDesk";
 import { socialInboxStandard } from "./socialInbox";
 import { socialSmartReplyStandard } from "./socialSmartReply";
+import { sourcingDeskStandard } from "./sourcingDesk";
 import { supplierNavigationStandard } from "./supplierNavigation";
 import { supplierPagesStandard } from "./supplierPages";
 import { suppliersStandard } from "./suppliers";
@@ -105,6 +107,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...settingsSocialStandard,
   ...teamStandard,
   ...expensesStandard,
+  ...expensesPageStandard,
   ...socialInboxStandard,
   ...socialSmartReplyStandard,
   ...notificationsStandard,
@@ -140,6 +143,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...socialDeskStandard,
   ...customerPageStandard,
   ...marketDeskStandard,
+  ...sourcingDeskStandard,
   // Defined in two domains. The one on screen has no standard text, because its
   // Arabic is formal already, so the other domain's text must not take its place.
   ImportCustomersDesc: customersAr.ImportCustomersDesc,
@@ -149,7 +153,8 @@ export const standardArabic: Readonly<Record<string, string>> = {
   Salesperson: salesRecordsAr.Salesperson,
   // 11 to 99 take the accusative (99 يومًا); 100 to 102, 200 to 202 and so on
   // the genitive (100 يوم), which is `_other` in the domain files. Jordanian
-  // says both alike, so the present texts have no `_many` to translate.
+  // says both alike, so the domain files of the texts below have no `_many`. A
+  // domain file that has one is translated in its own file, like sourcingDesk.
   BillPeople_many: "{n} شخصًا",
   BooksTodoCheques_many: "{n} شيكًا موعده خلال أسبوع",
   BooksWaiting_many: "{n} طلبًا ينتظر قرارك",
@@ -179,6 +184,9 @@ export const standardArabic: Readonly<Record<string, string>> = {
   SetSocOwn_many: "{n} نصًا كتبتها أنت",
   SetSocReadySum_many: "{n} ردًا، بالتناوب",
   ShowDays_many: "{n} يومًا",
+  SpendCount_many: "{n} مصروفًا",
+  SpendMonths_many: "{n} شهرًا",
+  SpendWaiting_many: "[{n} مصروفًا] لم يُدفع بعد",
   SupAllChecked_many: "تحققنا من كل الحسابات، وهي {n} حسابًا.",
   SupLateDays_many: "متأخرة {n} يومًا",
   SupLeadLateDays_many: "علينا {amount} متأخرة لـ {name}. [أقدمها متأخرة {n} يومًا.]",

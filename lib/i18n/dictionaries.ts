@@ -18,6 +18,7 @@ import { settingsNetworkEn, settingsNetworkAr } from "./domains/settingsNetwork"
 import { settingsWebsiteEn, settingsWebsiteAr } from "./domains/settingsWebsite";
 import { settingsSocialEn, settingsSocialAr } from "./domains/settingsSocial";
 import { expensesEn, expensesAr } from "./domains/expenses";
+import { expensesPageEn, expensesPageAr } from "./domains/expensesPage";
 import { reportsEn, reportsAr } from "./domains/reports";
 import { chatEn, chatAr } from "./domains/chat";
 import { socialInboxEn, socialInboxAr } from "./domains/socialInbox";
@@ -71,6 +72,7 @@ import { socialDeskEn, socialDeskAr } from "./domains/socialDesk";
 import { customerPageEn, customerPageAr } from "./domains/customerPage";
 import { teamEn, teamAr } from "./domains/team";
 import { marketDeskEn, marketDeskAr } from "./domains/marketDesk";
+import { sourcingDeskEn, sourcingDeskAr } from "./domains/sourcingDesk";
 
 export type Locale = "en" | "ar";
 
@@ -96,6 +98,7 @@ const en = {
   ...settingsSocialEn,
   ...teamEn,
   ...expensesEn,
+  ...expensesPageEn,
   ...reportsEn,
   ...chatEn,
   ...socialInboxEn,
@@ -148,6 +151,7 @@ const en = {
   ...socialDeskEn,
   ...customerPageEn,
   ...marketDeskEn,
+  ...sourcingDeskEn,
 };
 
 /**
@@ -192,6 +196,7 @@ const ar: Record<keyof typeof en, string> = {
   ...settingsSocialAr,
   ...teamAr,
   ...expensesAr,
+  ...expensesPageAr,
   ...reportsAr,
   ...chatAr,
   ...socialInboxAr,
@@ -244,6 +249,7 @@ const ar: Record<keyof typeof en, string> = {
   ...socialDeskAr,
   ...customerPageAr,
   ...marketDeskAr,
+  ...sourcingDeskAr,
 };
 
 export const dictionaries = {

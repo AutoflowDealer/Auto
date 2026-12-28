@@ -890,7 +890,10 @@
         "components/expenses/**",
         "components/suppliers/SupplierSelect.tsx",
         "components/suppliers/useSupplierCreateFlow.ts",
+        "components/tasks/TaskFields.tsx",
+        "components/tasks/WorkDialog.tsx",
         "convex/expenses.ts",
+        "convex/manualJournalCurrency.ts",
         "convex/memberships.ts",
         "convex/orgSettings.ts",
         "convex/organizations.ts",
@@ -941,6 +944,16 @@
           "covers": "interaction",
           "file": "playwright/tests/expenses.spec.ts",
           "testName": "can record a new operational expense"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/expenses/page/ExpenseWindows.test.tsx",
+          "testName": "an expense in the books is reversed with a reason"
+        },
+        {
+          "covers": "access",
+          "file": "components/expenses/page/ExpensesPage.test.tsx",
+          "testName": "each button needs its own permission"
         },
         {
           "covers": "interaction",
@@ -2176,6 +2189,7 @@
         "app/(dashboard)/[orgId]/sourcing/client.tsx",
         "components/sourcing/**",
         "convex/memberships.ts",
+        "convex/orgSettings.ts",
         "convex/organizations.ts",
         "convex/sourcingPayables.ts",
         "convex/supplierCostRecoveries.ts",
@@ -2240,6 +2254,16 @@
           "covers": "interaction",
           "file": "playwright/tests/supplier-identity.spec.ts",
           "testName": "supplier identity survives opening, consignment and payable payment in ar"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/sourcing/orders/OrderWindows.test.tsx",
+          "testName": "a payment sends exactly what it sent before"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/sourcing/orders/OrderWindows.test.tsx",
+          "testName": "a receipt starts with no method, is read over, then sent"
         },
         {
           "covers": "interaction",

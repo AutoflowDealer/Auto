@@ -96,6 +96,9 @@ describe("what is needed now", () => {
     expect(leadOfSupplier()).toContain("We owe them 9,500 JOD.");
     expect(figures()).toContain("9,500 JOD");
     expect(figures()).toContain("1,000 USD");
+    // A block that takes its direction from a Latin amount starts at the left, away from the Arabic text around it.
+    const amounts = [...screen.getByRole("region", { name: "In short" }).querySelectorAll("bdi")];
+    expect(amounts.map((one) => [one.textContent, one.classList.contains("block")])).toEqual([["9,500 JOD", false], ["1,000 USD", false]]);
 
     const days = { dueDate: "2026-12-19", daysOverdue: 3 };
     page.changed(() => accounts([owed("pay-1", 9_500_000, days), owed("pay-2", 100_000, { currency: "USD", ...days })]));
@@ -191,6 +194,55 @@ describe("who may see and pay", () => {
     openSupplier();
     expect(leadOfSupplier()).toContain("What we owe them is in dispute.");
     expect(payButton()).toBeNull();
+  });
+});
+
+describe("reminders and amounts on hold", () => {
+  const remind = (kind: string, id: string, dueDate: string) =>
+    ({ kind, id, currency: "JOD", outstandingMinor: 9_500_000, disputedMinor: 0, dueDate, daysOverdue: 10, status: "ALERTING", step: "OVERDUE_7" });
+  const reminders: Record<string, unknown[]> = {
+    // The account below holds pay-1 and claim-1. It has no row for pay-9.
+    PAYABLE: [remind("PAYABLE", "pay-1", "2026-12-12"), remind("PAYABLE", "pay-9", "2025-11-30")],
+    RECEIVABLE: [remind("RECEIVABLE", "claim-1", "2026-12-12")],
+  };
+  beforeEach(() => {
+    accounts([owed("pay-1", 9_500_000)], [theirs("claim-1", 9_500_000)]);
+    server.answers["supplierStatement:unlinkedAttention"] = () => "NONE";
+    server.answers["supplierStatement:attention"] = ({ kind }) => ({
+      page: reminders[String(kind)] ?? [], complete: true, isDone: true, continueCursor: "", pageStatus: null, splitCursor: null, asOfDate: "2026-12-22",
+    });
+  });
+
+  test("each one names its car as the account above does, without reading the account again", () => {
+    openSupplier();
+    const row = openRow("Reminders and amounts on hold");
+    expect(textOf(row)).toContain("Car: Car of pay-1");
+    expect(linkTo("Car of claim-1", row)).toBe(`/${ORG}/inventory/claim-1`);
+    expect(asked(OPEN_ACCOUNTS)).toHaveLength(1);
+  });
+
+  test("one the account does not hold is left without a car, and its record number is not shown", () => {
+    openSupplier();
+    const row = openRow("Reminders and amounts on hold");
+    expect(within(row).getAllByText("Late, second reminder")).toHaveLength(3);
+    expect(textOf(row)).not.toMatch(/pay-9|We could not find where it came from/);
+  });
+
+  test("when the account cannot be read, the reminders still stand", () => {
+    server.answers[OPEN_ACCOUNTS] = failed;
+    openSupplier();
+    const row = openRow("Reminders and amounts on hold");
+    expect(within(row).getAllByText("Late, second reminder")).toHaveLength(3);
+    expect(textOf(row)).not.toMatch(/pay-1|claim-1/);
+  });
+
+  test("days are written as on the rest of the page, with the year only when it is another one", () => {
+    openSupplier();
+    const said = textOf(openRow("Reminders and amounts on hold"));
+    expect(said).toContain("Due 12 Dec");
+    expect(said).toContain("Due 30 Nov 2025");
+    expect(said).toContain("As of 22 Dec");
+    expect(said).not.toMatch(/\d{4}-\d{2}-\d{2}/);
   });
 });
 
