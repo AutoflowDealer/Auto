@@ -83,6 +83,8 @@ const messages = defineBilingualMessages({
   SupTheirsLate: ["They are late", "هم متأخرين"],
   SupLatePart: ["{amount} of it is late", "منها {amount} متأخرة"],
   SupLateAtLeast: ["At least {amount} of it is late", "منها على الأقل {amount} متأخرة"],
+  // For totals too large to be exact.
+  SupLateNoFigure: ["There is a late or disputed amount in it. We cannot say exactly how much is late.", "فيها مبلغ متأخر أو عليه خلاف. ما بنقدر نقول بالضبط قديش المتأخر."],
   SupDue: ["Due {date}", "موعدها {date}"],
   SupOldest: ["Earliest recorded due day {date}", "أقرب موعد مسجّل {date}"],
   SupInDispute: ["{amount} of it is in dispute", "منها {amount} عليها خلاف"],

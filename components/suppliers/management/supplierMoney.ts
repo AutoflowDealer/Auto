@@ -4,7 +4,7 @@ import type { api } from "@/convex/_generated/api";
 import { formatExactMinorAmount, moneyDisplayLabel, type MoneyLocale } from "@/lib/moneyDisplay";
 
 /**
- * What the two supplier pages say about money. Every amount here is one the server sent, and what the dealership owes is
+ * What the two supplier pages say about money. Every amount comes from the server's own, and what the dealership owes is
  * never set against what it is owed.
  */
 export type BalanceRow = FunctionReturnType<typeof api.supplierBalances.list>["page"][number];
@@ -27,9 +27,13 @@ export function dueDayText(day: string, today: string, locale: MoneyLocale): str
 
 /**
  * What is late for certain and not in dispute. The server's late amount includes what is in dispute, and it does not say
- * how much of it is: at most all of the dispute, so at least the difference is late and can be paid.
+ * how much of it is: at most all of the dispute, so at least the difference is late and can be paid. A total beyond the
+ * safe integers can be rounded, and then there is no difference to go by.
  */
-const lateForCertain = (overdueMinor: number, disputedMinor: number) => Math.max(0, overdueMinor - disputedMinor);
+export const lateWithoutFigure = (overdueMinor: number, disputedMinor: number) =>
+  overdueMinor > 0 && disputedMinor > 0 && !(Number.isSafeInteger(overdueMinor) && Number.isSafeInteger(disputedMinor));
+const lateForCertain = (overdueMinor: number, disputedMinor: number) =>
+  lateWithoutFigure(overdueMinor, disputedMinor) ? 0 : Math.max(0, overdueMinor - disputedMinor);
 export const theyAreLate = (one: BalanceCurrency) => lateForCertain(one.overdueReceivableMinor, one.disputedReceivableMinor) > 0;
 
 /**

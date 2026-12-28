@@ -5,7 +5,7 @@ import { skeletonBar } from "@/components/page-kit/styles";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { supplierHref } from "./shared";
-import { dueDayText, minorText, theyAreLate, whatWeOwe, type BalanceRow } from "./supplierMoney";
+import { dueDayText, lateWithoutFigure, minorText, theyAreLate, whatWeOwe, type BalanceRow } from "./supplierMoney";
 import type { Balances } from "./useSupplierBalances";
 
 const quiet = "text-[0.9375rem] text-muted-foreground";
@@ -21,6 +21,7 @@ function Amounts({ said, account, today }: Readonly<{ said: Wording; account: Ba
     const side = whatWeOwe(one, today);
     const text = (minor: number) => minorText(minor, one.currency, locale);
     const inDispute = (minor: number) => minor > 0 && <p className={amberText}>{interpolate(t("SupInDispute"), { amount: text(minor) })}</p>;
+    const noFigure = (overdue: number, disputed: number) => lateWithoutFigure(overdue, disputed) && <p className={amberText}>{t("SupLateNoFigure")}</p>;
     // With a dispute only the least that is late is known.
     const late = side && side.disputedMinor > 0 ? "SupLateAtLeast" : "SupLatePart";
     return (
@@ -36,6 +37,7 @@ function Amounts({ said, account, today }: Readonly<{ said: Wording; account: Ba
             {side.daysLate !== null && <> · {counted(said, "SupOldestLate", side.daysLate)}</>}
           </p>
         )}
+        {noFigure(one.overduePayableMinor, one.disputedPayableMinor)}
         {inDispute(one.disputedPayableMinor)}
         {one.receivableMinor > 0 && (
           <p>
@@ -43,6 +45,7 @@ function Amounts({ said, account, today }: Readonly<{ said: Wording; account: Ba
             {theyAreLate(one) && <span className={quiet}> · {t("SupTheirsLate")}</span>}
           </p>
         )}
+        {noFigure(one.overdueReceivableMinor, one.disputedReceivableMinor)}
         {inDispute(one.disputedReceivableMinor)}
         {one.oldestDueDate && !side?.daysLate && (
           <p className={quiet}>

@@ -102,6 +102,13 @@ describe("what is needed now", () => {
     expect(leadOfSupplier()).toContain("We owe them 9,500 JOD, 3 days late.");
   });
 
+  test("what they are late with in two currencies is not added", () => {
+    const days = { daysOverdue: 2, dueDate: "2026-12-20" };
+    accounts([], [theirs("claim-1", 500_000, days), theirs("claim-2", 100_000, { currency: "USD", ...days })]);
+    openSupplier();
+    expect(leadOfSupplier()).toContain("They owe us 500 JOD, and it is late.");
+  });
+
   test("at the top, what they owe us and is in dispute is not said to be late", () => {
     const disputed = theirs("claim-1", 3_000_000, { disputedMinor: 3_000_000, daysOverdue: 4, dueDate: "2026-12-18" });
     accounts([], [disputed]);

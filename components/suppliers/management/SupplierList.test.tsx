@@ -128,6 +128,28 @@ describe("the top of the list", () => {
     expect(leadOfList()).toContain("We owe Dahlia 300 JOD that is late. The oldest of it is 3 days late.");
   });
 
+  // 95 cents undisputed beside this dispute add up to a total that is rounded: the difference would be 96 cents.
+  test("a total too large to be exact gives no figure for what is late", () => {
+    const disputed = 9_007_199_254_740_900;
+    const total = disputed + 95;
+    expect(total - disputed).toBe(96);
+    const usd = (more: object) => side({ currency: "USD", ...more });
+    list([named("Bloom"), named("Aroma")], [
+      account("Bloom", [usd({ payableMinor: total, overduePayableMinor: total, disputedPayableMinor: disputed })]),
+      account("Aroma", [usd({ receivableMinor: total, overdueReceivableMinor: total, disputedReceivableMinor: disputed })]),
+      account("Cedar", [usd({ payableMinor: total, overduePayableMinor: total })]),
+    ]);
+    openList();
+    expect(text()).not.toMatch(/At least|0\.96|They are late/);
+    for (const name of ["Bloom", "Aroma"]) {
+      expect(rowOf(name)).toContain("There is a late or disputed amount in it. We cannot say exactly how much is late.");
+      expect(rowOf(name)).toContain("90,071,992,547,409 USD of it is in dispute");
+    }
+    // Without a dispute it is late for certain, whatever the figure.
+    press("We are late");
+    expect(rows()).toEqual(["Cedar"]);
+  });
+
   test("a supplier late in one currency and in dispute in another is shown, and only the other is left out", () => {
     list([named("Bloom")], [account("Bloom", [
       side({ currency: "USD", payableMinor: 90_000, overduePayableMinor: 90_000, oldestDueDate: "2026-12-12" }),
