@@ -18,7 +18,7 @@ import { appendDictation, deviceRecognizer, dictation, type Dictation } from "./
 import { useVoiceNoteRecorder, type RecordedVoiceNote } from "./useVoiceNoteRecorder";
 import { MAX_VOICE_NOTE_BYTES } from "./voiceNote";
 import { closeExpenseAssistant, useExpenseAssistantState } from "./expenseAssistantStore";
-type Entry = { id: number; user: boolean; text: string };
+type Entry = { id: number; user: boolean; text: string; editable: boolean };
 type Pending = {
   kind: "review" | "clarify";
   batch?: true;
@@ -121,8 +121,8 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
   useEffect(() => {
     if (entries.length) current.current?.scrollIntoView?.({ block: "nearest" });
   }, [entries]);
-  function append(user: boolean, value: string) {
-    const entry = { id: ++seq.current, user, text: value };
+  function append(user: boolean, value: string, editable = false) {
+    const entry = { id: ++seq.current, user, text: value, editable };
     setEntries((old) => [...old, entry].slice(-40));
   }
   const voiceError = l(
@@ -296,9 +296,9 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
         );
         return;
       }
-
       if (["chat", "محادثة", "المحادثة"].includes(local) && !activeSurface()) {
         setScreen(false);
+        append(false, l("Back in chat. What can I help with at your dealership?", "رجعنا للمحادثة. شو بدّك أساعدك فيه بالمعرض؟"));
         return;
       }
       if (!activeSurface() && /^(?:go to |روح على |pages$|الصفحات$)/iu.test(message) && navigate(message)) return;
@@ -335,7 +335,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       });
       return;
     }
-    if (!pending && navigate(message)) return;
+    if (!pending && (greet(message) || navigate(message))) return;
     inFlight.current = true;
     setBusy(true);
     try {
@@ -348,13 +348,13 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
           })
         : await send({ orgId, message, ar, listing: listing.current, requestId:sending.current?.id });
       if (!alive.current) return;
-      if (!response) throw Error();
+      if (!response?.text?.trim()) throw Error();
       if (response.kind !== "processing") sending.current = null;
       listing.current = "listing" in response ? response.listing : undefined;
       setCancelOnly(false);
       uncertain.current = false;
       setPending("proposalId" in response ? response : null);
-      append(false, response.text);
+      append(false, response.text, !pending && response.kind === "blocked" && !("proposalId" in response));
     } catch (error) {
       if (alive.current) {
         if (pending && (cancelling || pending.kind === "clarify" || /^(change|edit|عدل|غير)(?: |$)/u.test(words(message)))) {
@@ -398,6 +398,12 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
         box.current?.focus();
       }
     }
+  }
+  function greet(message: string) {
+    if (!/^(?:hi|hello|hey|مرحبا|اهلا|هلا|السلام عليكم)[!.؟]?$/u.test(words(message))) return false;
+    const intro = l("Hi! What would you like to do in AutoFlow? Try one of these.", "أهلاً! شو بدّك تعمل بأوتوفلو؟ جرّب واحد من هالطلبات.");
+    append(false, [intro, ...examples.filter(example => !/\d|١/u.test(example)).slice(0, 2)].join("\n"));
+    return true;
   }
   return { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, setAbove, surface, closePanel, busy, note, current, box, l, allowed, examples, recorder, listening, engine, recording, locked, record, submit };
 }

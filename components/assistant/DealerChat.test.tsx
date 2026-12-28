@@ -43,6 +43,114 @@ function type(message: string) {
   fireEvent.change(field, { target: { value: message } });
   fireEvent.keyDown(field, { key: "Enter" });
 }
+test("both turns remain in the conversation after a follow-up", async () => {
+  api.send.mockResolvedValueOnce({ kind: "done", text: "Today’s tasks" })
+    .mockResolvedValueOnce({ kind: "done", text: "Tomorrow’s tasks" });
+  type("شو عندي مهام اليوم؟");
+  await screen.findByText("Today’s tasks");
+  type("طيب وبكرا؟");
+  await screen.findByText("Tomorrow’s tasks");
+  const log = screen.getByRole("log");
+  expect(log.textContent).toContain("Today’s tasks");
+  expect(log.textContent).toContain("شو عندي مهام اليوم؟");
+  expect(log.textContent).toContain("طيب وبكرا؟");
+  expect(log.textContent).toContain("Tomorrow’s tasks");
+});
+
+test("a blocked list can be edited without sending again or overwriting a draft", async () => {
+  api.send.mockResolvedValueOnce({ kind: "blocked", text: "Check item 2. No items saved." });
+  const request = "Paid 5 fuel cash and spent twenty on repairs";
+  type(request);
+  await screen.findByText("Check item 2. No items saved.");
+  const edit = screen.getByRole("button", { name: "Edit message" });
+  expect(screen.getByRole("log").textContent).toContain("Use digits");
+  const input = screen.getByRole("textbox") as HTMLTextAreaElement;
+  fireEvent.change(input, { target: { value: "Keep this" } });
+  fireEvent.click(edit);
+  expect(input.value).toBe("Keep this");
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Edit message" }));
+  expect(input.value).toBe(request);
+  expect(api.send).toHaveBeenCalledOnce();
+  expect(api.confirm).not.toHaveBeenCalled();
+});
+
+test.each(["مرحبا", "Hello!"])("a greeting %s offers relevant local help without calling a provider", async greeting => {
+  type(greeting);
+  await screen.findByText(/Hi! What would you like/);
+  expect(screen.getByRole("log").textContent).toContain("My tasks");
+  expect(screen.getByRole("log").textContent).not.toContain("Available cars");
+  expect(api.send).not.toHaveBeenCalled();
+  expect(api.confirm).not.toHaveBeenCalled();
+});
+
+test("unrelated messages get visible guidance without financial examples", async () => {
+  api.send.mockResolvedValueOnce({ kind: "blocked", text: "Only AutoFlow requests." });
+  type("Tell me a joke");
+  await screen.findByText("Only AutoFlow requests.");
+  expect(screen.getByRole("log").textContent).toContain("Want to rephrase");
+  expect(screen.getByRole("log").textContent).not.toContain("Use digits");
+});
+
+test.each(["دفعت ٥ بنزين كاش ثم دفعت ١٠ تنظيف كاش", "paid 5 fuel cash then paid 10 cleaning cash"])(
+  "a single recorded list stays editable and cannot confirm itself: %s", async transcript => {
+    stubRecorder(vi.fn());
+    mounted.rerender(<LanguageProvider><DealerChat orgId={"org1" as Id<"organizations">}
+      permissions={["create:expenses"]} voice owner={false} onExpenseForm={api.openExpense} /></LanguageProvider>);
+    api.send.mockResolvedValueOnce({ status: "ready", text: transcript })
+      .mockResolvedValueOnce({ kind: "review", batch: true, proposalId: "list", text: "1. Fuel\n2. Cleaning" });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "service" } });
+    fireEvent.click(screen.getByRole("button", { name: "Record" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    await screen.findByDisplayValue(transcript);
+    expect(api.send).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const confirm = await screen.findByRole("button", { name: "Confirm all" });
+    expect(api.send.mock.calls[1][0].message).toBe(transcript);
+    expect(screen.getByRole("log").textContent).toContain("1. Fuel\n2. Cleaning");
+    expect(confirm.hasAttribute("disabled")).toBe(true);
+    expect(api.confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", {name: "Edit message"})).toBeNull();
+  },
+);
+
+test("empty replies give recovery guidance and preserve the request identity", async () => {
+  api.send.mockResolvedValueOnce({ kind: "done", text: "  " });
+  type("My tasks");
+  await screen.findByText(/couldn’t verify/);
+  type("My tasks");
+  await screen.findByText("Check Call Omar");
+  expect(api.send.mock.calls[1]).toEqual(api.send.mock.calls[0]);
+});
+
+test("resizing keeps the new review visible until a reader scrolls back", async () => {
+  let resize = () => {};
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  api.send.mockResolvedValueOnce({kind:"review", batch:true, proposalId:"list", text:"1. Fuel · 2026-12-27"});
+  type("paid five fuel cash");
+  const date = await screen.findByText("2026-12-27");
+  expect(date.getAttribute("dir")).toBe("ltr");
+  const log = screen.getByRole("log");
+  const latest = log.lastElementChild!;
+  Object.defineProperty(latest, "offsetTop", { value: 430 });
+  resize();
+  expect(log.scrollTop).toBe(430);
+  log.scrollTop = 30;
+  resize();
+  expect(log.scrollTop).toBe(30);
+});
+
+test("leaving page controls acknowledges the return to chat", async () => {
+  type("screen");
+  type("chat");
+  await screen.findByText(/Back in chat/);
+  expect(api.send).not.toHaveBeenCalled();
+});
+
 test.each(["Financial review", "كشف الحساب"])("authorization changes clear private chat content %s", async text => {
   api.send.mockResolvedValueOnce({kind:"review", text, proposalId:"private"});
   type("pending expense 35 fuel");

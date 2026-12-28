@@ -9,7 +9,7 @@ import { resolveDealNumber } from "../../utils/dealNumber";
 import { activeEmployee, words } from "./assistantScope";
 import { dealershipToday } from "./expenseProposalRequest";
 import { isAiDraftEnabledForOrg } from "./settings";
-import { billDescription, clauses, parseItem, type Item } from "./dealerBatchInput";
+import { billDescription, clauses, isSpokenExpense, parseItem, spokenExpense, type Item } from "./dealerBatchInput";
 
 type Org = Id<"organizations">;
 type Step = { line: string; facts: unknown; execute?: (key: string) => Promise<unknown> };
@@ -162,9 +162,14 @@ export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, a
   const today = await dealershipToday(ctx, orgId, row?.requestedAt ?? Date.now());
   const items: Item[] = [];
   const seen = new Set<string>();
-  for (const [i, part] of parts.entries()) {
+  // Preserve the original request for replay. Only expand words for cash or
+  // unpaid expense lists: named targets can contain another apparent operation.
+  const inputs = parts.map(spokenExpense);
+  const spoken = inputs.some((part, index) => part !== parts[index]);
+  for (const [i, part] of inputs.entries()) {
     const item = parseItem(part, currency, today);
-    if (!item) return failed(ar, parts.length, i+1);
+    if (!item || (spoken && !isSpokenExpense(part, item)))
+      return failed(ar, parts.length, i+1);
     // Without distinct bill references, a change in payment state or bank
     // alone cannot establish that two expenses are different purchases.
     const duplicateKey = item.type === "pending" || item.type === "paid"
@@ -191,7 +196,7 @@ export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, a
     const day = previous.conversation?.businessDay;
     if (!day) return failed(ar, parts.length);
     if (!keys.has(day)) {
-      const parsed = parts.map(part => parseItem(part, currency, day));
+      const parsed = inputs.map(part => parseItem(part, currency, day));
       keys.set(day, parsed.every((x): x is Item => x !== null) ? identity(parsed) : "");
     }
     if (previous.message === canonical || previous.conversation?.batchKey === key ||

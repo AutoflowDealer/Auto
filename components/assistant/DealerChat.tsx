@@ -1,4 +1,5 @@
 "use client";
+import { useLayoutEffect, useRef } from "react";
 import { useDealerChat } from "./useDealerChat";
 import { useDealerVoice } from "./useDealerVoice";
 
@@ -14,7 +15,6 @@ import { cn } from "@/lib/utils";
 
 import { formatElapsed } from "./voiceNote";
 
-type Entry = { id: number; user: boolean; text: string };
 interface Props {
   orgId: Id<"organizations">;
   permissions: readonly string[];
@@ -27,6 +27,17 @@ export function DealerChat(props: Readonly<Props>) {
   // transcripts and pending reviews. Ignore ordering-only permission refreshes.
   const scope = JSON.stringify([props.orgId, props.owner, [...props.permissions].sort((a, b) => a.localeCompare(b, "en"))]);
   return <ChatSession key={scope} {...props} />;
+}
+
+// Keep each date together in a narrow RTL review, including when it follows a Latin currency code.
+function ReplyText({ text }: Readonly<{ text: string }>) {
+  const parts = [];
+  let start = 0;
+  for (const match of text.matchAll(/\b\d{4}-\d\d-\d\d\b/gu)) {
+    parts.push(text.slice(start, match.index), <span dir="ltr" className="whitespace-nowrap" key={match.index}>{match[0]}</span>);
+    start = match.index + match[0].length;
+  }
+  return <bdi dir="auto">{parts}{text.slice(start)}</bdi>;
 }
 
 function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readonly<Props>) {
@@ -47,8 +58,27 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
           : pending
             ? l("Reply with the missing detail", "اكتب المعلومة الناقصة")
             : l("What do you need to do?", "شو بدك تعمل؟");
-  const prior = entries.slice(0, -2);
-  const last = entries.slice(-2);
+  const log = useRef<HTMLDivElement>(null);
+  const last = entries.at(-1);
+  const previous = entries.at(-2);
+  const correction = !screen && !pending && last?.editable && previous?.user ? previous.text : null;
+  useLayoutEffect(() => {
+    const pane = log.current;
+    const newest = pane?.lastElementChild;
+    if (!pane || !(newest instanceof HTMLElement)) return;
+    // Start long reviews at item one. Reflow can move that item below the
+    // composer. Follow it until the reader scrolls away.
+    pane.scrollTop = newest.offsetTop;
+    let pinned = pane.scrollTop;
+    const sizes = new ResizeObserver(() => {
+      if (Math.abs(pane.scrollTop - pinned) > 1) return;
+      pane.scrollTop = newest.offsetTop;
+      pinned = pane.scrollTop;
+    });
+    sizes.observe(pane);
+    sizes.observe(newest);
+    return () => sizes.disconnect();
+  }, [last?.id, busy, screen]);
   const confirming =
     approving &&
     (pending?.batch ? ["confirm all", "اعتمد الكل", "تأكيد الكل", "اعتمد الجميع"] : screen ? ["confirm", "اعتمد"] : ["confirm", "اعتمد", "تأكيد", "تاكيد"]).includes(text.trim().toLowerCase());
@@ -56,16 +86,34 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
   const suggested = examples
     .filter((ex) => !/[01١]/u.test(ex) && ex !== l("Pages", "الصفحات") && ex !== l("Screen", "الشاشة"))
     .slice(0, 3);
-  const line = (entry: Entry) => (
+  const line = (entry: (typeof entries)[number]) => (
     <div
       key={entry.id}
       className={cn(
-        "whitespace-pre-wrap [overflow-wrap:anywhere]",
-        entry.user ? "text-[0.9375rem] text-muted-foreground" : "font-semibold",
+        "w-fit max-w-full whitespace-pre-wrap rounded-2xl px-3 py-2 text-[0.9375rem] [overflow-wrap:anywhere]",
+        entry.user ? "ms-auto rounded-ee-sm bg-(--show-button) text-white" : "me-auto rounded-es-sm bg-(--show-page)",
       )}
     >
-      {entry.user && <span className="me-2 font-bold">{l("You", "إنت")}</span>}
-      <bdi dir="auto">{entry.text}</bdi>
+      <span className="sr-only">{entry.user ? l("You", "إنت") : t("ExpenseAssistantOpen")} </span>
+      {entry.user ? <bdi dir="auto">{entry.text}</bdi> : <ReplyText text={entry.text} />}
+      {entry === last && correction && (
+        <div className="mt-2 space-y-2 border-t pt-2">
+          {allowed("create:expenses") && /\b(?:paid|expenses?|spent|fuel)\b|مصروف|مصاريف|دفعت|صرف|بنزين/iu.test(correction) ? (
+            <p className="text-sm text-muted-foreground">
+              {l("Use digits for amounts. Include how you paid for each item. For example, “paid 5 fuel cash then paid 10 cleaning cash”.",
+                "اكتب المبالغ بالأرقام وحدّد كيف دفعت كل بند. مثلاً «دفعت ٥ بنزين كاش ثم دفعت ١٠ تنظيف كاش».")}
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {l("Want to rephrase that? You can also try", "بدّك تصيغها بطريقة ثانية؟ ممكن كمان تجرّب")} «{suggested[0]}»
+            </p>
+          )}
+          <button type="button" className={cn(outlineButton, "px-3 text-sm")} disabled={locked || !!text}
+            onClick={() => { setText(correction); box.current?.focus(); }}>
+            {l("Edit message", "عدّل الرسالة")}
+          </button>
+        </div>
+      )}
     </div>
   );
   function voiceHint() {
@@ -107,14 +155,6 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
           </DialogDescription>
         </header>
       )}
-      {!!prior.length && !screen && (
-        <details key={prior.length}>
-          <summary className="min-h-11 cursor-pointer py-2 text-[0.9375rem] font-bold text-muted-foreground">
-            {l("Earlier messages", "الرسائل السابقة")}
-          </summary>
-          <div className="space-y-3 border-b pb-4">{prior.map(line)}</div>
-        </details>
-      )}
       <div
         ref={current}
         className={cn(
@@ -122,15 +162,16 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
           screen ? "space-y-2 p-2.5 text-sm" : "space-y-3 p-4 sm:rounded-[22px] sm:p-5",
         )}
       >
-        <div aria-live="polite" role="log" className="space-y-2 empty:hidden">
-          {approving && (
-            <p className="text-sm font-bold text-(--show-accent-text)">
-              {l("Check before confirming", "راجع قبل ما تعتمد")}
-            </p>
-          )}
-          {(screen ? last.slice(-1) : last).map(line)}
+        <div ref={log} aria-live="polite" role="log" tabIndex={entries.length ? 0 : undefined} aria-label={l("Conversation", "المحادثة")}
+          className="relative max-h-[42dvh] space-y-3 overflow-y-auto overscroll-contain pe-1 [overflow-anchor:none] empty:hidden">
+          {(screen ? entries.slice(-1) : entries).map(line)}
           {busy && <p role="status">{l("Working…", "لحظة…")}</p>}
         </div>
+        {approving && (
+          <p className="text-sm font-bold text-(--show-accent-text)">
+            {l("Check the latest reply before confirming", "راجع آخر رد قبل ما تعتمد")}
+          </p>
+        )}
         {!entries.length && (
           <label htmlFor="assistant-message" className="block text-xl font-extrabold">
             {hint}

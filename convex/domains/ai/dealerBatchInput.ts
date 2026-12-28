@@ -38,6 +38,48 @@ const info = /^(?:show deal|deal info|deal status|status of deal|معلومات 
 // Route every explicit payment and receipt through the same review and
 // replay lookup, even when a request contains just one operation.
 const movement = /^(?:سجل |اضف )?(?:(paid|spent|صرف|صرفت|دفعت|دفعنا)|(receipt|received?|collect(?:ed)?|قبض|استلمت)) /u;
+const unpaid = /^(?:سجل |اضف )?(?:pending expense|unpaid expense|مصروف معلق|مصروف غير مدفوع) /u;
+
+// Only a whole token immediately after an explicit expense verb. No searching
+// for numbers in descriptions, bank names, dates or receivable titles.
+const spokenAmounts = new Map<string, number>([
+  ["one", 1], ["واحد", 1], ["two", 2], ["اثنين", 2], ["ثنين", 2],
+  ["three", 3], ["ثلاثة", 3], ["ثلاثه", 3], ["ثلاث", 3],
+  ["four", 4], ["اربعة", 4], ["اربعه", 4], ["اربع", 4],
+  ["five", 5], ["خمسة", 5], ["خمسه", 5],
+  ["six", 6], ["ستة", 6], ["سته", 6],
+  ["seven", 7], ["سبعة", 7], ["سبعه", 7],
+  ["eight", 8], ["ثمانية", 8], ["ثمانيه", 8], ["ثمان", 8],
+  ["nine", 9], ["تسعة", 9], ["تسعه", 9],
+  ["ten", 10], ["عشرة", 10], ["عشره", 10],
+  ["eleven", 11], ["twelve", 12], ["thirteen", 13], ["fourteen", 14], ["fifteen", 15],
+  ["sixteen", 16], ["seventeen", 17], ["eighteen", 18], ["nineteen", 19],
+  ["twenty", 20], ["عشرين", 20], ["thirty", 30], ["ثلاثين", 30],
+  ["forty", 40], ["اربعين", 40], ["fifty", 50], ["خمسين", 50],
+  ["sixty", 60], ["ستين", 60], ["seventy", 70], ["سبعين", 70],
+  ["eighty", 80], ["ثمانين", 80], ["ninety", 90], ["تسعين", 90],
+]);
+// words() removes vowel marks. عُشر دينار is a fraction, never ten dinars.
+const beforePluralDinars = new Map([["خمس", 5], ["ست", 6], ["سبع", 7], ["تسع", 9], ["عشر", 10]]);
+
+function explicitExpensePrefix(part: string) {
+  const action = movement.exec(part);
+  return action?.[1] ? action[0] : unpaid.exec(part)?.[0];
+}
+
+export function isSpokenExpense(part: string, item: Item): boolean {
+  if (!explicitExpensePrefix(part)) return false;
+  return item.type === "pending" || (item.type === "paid" && item.method === "CASH");
+}
+
+export function spokenExpense(part: string): string {
+  const prefix = explicitExpensePrefix(part);
+  if (!prefix) return part;
+  const rest = part.slice(prefix.length);
+  const [word, currency] = rest.split(" ", 2);
+  const amount = spokenAmounts.get(word) ?? (currency === "دنانير" ? beforePluralDinars.get(word) : undefined);
+  return amount === undefined ? part : prefix + amount + rest.slice(word.length);
+}
 
 // Split only explicit separators and connectors followed by an operation.
 // A failure to parse even one clause rejects the whole request.

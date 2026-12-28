@@ -46,6 +46,66 @@ async function setup() {
   return { t, roleId, send, review, expenses, net, debt, d };
 }
 
+test("spoken expenses share a numeric review, explicit confirmation and one receipt", async () => {
+  const { review, send, expenses, net } = await setup();
+  const spoken = "دفعت خمسة بنزين كاش ثم دفعت عشر دنانير تنظيف كاش ثم مصروف معلق عشرين صيانة";
+  const { reply, confirm } = await review(spoken);
+  for (const amount of [5, 10, 20]) expect(reply.text).toContain(" · " + amount + " JOD");
+  const numeric = "دفعت ٥ بنزين كاش ثم دفعت ١٠ تنظيف كاش ثم مصروف معلق ٢٠ صيانة";
+  expect(await send(numeric)).toEqual(reply);
+  expect((await confirm("confirm")).kind).toBe("review");
+  expect(await expenses()).toHaveLength(0);
+  const receipt = await confirm();
+  expect(receipt.kind).toBe("done");
+  expect(await confirm()).toEqual(receipt);
+  expect(await send("paid five fuel cash then paid ten cleaning cash then pending expense twenty maintenance")).toEqual(receipt);
+  expect(await send(numeric)).toEqual(receipt);
+  expect((await expenses()).map(e => e.amount).sort((a,b) => a-b)).toEqual([5,10,20]);
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("spoken expense review preserves request binding, cancellation and permission rechecks", async () => {
+  const { review, t, roleId, d, expenses, net } = await setup();
+  const employee = t.withIdentity({ subject: d.subject });
+  const args = { orgId:d.orgId, ar:false, requestId:crypto.randomUUID(), message:"paid ten cleaning cash" };
+  const reply = await employee.action(api.dealerAssistant.send, args);
+  if (reply.kind !== "review") throw Error(reply.text);
+  expect(await employee.action(api.dealerAssistant.send, args)).toEqual(reply);
+  const numeric = { ...args, message: "paid 10 cleaning cash" };
+  expect((await employee.action(api.dealerAssistant.send, numeric)).kind).toBe("blocked");
+  expect(await employee.action(api.dealerAssistant.send, { ...numeric, requestId:crypto.randomUUID() })).toEqual(reply);
+  const cancel = { orgId:d.orgId, proposalId:reply.proposalId, command:"cancel" };
+  expect((await employee.mutation(api.dealerAssistant.confirm, cancel)).kind).toBe("cancelled");
+  const { confirm } = await review("paid five fuel cash and paid ten cleaning cash");
+  await t.run(ctx => ctx.db.patch(roleId, { permissions:["view:expenses"] }));
+  await expect(confirm()).rejects.toThrow();
+  expect(await expenses()).toHaveLength(0);
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("a fraction, mixed denomination, ambiguous name or unsupported clause blocks the whole spoken list", async () => {
+  const { send, t, expenses, net } = await setup();
+  for (const clause of [
+    "دفعت عُشر دينار تنظيف كاش", "دفعت خُمس دينار تنظيف كاش", "دفعت سُبع دينار تنظيف كاش",
+    "دفعت تُسع دينار تنظيف كاش", "دفعت عشر تنظيف كاش", "paid twenty five cleaning cash",
+    "paid ten and a half cleaning cash", "paid five 6 cleaning cash", "paid five USD cleaning cash",
+    "paid zero cleaning cash", "paid ten cleaning", "paid five cleaning card Alpha and five fuel",
+    "paid 5 cleaning card Alpha and five fuel", "receive ten for Installment 7 cash", "write a poem", "5 fuel",
+  ]) expect((await send("paid nine rent cash then " + clause)).kind, clause).toBe("blocked");
+  expect(await expenses()).toHaveLength(0);
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("ambiguous Arabic amounts need the plural currency, with no duplicate bill across spellings", async () => {
+  const { review, send, expenses, net } = await setup();
+  const { reply } = await review("دفعت خمس دنانير بنزين كاش ثم دفعت سبع دنانير تنظيف كاش ثم دفعت تسع دنانير صيانة كاش");
+  expect(await send("دفعت ٥ بنزين كاش ثم دفعت ٧ تنظيف كاش ثم دفعت ٩ صيانة كاش")).toEqual(reply);
+  expect((await send("paid five fuel cash then paid 5 petrol cash")).kind).toBe("blocked");
+  expect(await expenses()).toHaveLength(0);
+  expect(net.anthropic).toHaveLength(0);
+});
+
 test("three reviewed items, one explicit confirmation, exact retry and repeat submission", async () => {
   const { review, send, expenses, net } = await setup();
   const { reply, confirm } = await review(triple);
