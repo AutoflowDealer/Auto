@@ -20,7 +20,8 @@ const SETTLE_TIMEOUT_MS = 10_000;
 const SAVED_LANGUAGE_WAIT_MS = 5_000;
 /** With less than this left, a page that works could not show the language in time either. */
 const LEAST_TIME_MS = 2_000;
-export const LANGUAGE_SWITCH_TIMEOUT_MS = 25_000;
+/** Room for every step to take all of its own time: with this much, only the app can make the switch fail. */
+export const LANGUAGE_SWITCH_TIMEOUT_MS = 2 * SETTLE_TIMEOUT_MS + 2 * PRESS_TIMEOUT_MS;
 
 /** The app was asked for a language and did not show it: a fault of the app, not of the harness. */
 export class LanguageNotAppliedError extends Error {
@@ -54,8 +55,8 @@ export async function chooseFromLanguageMenu(page: Page, name: string, timeLeft 
 type ShownLanguage = {
   code: string;
   busy: boolean;
-  /** The button shows AR while the page has another language saved. */
-  otherSaved: boolean;
+  /** The other language that the page has saved while the button shows AR. */
+  otherSaved: "" | "en" | "standard";
   menu: boolean;
   lang: string;
   dir: string;
@@ -66,18 +67,21 @@ type ShownLanguage = {
 function readLanguage(button: Element, jordanianText: string): ShownLanguage {
   const page = button.ownerDocument;
   const code = (button.textContent ?? "").trim().toUpperCase();
-  let otherSaved = false;
+  const menu = button.getAttribute("aria-haspopup") === "menu";
+  let otherSaved: ShownLanguage["otherSaved"] = "";
   try {
     const saved = page.defaultView?.localStorage;
-    otherSaved = saved?.getItem("autoflow-locale") === "en" || saved?.getItem("autoflow-arabic") === "standard";
+    // The one-press build does not know the second key: a newer build may have left it.
+    if (menu && saved?.getItem("autoflow-arabic") === "standard") otherSaved = "standard";
+    if (saved?.getItem("autoflow-locale") === "en") otherSaved = "en";
   } catch {
     // The browser refuses the page its storage: nothing is saved, and the app works without it.
   }
   return {
     code,
     busy: button.getAttribute("aria-busy") === "true",
-    otherSaved: code === "AR" && otherSaved,
-    menu: button.getAttribute("aria-haspopup") === "menu",
+    otherSaved: code === "AR" ? otherSaved : "",
+    menu,
     lang: page.documentElement.lang,
     dir: page.documentElement.dir,
     jordanianText: Array.from(page.querySelectorAll("input")).some(
@@ -116,11 +120,26 @@ const showsJordanian = ({ code, busy, otherSaved, lang, dir, jordanianText }: Sh
 
 /**
  * Puts the page in Jordanian Arabic, whichever language it shows now. Returns only once the button, the document and a
- * text of the page all show it, and gives up within `timeout`.
+ * text of the page all show it, and gives up within `timeout`. A step that fails after `timeout` left it less than its
+ * own time says nothing about the app, so that is not a LanguageNotAppliedError.
  */
 export async function switchToJordanianArabic(page: Page, timeout = LANGUAGE_SWITCH_TIMEOUT_MS): Promise<void> {
+  const lastStep = { cutShort: false };
+  try {
+    await switchWithin(page, timeout, lastStep);
+  } catch (error) {
+    if (!lastStep.cutShort || !(error instanceof LanguageNotAppliedError)) throw error;
+    throw new Error(`The time for the language switch ran out. ${error.message}`, { cause: error });
+  }
+}
+
+async function switchWithin(page: Page, timeout: number, lastStep: { cutShort: boolean }): Promise<void> {
   const end = performance.now() + timeout;
-  const atMost = (wanted: number) => Math.max(1, Math.min(wanted, end - performance.now()));
+  const atMost = (wanted: number) => {
+    const left = end - performance.now();
+    lastStep.cutShort = left < wanted;
+    return Math.max(1, Math.min(wanted, left));
+  };
   const pressTime = () => atMost(PRESS_TIMEOUT_MS);
   const needTime = () => {
     if (end - performance.now() < LEAST_TIME_MS) throw new Error("Too little time is left to switch the language");
@@ -139,8 +158,8 @@ export async function switchToJordanianArabic(page: Page, timeout = LANGUAGE_SWI
     throw new Error(`The language control shows an unknown language: ${before.code}`);
   }
 
-  // The one-press button would leave Arabic, so with that one an AR that hides another saved language only fails below.
-  if (before.code !== JORDANIAN.code || (before.menu && before.otherSaved)) {
+  // AR with English saved is a page that ignores what it saved. It is left alone, and fails below.
+  if (before.code !== JORDANIAN.code || before.otherSaved === "standard") {
     needTime();
     if (before.menu) await chooseFromLanguageMenu(page, JORDANIAN.name, pressTime);
     else await press(languageControl(page), "The language button", pressTime());

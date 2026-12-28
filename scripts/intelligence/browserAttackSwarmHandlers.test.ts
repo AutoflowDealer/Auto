@@ -859,10 +859,8 @@ describe("SCRUM-350 initial browser attack handlers", () => {
   });
 
   it.each(["one-press", "menu", "named-menu"] as const)("accepts a page already in Arabic without a press (%s)", async (build) => {
-    const fixture = makeBrowserFixture(defaultScenario({ languageButton: { build, code: "AR" } }));
-
+    const fixture = makeBrowserFixture(defaultScenario({ languageButton: { build, code: "AR", leftoverStandard: true } }));
     const evidence = await handlerFor("RTL_PARITY")(executionContext("RTL_PARITY"));
-
     expect(evidence.oracle.passed).toBe(true);
     expect(fixture.language.button.click).not.toHaveBeenCalled();
   });
@@ -890,12 +888,14 @@ describe("SCRUM-350 initial browser attack handlers", () => {
   });
 
   it.each([
-    [5_000, { busyLooks: Infinity }, "passed: false"], [5_000, { pressTakesMs: 3_000, fault: "menu stays closed" }, "passed: false"],
-    [30_000, { code: "فصحى", savedLateLooks: Infinity }, "passed: true"], [1_500, {}, "Error: Too little time"],
-  ] as const)("ends the language switch in 6 s, with %i ms for the attack and %j, as %s", async (left, button, result) => {
+    [30_000, 9_000, { pressTakesMs: 3_500, fault: "menu stays closed" }, "passed: false"], [1_500, 200, {}, "Error: Too little time"],
+    [5_000, 5_200, { pressTakesMs: 3_500, fault: "menu stays closed" }, "Error: The time for the language switch ran out"],
+    [5_000, 5_200, { pressTakesMs: 3_500, fault: "choice does nothing" }, "Error: The time for the language switch ran out"],
+    [30_000, 6_000, { code: "فصحى", savedLateLooks: Infinity }, "passed: true"], [30_000, 16_000, { savedLateLooks: Infinity }, "passed: false"],
+  ] as const)("with %i ms for the attack, ends the language switch in %i ms, with %j, as %s", async (left, within, button, result) => {
     makeBrowserFixture(defaultScenario({ languageButton: { build: "named-menu", ...button } }));
     const { mission, ...context } = executionContext("RTL_PARITY");
-    const run = withFastClock(6_000, () => handlerFor("RTL_PARITY")({ ...context, mission: { ...mission, timeoutMs: left + 15_000 } }));
+    const run = withFastClock(within, () => handlerFor("RTL_PARITY")({ ...context, mission: { ...mission, timeoutMs: left + 15_000 } }));
     expect(await run.then(({ oracle }) => `passed: ${oracle.passed}`, String)).toContain(result);
   });
 

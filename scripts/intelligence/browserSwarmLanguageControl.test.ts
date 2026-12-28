@@ -66,10 +66,13 @@ describe("switchToJordanianArabic", () => {
     expect(await failureOf(page)).toBeInstanceOf(LanguageNotAppliedError);
   });
 
-  it("gives up within the time it is given", async () => {
+  it("gives up within the time it is given, and does not blame the app for that", async () => {
     const { page } = pageWith({ build: "named-menu", code: STANDARD.code, fault: "button goes after the choice" });
 
-    expect(await failureOf(page, 3_000, 3_200)).toBeInstanceOf(LanguageNotAppliedError);
+    const failure = await failureOf(page, 3_000, 3_200);
+
+    expect(failure).not.toBeInstanceOf(LanguageNotAppliedError);
+    expect(String(failure)).toMatch(/time for the language switch ran out/);
   });
 
   it("passes on an error of the browser as it is", async () => {

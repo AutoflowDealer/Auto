@@ -13,6 +13,8 @@ export type LanguageButton = {
   /** For this many looks the button shows AR and is not busy, while the saved language is not applied yet. With Infinity
    *  it never is, as when the texts of Standard Arabic failed to load. */
   savedLateLooks?: number;
+  /** A newer build has left "standard" in the storage of the one-press build, which does not read it. */
+  leftoverStandard?: boolean;
   /** The browser refuses the page its storage. */
   noStorage?: boolean;
   /** A press on the button ends only after this time. */
@@ -85,7 +87,8 @@ export function makeLanguageControl(options: LanguageButton = {}, document: Fake
   const saved = new Map<string, string>();
   const save = () => {
     saved.set("autoflow-locale", code === "EN" ? "en" : "ar");
-    saved.set("autoflow-arabic", code === STANDARD.code ? "standard" : "jordanian");
+    if (build !== "one-press") saved.set("autoflow-arabic", code === STANDARD.code ? "standard" : "jordanian");
+    else if (options.leftoverStandard) saved.set("autoflow-arabic", "standard");
   };
   // A busy button has no saved language beside it here, as in a browser that keeps none. Only aria-busy tells then.
   if (busyLooks === 0) save();
