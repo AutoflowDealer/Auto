@@ -3,19 +3,29 @@ import { describe, expect, it } from "vitest";
 import { JORDANIAN, LanguageNotAppliedError, STANDARD, switchToJordanianArabic } from "../../playwright/fixtures/languageEither";
 import { documentIn, makeLanguageControl, withFastClock, type LanguageButton } from "./browserSwarmLanguageControlFixture";
 
-/** The helper gives up after 10 s of waiting for the button; one poll more is allowed for. */
-const GIVES_UP_WITHIN_MS = 10_100;
+/** The helper gives up after 10 s of waiting for the button; two polls more are allowed for. */
+const GIVES_UP_WITHIN_MS = 10_200;
 
-/** A page that has nothing but the language button. */
+/** A page that has nothing but the language button and one text. */
 function pageWith(options: LanguageButton) {
   const document = documentIn(options);
   const language = makeLanguageControl(options, document);
   const page = {
     getByTestId: language.byTestId,
     getByRole: (role: string, { name }: { name: string | RegExp }) =>
-      role === "button" ? language.byName(name as RegExp) : { click: () => language.choose(String(name)) },
+      role === "button"
+        ? language.byName(name as RegExp)
+        : { click: (limit?: { timeout?: number }) => language.choose(String(name), limit) },
   } as unknown as Page;
   return { page, language, document };
+}
+
+/** What the switch ends with on the fast clock: the error, or undefined. */
+function failureOf(page: Page, timeout?: number, within = GIVES_UP_WITHIN_MS): Promise<unknown> {
+  return withFastClock(within, () => switchToJordanianArabic(page, timeout)).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
 }
 
 describe("switchToJordanianArabic", () => {
@@ -28,19 +38,13 @@ describe("switchToJordanianArabic", () => {
     expect(document).toEqual({ lang: "ar", dir: "rtl" });
   });
 
-  it("does not take the AR of a button that is still loading Standard Arabic for Jordanian Arabic", async () => {
-    const { page, language } = pageWith({ build: "named-menu", code: STANDARD.code, busyLooks: 5 });
-
-    await switchToJordanianArabic(page);
-
-    expect(language.choose.mock.calls).toEqual([[JORDANIAN.name]]);
-    expect(await language.button.textContent()).toBe(JORDANIAN.code);
-  });
-
   it("fails when the button never finishes loading", async () => {
     const { page, language } = pageWith({ build: "named-menu", code: STANDARD.code, busyLooks: Infinity });
 
-    await expect(withFastClock(GIVES_UP_WITHIN_MS, () => switchToJordanianArabic(page))).rejects.toThrow(/never finished loading/);
+    const failure = await failureOf(page);
+
+    expect(failure).toBeInstanceOf(LanguageNotAppliedError);
+    expect(String(failure)).toMatch(/never finished loading/);
     expect(language.button.click).not.toHaveBeenCalled();
   });
 
@@ -48,7 +52,7 @@ describe("switchToJordanianArabic", () => {
   it("fails when the Jordanian choice changes nothing", async () => {
     const { page, language, document } = pageWith({ build: "named-menu", code: STANDARD.code, fault: "choice does nothing" });
 
-    const failure = await withFastClock(GIVES_UP_WITHIN_MS, () => switchToJordanianArabic(page)).catch((error: unknown) => error);
+    const failure = await failureOf(page);
 
     expect(failure).toBeInstanceOf(LanguageNotAppliedError);
     expect(String(failure)).toContain(`still shows ${STANDARD.code}`);
@@ -59,7 +63,23 @@ describe("switchToJordanianArabic", () => {
   it("fails when one press on today's button changes nothing", async () => {
     const { page } = pageWith({ build: "one-press", code: "EN", fault: "press does nothing" });
 
-    await expect(withFastClock(GIVES_UP_WITHIN_MS, () => switchToJordanianArabic(page))).rejects.toThrow(LanguageNotAppliedError);
+    expect(await failureOf(page)).toBeInstanceOf(LanguageNotAppliedError);
+  });
+
+  it("gives up within the time it is given", async () => {
+    const { page } = pageWith({ build: "named-menu", code: STANDARD.code, fault: "button goes after the choice" });
+
+    expect(await failureOf(page, 3_000, 3_200)).toBeInstanceOf(LanguageNotAppliedError);
+  });
+
+  it("passes on an error of the browser as it is", async () => {
+    const { page, language } = pageWith({ build: "named-menu", code: "EN" });
+    language.button.evaluate.mockRejectedValue(new Error("Target page, context or browser has been closed"));
+
+    const failure = await failureOf(page);
+
+    expect(failure).not.toBeInstanceOf(LanguageNotAppliedError);
+    expect(String(failure)).toMatch(/has been closed/);
   });
 
   it("stops at a menu button that shows an unknown language, and opens nothing", async () => {
@@ -73,7 +93,10 @@ describe("switchToJordanianArabic", () => {
   it("does not find a one-press button that shows an unknown language, and presses nothing", async () => {
     const { page, language } = pageWith({ build: "one-press", code: "FR" });
 
-    await expect(switchToJordanianArabic(page)).rejects.toThrow(/Timeout exceeded/);
+    const failure = await failureOf(page);
+
+    expect(failure).not.toBeInstanceOf(LanguageNotAppliedError);
+    expect(String(failure)).toMatch(/could not be read/);
     expect(language.button.click).not.toHaveBeenCalled();
   });
 });
