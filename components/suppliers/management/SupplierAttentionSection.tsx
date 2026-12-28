@@ -1,12 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { outlineButton } from "@/components/page-kit/styles";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { interpolate } from "@/lib/i18n/interpolate";
+import { dueDayText } from "./supplierMoney";
+import { SupplierRowSources } from "./SupplierRowDetails";
 import { Money } from "./SupplierStatementMoney";
 import { QueryErrorBoundary, useTranslate, loadErrorMessage, SupplierDaysOverdue } from "./shared";
 
@@ -20,8 +23,19 @@ const STEP_KEY = { T_MINUS_3: "SuppliersStmtAttnStepT3", DUE_DAY: "SuppliersStmt
 const HELD_KEY = { DISPUTED: "SuppliersStmtAttnHeldDisputed", NO_DUE_DATE: "SuppliersStmtAttnHeldNoDue" } as const;
 const INCOMPLETE_KEY = { READ_BUDGET: "SuppliersStmtAttnBudget", SPLIT_REQUIRED: "SuppliersStmtAttnSplit" } as const;
 
-function AttentionItem({ row }: Readonly<{ row: Row }>) {
+/**
+ * What a reminder is about, from the account the page already shows: the same question to the server, so no further read.
+ * The account can be cut short. A reminder it has no row for says nothing here.
+ */
+function ReminderSource({ row, orgId, supplierId, nowMs }: Readonly<Scope & { row: Row; nowMs: number }>) {
+  const statement = useQuery(api.supplierStatement.outstanding, { orgId, supplierId, nowMs });
+  const accounts = statement ? [...statement.payable.rows, ...statement.receivable.rows] : [];
+  return <SupplierRowSources context={accounts.find(({ kind, id }) => kind === row.kind && id === row.id)?.context} />;
+}
+
+function AttentionItem({ row, today, source }: Readonly<{ row: Row; today: string; source?: ReactNode }>) {
   const translate = useTranslate();
+  const { locale } = useLanguage();
   const label = row.status === "ALERTING" ? STEP_KEY[row.step] : HELD_KEY[row.heldReason];
   return (
     <li className="min-w-0 border-t py-3">
@@ -30,19 +44,22 @@ function AttentionItem({ row }: Readonly<{ row: Row }>) {
         <span className="font-extrabold"><Money minor={row.outstandingMinor} currency={row.currency} /></span>
       </div>
       <p className="text-[0.9375rem] text-muted-foreground">
-        {translate("SuppliersStmtDue")}: <bdi>{row.dueDate ?? translate("SuppliersStmtNoDueDate")}</bdi>
+        {row.dueDate ? interpolate(translate("SupDue"), { date: dueDayText(row.dueDate, today, locale) }) : translate("SuppliersStmtNoDueDate")}
         <SupplierDaysOverdue days={row.daysOverdue} />
       </p>
-      <p className="break-all text-[0.9375rem] text-muted-foreground">{translate("SuppliersStmtAttnRecord")}: <bdi>{row.id}</bdi></p>
+      {source}
     </li>
   );
 }
 
 /** Attention labels and amounts. A page is never presented as a full count or total. */
-export function SupplierAttentionView({ data, kind, hasPrevious, onNext, onPrevious }: Readonly<{
+export function SupplierAttentionView({ data, kind, hasPrevious, onNext, onPrevious, sourceOf }: Readonly<{
   data: AttentionData | undefined; kind: Kind; hasPrevious: boolean; onNext: (cursor: string) => void; onPrevious: () => void;
+  /** What a reminder is about. The reminder itself holds only its record number. */
+  sourceOf?: (row: Row) => ReactNode;
 }>) {
   const translate = useTranslate();
+  const { locale } = useLanguage();
   const title = translate(KIND_KEY[kind]);
   const rows = data?.page ?? [];
   const more = data && !data.isDone && !data.incompleteReason ? data.continueCursor : null;
@@ -54,7 +71,7 @@ export function SupplierAttentionView({ data, kind, hasPrevious, onNext, onPrevi
       {data && (
         <>
           {rows.length === 0 && data.complete && <p className="text-muted-foreground">{translate("SuppliersStmtAttnNone")}</p>}
-          <ul>{rows.map((row) => <AttentionItem key={`${row.kind}:${row.id}`} row={row} />)}</ul>
+          <ul>{rows.map((row) => <AttentionItem key={`${row.kind}:${row.id}`} row={row} today={data.asOfDate} source={sourceOf?.(row)} />)}</ul>
           {!data.complete && (
             <output className="block text-(--show-amber-text)">
               {translate(data.incompleteReason ? INCOMPLETE_KEY[data.incompleteReason] : "SuppliersStmtAttnIncomplete")}
@@ -62,7 +79,7 @@ export function SupplierAttentionView({ data, kind, hasPrevious, onNext, onPrevi
           )}
           {data.unlinked === "PRESENT" && <p role="note" className="text-(--show-amber-text)">{translate("SuppliersStmtAttnUnlinked")}</p>}
           {data.unlinked === "INCOMPLETE" && <output className="block text-(--show-amber-text)">{translate("SuppliersStmtAttnUnlinkedIncomplete")}</output>}
-          <p className="text-[0.9375rem] text-muted-foreground">{translate("SupAsOf")} <bdi>{data.asOfDate}</bdi></p>
+          <p className="text-[0.9375rem] text-muted-foreground">{translate("SupAsOf")} {dueDayText(data.asOfDate, data.asOfDate, locale)}</p>
         </>
       )}
       {(hasPrevious || more !== null) && (
@@ -88,6 +105,12 @@ function AttentionGroup({ orgId, supplierId, kind, nowMs }: Readonly<Scope & { k
       hasPrevious={cursors.length > 0}
       onPrevious={() => setCursors((previous) => previous.slice(0, -1))}
       onNext={(nextCursor) => setCursors((previous) => [...previous, nextCursor])}
+      sourceOf={(row) => (
+        // The account says by itself, above, that it could not be loaded. The reminders do not depend on it.
+        <QueryErrorBoundary render={() => null}>
+          <ReminderSource row={row} orgId={orgId} supplierId={supplierId} nowMs={nowMs} />
+        </QueryErrorBoundary>
+      )}
     />
   );
 }

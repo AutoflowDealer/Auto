@@ -115,7 +115,7 @@ function Figure({ name, side, said, dark }: Readonly<{ name: string; side: State
       {side.complete && side.totals.length === 0 && <dd className="text-xl font-extrabold">{t("SupNone")}</dd>}
       {side.complete && side.totals.map(({ currency, grossMinor, overdueMinor, disputedMinor }) => (
         <dd key={currency}>
-          <bdi className="block text-2xl font-extrabold">{amount(grossMinor, currency)}</bdi>
+          <span className="block text-2xl font-extrabold"><bdi>{amount(grossMinor, currency)}</bdi></span>
           {overdueMinor > 0 && <span className={cn("block text-[0.9375rem]", soft)}>{interpolate(t("SupLatePart"), { amount: amount(overdueMinor, currency) })}</span>}
           {disputedMinor > 0 && <span className={cn("block text-[0.9375rem]", soft)}>{interpolate(t("SupInDispute"), { amount: amount(disputedMinor, currency) })}</span>}
         </dd>
