@@ -6,7 +6,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { dateInputToUtcMs as dateInputToMs } from "@/lib/dateInput";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { moneyDisplayScale } from "@/lib/moneyDisplay";
+import { moneyDisplayLabel, moneyDisplayScale } from "@/lib/moneyDisplay";
 import { reportWidgetError } from "@/components/layout/OptionalWidgetBoundary";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
@@ -107,7 +107,7 @@ function Replacement({ cheque, track, onOpenChange }: Omit<Props, "cheque"> & Re
         <label className={field}>{t("Bank" as any)}<Input value={bank} onChange={(event) => setBank(event.target.value)} /></label>
         <label className={field}>{t("ChequeNumber" as any)}<Input value={chequeNumber} onChange={(event) => setChequeNumber(event.target.value)} /></label>
         <label className={field}>{t("ChequesField_date")}<Input type="date" value={chequeDate} onChange={(event) => setChequeDate(event.target.value)} /></label>
-        <label className={field}>{dealership ? interpolate(t("ExpPrepaidAmountInput"), { currency: dealership }) : t("Amount" as any)}<Input type="number" min="0" step={currency ? 1 / factorOf(currency) : "any"} value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+        <label className={field}>{dealership ? interpolate(t("ExpPrepaidAmountInput"), { currency: moneyDisplayLabel(dealership, locale) }) : t("Amount" as any)}<Input type="number" min="0" step={currency ? 1 / factorOf(currency) : "any"} value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
       </div>
       {failed && (
         <div className="grid justify-items-start gap-2">

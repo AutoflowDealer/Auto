@@ -195,11 +195,11 @@ test("a replacement waits for the currency, and someone who may not read the set
 
 /** What the window of a replacement says about the currency it needs: on its way, and not read. */
 const CURRENCY = [
-  ["en", "Checking the currency", "We could not read the currency of the dealership, so the replacement cannot be recorded yet."],
-  ["ar", "عم نشوف العملة", "ما قدرنا نقرأ عملة المعرض، فما بنقدر نسجّل الشيك البديل لسا."],
+  ["en", "Checking the currency", "We could not read the currency of the dealership, so the replacement cannot be recorded yet.", "Amount (JOD)"],
+  ["ar", "عم نشوف العملة", "ما قدرنا نقرأ عملة المعرض، فما بنقدر نسجّل الشيك البديل لسا.", "المبلغ (د.أ)"],
 ] as const;
 
-test.each(CURRENCY)("a currency that cannot be read is said in the window, and asked again without losing what was typed: %s", async (locale, reading, failed) => {
+test.each(CURRENCY)("a currency that cannot be read is said in the window, and asked again without losing what was typed: %s", async (locale, reading, failed, label) => {
   const say = getDictionary(locale);
   const typed = [[say.Bank, "Second Example Bank"], [say.ChequeNumber, "77"], [say.Amount, "450"]] as const;
   vi.stubGlobal("localStorage", { getItem: () => locale, setItem: vi.fn() });
@@ -226,7 +226,7 @@ test.each(CURRENCY)("a currency that cannot be read is said in the window, and a
   changed(() => (server.answers[OWN_CURRENCY] = "JOD"));
   expect([alert(), within(window).queryByRole("status")]).toEqual(["", null]);
   expect(typed.map(([name]) => field(window, name).value)).toEqual(typed.map(([, value]) => value));
-  expect(labelOf(field(window, say.Amount))).toBe(`${say.Amount} (JOD)`);
+  expect(labelOf(field(window, say.Amount))).toBe(label);
   await send(window, say.Replace);
   await windowGone();
   expect(sent("replaceCheque")).toMatchObject([{ chequeId: "today", bank: "Second Example Bank", chequeNumber: "77", amount: 450 }]);
