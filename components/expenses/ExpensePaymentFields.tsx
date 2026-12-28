@@ -5,7 +5,7 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import type { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
 import { moneyDisplayLabel } from "@/lib/moneyDisplay";
-import { WAYS,type ExpenseDraft, type Source } from "./expenseForm";
+import { WAYS, type ExpenseDraft, type Source } from "./expenseForm";
 
 export type Banks = FunctionReturnType<typeof api.expenses.listPaymentBankOptions>;
 export type OfferedBank = Readonly<{ id: string; name: string; currency: string }>;

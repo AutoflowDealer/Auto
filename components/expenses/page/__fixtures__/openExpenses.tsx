@@ -39,13 +39,13 @@ export function rowOf(title: string): HTMLDetailsElement {
   if (!row) throw new Error(`No row ${title}`);
   return row;
 }
-/** jsdom does not say by itself that a row was opened. */
-export function openRow(title: string): HTMLDetailsElement {
-  const row = rowOf(title);
-  row.open = true;
-  fireEvent(row, new Event("toggle"));
-  return row;
+/** jsdom does not say by itself that details were opened. */
+export function unfold(details: HTMLDetailsElement): HTMLDetailsElement {
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  return details;
 }
+export const openRow = (title: string) => unfold(rowOf(title));
 /** The answers of an opened row, by their question. */
 export const facts = (row: HTMLElement) =>
   Object.fromEntries([...row.querySelectorAll("dl > div")].map((fact) => [words(fact.querySelector("dt")), words(fact.querySelector("dd"))]));

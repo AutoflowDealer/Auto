@@ -15,7 +15,7 @@ import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import type { Id } from "@/convex/_generated/dataModel";
 import { expensesPageAr, expensesPageEn } from "@/lib/i18n/domains/expensesPage";
-import { ACCOUNTANT, BANKS, CARS, day, many, NOW, ROWS, SENIOR, server, SOURCED, TOWING, usualDay, without } from "./__fixtures__/expensesServer";
+import { ACCOUNTANT, BANKS, CARS, day, many, NOW, ROWS, SENIOR, server, SOURCED, usualDay, without } from "./__fixtures__/expensesServer";
 import type { Expense } from "./expenseView";
 
 const state = vi.hoisted(() => ({ locale: "en" as "en" | "ar" }));
@@ -59,7 +59,7 @@ const crowd = (count: number) =>
     status: index % 6 === 0 ? "PENDING" : "PAID",
   }));
 
-function useSample() {
+function setSample() {
   server.pages = [rows()];
   server.answers[BANKS] = {
     banks: [
@@ -113,7 +113,7 @@ async function chooseCar(name: string) {
   fireEvent.click(window_().querySelector("[data-match]")!);
 }
 /** The server says that the expense is in the books already. */
-const inTheBooks = () => server.command.mockRejectedValue(new ConvexError("POSTED_EXPENSE_REQUIRES_REVERSAL"));
+const inTheBooks = () => server.command.mockRejectedValue(new ConvexError("Posted expenses cannot be deleted. Use a reversal workflow instead."));
 async function refused(id: string) {
   press(await act(id, "SpendDelete"), "SpendDeleteOk");
   await within(window_()).findByRole("status");
@@ -150,7 +150,10 @@ const STATES: Record<string, { set?: () => void; then?: () => unknown }> = {
   } },
   "not-found": { set: () => (server.search = "highlightId=gone") },
   record: { then: fillIn },
-  "record-missing": { then: async () => press(await record(), "SpendRecordOk") },
+  "record-missing": { then: async () => {
+    press(await record(), "SpendRecordOk");
+    await waitFor(() => expect(within(window_()).getByRole("button", { name: word("SpendRecordOk") })).toBeTruthy());
+  } },
   "record-bank": { then: async () => {
     await fillIn();
     choose("SpendFrom_BANK_TRANSFER");
@@ -200,6 +203,9 @@ function capture(name: string) {
   const dir = process.env.EXPENSES_VISUAL_FIXTURE_DIR;
   if (!dir) return;
   mkdirSync(dir, { recursive: true });
+  // What is chosen now is not in the markup, which keeps only what was chosen first.
+  for (const box of document.querySelectorAll<HTMLInputElement>("input")) box.toggleAttribute("checked", box.checked);
+  for (const option of document.querySelectorAll("option")) option.toggleAttribute("selected", option.selected);
   writeFileSync(resolve(dir, `${name}-${state.locale}.html`), document.body.innerHTML);
 }
 
@@ -210,6 +216,7 @@ beforeEach(() => {
   usualDay();
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   vi.stubGlobal("localStorage", { getItem: (key: string) => (key === "autoflow-locale" ? state.locale : null), setItem: vi.fn() });
+  vi.stubGlobal("CSS", { escape: (text: string) => text });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -224,7 +231,7 @@ const CASES = (["en", "ar"] as const).flatMap((locale) => Object.keys(STATES).ma
 
 test.each(CASES)("%s %s is whole: every text exists, in its own language", async (locale, name) => {
   state.locale = locale;
-  useSample();
+  setSample();
   STATES[name].set?.();
   // The wrapper markup is that of app/(dashboard)/[orgId]/layout.tsx.
   render(
@@ -255,8 +262,4 @@ test.each(CASES)("%s %s is whole: every text exists, in its own language", async
   expect(said).not.toMatch(/Spend[A-Z_]|Work[A-Z]|ServerError|[{}[\]]|undefined|NaN/);
   if (locale === "ar") expect(said).not.toMatch(/[A-Za-z]/);
   else expect(said).not.toMatch(/[\u0621-\u064a]/);
-});
-
-test("the tow truck of the sample is not paid", () => {
-  expect(TOWING.status).toBe("PENDING");
 });

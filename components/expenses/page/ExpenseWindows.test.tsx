@@ -8,7 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vi
 import {
   ACCOUNTANT, BANKS, BRAKES, day, NOW, POWER, RENT, ROWS, SENIOR, server, usualDay, without, type Args,
 } from "./__fixtures__/expensesServer";
-import { button, main, openPage, openRow, openWindow, press, settled, waiting, windowGone, words } from "./__fixtures__/openExpenses";
+import { button, main, openPage, openRow, openWindow, press, settled, unfold, waiting, windowGone, words } from "./__fixtures__/openExpenses";
 
 const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/components/ui/sonner", () => ({ toast }));
@@ -32,6 +32,12 @@ const field = (question: string) =>
   });
 const fill = (question: string, value: string) => fireEvent.change(field(question), { target: { value } });
 const pick = (answer: string) => fireEvent.click(within(dialog()).getByRole("radio", { name: answer }));
+const moreDetails = () => unfold(within(dialog()).getByText("More details").closest("details")!);
+/** Types part of a car's name, and takes the car once it is offered. */
+const chooseCar = async (typed: string, name: string) => {
+  fill("For which car?", typed);
+  fireEvent.click(await within(dialog()).findByRole("button", { name: new RegExp(`^${name}`) }));
+};
 const sent = (name: string) => server.sent.filter((call) => call.name === name).map(({ args }) => args);
 const record = async () => {
   openPage();
@@ -122,9 +128,8 @@ describe("recording", () => {
     fill("What kind?", "REPAIR");
     fill("Who was paid?", "Tyre shop");
     fill("Note", "Four of them");
-    fill("For which car?", "sport");
-    fireEvent.click(await waitFor(() => dialog().querySelector('[data-match="car-1"]')!));
-    press(dialog(), /^More details/);
+    await chooseCar("sport", "2021 Kia Sportage");
+    moreDetails();
     fill("Tax included in it", "43.704");
     fill("Who paid", "user-3");
     // What it will do is said before it is pressed.
@@ -187,7 +192,7 @@ describe("recording", () => {
     await record();
     fill("What was it for?", "Insurance");
     fill("How much? (JOD)", "1,200");
-    press(dialog(), /^More details/);
+    moreDetails();
     fireEvent.click(within(dialog()).getByRole("checkbox"));
     await tried("Record it");
     expect(words(within(dialog()).getByRole("alert"))).toBe("Write how many months, from 1 to 600.");
@@ -212,10 +217,9 @@ describe("recording", () => {
     await record();
     fill("What was it for?", "Customs papers");
     fill("How much? (JOD)", "70");
-    press(dialog(), /^More details/);
+    moreDetails();
     fill("Tax included in it", "5");
-    fill("For which car?", "camry");
-    fireEvent.click(await waitFor(() => dialog().querySelector('[data-match="car-9"]')!));
+    await chooseCar("camry", "2023 Toyota Camry");
     pick("The supplier");
     expect(words(dialog())).toContain("70 JOD leaves the cash box. The car's supplier owes it back to us.");
     expect(words(dialog())).toContain("Car Supplier");
@@ -321,13 +325,21 @@ describe("editing and paying", () => {
     expect(sent("expenses:update")).toMatchObject([{ expenseId: "rent", status: "PENDING", paymentMethod: undefined, bankAccountId: null }]);
   });
 
+  test("a bank that is not in the list is only called unused when the whole list was read", async () => {
+    server.answers[BANKS] = { banks: [], truncated: true };
+    const page = await open("Showroom rent", "Edit");
+    expect(words(dialog())).toContain("We could not read which bank.");
+    page.changed(() => (server.answers[BANKS] = { banks: [], truncated: false }));
+    expect(words(dialog())).toContain("A bank that is no longer in use.");
+  });
+
   test("paying sends what the old form sent", async () => {
     openPage();
     await settled();
     const row = within(waiting()!).getAllByRole("listitem").find((one) => words(one).startsWith("Electricity"))!;
     await openWindow(row, "Pay it");
     expect(words(dialog())).toContain("Electricity");
-    expect(words(dialog())).toContain("95.5 JOD");
+    expect(words(dialog())).toContain("95.500 JOD");
     // Where the money comes from is asked, not assumed.
     await tried("Record the payment");
     expect(words(within(dialog()).getByRole("alert"))).toBe("Say where it was paid from.");
@@ -335,7 +347,7 @@ describe("editing and paying", () => {
     pick("Cheque");
     fill("Which bank?", "bank-1");
     fill("Which day?", "2026-12-24");
-    expect(words(dialog())).toContain("A cheque for 95.5 JOD goes out");
+    expect(words(dialog())).toContain("A cheque for 95.500 JOD goes out");
     press(dialog(), "Record the payment");
     await windowGone();
     expect(sent("expenses:update")).toEqual([

@@ -39,6 +39,8 @@ beforeEach(() => {
   scrolledTo.mockClear();
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   vi.stubGlobal("localStorage", { getItem: () => "en", setItem: vi.fn() });
+  // jsdom has no CSS.escape; every browser the page supports does.
+  vi.stubGlobal("CSS", { escape: (text: string) => text });
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 afterEach(() => {
@@ -52,11 +54,11 @@ describe("what waits", () => {
   test("what is not paid yet comes first, the oldest on top", async () => {
     openPage();
     await settled();
-    expect(words(document.getElementById("spend-waiting"))).toBe("Two expenses are not paid yet");
+    expect(words(document.getElementById("spend-waiting"))).toBe("2 expenses are not paid yet");
     const rows = within(waiting()!).getAllByRole("listitem").map(words);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatch(/^Tow truck ?from 28 November · 2021 Kia Sportage ?45 JOD ?Pay it/);
-    expect(rows[1]).toMatch(/^Electricity ?from 5 December · For the showroom ?95\.5 JOD ?Pay it/);
+    expect(rows[1]).toMatch(/^Electricity ?from 5 December · For the showroom ?95\.500 JOD ?Pay it/);
     expect(waiting()!.compareDocumentPosition(screen.getByRole("heading", { name: "All expenses" }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
@@ -128,7 +130,7 @@ describe("the list", () => {
     expect(names()).toEqual(["Website for a year", "Electricity", "Showroom rent"]);
     press(main(), "Not paid yet");
     expect(names()).toEqual(["Electricity", "Tow truck"]);
-    expect(screen.getByText("Two expenses")).toBeTruthy();
+    expect(screen.getByText("2 expenses", { selector: "[role=status]" })).toBeTruthy();
     press(main(), "All");
     choose("Kind", "RENT");
     expect(names()).toEqual(["Showroom rent"]);
@@ -157,13 +159,13 @@ describe("the list", () => {
     server.pages = [many(120)];
     openPage();
     await settled();
-    expect(names()).toHaveLength(50);
-    expect(names()[0]).toBe("Expense 119");
+    const newest = (count: number) => Array.from({ length: count }, (_, index) => `Expense ${119 - index}`);
+    expect(names()).toEqual(newest(50));
     expect(screen.getByText("120 expenses")).toBeTruthy();
     press(main(), "Show more");
-    expect(names()).toHaveLength(100);
+    expect(names()).toEqual(newest(100));
     press(main(), "Show more");
-    expect(names()).toHaveLength(120);
+    expect(names()).toEqual(newest(120));
     expect(button("Show more")).toBeNull();
   });
 });
@@ -359,12 +361,13 @@ describe("who sees what", () => {
     server.permissions = without(SENIOR, "view:expenses");
     openPage();
     expect(server.asked).toEqual([]);
-    expect(names()).toEqual([]);  });
+    expect(names()).toEqual([]);
+  });
 });
 
 test("nothing is added up: no figure on the page that is not an expense", async () => {
   openPage();
   await settled();
   const figures = new Set([...words(main()).matchAll(/[\d,.]+ JOD/g)].map(([figure]) => figure));
-  expect([...figures].sort()).toEqual(["1,200 JOD", "316.854 JOD", "45 JOD", "800 JOD", "95.5 JOD"]);
+  expect([...figures].sort()).toEqual(["1,200 JOD", "316.854 JOD", "45 JOD", "800 JOD", "95.500 JOD"]);
 });

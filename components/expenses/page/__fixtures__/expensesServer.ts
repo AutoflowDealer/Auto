@@ -83,14 +83,14 @@ function orThrow(value: unknown) {
   return value;
 }
 
-/** Page after page, with "LoadingMore" in between, as convex/react does it. */
-function useExpenseList(args: Args, first: number) {
-  const pages = orThrow(server.pages) as Expense[][] | undefined;
+/** Page after page, with "LoadingMore" in between, as convex/react does it. Null when another list is asked for. */
+function useExpenseList(args: Args | null, first: number) {
+  const pages = args ? (orThrow(server.pages) as Expense[][] | undefined) : undefined;
   const [asked, setAsked] = useState(1);
   const [taken, setTaken] = useState(1);
-  const key = JSON.stringify(args);
+  const key = args && JSON.stringify(args);
   useEffect(() => {
-    server.asked.push({ args: JSON.parse(key) as Args, first });
+    if (key) server.asked.push({ args: JSON.parse(key) as Args, first });
   }, [key, first]);
   if (!pages && asked + taken !== 2) {
     // The list starts over: what was read is gone.
@@ -108,6 +108,7 @@ function useExpenseList(args: Args, first: number) {
     server.more(count);
     setAsked((before) => before + 1);
   });
+  if (!args) return null;
   let status = "CanLoadMore";
   if (!pages) status = "LoadingFirstPage";
   else if (asked > taken) status = "LoadingMore";
@@ -140,10 +141,12 @@ export async function convexReact() {
     useQuery: (ref: never, args: Args | "skip") => (args === "skip" ? undefined : orThrow(read(ref))),
     usePaginatedQuery: (ref: never, args: Args | "skip", { initialNumItems }: { initialNumItems: number }) => {
       const name = getFunctionName(ref);
-      // Which of the two a component asks for never changes, so its hooks stay in order.
-      if (name === LIST && args !== "skip") return useExpenseList(args, initialNumItems);
-      return server.answers[name] ?? NOTHING;
+      const expenses = useExpenseList(name === LIST && args !== "skip" ? args : null, initialNumItems);
+      return expenses ?? server.answers[name] ?? NOTHING;
     },
+    // A failure is handed back here, not thrown.
+    useQueries: (asked: Record<string, { query: never }>) =>
+      Object.fromEntries(Object.entries(asked).map(([key, { query }]) => [key, read(query)])),
     useMutation: (ref: never) => (args: Args) => {
       server.sent.push({ name: getFunctionName(ref), args });
       return server.command(getFunctionName(ref));

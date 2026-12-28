@@ -138,7 +138,7 @@ export function PayeeFields({ draft, change, orgId, supplierBears, paid, bearerN
           onChange={(party) => change({ vendorSupplierId: party.id, vendor: party.displayName })}
           disabled={paid}
           ariaLabel={t("SpendSupplierPayee")}
-          className="min-h-11"
+          className="[&>button]:min-h-11"
         />
         <p className="mt-1 text-[0.9375rem] text-muted-foreground">{t(paid ? "SpendPayeeFixed" : "SpendSupplierPayeeHint")}</p>
       </div>

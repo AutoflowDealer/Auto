@@ -68,12 +68,12 @@ function Partly({ reading, onReadMore, t }: Readonly<{ reading: boolean; onReadM
 }
 
 /** Everything that was read. Its reads may fail; what is open over it stands above it. */
-function Read({ orgId, seesCars, records, held, ...shared }: RowShared & Readonly<{
+function Read({ orgId, seesCars, records, heldRef, ...shared }: RowShared & Readonly<{
   orgId: OrgId;
   seesCars: boolean;
   records: boolean;
   /** Told what the page holds, for a window that is about to send. */
-  held: RefObject<Held>;
+  heldRef: RefObject<Held>;
 }>) {
   const { t } = shared.said;
   const { rows, settled, whole, reading, readMore, paging } = useExpenseReads(orgId, seesCars);
@@ -91,11 +91,11 @@ function Read({ orgId, seesCars, records, held, ...shared }: RowShared & Readonl
     pagination: settled ? paging : undefined,
   });
   useEffect(() => {
-    held.current = { rows, whole };
+    heldRef.current = { rows, whole };
     return () => {
-      held.current = null;
+      heldRef.current = null;
     };
-  }, [held, rows, whole]);
+  }, [heldRef, rows, whole]);
 
   if (!settled) return <Loading label={t("SpendReading")} />;
   if (whole && rows.length === 0) return <Empty seesCars={seesCars} records={records} t={t} />;
@@ -134,7 +134,7 @@ function Expenses({ orgId }: Readonly<{ orgId: OrgId }>) {
     seeSpread: hasPermission(PERMISSIONS.VIEW_FINANCE),
   };
   const [opened, setOpened] = useState<Opened | null>(null);
-  const held = useRef<Held>(null);
+  const heldRef = useRef<Held>(null);
 
   const allowed = { record: records, edit: may.edit, pay: may.edit, delete: may.remove };
   // A window closes with the permission it needs, and with the one to see the car's cost it names.
@@ -143,11 +143,11 @@ function Expenses({ orgId }: Readonly<{ orgId: OrgId }>) {
   // A save that ends after its window was closed must not close the next one.
   const close = () => setOpened((now) => (now === opened ? null : now));
   const about = opened && "expense" in opened ? opened.expense : null;
-  const movedSince = () => (about ? movedFrom(about, held.current) : null);
+  const movedSince = () => (about ? movedFrom(about, heldRef.current) : null);
   return (
     <PageFrame className="space-y-7 pb-10">
       <PageHead
-        title={t("Expenses")}
+        title={t("NavExpenses")}
         note={t("SpendIntro")}
         action={
           records && (
@@ -162,7 +162,7 @@ function Expenses({ orgId }: Readonly<{ orgId: OrgId }>) {
           orgId={orgId}
           seesCars={seesCars}
           records={records}
-          held={held}
+          heldRef={heldRef}
           said={said}
           may={may}
           onAct={(act, expense) => setOpened({ act, expense })}
