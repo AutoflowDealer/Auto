@@ -6,11 +6,10 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import type { Id } from "@/convex/_generated/dataModel";
 import { usePermissions } from "@/hooks/use-permissions";
-import { useOrgSettings } from "@/hooks/useOrgSettings";
-import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { PERMISSIONS } from "@/lib/permissions";
 import { accountingHref } from "../accountingParts";
 import type { Said } from "../page/said";
+import { useDealership, zoneShown } from "../page/useDealership";
 import { useOpenWindow } from "../page/useOpenWindow";
 import { useAsOf } from "../useAsOf";
 import { MatchLines, type LineActions } from "./MatchLines";
@@ -29,7 +28,6 @@ function allowed(opened: MatchWindow | null, works: boolean, returns: boolean): 
 function Match({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { t, locale } = useLanguage();
   const { hasPermission, isOwner } = usePermissions();
-  const settings = useOrgSettings();
   const works = hasPermission(PERMISSIONS.MANAGE_FINANCE);
   const returns = works && (isOwner || hasPermission(PERMISSIONS.APPROVE_REQUESTS));
   const { chosen, askChosen } = useChosenBank(orgId);
@@ -41,7 +39,7 @@ function Match({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
     t,
     locale: locale === "ar" ? "ar" : "en",
     currency: bank?.currency ?? "",
-    today: { asOf: useAsOf(), timeZone: resolveOrgTimeZone(settings?.timezone) },
+    today: { asOf: useAsOf(), timeZone: zoneShown(useDealership()) },
   };
   const view = matchView({ chosen, lines, found });
   const next = view.state === "ready" && works ? nextOf(view.left) : undefined;
