@@ -261,9 +261,10 @@ export interface RaceOrderingRow {
 
 /**
  * NOT_SENT: the screen said that the expense had changed and that nothing was sent. `leftLater` is the number of saves
- * the tab did send after that press, counted on its socket once the ledger had settled; only zero proves the sentence.
+ * the tab did send after that press, counted on its socket once the ledger had settled; only zero proves the sentence,
+ * and null, when none was seen but one could have been missed, proves nothing.
  */
-export type StaleRetryOutcome = TabOutcome | { outcome: "NOT_SENT"; leftLater: number };
+export type StaleRetryOutcome = TabOutcome | { outcome: "NOT_SENT"; leftLater: number | null };
 
 export interface ConcurrentEditRaceInput {
   /**
@@ -279,6 +280,7 @@ export interface ConcurrentEditRaceInput {
 }
 
 export interface ConcurrentEditRaceVerdict {
+  /** False without a violation: nothing was breached, but the retry that was "not sent" is not proven. */
   passed: boolean;
   violations: string[];
   winner: string | null;
@@ -372,13 +374,14 @@ export function evaluateConcurrentEditRace(
       "the losing tab's stale retry was accepted after the expense had been posted",
     );
   }
-  if (input.staleRetry.outcome === "NOT_SENT" && input.staleRetry.leftLater !== 0) {
+  const leftLater = input.staleRetry.outcome === "NOT_SENT" ? input.staleRetry.leftLater : 0;
+  if (leftLater !== null && leftLater !== 0) {
     violations.push(
-      `the losing tab said that nothing was sent, but ${input.staleRetry.leftLater} save(s) left it after the stale retry`,
+      `the losing tab said that nothing was sent, but ${leftLater} save(s) left it after the stale retry`,
     );
   }
   return {
-    passed: violations.length === 0,
+    passed: violations.length === 0 && leftLater !== null,
     violations,
     winner: winner?.tab ?? null,
     winningAmount: winner?.intendedAmount ?? null,

@@ -161,20 +161,24 @@ export async function retryStaleSave(
 }
 
 /**
- * Counts again, once the ledger has settled, what left the tab that said nothing was sent. A save that did is a breach.
- * That none was seen says something only while the server was heard on the tab's newest connection.
+ * What a count of the requests seen from a page proves. One that was seen stands, whatever became of the connection.
+ * That none was seen proves something only while the page has an open connection on which the server was heard; it is
+ * null otherwise.
  */
+export function provenCount(observer: ConvexSyncObserver, pageLabel: string, seen: number): number | null {
+  return seen > 0 || observer.heardFrom(pageLabel) ? seen : null;
+}
+
+export const NOT_SENT_UNPROVEN =
+  "the losing tab said that nothing was sent, but it has no open connection on which the server was heard, so that no save was seen proves nothing";
+
+/** Counts again, once the ledger has settled, what left the tab that said nothing was sent. */
 export function recountNotSent(
   observer: ConvexSyncObserver,
   pageLabel: string,
   expenseId: string,
   sentBefore: number,
 ): StaleRetryOutcome {
-  const leftLater = sentCount(observer, pageLabel, expenseId) - sentBefore;
-  if (leftLater === 0 && !observer.heardFrom(pageLabel)) {
-    throw new BrowserSwarmOracleInconclusiveError(
-      "the losing tab said that nothing was sent, but the server was never heard on its newest connection, so that no save was seen proves nothing",
-    );
-  }
-  return { outcome: "NOT_SENT", leftLater };
+  const seen = sentCount(observer, pageLabel, expenseId) - sentBefore;
+  return { outcome: "NOT_SENT", leftLater: provenCount(observer, pageLabel, seen) };
 }

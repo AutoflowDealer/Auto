@@ -35,7 +35,7 @@ export interface StaleReversalObservation {
   actionAfterChange: "OFFERED" | "WITHDRAWN";
   /** What the screen announced when the stale action was used; null when it was not used. */
   screenAnswer: StaleScreenAnswer | null;
-  /** Reversal requests the page itself sent, up to the last ledger read; null when its connection was never heard. */
+  /** Reversal requests the page itself sent, up to the last ledger read; null when none was seen but one could have been missed. */
   staleRequestsSent: number | null;
   /** The expense's ledger after it was posted, after the server-side reversal, and after the stale request. */
   posted: LedgerSnapshot;
@@ -91,7 +91,7 @@ export function evaluateStaleReversal(observation: StaleReversalObservation): Ju
     unjudged.push('the stale screen answered the late reversal with a message that is not the product\'s "Expense not found" refusal');
   } else if (observation.screenAnswer === "WITHHELD_TOAST") {
     if (observation.staleRequestsSent === null) {
-      unjudged.push("the stale screen said that nothing was sent, but its connection was never heard, so that is not proven");
+      unjudged.push("the stale screen said that nothing was sent, but the page has no open connection on which the server was heard, so that is not proven");
     } else if (observation.staleRequestsSent !== 0) {
       violations.push(
         `the stale screen said that nothing was sent, but ${observation.staleRequestsSent} reversal request(s) left the page`,

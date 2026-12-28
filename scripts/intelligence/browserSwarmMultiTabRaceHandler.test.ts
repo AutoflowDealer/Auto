@@ -62,8 +62,10 @@ interface Faults {
     | "sent, and said later"
     | "said before it"
     | "cannot check";
-  /** The losing tab's connection drops before its stale save; on the new one the server is heard, or never is. */
-  reconnects?: "heard" | "silent";
+  /** The losing tab's connection drops before its stale save; on the new one the server is heard, or not, or none comes. */
+  reconnects?: "heard" | "silent" | "never";
+  /** The backend posts the winning save twice. */
+  postsTwice?: boolean;
 }
 
 interface ExpenseRecord {
@@ -111,15 +113,14 @@ class FakeBackend {
       case "accountingLedger:listAccountingEvents": {
         const row = this.expenses.find((expense) => expense._id === String(args.sourceId));
         if (!row || row.postedAmount === null) return [];
-        return [
-          {
-            _id: "ev-" + row._id,
-            eventType: "EXPENSE_POSTED",
-            status: "POSTED",
-            idempotencyKey: "expense_posted_" + row._id,
-            journalEntryId: "je-" + row._id,
-          },
-        ];
+        const posted = (_id: string) => ({
+          _id,
+          eventType: "EXPENSE_POSTED",
+          status: "POSTED",
+          idempotencyKey: "expense_posted_" + row._id,
+          journalEntryId: "je-" + row._id,
+        });
+        return [posted("ev-" + row._id), ...(this.faults.postsTwice ? [posted("ev-again-" + row._id)] : [])];
       }
       case "accountingOutbox:listPending":
         return [];
@@ -160,8 +161,17 @@ class FakeTab {
     this.watcher = handler;
   }
 
-  /** Every load opens a connection, and so does a drop: from then on the tab sends on the new one. */
+  /** Closes the connection the tab has; nothing it sends arrives until it opens another. */
+  private drop: () => void = () => undefined;
+
+  /** Every load closes the connection the tab had and opens one, and so does a reconnect. */
   private connect(isHeard: boolean): void {
+    this.drop();
+    let pageClosed: ((code?: number, reason?: string) => void) | undefined;
+    this.drop = () => {
+      this.fromPage = null;
+      pageClosed?.(1006, "");
+    };
     const server = {
       send: (frame: string) => {
         const parsed = JSON.parse(frame) as { type: string; requestId: number; args: unknown[] };
@@ -183,6 +193,7 @@ class FakeTab {
       onMessage: (next: (frame: string) => void) => {
         this.fromServer = next;
       },
+      onClose: () => undefined,
       close: async () => undefined,
     };
     const route = {
@@ -196,6 +207,9 @@ class FakeTab {
         // The edit dialog closes on a successful save and stays open on refusal.
         if (parsed.success) this.dialog = null;
         else if (this.backend.faults.staleSave === "said before it") this.said = CHANGED;
+      },
+      onClose: (next: (code?: number, reason?: string) => void) => {
+        pageClosed = next;
       },
       close: async () => undefined,
     } as unknown as WebSocketRoute;
@@ -226,7 +240,8 @@ class FakeTab {
     const isStale = this.backend.expenses.some((row) => row._id === dialog.id && row.status === "PAID");
     if (!isStale || expenseScreenShown() !== "after") return this.send(dialog);
     const { staleSave, reconnects } = this.backend.faults;
-    if (reconnects) this.connect(reconnects === "heard");
+    if (reconnects === "never") this.drop();
+    else if (reconnects) this.connect(reconnects === "heard");
     if (staleSave === "sent") return this.send(dialog);
     if (staleSave === "sent, and said later") {
       this.send(dialog);
@@ -437,11 +452,27 @@ describe("MULTI_TAB_RACE: the stale save on the screen that compares with the li
     expect(oracle).toMatchObject({ passed: true, summary: expect.stringContaining("its stale retry was never sent") });
   }, 30_000);
 
-  it("what an earlier connection heard does not show that nothing left on the newest one", async () => {
-    const error = await harness({ reconnects: "silent" }).run().catch((thrown: unknown) => thrown);
-    expect(error).toBeInstanceOf(BrowserSwarmOracleInconclusiveError);
-    expect((error as Error).message).toMatch(/the server was never heard on its newest connection/);
-  }, 30_000);
+  it.each(["silent", "never"] as const)(
+    "a tab whose connection dropped is not judged when the server was not heard on a new one: %s",
+    async (reconnects) => {
+      const error = await harness({ reconnects }).run().catch((thrown: unknown) => thrown);
+      expect(error).toBeInstanceOf(BrowserSwarmOracleInconclusiveError);
+      expect((error as Error).message).toMatch(/no open connection on which the server was heard/);
+    },
+    30_000,
+  );
+
+  it.each(["silent", "never"] as const)(
+    "a winning save that was posted twice is a breach, also when the losing tab cannot be judged: %s",
+    async (reconnects) => {
+      const h = harness({ postsTwice: true, reconnects });
+      const { oracle } = await h.run();
+      expect(oracle.passed).toBe(false);
+      expect(oracle.summary).toMatch(/exactly 1 economic posting for the expense; found 2/);
+      expect(h.evidence[0].staleRetry).toEqual({ outcome: "NOT_SENT", leftLater: null });
+    },
+    30_000,
+  );
 
   it("a save that leaves on the newest connection is counted", async () => {
     const { oracle } = await harness({ reconnects: "heard", staleSave: "said, and sent at once" }).run();

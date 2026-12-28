@@ -30,6 +30,7 @@ import {
   isConvexSyncSocketUrl,
   parseConvexMutationRequest,
   parseConvexMutationResponse,
+  watchClose,
 } from "./browserSwarmConvexFrames";
 import {
   BrowserSwarmOracleInconclusiveError,
@@ -56,6 +57,7 @@ import {
 import {
   awaitUpdateOutcome,
   gotoExpenses,
+  NOT_SENT_UNPROVEN,
   openEditDialog,
   recountNotSent,
   retryStaleSave,
@@ -198,7 +200,7 @@ export class ConvexSyncObserver {
   readonly withheld: { title: string; requestId: number; pageLabel: string; connection: number }[] = [];
   /** Sync connections, numbered in the order the pages opened them (Codex DS-1). */
   private connections = 0;
-  /** The newest connection of each page label, and those on which the server was heard after they opened. */
+  /** The newest connection of each page label while it is open, and those on which the server was ever heard. */
   private readonly newestConnection = new Map<string, number>();
   private readonly answeredConnections = new Map<string, Set<number>>();
   private armedTitle: string | null = null;
@@ -256,11 +258,9 @@ export class ConvexSyncObserver {
   }
 
   /**
-   * SCRUM-350 NETWORK_RECOVERY: the request never arrives. The first mutation
-   * of `title` is swallowed before it reaches the server, the connection is
-   * dropped, and every reconnect is refused for `durationMs`; afterwards the
-   * network is back. The complement of the lost response, where the server
-   * committed and only the reply was lost.
+   * SCRUM-350 NETWORK_RECOVERY: the request never arrives. The first mutation of `title` is swallowed before it
+   * reaches the server, the connection is dropped, and every reconnect is refused for `durationMs`; afterwards the
+   * network is back. The complement of the lost response, where the server committed and only the reply was lost.
    */
   armOutage(title: string, durationMs: number): void {
     this.outage = { title, durationMs, until: null };
@@ -287,10 +287,7 @@ export class ConvexSyncObserver {
     return heard !== undefined && [...heard].some((connection) => connection > fault.connection);
   }
 
-  /**
-   * Transmitted attempts of `title` that no delivered reply has answered. A
-   * withheld reply never reached the client, so it answers nothing.
-   */
+  /** Transmitted attempts of `title` that no delivered reply has answered; a withheld reply answers nothing. */
   unansweredFor(title: string): ObservedMutation[] {
     return this.mutationsFor(title).filter(
       (mutation) =>
@@ -304,10 +301,8 @@ export class ConvexSyncObserver {
   }
 
   /**
-   * SCRUM-826 DS-1: true when, after the lost-response fault dropped the
-   * connection that carried `title`, the same page was back on a NEWER
-   * connection and the server was heard on it. Only then did the client have
-   * a positively observed opportunity to retry.
+   * SCRUM-826 DS-1: true when, after the lost-response fault dropped the connection that carried `title`, the same
+   * page was back on a NEWER connection and the server was heard on it: a positively observed chance to retry.
    */
   reconnectedAfterLostResponse(title: string): boolean {
     const fault = this.withheld.find((entry) => entry.title === title);
@@ -316,7 +311,7 @@ export class ConvexSyncObserver {
     return heard !== undefined && [...heard].some((connection) => connection > fault.connection);
   }
 
-  /** True once the server was heard on this page's newest connection: only then does "no request was seen" say anything. */
+  /** True while this page's newest connection is open and the server was heard on it. */
   heardFrom(pageLabel: string): boolean {
     return this.answeredConnections.get(pageLabel)?.has(this.newestConnection.get(pageLabel) ?? 0) === true;
   }
@@ -372,6 +367,9 @@ export class ConvexSyncObserver {
     this.connections += 1;
     const connection = this.connections;
     this.newestConnection.set(pageLabel, connection);
+    watchClose(socket, server, () => {
+      if (this.newestConnection.get(pageLabel) === connection) this.newestConnection.delete(pageLabel);
+    });
     // Frames held behind the race barrier, in page order. While non-null,
     // every frame from this page queues so the socket order never changes.
     let queue: { message: SocketFrame; record?: ObservedMutation }[] | null = null;
@@ -1485,6 +1483,8 @@ async function runMultiTabRaceAttack(
         ? null
         : evaluateExpenseSingleEffect(snapshot, { amount: race.winningAmount, status: "PAID" });
     const violations = [...race.violations, ...(effect?.violations ?? [])];
+    // The ledger comes first: only a race that nothing breached can be left unjudged.
+    if (violations.length === 0 && !race.passed) throw new BrowserSwarmOracleInconclusiveError(NOT_SENT_UNPROVEN);
 
     // The verdict is decided. From here on a proven breach is a product
     // verdict that no evidence or cleanup fault may retract (SCRUM-826 C-3).

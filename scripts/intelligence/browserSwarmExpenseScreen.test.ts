@@ -279,16 +279,14 @@ describe("a stale save made again on the losing tab", () => {
 it.each([
   ["nothing seen on a connection that was heard", 0, true, { outcome: "NOT_SENT", leftLater: 0 }],
   ["a save seen, heard or not", 1, false, { outcome: "NOT_SENT", leftLater: 1 }],
-  ["nothing seen on a connection that was never heard", 0, false, null],
+  ["nothing seen, and no open connection that was heard", 0, false, { outcome: "NOT_SENT", leftLater: null }],
 ] as const)("the count after the ledger settled: %s", (_what, left, isHeard, expected) => {
   const save = { pageLabel: "B", args: { expenseId: "exp1" } };
   const observer = {
     mutations: left === 1 ? [save, save] : [save],
     heardFrom: () => isHeard,
   } as unknown as ConvexSyncObserver;
-  const recount = () => recountNotSent(observer, "B", "exp1", 1);
-  if (expected === null) expect(recount).toThrow(BrowserSwarmOracleInconclusiveError);
-  else expect(recount()).toEqual(expected);
+  expect(recountNotSent(observer, "B", "exp1", 1)).toEqual(expected);
 });
 
 describe("a stale retry that was not sent, in the verdict of the race", () => {
@@ -317,7 +315,13 @@ describe("a stale retry that was not sent, in the verdict of the race", () => {
     });
   });
 
-  it("does not excuse a backend that holds another amount", () => {
-    expect(judge({ outcome: "NOT_SENT", leftLater: 0 }, 80).passed).toBe(false);
+  it("does not pass, and names no breach, when a save could have left unseen", () => {
+    expect(judge({ outcome: "NOT_SENT", leftLater: null })).toMatchObject({ passed: false, violations: [] });
+  });
+
+  it.each([0, null])("does not excuse a backend that holds another amount (saves that left: %s)", (leftLater) => {
+    const verdict = judge({ outcome: "NOT_SENT", leftLater }, 80);
+    expect(verdict.passed).toBe(false);
+    expect(verdict.violations).toEqual([expect.stringMatching(/80/)]);
   });
 });

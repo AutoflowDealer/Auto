@@ -67,8 +67,8 @@ describe("SCRUM-350 STALE_UI oracle (stale posted-expense reversal)", () => {
       expect(withheld(1)).toEqual({ violations: [expect.stringMatching(/but 1 reversal request\(s\) left the page/)], unjudged: [] });
     });
 
-    it("is unjudged when its connection was never heard", () => {
-      expect(withheld(null)).toEqual({ violations: [], unjudged: [expect.stringMatching(/connection was never heard/)] });
+    it("is unjudged when a request could have left unseen", () => {
+      expect(withheld(null)).toEqual({ violations: [], unjudged: [expect.stringMatching(/no open connection on which the server was heard/)] });
     });
 
     it("does not excuse a ledger that moved", () => {

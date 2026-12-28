@@ -44,7 +44,7 @@ import { runBoundaryMission, type BoundaryMissionEnv } from "./browserSwarmBound
 import { REPLAY_REFUSAL, describeError, probe } from "./browserSwarmBoundaryOracle";
 import { EXPENSE_ALREADY_GONE, EXPENSE_SCREEN, EXPENSE_WITHHELD } from "../../playwright/fixtures/expenseEither";
 import { ConvexSyncObserver, untilAborted, type MissionBrowserRuntime } from "./browserSwarmEconomicAttacks";
-import { UI_STEP_TIMEOUT_MS, gotoExpense, gotoExpenses } from "./browserSwarmExpenseScreen";
+import { UI_STEP_TIMEOUT_MS, gotoExpense, gotoExpenses, provenCount } from "./browserSwarmExpenseScreen";
 import { evaluateStaleReversal, type StaleScreenAnswer } from "./browserSwarmStaleUiOracle";
 
 export interface StaleUiAttackOptions {
@@ -216,7 +216,7 @@ function staleUiSpec(options: Required<StaleUiAttackOptions>) {
         actionAfterChange: offered ? "OFFERED" : "WITHDRAWN",
         screenAnswer,
         // Counted after the ledger settled, so a request that left late is in it.
-        staleRequestsSent: observer.heardFrom(PAGE_LABEL) ? observer.mutations.length : null,
+        staleRequestsSent: provenCount(observer, PAGE_LABEL, observer.mutations.length),
       } as const;
       detail.ledger = { posted, reversed, afterStale };
       detail.observed = observed;

@@ -298,10 +298,12 @@ class FakeApp {
       onMessage: (handler: (frame: string) => void) => {
         this.fromServer = handler;
       },
+      onClose: () => undefined,
       close: async () => undefined,
     };
     const route = {
       connectToServer: () => server,
+      onClose: () => undefined,
       onMessage: (handler: (frame: string) => void) => {
         this.fromPage = handler;
       },
@@ -309,8 +311,7 @@ class FakeApp {
       close: async () => {
         if (closed) return;
         closed = true;
-        // The client reconnects and resends every unanswered mutation (after
-        // resendDelayMs, a correct but slow client — Opus N1).
+        // The client reconnects and resends every unanswered mutation (after resendDelayMs, a slow client — Opus N1).
         setTimeout(() => {
           this.connect();
           for (const frame of this.pending.values()) {
@@ -323,8 +324,7 @@ class FakeApp {
       },
     } as unknown as WebSocketRoute;
     this.routeHandler(route);
-    // A healthy connection hears from the server (a query Transition) right
-    // after it opens; a silent reconnect never does (DS-1).
+    // A healthy connection hears a query Transition right after it opens; a silent reconnect never does (DS-1).
     this.connections += 1;
     if (!(this.backend.faults.reconnectSilent && this.connections > 1)) {
       setTimeout(() => {

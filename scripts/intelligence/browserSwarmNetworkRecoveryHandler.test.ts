@@ -163,10 +163,12 @@ class FakeApp {
       onMessage: (handler: (frame: string) => void) => {
         this.fromServer = handler;
       },
+      onClose: () => undefined,
       close: async () => undefined,
     };
     const route = {
       connectToServer: () => server,
+      onClose: () => undefined,
       onMessage: (handler: (frame: string) => void) => {
         this.fromPage = handler;
       },
