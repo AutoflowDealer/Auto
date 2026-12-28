@@ -264,13 +264,13 @@ describe("suppliers' accounts", () => {
 
   // The system knows only the day each was entered, so it cannot tell which of them has waited longer.
   test.each([
-    ["en", [], "2 payments to suppliers are waiting. The first of them in the list is to Omar Autos: 9,250.500 JOD."],
-    ["en", [account()], "3 payments to suppliers are waiting. The first of them in the list is to Omar Autos: 9,250.500 JOD."],
-    ["ar", [], "دفعتين للمورّدين ناطرين، أولهم بالقائمة لـOmar Autos: 9,250.500 د.أ."],
-    ["ar", [account()], "3 دفعات للمورّدين ناطرين، أولهم بالقائمة لـOmar Autos: 9,250.500 د.أ."],
+    ["en", [], "2 payments to suppliers are waiting. One of them is to Omar Autos: 9,250.500 JOD."],
+    ["en", [account()], "3 payments to suppliers are waiting. One of them is to Omar Autos: 9,250.500 JOD."],
+    ["ar", [], "دفعتين للمورّدين ناطرين، منهم لـOmar Autos: 9,250.500 د.أ."],
+    ["ar", [account()], "3 دفعات للمورّدين ناطرين، منهم لـOmar Autos: 9,250.500 د.أ."],
   ] as const)("of two balances from before the system none is called the longest: %s, with %o", (locale, others, sentence) => {
     server.locale = locale;
-    accounts(oldBalance({ _id: "p1", sourcedFromName: "Rami Motors", vehicleDesc: "Rami's balance", createdAt: NOW }), ...others, oldBalance());
+    accounts(oldBalance({ _id: "p2", sourcedFromName: "Rami Motors", vehicleDesc: "Rami's balance", createdAt: NOW }), ...others, oldBalance());
     open();
     expect(top()).toContain(sentence);
     expect(top()).not.toMatch(/longest|أقدم/);

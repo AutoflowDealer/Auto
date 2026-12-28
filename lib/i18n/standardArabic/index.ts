@@ -141,7 +141,8 @@ export const standardArabic: Readonly<Record<string, string>> = {
   Salesperson: salesRecordsAr.Salesperson,
   // 11 to 99 take the accusative (99 يومًا); 100 to 102, 200 to 202 and so on
   // the genitive (100 يوم), which is `_other` in the domain files. Jordanian
-  // says both alike, so the present texts have no `_many` to translate.
+  // says both alike, so the domain files of the texts below have no `_many`. A
+  // domain file that has one is translated in its own file, like sourcingDesk.
   BillPeople_many: "{n} شخصًا",
   BooksTodoCheques_many: "{n} شيكًا موعده خلال أسبوع",
   BooksWaiting_many: "{n} طلبًا ينتظر قرارك",

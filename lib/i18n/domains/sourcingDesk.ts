@@ -23,11 +23,12 @@ const sourcingDeskMessages = defineBilingualMessages({
   // `_many` is 11 to 99: Standard Arabic writes its noun differently from the one after a hundred, Jordanian does not.
   OrdHeadPay_many: ["[{n} payments to suppliers are waiting]. The longest is to {supplier}: {amount}.", "[{n} دفعة للمورّدين ناطرين]، أقدمهم لـ{supplier}: {amount}."],
   OrdHeadPay_other: ["[{n} payments to suppliers are waiting]. The longest is to {supplier}: {amount}.", "[{n} دفعة للمورّدين ناطرين]، أقدمهم لـ{supplier}: {amount}."],
-  // For two or more balances from before the system, whose real age is not known.
-  OrdHeadPayFirst_two: ["[2 payments to suppliers are waiting]. The first of them in the list is to {supplier}: {amount}.", "[دفعتين للمورّدين ناطرين]، أولهم بالقائمة لـ{supplier}: {amount}."],
-  OrdHeadPayFirst_few: ["[{n} payments to suppliers are waiting]. The first of them in the list is to {supplier}: {amount}.", "[{n} دفعات للمورّدين ناطرين]، أولهم بالقائمة لـ{supplier}: {amount}."],
-  OrdHeadPayFirst_many: ["[{n} payments to suppliers are waiting]. The first of them in the list is to {supplier}: {amount}.", "[{n} دفعة للمورّدين ناطرين]، أولهم بالقائمة لـ{supplier}: {amount}."],
-  OrdHeadPayFirst_other: ["[{n} payments to suppliers are waiting]. The first of them in the list is to {supplier}: {amount}.", "[{n} دفعة للمورّدين ناطرين]، أولهم بالقائمة لـ{supplier}: {amount}."],
+  // For two or more balances from before the system, whose real age is not known. It names no place in the
+  // list either, because a search or a filter can hide that account from the list.
+  OrdHeadPayFirst_two: ["[2 payments to suppliers are waiting]. One of them is to {supplier}: {amount}.", "[دفعتين للمورّدين ناطرين]، منهم لـ{supplier}: {amount}."],
+  OrdHeadPayFirst_few: ["[{n} payments to suppliers are waiting]. One of them is to {supplier}: {amount}.", "[{n} دفعات للمورّدين ناطرين]، منهم لـ{supplier}: {amount}."],
+  OrdHeadPayFirst_many: ["[{n} payments to suppliers are waiting]. One of them is to {supplier}: {amount}.", "[{n} دفعة للمورّدين ناطرين]، منهم لـ{supplier}: {amount}."],
+  OrdHeadPayFirst_other: ["[{n} payments to suppliers are waiting]. One of them is to {supplier}: {amount}.", "[{n} دفعة للمورّدين ناطرين]، منهم لـ{supplier}: {amount}."],
   // A balance from before the system is not the price of a car.
   OrdHeadPayOld: ["[{supplier} is waiting for {amount}], on an account from before the system.", "[{supplier} ناطر {amount}]، عن حساب من قبل النظام."],
   OrdHeadCustomer_one: ["[{customer} is waiting for the {car}], and it has not arrived.", "[{customer} ناطر {car}]، ولسا ما وصلت."],
