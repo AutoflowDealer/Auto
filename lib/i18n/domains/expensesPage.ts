@@ -272,6 +272,10 @@ const expensesPageMessages = defineBilingualMessages({
     "It was already sent to the books, so the amount, the day, the kind, the car and where it was paid from cannot change. Delete it and record it again.",
     "انبعت عالحسابات، فالمبلغ واليوم والنوع والسيارة ومن وين اندفع ما بيتغيّروا. احذفه وسجّله من جديد.",
   ],
+  SpendRefusedFromBank: [
+    "It was paid from a bank, so it cannot go back to not paid. If it was not paid, delete it and record it again.",
+    "اندفع من بنك، فما بيرجع لـ«لسا ما اندفع». إذا ما اندفع فعلاً، احذفه وسجّله من جديد.",
+  ],
   SpendRefusedSalary: ["Salaries are recorded on the salaries page, so they are not counted twice.", "الرواتب بتتسجّل من صفحة الرواتب، حتى ما تنحسب مرتين."],
   SpendRefusedBearer: ["Who bears a paid expense cannot change.", "مين بيتحمّل المصروف ما بيتغيّر بعد الدفع."],
   SpendRefusedPayee: ["Who was paid cannot change after the payment.", "اللي اندفعله ما بيتغيّر بعد الدفع."],

@@ -31,6 +31,7 @@ export const EXPENSE_REFUSALS = [
   ["The payee of a paid expense cannot be changed.", "SpendRefusedPayee"],
   ["Choose a bank account when marking the expense paid.", "SpendRefusedBank"],
   ["Select the physical bank account used to pay this expense.", "SpendRefusedBank"],
+  ["A cash or pending expense cannot name a bank account.", "SpendRefusedFromBank"],
   ["Confirm the service provider before changing this expense.", "SpendRefusedProvider"],
   ["Select the service provider for this expense.", "SpendRefusedProvider"],
   ["Supplier identity is unresolved for this expense.", "SpendRefusedSupplier"],

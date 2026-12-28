@@ -35,4 +35,8 @@ test("a coded refusal keeps its own words, and one nobody wrote words for stays 
   const coded = new ConvexError({ code: "SUPPLIER_COST_EXPENSE_REVERSAL_PILOT_DISABLED", message: "internal" });
   expect(say("ar", coded)).toBe(commonAr.ServerError_SUPPLIER_COST_EXPENSE_REVERSAL_PILOT_DISABLED);
   expect(say("en", new ConvexError("Something new."))).toBe("Something new.");
+  // One code covers several refusals about a bank. What the code says, to choose a bank, does not help here.
+  const fromBank = new ConvexError({ code: "EXPENSE_BANK_INVALID", message: "A cash or pending expense cannot name a bank account." });
+  expect(say("en", fromBank)).toBe(expensesPageEn.SpendRefusedFromBank);
+  expect(say("ar", fromBank)).toBe(expensesPageAr.SpendRefusedFromBank);
 });

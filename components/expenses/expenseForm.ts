@@ -179,6 +179,8 @@ export function readDraft(
   if (!draft.date || Number.isNaN(Date.parse(draft.date))) mistakes.date = "SpendNeedDay";
   if (!isNonPrepaidExpenseCategory(draft.category)) mistakes.category = "SpendNeedKind";
   if (draft.source === null) mistakes.source = "SpendNeedFrom";
+  // The server refuses every one of these: an expense that is not paid cannot name a bank (expenseUpdatePlan.ts).
+  if (stored?.bankAccountId && wasPaid(stored) && draft.source === "UNPAID") mistakes.source = "SpendRefusedFromBank";
   if ((draft.notes ?? "").length > MAX_NOTES) mistakes.notes = "SpendNeedShorterNote";
 
   const several = draft.several && !supplierBears;

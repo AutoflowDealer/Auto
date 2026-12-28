@@ -131,9 +131,9 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
       return false;
     }
     const bankPayment = values.status === "PAID" && values.paymentMethod !== "CASH";
+    // Also when it goes back to not paid: its bank is then left out as well.
     const unchangedPaidExpense =
       paid &&
-      values.status === "PAID" &&
       values.paymentMethod === (expense?.paymentMethod ?? "CASH") &&
       (values.bankAccountId ?? "") === (expense?.bankAccountId ?? "");
     const canUseBank = Boolean(offeredBank) && bankOptions?.truncated !== true;
@@ -237,7 +237,7 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
   );
   const paidFrom =
     expense && paid ? (
-      <PaidFromText expense={expense} draft={draft} change={change} banks={bankOptions} />
+      <PaidFromText expense={expense} draft={draft} change={change} banks={bankOptions} error={says("source")} />
     ) : (
       <ExpensePaymentFields
         draft={draft}

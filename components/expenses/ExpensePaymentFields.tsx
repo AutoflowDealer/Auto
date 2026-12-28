@@ -72,12 +72,13 @@ const Warning = ({ children }: Readonly<{ children: string }>) => (
   </p>
 );
 
-/** Where a paid expense was paid from is text. That it was paid at all can still be taken back while nothing was sent to the books. */
-export function PaidFromText({ expense, draft, change, banks }: Readonly<{
+/** Where a paid expense was paid from is text. Whether it was paid is still asked; `error` says when that cannot be taken back. */
+export function PaidFromText({ expense, draft, change, banks, error }: Readonly<{
   expense: Doc<"expenses">;
   draft: ExpenseDraft;
   change: (part: Partial<ExpenseDraft>) => void;
   banks: Offered<Banks>;
+  error?: string;
 }>) {
   const { t } = useLanguage();
   const nameOf = useBankName();
@@ -110,6 +111,7 @@ export function PaidFromText({ expense, draft, change, banks }: Readonly<{
           ["PAID", t("SpendPaid")],
           ["UNPAID", t("SpendUnpaid")],
         ]}
+        error={error}
       />
     </>
   );

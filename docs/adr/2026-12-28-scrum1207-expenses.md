@@ -17,9 +17,10 @@ shown in English to an Arabic reader.
    the page says so. There is no asked, approved or refused state to show.
 3. "Nothing is waiting", "no expenses" and a count without "at least" are said only when the list was read to its end.
    Loading, read in part, failed and empty are four different sentences.
-4. Recording, editing, paying, deleting and reversing send the arguments they sent before, with one difference: changing a
-   paid expense back to not paid sends `bankAccountId: null`. The old form left the bank out, and the server refuses an unpaid
-   expense that still has one. A second try after a lost answer keeps its command identity and must carry the same details.
+4. Recording, editing, paying, deleting and reversing send the arguments they sent before. Two edits are not sent, and the
+   window says why: one that pays an amount finer than its currency (see below), and one that takes an expense paid from a bank
+   back to not paid. The old form sent the second without its bank, and the server refuses each of those.
+   A second try after a lost answer keeps its command identity and must carry the same details.
 5. A window about one expense compares it at the moment of pressing with the newest row the page holds. If it is gone or
    changed, the page says so and sends nothing.
 

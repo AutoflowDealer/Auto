@@ -313,11 +313,33 @@ describe("editing and paying", () => {
     await open("Showroom rent", "Edit");
     expect(words(within(dialog()).getByText("Paid from").parentElement)).toMatch(/^Paid from ?Bank transfer ?Main bank · JOD$/);
     expect(within(dialog()).queryByRole("radio", { name: "Cash box" })).toBeNull();
-    // That it was paid at all can still be taken back, as before.
+  });
+
+  test("an expense paid from a bank does not go back to not paid, and nothing is sent", async () => {
+    await open("Showroom rent", "Edit");
+    fill("Note", "Two months");
+    pick("Not paid yet");
+    await tried("Save");
+    expect(words(within(dialog()).getByRole("alert"))).toBe(
+      "It was paid from a bank, so it cannot go back to not paid. If it was not paid, delete it and record it again.",
+    );
+    expect(server.sent).toEqual([]);
+    // What was typed is still there, and with "Paid" chosen again it is saved.
+    pick("Paid");
+    expect(within(dialog()).queryByRole("alert")).toBeNull();
+    press(dialog(), "Save");
+    await windowGone();
+    expect(sent("expenses:update")).toMatchObject([
+      { expenseId: "rent", notes: "Two months", status: "PAID", paymentMethod: undefined, bankAccountId: undefined },
+    ]);
+  });
+
+  test("an expense paid from the cash box goes back to not paid with the request of the old form", async () => {
+    await open("Brake pads", "Edit");
     pick("Not paid yet");
     press(dialog(), "Save");
     await windowGone();
-    expect(sent("expenses:update")).toMatchObject([{ expenseId: "rent", status: "PENDING", paymentMethod: undefined, bankAccountId: null }]);
+    expect(sent("expenses:update")).toEqual([{ ...SAME_BRAKES, status: "PENDING" }]);
   });
 
   test("a bank that is not in the list is said to be only that, and only when the whole list was read", async () => {
