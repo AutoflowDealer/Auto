@@ -451,7 +451,7 @@ export function OpeningBalanceCard() {
               <Button size="sm">{maintenance?.editable ? t("OpeningEditDraft") : t("OpeningBalanceSet")}</Button>
             </DialogTrigger>
             {/* Height cap + scroll matches every other accounting dialog
-                (PartnerEquityTab, PrepaidExpensesTab). Without
+                (ManualJournalTab, FixedAssetsTab, PartnerEquityTab). Without
                 it the form grows past a short viewport and the footer button
                 becomes unreachable once a few lines are added. */}
             <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
