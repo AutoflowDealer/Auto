@@ -63,7 +63,7 @@ export function LanguageSwitcher() {
       >
         <span className={cn("font-semibold", current === STANDARD ? "text-xs" : "text-sm")}>{current.code}</span>
         {loading && <Loader2 aria-hidden className="absolute end-0.5 top-0.5 size-3.5 animate-spin motion-reduce:animate-none" />}
-        {failed && <TriangleAlert aria-hidden className="absolute end-0.5 top-0.5 size-3.5 text-destructive" />}
+        {failed && <TriangleAlert aria-hidden className="absolute end-0.5 top-0.5 size-3.5 text-primary" />}
       </DropdownMenuTrigger>
       <span role="status" className="sr-only">{loading && t("LanguageLoading")}</span>
       <DropdownMenuContent className="warm-shell w-52 rounded-xl" align="end" side="bottom" sideOffset={8} collisionPadding={8}>
@@ -77,7 +77,7 @@ export function LanguageSwitcher() {
               <span className="grid min-w-0">
                 <bdi lang={choice.locale}>{choice.name}</bdi>
                 {choice === STANDARD && standardNote && (
-                  <span className={cn("text-xs font-normal", failed ? "text-destructive" : "text-muted-foreground")}>
+                  <span className={cn("text-xs font-normal", failed ? "text-primary" : "text-muted-foreground")}>
                     {standardNote}
                     {failed && ` ${t("LanguageRetry")}`}
                   </span>
