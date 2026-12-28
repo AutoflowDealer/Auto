@@ -92,6 +92,8 @@ function toldOf(next: Next, page: OrdersPage): Told {
       return costTold(next, page);
     case "calm":
       return { values: {}, turn: "OrdTurnCalm", sentence: t("OrdHeadCalm"), calm: true };
+    case "wait":
+      return { values: {}, turn: "OrdTurnWait", sentence: t("OrdHeadWait") };
     default:
       return { values: {}, turn: "OrdTurnUnsure", sentence: t("OrdHeadUnsure") };
   }

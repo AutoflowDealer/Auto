@@ -62,6 +62,8 @@ export function PaySupplierDialog({ orgId, opened, live, said, retries, onClose 
   const account = live.line ?? opened;
   const supplier = supplierText(account, said);
   const isTaxAllowed = account.vatReclassAllowed === true;
+  // Opened with no readable amount, the window shows the first one that comes. No amount was seen before it.
+  if (seenMinor === null && account.settlementAmountMinor !== null) setSeenMinor(account.settlementAmountMinor);
 
   if (stop)
     return (
@@ -103,7 +105,7 @@ export function PaySupplierDialog({ orgId, opened, live, said, retries, onClose 
         paymentMethod: way,
         bankAccountId: way === "BANK_TRANSFER" ? bank?._id : undefined,
         taxAmount,
-        idempotencyKey: `mark-paid:${retries.sentFor(payableId).key}`,
+        idempotencyKey: `mark-paid:${retries.keyFor(payableId)}`,
       });
       retries.forget(payableId);
       toast.success(t("OrdPayDone"));

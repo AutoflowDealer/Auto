@@ -3,8 +3,8 @@
  * back each send what they always sent, once, and nothing when the line has moved or the reader may not.
  */
 import { readFileSync } from "node:fs";
-import { describe, expect, test } from "vitest";
-import { screen } from "@testing-library/react";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { fireEvent, screen } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 
 import {
@@ -175,6 +175,27 @@ describe("paying a supplier", () => {
     expect(server.sent.map(([, args]) => args.expectedSettlementAmountMinor)).toEqual([8000000]);
   });
 
+  test("a window opened without a readable amount pays once the amount is there", async () => {
+    accounts(account({ settlementAmountMinor: null }));
+    const view = open();
+    await openLine("Toyota Camry").then((line) => press(line, words.OrdPay));
+    const confirm = () => dialog().getByRole<HTMLButtonElement>("button", { name: words.ConfirmPayment });
+    expect(confirm().disabled).toBe(true);
+    accounts(account());
+    view.look();
+    expect(said()).toContain("9,250.500 JOD");
+    expect(confirm().disabled).toBe(false);
+    await go(words.ConfirmPayment);
+    expect(server.sent.map(([, args]) => args.expectedSettlementAmountMinor)).toEqual([9250500]);
+  });
+
+  test.each([["JOD", "0.001"], ["USD", "0.01"]])("the tax in %s goes by %s, as its currency does", async (currency, step) => {
+    accounts(account({ currency, vatReclassAllowed: true }));
+    open();
+    openPay();
+    expect(dialog().getByLabelText((text) => text.startsWith(words.VatAmount)).getAttribute("step")).toBe(step);
+  });
+
   test("bank accounts that could not be read are not an empty list, and cash still works", async () => {
     accounts(account());
     server.rows[PAY_BANKS] = new Error("Server Error");
@@ -218,7 +239,8 @@ describe("money a supplier gives back", () => {
     expect(server.sent).toEqual([
       [RECEIVED, {
         orgId: "org-a", recoveryId: "c1", amountMinor: 100250, method: "BANK_TRANSFER", bankAccountId: "b1",
-        receivedDate: new Date("2026-01-15T12:00:00").getTime(), reference: "R-9",
+        // The middle of that day in Amman, three hours ahead of universal time.
+        receivedDate: Date.parse("2026-01-15T09:00:00Z"), reference: "R-9",
         idempotencyKey: expect.stringMatching(/^supplier-cost-receipt:[0-9a-f-]{36}$/),
       }],
     ]);
@@ -226,44 +248,134 @@ describe("money a supplier gives back", () => {
     expect(server.told).toEqual([words.OrdBackDone]);
   });
 
+  test("a double click on the first button does not confirm what nobody has read", async () => {
+    await openCollect();
+    way("CASH");
+    fireEvent.click(dialog().getByRole("button", { name: words.OrdBackReview }), { detail: 1 });
+    await settle();
+    fireEvent.click(dialog().getByRole("button", { name: words.OrdBackOk }), { detail: 2 });
+    await settle();
+    expect(server.sent).toEqual([]);
+    fireEvent.click(dialog().getByRole("button", { name: words.OrdBackOk }), { detail: 1 });
+    await settle();
+    expect(server.sent).toHaveLength(1);
+  });
+
   test("the method chosen last time is not chosen when the window opens again", async () => {
     await openCollect();
     way("CASH");
-    await go(words.Cancel);
+    await go(words.WorkBack);
     press(screen, "Record money back");
     expect(dialog().getAllByRole<HTMLInputElement>("radio").some(({ checked }) => checked)).toBe(false);
   });
 
-  test("a receipt tried again is the same receipt, at the same moment", async () => {
-    await openCollect();
-    way("CASH");
-    refuse(new Error("Server Error"));
-    await go(words.OrdBackReview);
-    await go(words.OrdBackOk);
-    expect(dialog().getByRole("alert")).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    await go(words.OrdBackOk);
+  /** Writes 100 in cash where the window asks for it, and presses its main button, whatever that says. */
+  const confirm100 = async () => {
+    if (dialog().queryByRole("textbox", { name: words.OrdBackAmount })) {
+      way("CASH");
+      write(words.OrdBackAmount, "100");
+    }
+    const main = dialog().getAllByRole<HTMLButtonElement>("button").find(({ type }) => type === "submit");
+    if (!main) throw new Error("The window has no main button");
+    fireEvent.click(main);
+    await settle();
+  };
+  /** A receipt of 100 that was sent and never answered. */
+  const lose100 = async () => {
+    const view = await openCollect();
+    refuse(new Error("Connection lost"));
+    await confirm100();
+    await confirm100();
+    expect(server.sent).toHaveLength(1);
+    return view;
+  };
+
+  test("100 that was counted while its answer was lost is not counted twice", async () => {
+    const view = await lose100();
+    costs([cost({ remainingMinor: 280000 })]);
+    view.look();
+    server.answer = () => Promise.resolve(null);
+    // The person confirms the same 100 again, for as long as the window asks for it.
+    for (let press = 0; press < 4 && !isClosed(); press += 1) await confirm100();
+    expect(isClosed()).toBe(true);
     expect(server.sent).toHaveLength(2);
     expect(server.sent[1]).toEqual(server.sent[0]);
   });
 
-  test("a receipt that was counted while its answer was lost is not sent again as the next one", async () => {
-    const view = await openCollect();
-    way("CASH");
-    refuse(new Error("Connection lost"));
-    write(words.OrdBackAmount, "100");
-    await go(words.OrdBackReview);
-    await go(words.OrdBackOk);
+  test("a receipt without an answer stays the same one until there is an answer, also when the window was closed", async () => {
+    const view = await lose100();
+    expect(said()).toContain(words.OrdBackUnheard);
+    expect(said()).toContain("How much came back?100 JOD");
+    expect(dialog().queryByRole("button", { name: words.OrdBackEdit })).toBeNull();
+    await go(words.WorkBack);
     costs([cost({ remainingMinor: 280000 })]);
     view.look();
-    await go(words.OrdBackOk);
-    expect(said()).toContain("What is left changed to 280 JOD.");
-    expect(server.sent).toHaveLength(1);
+    press(screen, "Record money back");
+    expect(said()).toContain(words.OrdBackUnheard);
+    server.answer = () => Promise.resolve(null);
+    await go(words.OrdBackAgain);
+    expect(server.sent[1]).toEqual(server.sent[0]);
+    expect(server.told).toEqual([words.OrdBackDone]);
+    // Answered. The next 100 is another receipt.
+    press(screen, "Record money back");
+    expect(said()).not.toContain(words.OrdBackUnheard);
+    await confirm100();
+    await confirm100();
+    expect(server.sent).toHaveLength(3);
+    expect(server.sent[2][1].amountMinor).toBe(100000);
+    expect(server.sent[2][1].idempotencyKey).not.toBe(server.sent[0][1].idempotencyKey);
+  });
+
+  test("a receipt without an answer can be asked for again when nothing is left, and not without the right to", async () => {
+    const view = await lose100();
+    costs([cost({ remainingMinor: 0, status: "RECOVERED" })]);
+    view.look();
+    await go(words.OrdBackAgain);
+    expect(server.sent[1]).toEqual(server.sent[0]);
+    mayNot("manage:finance");
+    view.look();
+    expect(said()).toContain(words.OrdNo_access);
+    expect(dialog().queryByRole("button", { name: words.OrdBackAgain })).toBeNull();
+  });
+
+  test("a refusal that says it was not recorded lets it be corrected, and any other keeps it", async () => {
+    await lose100();
+    refuse(new ConvexError("This command is already being processed. Please retry shortly."));
+    await go(words.OrdBackAgain);
+    expect(server.sent[1]).toEqual(server.sent[0]);
+    expect(said()).toContain(words.OrdBackUnheard);
+    refuse(new ConvexError("That is more than the supplier still owes on this cost."));
+    await go(words.OrdBackAgain);
+    expect(server.sent[2]).toEqual(server.sent[0]);
+    expect(said()).toContain(words.OrdNo_tooMuch);
+    expect(said()).not.toContain(words.OrdBackUnheard);
+    await go(words.OrdBackEdit);
     write(words.OrdBackAmount, "50");
     await go(words.OrdBackReview);
     await go(words.OrdBackOk);
-    expect(server.sent[1][1].amountMinor).toBe(50000);
-    expect(server.sent[1][1].idempotencyKey).not.toBe(server.sent[0][1].idempotencyKey);
+    expect(server.sent[3][1].amountMinor).toBe(50000);
+    expect(server.sent[3][1].idempotencyKey).not.toBe(server.sent[0][1].idempotencyKey);
+  });
+
+  describe("for a reader far from the dealership", () => {
+    const zone = process.env.TZ;
+    beforeAll(() => { process.env.TZ = "Pacific/Honolulu"; });
+    afterAll(() => {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    });
+
+    test("the day that is shown is the dealership's day that is sent", async () => {
+      expect(new Date(2026, 0, 15).getTimezoneOffset()).toBe(600);
+      await openCollect();
+      way("CASH");
+      write(words.OrdBackWhen, "2026-01-15");
+      await go(words.OrdBackReview);
+      expect(said()).toContain("When?15 Jan");
+      await go(words.OrdBackOk);
+      const dayInAmman = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Amman" }).format(Number(server.sent[0][1].receivedDate));
+      expect(dayInAmman).toBe("2026-01-15");
+    });
   });
 
   test.each([
@@ -294,12 +406,17 @@ describe("money a supplier gives back", () => {
 
   test.each([
     ["came back", () => costs([cost({ remainingMinor: 0, status: "RECOVERED" })]), "OrdNo_back"],
+    ["is still being recorded", () => costs([cost({ sourcePostingState: "PENDING" })]), "OrdCostPosting_PENDING"],
+    ["failed to be recorded", () => costs([cost({ sourcePostingState: "FAILED" })]), "OrdCostPosting_FAILED"],
+    ["has no entry", () => costs([cost({ sourcePostingState: "NONE" })]), "OrdCostPosting_NONE"],
+    ["had its entry cancelled", () => costs([cost({ sourcePostingState: "REVERSED" })]), "OrdCostPosting_REVERSED"],
     ["is closed to this reader", () => mayNot("manage:finance"), "OrdNo_access"],
     ["could not be read", () => { server.rows[COSTS] = new Error("Server Error"); }, "OrdNo_unread"],
   ] as const)("a cost that %s while its window was open is sent nothing", async (_why, moves, why) => {
     const view = await openCollect();
     moves();
     view.look();
+    expect(words[why]).toBeTruthy();
     expect(said()).toContain(words[why]);
     expect(dialog().queryByRole("button", { name: words.OrdBackReview })).toBeNull();
     expect(server.sent).toEqual([]);
@@ -320,7 +437,8 @@ describe("what the server refuses", () => {
   });
 
   test("each sentence the page knows is still the server's own", () => {
-    const source = ["convex/sourcingPayables.ts", "convex/supplierCostRecoveries.ts"].map((file) => readFileSync(file, "utf8")).join("\n");
+    const files = ["convex/sourcingPayables.ts", "convex/supplierCostRecoveries.ts", "convex/accounting/supplierCostRecoveryPosting.ts"];
+    const source = files.map((file) => readFileSync(file, "utf8")).join("\n");
     const gone = Object.keys(KNOWN_REFUSALS).filter((sentence) => !source.includes(sentence));
     expect(gone).toEqual([]);
   });

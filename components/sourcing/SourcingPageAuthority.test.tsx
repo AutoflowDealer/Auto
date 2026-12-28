@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({ membership: undefined as { roleName: string; p
 // query does; internal guards, providers and the entire sourcing client are real.
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
-  const useQuery = (ref: never, args: unknown) => {
+  const answer = (ref: never, args: unknown) => {
     if (args === "skip") return undefined;
     const name = getFunctionName(ref);
     if (name === "organizations:listMine") return [{ _id: "org-a", name: "Synthetic Dealer" }];
@@ -24,9 +24,9 @@ vi.mock("convex/react", async () => {
   };
   return {
     useConvexAuth: () => ({ isAuthenticated: true }),
-    useQuery,
+    useQuery: answer,
     useQueries: (requests: Record<string, { query: never; args: unknown }>) =>
-      Object.fromEntries(Object.entries(requests).map(([key, { query, args }]) => [key, useQuery(query, args)])),
+      Object.fromEntries(Object.entries(requests).map(([key, { query, args }]) => [key, answer(query, args)])),
     useMutation: () => vi.fn(),
   };
 });

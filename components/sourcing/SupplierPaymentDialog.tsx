@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import type { Id } from "@/convex/_generated/dataModel";
 import { SUPPLIER_SETTLEMENT_PILOT_METHODS, type SupplierSettlementPilotMethod } from "@/convex/utils/supplierSettlementContainment";
-import { formatExactMinorAmount } from "@/lib/moneyDisplay";
+import { formatExactMinorAmount, moneyDisplayScale } from "@/lib/moneyDisplay";
 import { cn } from "@/lib/utils";
 
 type SupplierPaymentDetails = {
@@ -151,7 +151,7 @@ export function SupplierPaymentDialog({
             <Input
               id={`${id}-vat`}
               type="number"
-              step="0.01"
+              step={10 ** -moneyDisplayScale(currency)}
               min="0"
               max={payable.amountDue}
               placeholder="0"

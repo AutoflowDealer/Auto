@@ -88,9 +88,9 @@ const ACCOUNT_TONES: Record<Account["status"], Tone> = {
   CANCELLED: "quiet",
 };
 
-export function statusOf(row: Row, { t, now }: Pick<Said, "t" | "now">): { text: string; tone: Tone } {
+export function statusOf(row: Row, { t }: Pick<Said, "t">): { text: string; tone: Tone } {
   if (row.kind === "order") return orderStatus(row, t);
-  const standing = standingOf(row.account, now);
+  const standing = standingOf(row.account);
   return { text: t(`OrdAcc_${standing}`), tone: ACCOUNT_TONES[standing] };
 }
 
@@ -98,7 +98,7 @@ function accountNote(account: Account, said: Said): string | null {
   const { t } = said;
   if (account.status === "PAID") return account.paidAt ? dayText(said, account.paidAt) : null;
   if (account.status === "CANCELLED") return null;
-  if (standingOf(account, said.now) === "NOT_YET_DUE") {
+  if (standingOf(account) === "NOT_YET_DUE") {
     return account.paymentDueDate ? `${t("OrdFactDue")} ${dayText(said, account.paymentDueDate)}` : null;
   }
   return interpolate(t("OrdFactListedFor"), { time: daysText(said, daysSince(said, account.createdAt)) });

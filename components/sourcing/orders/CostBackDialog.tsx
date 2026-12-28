@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQueries, type RequestForQueries } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
+import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import { outlineButton } from "@/components/page-kit/styles";
 import { ChoiceField, SelectField, TextField } from "@/components/tasks/TaskFields";
 import { WorkDialog } from "@/components/tasks/WorkDialog";
@@ -9,17 +9,23 @@ import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { isConvexError } from "@/lib/errors";
 import { formatMinorAsMajor } from "@/lib/financeFeeTemplateForm";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { moneyDisplayScale, parseTypedAmount } from "@/lib/moneyDisplay";
-import { calendarDateInTimeZone } from "@/lib/orgBusinessDay";
+import { calendarDateInTimeZone, instantSpanOfCalendarDate } from "@/lib/orgBusinessDay";
 import { Lines, Problem } from "./ArrivalDialog";
 import { collectStop, type Live } from "./lineStop";
-import { refusalText } from "./orderRefusals";
+import { refusalText, saysNotRecorded } from "./orderRefusals";
 import type { Cost } from "./orderRows";
 import { dayText, minorText, supplierText, type Said } from "./orderWords";
-import type { RetryKeys } from "./useRetryKeys";
 
+/** A receipt exactly as it was sent, with its key, and what the window needs to show it again. */
+export type SentReceipt = Readonly<{
+  args: FunctionArgs<typeof api.supplierCostRecoveries.recordReceipt>;
+  day: string;
+  bankName?: string;
+}>;
 type Banks = FunctionReturnType<typeof api.supplierCostRecoveries.listReceiptBankOptions>;
 /** Cash or a transfer: the server takes a supplier's money back no other way. */
 const WAYS = ["CASH", "BANK_TRANSFER"] as const;
@@ -40,14 +46,32 @@ function todayIn(timeZone: string, now: number): string {
   return `${year}-${twoDigits(month)}-${twoDigits(day)}`;
 }
 
-/** Records money a supplier gave back for a cost we paid: written, read over, then sent. */
-export function CostBackDialog({ orgId, opened, live, said, retries, onClose }: Readonly<{
+/**
+ * The middle of a chosen day on the dealership's calendar, wherever the reader is, and never later than now. Null
+ * where there is no such day.
+ */
+function momentOf(day: string, timeZone: string, now: number): number | null {
+  const [year, month, date] = day.split("-").map(Number);
+  if (!year || !month || !date) return null;
+  const span = instantSpanOfCalendarDate(timeZone, { year, month, day: date });
+  if (!span) return null;
+  const middle = Math.round((span.start + span.end) / 2);
+  return Math.max(span.start, Math.min(middle, now - 1_000));
+}
+
+/**
+ * Records money a supplier gave back for a cost we paid: written, read over, then sent. When no answer came, the only
+ * thing left to send is that same receipt, until the server says what became of it.
+ */
+export function CostBackDialog({ orgId, opened, live, said, unheard, onUnheard, onClose }: Readonly<{
   orgId: Id<"organizations">;
   /** The cost as it was when the button was pressed. */
   opened: Cost;
   live: Live<Cost>;
   said: Said;
-  retries: RetryKeys;
+  /** A receipt for this cost that was sent and not answered. The page keeps it, so it outlives the window. */
+  unheard: SentReceipt | undefined;
+  onUnheard: (sent: SentReceipt | undefined) => void;
   onClose: () => void;
 }>) {
   const { t, now, timeZone } = said;
@@ -55,14 +79,14 @@ export function CostBackDialog({ orgId, opened, live, said, retries, onClose }: 
   const scale = moneyDisplayScale(currency);
   const today = todayIn(timeZone, now);
   const recordReceipt = useMutation(api.supplierCostRecoveries.recordReceipt);
-  const [amount, setAmount] = useState(() => formatMinorAsMajor(opened.remainingMinor, scale));
+  const [amount, setAmount] = useState(() => formatMinorAsMajor(unheard?.args.amountMinor ?? opened.remainingMinor, scale));
   // Nothing is chosen for anyone: the way decides which account the money is counted in.
-  const [way, setWay] = useState<Way | null>(null);
-  const [bankId, setBankId] = useState("");
-  const [day, setDay] = useState(today);
-  const [reference, setReference] = useState("");
+  const [way, setWay] = useState<Way | null>(unheard?.args.method ?? null);
+  const [bankId, setBankId] = useState<string>(unheard?.args.bankAccountId ?? "");
+  const [day, setDay] = useState(unheard?.day ?? today);
+  const [reference, setReference] = useState(unheard?.args.reference ?? "");
   const [seenLeft, setSeenLeft] = useState(opened.remainingMinor);
-  const [isRead, setIsRead] = useState(false);
+  const [isRead, setIsRead] = useState(Boolean(unheard));
   const [wrong, setWrong] = useState<Wrong | null>(null);
   const [sending, setSending] = useState(false);
   const summary = useRef<HTMLHeadingElement>(null);
@@ -81,11 +105,17 @@ export function CostBackDialog({ orgId, opened, live, said, retries, onClose }: 
   const choices = banks && !(banks instanceof Error) ? banks.banks : [];
   const bank = choices.find(({ _id }) => _id === bankId);
 
-  // Our own receipt can reach the list before the server's answer does: that is not a colleague's.
-  const stop = sending ? null : collectStop(live);
+  /** What keeps this window from sending. A receipt that waits for its answer may be the very reason the line moved. */
+  function stopNow(): string | null {
+    if (sending) return null;
+    if (unheard) return live.may ? null : "OrdNo_access";
+    return collectStop(live);
+  }
+  const stop = stopNow();
   const cost = live.line ?? opened;
   const errorAt = (at: Wrong["at"]) => (wrong?.at === at ? wrong.text : undefined);
   const { minor, tooPrecise } = parseTypedAmount(amount, scale);
+  const moment = momentOf(day, timeZone, now);
 
   /** The first thing that keeps this from being sent, by the freshest amount left. */
   function firstWrong(): Wrong | null {
@@ -98,14 +128,37 @@ export function CostBackDialog({ orgId, opened, live, said, retries, onClose }: 
     if (minor === null || minor <= 0 || minor > cost.remainingMinor) return { at: "amount", text: interpolate(t("OrdBackBad"), { amount: left }) };
     if (!way) return { at: "way", text: t("OrdBackHowPick") };
     if (way === "BANK_TRANSFER" && !bank) return { at: "bank", text: t(trouble ?? "OrdBackBankPick") };
-    if (!day || day > today) return { at: "day", text: t("OrdBackWhenBad") };
+    if (moment === null || day > today) return { at: "day", text: t("OrdBackWhenBad") };
     return null;
   }
 
+  async function send(receipt: SentReceipt): Promise<boolean> {
+    setWrong(null);
+    setSending(true);
+    try {
+      await recordReceipt(receipt.args);
+      onUnheard(undefined);
+      toast.success(t("OrdBackDone"));
+      return true;
+    } catch (error) {
+      if (isConvexError(error)) {
+        // The server's own refusal. It settles this try, and an earlier one only when it says so.
+        if (saysNotRecorded(error)) onUnheard(undefined);
+        setWrong({ at: "all", text: refusalText(error, t) });
+      } else {
+        console.error(error);
+        onUnheard(receipt);
+      }
+      setSending(false);
+      return false;
+    }
+  }
+
   async function submit(): Promise<boolean> {
+    if (unheard) return send(unheard);
     const found = firstWrong();
     setWrong(found);
-    if (found || minor === null || !way) {
+    if (found || minor === null || moment === null || !way) {
       setIsRead(false);
       return false;
     }
@@ -113,40 +166,35 @@ export function CostBackDialog({ orgId, opened, live, said, retries, onClose }: 
       setIsRead(true);
       return false;
     }
-    setSending(true);
-    // What is left names the receipt too: when an answer was lost but the money was counted, less is left, and
-    // what is written next is another receipt.
-    const command = `${recoveryId}:${cost.remainingMinor}`;
-    try {
-      await recordReceipt({
+    const chosen = way === "BANK_TRANSFER" ? bank : undefined;
+    return send({
+      day,
+      bankName: chosen?.name,
+      args: {
         orgId,
         recoveryId,
         amountMinor: minor,
         method: way,
-        bankAccountId: way === "BANK_TRANSFER" ? bank?._id : undefined,
-        receivedDate: retries.momentFor(command, day),
+        bankAccountId: chosen?._id,
+        receivedDate: moment,
         reference: reference.trim() || undefined,
-        idempotencyKey: `supplier-cost-receipt:${retries.sentFor(command).key}`,
-      });
-      retries.forget(command);
-      toast.success(t("OrdBackDone"));
-      return true;
-    } catch (error) {
-      setWrong({ at: "all", text: refusalText(error, t) });
-      setSending(false);
-      return false;
-    }
+        idempotencyKey: `supplier-cost-receipt:${crypto.randomUUID()}`,
+      },
+    });
   }
 
   const supplier = supplierText(cost, said);
+  // The day shown is the day of the moment that is sent, not of the field.
+  const sentAt = unheard?.args.receivedDate ?? moment;
   const review = [
     [t("OrdFactSupplier"), supplier],
-    [t("OrdBackAmount"), minorText(said, minor, currency)],
+    [t("OrdBackAmount"), minorText(said, unheard?.args.amountMinor ?? minor, currency)],
     [t("OrdBackHow"), way && t(`PaymentMethod_${way}`)],
-    [t("OrdBackBank"), way === "BANK_TRANSFER" ? bank?.name : null],
-    [t("OrdBackWhen"), day && dayText(said, Date.parse(`${day}T12:00:00Z`))],
+    [t("OrdBackBank"), way === "BANK_TRANSFER" ? unheard?.bankName ?? bank?.name : null],
+    [t("OrdBackWhen"), sentAt === null ? null : dayText(said, sentAt)],
     [t("OrdBackRef"), reference.trim()],
   ] as const;
+  const okText = isRead ? "OrdBackOk" : "OrdBackReview";
   const about = [
     [t("OrdCosts"), cost.expenseTitle?.trim() || t("OrdCostNoName")],
     [t("OrdCar"), cost.vehicleLabel],
@@ -157,7 +205,7 @@ export function CostBackDialog({ orgId, opened, live, said, retries, onClose }: 
     <WorkDialog
       title={interpolate(t("OrdBackTitle"), { supplier })}
       about={<Lines lines={about} />}
-      ok={t(isRead ? "OrdBackOk" : "OrdBackReview")}
+      ok={t(unheard ? "OrdBackAgain" : okText)}
       onSubmit={stop ? undefined : submit}
       onClose={onClose}
     >
@@ -166,7 +214,10 @@ export function CostBackDialog({ orgId, opened, live, said, retries, onClose }: 
         <div className="grid min-w-0 gap-3 sm:col-span-full">
           <h3 ref={summary} tabIndex={-1} className="font-extrabold outline-none">{t("OrdBackReview")}</h3>
           <Lines lines={review} />
-          <button type="button" onClick={() => setIsRead(false)} className={outlineButton}>{t("OrdBackEdit")}</button>
+          {!unheard && (
+            <button type="button" onClick={() => setIsRead(false)} className={outlineButton}>{t("OrdBackEdit")}</button>
+          )}
+          {unheard && <Problem>{t("OrdBackUnheard")}</Problem>}
         </div>
       )}
       {!stop && !isRead && (

@@ -14,7 +14,7 @@ import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { PERMISSIONS as P } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { ArrivalDialog } from "./ArrivalDialog";
-import { CostBackDialog } from "./CostBackDialog";
+import { CostBackDialog, type SentReceipt } from "./CostBackDialog";
 import { OrderLists } from "./OrderLists";
 import type { Ask, OrdersPage } from "./OrderRowItem";
 import { accountRows, orderRows, type Account, type Cost, type Order } from "./orderRows";
@@ -61,6 +61,8 @@ function OrdersDesk({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { orders, accounts, costs } = useSourcingReads(orgId);
   const [opened, setOpened] = useState<Opened | null>(null);
   const retries = useRetryKeys();
+  // Receipts that were sent and not answered, by cost. Closing the window does not settle what became of one.
+  const [unheard, setUnheard] = useState<Readonly<Record<string, SentReceipt | undefined>>>({});
   // The page waits for both lists once. After that, reading one of them again leaves the other in view.
   const [settled, setSettled] = useState(false);
   if (!settled && settings !== undefined && orders.state !== "loading" && accounts.state !== "loading") setSettled(true);
@@ -71,7 +73,7 @@ function OrdersDesk({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const orderList = dataOf(orders);
   const accountList = dataOf(accounts);
   const costList = dataOf(costs);
-  const rows = [...orderRows(orderList ?? []), ...accountRows(accountList ?? [], now)];
+  const rows = [...orderRows(orderList ?? []), ...accountRows(accountList ?? [])];
   const read = { orders: Boolean(orderList), accounts: Boolean(accountList) };
   const whole = read.orders && read.accounts;
 
@@ -119,7 +121,7 @@ function OrdersDesk({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   function body() {
     if (!settled || (orders.state === "loading" && accounts.state === "loading")) return <OrdersBones />;
     if (!read.orders && !read.accounts) return failure();
-    const next = nextThing({ rows, wholeRows: whole, costs, arrivalFirst: canArrive && !canPay, now });
+    const next = nextThing({ rows, wholeRows: whole, costs, arrivalFirst: canArrive && !canPay });
     const costRow = <SupplierCosts costs={costs} page={page} />;
     if (whole && rows.length === 0) {
       // A cost can be owed also where no order is left, so an empty page still says it, or that it could not be read.
@@ -162,7 +164,8 @@ function OrdersDesk({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
       {opened?.kind === "collect" && (
         <CostBackDialog
           {...shared}
-          retries={retries}
+          unheard={unheard[opened.line._id]}
+          onUnheard={(sent) => setUnheard((all) => ({ ...all, [opened.line._id]: sent }))}
           opened={opened.line}
           live={{ may: canPay, isRead: Boolean(costList), line: costOf(opened.line._id) }}
         />

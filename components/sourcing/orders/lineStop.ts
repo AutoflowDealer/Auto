@@ -1,4 +1,4 @@
-import { canCollect, type Account, type Cost, type Order } from "./orderRows";
+import { canCollect, notPosted, type Account, type Cost, type Order } from "./orderRows";
 
 /** The freshest line behind a window that is open, and whether it may be acted on at all. */
 export type Live<T> = Readonly<{
@@ -29,5 +29,5 @@ export const payStop = (live: Live<Account>) =>
 export const collectStop = (live: Live<Cost>) =>
   stopOf(live, (cost) => {
     if (canCollect(cost)) return null;
-    return cost.status !== "REVERSED" && cost.remainingMinor > 0 ? "OrdCostNotPosted" : "OrdNo_back";
+    return cost.status !== "REVERSED" && cost.remainingMinor > 0 ? notPosted(cost) : "OrdNo_back";
   });

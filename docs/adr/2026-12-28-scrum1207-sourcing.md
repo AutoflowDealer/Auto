@@ -17,8 +17,9 @@ next, or from whom. Four of the seven payment statuses have no name of their own
    selling price beside the supplier's price.
 3. A read that is loading or failed is said in words. It is never shown as zero, as an empty list, or as "nothing needed".
 4. Payment, arrival and receipt send the arguments they send today. A payment keeps its key until the server takes it, also
-   when its window is closed and opened again. A receipt does the same for as long as the amount left stays the same: when
-   it moved, the earlier receipt was counted, and the next one is another command.
+   when its window is closed and opened again. A receipt that was not answered is kept whole, with its key: until the
+   server says what became of it, that same receipt is the only one that can be sent for that cost. What is left on the
+   cost decides nothing about it, because a counted receipt changes that amount before its answer is heard.
 5. Pressing the button of a window looks at the line again, as the page last heard it. If it was paid, cancelled, disputed
    or already arrived, nothing is sent and the window says so. If the amount moved, the new amount is shown and the next
    press sends it.
@@ -38,9 +39,14 @@ The server decides every action again. The page leaves out a button whose answer
 
 - **Whose turn.** A payment that waits comes first, because it is due now; the one that waits longest is on the button.
   Then the car that has been on the list longest and has not arrived, one held for a customer before one that is not.
-- **An unpaid account whose day has not come is "not due yet"**, by the rule the supplier's page uses
-  (`convex/utils/supplierSettlement.ts`, `isDue`). It is not counted as waiting, and it can still be paid, as today.
-- **A receipt starts on today's date in the dealership's time zone**, not in universal time.
+- **An account that nothing was paid on is due or not by the server's own rule**, `deriveSettlementStatus` in
+  `convex/utils/supplierSettlement.ts`, reached through `lib/supplierSettlement.ts`. The stored word is not enough: a cleared
+  dispute stores "due" also before the agreed day. Such an account is "not due yet" and is not counted as waiting. A pending
+  one can still be paid, as today.
+- **The day of a receipt is a day of the dealership.** It starts on today there, and what is sent is the middle of the chosen
+  day in that time zone, never later than now. The summary shows the day of the moment that is sent.
+- **Only some refusals end the wait for an answer.** They are the ones the server decides on after it looked for the same
+  receipt, so they prove that it was not recorded. After any other refusal the same receipt can still only be sent again.
 - **Payment stays on pending accounts only**, as today. Other open accounts say their status and link to the supplier.
 - **One read of the accounts instead of two.** Filters work on the list the page already has.
 - **The payment window keeps its component and its texts**, because seven permanent scenarios are bound to it. Its state
@@ -54,12 +60,13 @@ The server decides every action again. The page leaves out a button whose answer
 The expected day, an "on the way" stage, ordering a car from here, the odometer and photo of an arrival, and direct
 payment by a finance company: no live read or command has them.
 
-## Five ways this could be wrong, and the test that catches each
+## Six ways this could be wrong, and the test that catches each
 
 | Mistake | Test in `components/sourcing/orders/` |
 |---|---|
 | A payment is sent for a line that someone else just paid, or for an old amount | `OrderWindows.test.tsx`: "an account paid while its window was open is sent nothing", "an amount that moved is shown, and sent on the next press" |
-| A payment is recorded twice after an answer was lost | "a payment tried again after an error keeps its key", "a receipt that was counted while its answer was lost is not sent again as the next one" |
+| A payment is recorded twice after an answer was lost | "a payment tried again after an error keeps its key", "100 that was counted while its answer was lost is not counted twice", "a receipt without an answer stays the same one until there is an answer, also when the window was closed" |
+| A receipt is recorded on another day than the one shown | "the day that is shown is the dealership's day that is sent" |
 | A failed or unfinished read looks like "nothing on order" or "nothing needed" | `SpecialOrders.test.tsx`: "nothing on order is said only after both lists answered", "a list that failed is said, and the rest stays" |
 | Totals mix currencies or hide a missing amount | "each list says its own total, per currency, or none" |
 | Someone is offered an action the server refuses them | "only someone who records money is offered a payment", "an arrival is offered only to someone who may change cars" |

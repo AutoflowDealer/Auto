@@ -180,6 +180,9 @@ function AccountOpened({ row, page }: Readonly<{ row: AccountRow; page: OrdersPa
   const { account } = row;
   const isOpen = row.place === "open";
   const isPayable = canPayHere(account);
+  // A balance from before the system names no car and no sale.
+  const saleId = account.origin === "OPENING" ? undefined : account.saleId;
+  const vehicleId = account.origin === "OPENING" ? undefined : account.vehicleId;
   return (
     <>
       <Facts
@@ -203,8 +206,8 @@ function AccountOpened({ row, page }: Readonly<{ row: AccountRow; page: OrdersPa
         who={isPayable && !canPay ? t("OrdPayOther") : null}
         links={[
           [page.supplierHref(account.supplierId), t("OrdSupplierAccount")],
-          [page.saleHref(account.saleId), t("OrdOpenSale")],
-          [page.carHref(account.vehicleId), t("OrdOpenCar")],
+          [page.saleHref(saleId), t("OrdOpenSale")],
+          [page.carHref(vehicleId), t("OrdOpenCar")],
         ]}
       />
     </>

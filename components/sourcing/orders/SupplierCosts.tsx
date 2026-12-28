@@ -6,7 +6,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { ShortList } from "./OrderLists";
 import { Facts, TEXT_TONES, type OrdersPage } from "./OrderRowItem";
-import { canCollect, type Cost, type CostList } from "./orderRows";
+import { canCollect, notPosted, type Cost, type CostList } from "./orderRows";
 import { minorText, supplierText, totalText, type Said, type Tone } from "./orderWords";
 import type { Read } from "./useSourcingReads";
 
@@ -15,11 +15,13 @@ const TONES: Record<Cost["status"], Tone> = { OPEN: "warning", PARTIALLY_RECOVER
 /** What is left, or that nothing is. Older costs than the newest 200 are not in the list, so a cut list says "at least". */
 function summaryOf({ items, complete }: CostList, said: Said): string {
   const { t } = said;
-  if (items.length === 0) return t("OrdCostsNone");
-  const left = items.filter(({ status, remainingMinor }) => status !== "REVERSED" && remainingMinor > 0);
+  // A cancelled cost is owed by nobody, and it did not come back either.
+  const standing = items.filter(({ status }) => status !== "REVERSED");
+  const left = standing.filter(({ remainingMinor }) => remainingMinor > 0);
   const amount = totalText(said, left.map(({ remainingMinor, currency }) => ({ minor: remainingMinor, currency })));
   if (amount) return interpolate(t(complete ? "OrdCostsLeft" : "OrdCostsAtLeast"), { amount });
-  return t(complete ? "OrdCostsBack" : "OrdCostsCut");
+  if (!complete) return t("OrdCostsCut");
+  return t(standing.length === 0 ? "OrdCostsNone" : "OrdCostsBack");
 }
 
 /** What we paid on a supplier's car and the supplier pays back. */
@@ -70,10 +72,11 @@ function CostLine({ cost, page }: Readonly<{ cost: Cost; page: OrdersPage }>) {
         facts={[
           [t("OrdCostDue"), money(cost.amountDueMinor)],
           [t("OrdCostBack"), money(cost.amountRecoveredMinor)],
-          [t("OrdCostLeft"), money(cost.remainingMinor)],
+          // Nobody owes a cancelled cost, so nothing of it is left.
+          [t("OrdCostLeft"), cost.status !== "REVERSED" && money(cost.remainingMinor)],
         ]}
       />
-      {waits && <p className="text-muted-foreground">{t("OrdCostNotPosted")}</p>}
+      {waits && <p className="text-muted-foreground">{t(notPosted(cost))}</p>}
       {isCollectible && canPay && (
         <button type="button" aria-haspopup="dialog" onClick={() => onAsk({ kind: "collect", key: cost._id })} className={outlineButton}>
           {t("OrdCollect")}

@@ -9,13 +9,14 @@ export type Next =
   | Readonly<{ kind: "coming"; row: OrderRow; count: number; forCustomer: boolean }>
   | Readonly<{ kind: "open"; row: AccountRow }>
   | Readonly<{ kind: "cost"; cost: Cost }>
-  | Readonly<{ kind: "calm" | "unsure" }>;
+  /** `wait`: the costs are still on their way. `unsure`: something could not be read, or was cut. */
+  | Readonly<{ kind: "calm" | "wait" | "unsure" }>;
 
 const isAccount = (row: Row): row is AccountRow => row.kind === "account";
 const isComing = (row: Row): row is OrderRow => row.kind === "order" && row.place === "coming";
 
-function nextPayment(rows: readonly Row[], now: number): Next | null {
-  const waiting = rows.filter(isAccount).filter(({ account }) => standingOf(account, now) === "PENDING");
+function nextPayment(rows: readonly Row[]): Next | null {
+  const waiting = rows.filter(isAccount).filter(({ account }) => standingOf(account) === "PENDING");
   return waiting[0] ? { kind: "pay", row: waiting[0], count: waiting.length } : null;
 }
 
@@ -30,15 +31,15 @@ function nextArrival(rows: readonly Row[]): Next | null {
 
 /** An open account that a payment here cannot settle: part of it is paid, or it is under dispute. */
 function nextOpen(rows: readonly Row[]): Next | null {
-  const row = rows.filter(isAccount).find(({ account }) => ["PARTIALLY_PAID", "DISPUTED", "DUE_ON_SALE"].includes(account.status));
+  const row = rows.filter(isAccount).find(({ account }) => ["PARTIALLY_PAID", "DISPUTED", "DUE_ON_SALE"].includes(standingOf(account)));
   return row ? { kind: "open", row } : null;
 }
 
 /**
  * What the top of the page asks for. "Nothing is needed" is said only when all three lists were read to
- * their end; otherwise the page says that it could not check everything.
+ * their end; until then the page says that it is still looking, or that it could not check everything.
  */
-export function nextThing({ rows, wholeRows, costs, arrivalFirst, now }: Readonly<{
+export function nextThing({ rows, wholeRows, costs, arrivalFirst }: Readonly<{
   /** Orders by wait, then accounts by who waits longest, as the lists show them. */
   rows: readonly Row[];
   /** Both the orders and the accounts were read. */
@@ -46,14 +47,14 @@ export function nextThing({ rows, wholeRows, costs, arrivalFirst, now }: Readonl
   costs: Read<CostList>;
   /** For someone who records arrivals and no payments, a car comes before a payment. */
   arrivalFirst: boolean;
-  now: number;
 }>): Next {
-  const pay = nextPayment(rows, now);
+  const pay = nextPayment(rows);
   const arrival = nextArrival(rows);
   const found = (arrivalFirst ? arrival ?? pay : pay ?? arrival) ?? nextOpen(rows);
   if (found) return found;
   const owed = dataOf(costs);
   const cost = owed?.items.find(canCollect);
   if (cost) return { kind: "cost", cost };
+  if (wholeRows && costs.state === "loading") return { kind: "wait" };
   return { kind: wholeRows && owed?.complete ? "calm" : "unsure" };
 }

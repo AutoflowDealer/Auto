@@ -131,8 +131,9 @@ describe("suppliers' accounts", () => {
     expect(buttons().filter((name) => name.startsWith("Pay "))).toEqual(["Pay Omar Autos"]);
   });
 
-  test("an account whose day has not come is not waiting for anyone", () => {
-    accounts(account({ paymentDueTrigger: "FIXED_DATE", paymentDueDate: NOW + 20 * DAY }));
+  // Clearing a dispute stores DUE_ON_SALE, also before the agreed day.
+  test.each(["PENDING", "DUE_ON_SALE"])("an account whose day has not come is not waiting for anyone: %s", (status) => {
+    accounts(account({ status, paymentDueTrigger: "FIXED_DATE", paymentDueDate: NOW + 20 * DAY }));
     open();
     expect(read(lineOf("Toyota Camry"))).toContain("Not due yet");
     expect(top()).toContain(words.OrdHeadCalm);
@@ -148,13 +149,21 @@ describe("suppliers' accounts", () => {
     ["PAID", "Paid"],
     ["CANCELLED", "Cancelled"],
   ])("every account says its own status: %s", async (status, said) => {
-    accounts(account({ status, paidAt: status === "PAID" ? NOW - DAY : undefined }));
+    const paymentDueTrigger = status === "NOT_YET_DUE" ? "ON_DEMAND" : undefined;
+    accounts(account({ status, paymentDueTrigger, paidAt: status === "PAID" ? NOW - DAY : undefined }));
     open();
     if (status === "PAID" || status === "CANCELLED") await openPart("Finished orders");
     expect(screen.getByText(said, { selector: "li details summary span" })).toBeTruthy();
     // Only an account nothing was paid on is paid here.
     const line = await openLine("Toyota Camry");
     expect(Boolean(line.queryByRole("button", { name: "Pay the supplier" }))).toBe(status === "PENDING");
+  });
+
+  test("an account stored as not due is due once its agreed day has come", () => {
+    accounts(account({ status: "NOT_YET_DUE", paymentDueTrigger: "FIXED_DATE", paymentDueDate: NOW - DAY }));
+    open();
+    expect(screen.getByText("Due", { selector: "li details summary span" })).toBeTruthy();
+    expect(top()).toContain("9,250.500 JOD is still owed to Zaid Cars");
   });
 
   test("a part that was paid shows what is left, and of how much", async () => {
@@ -201,6 +210,14 @@ describe("suppliers' accounts", () => {
     const line = await openLine("Toyota Camry");
     expect(line.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/org-a/suppliers/sup1"]);
   });
+
+  test("an account opens its supplier, its sale and its car; one from before the system has only a supplier", async () => {
+    accounts(account(), account({ _id: "p2", origin: "OPENING", vehicleDesc: "Old balance", vehicleId: undefined, saleId: undefined }));
+    open();
+    const links = async (name: string) => (await openLine(name)).getAllByRole("link").map((link) => link.getAttribute("href"));
+    expect(await links("Toyota Camry")).toEqual(["/org-a/suppliers/sup1", "/org-a/sales?highlightId=s1", "/org-a/vehicles/v9"]);
+    expect(await links("Old balance")).toEqual(["/org-a/suppliers/sup1"]);
+  });
 });
 
 describe("finding one", () => {
@@ -232,6 +249,23 @@ describe("finding one", () => {
   });
 });
 
+test.each([
+  ["أحمد", "احمد"],
+  ["احمد", "أَحْمَد"],
+  ["محـــمد", "محمد"],
+  ["فاطمة", "فاطمه"],
+  ["مُصطفى", "مصطفي"],
+  ["José Müller", "jose muller"],
+  ["Jose", "JOSÉ"],
+  ["٢٠٢١", "2021"],
+])("a customer written %s is found by %s", (customerName, typed) => {
+  orders(order({ customerName }), order({ _id: "v2", vehicleDesc: "Nissan Sunny", customerName: "Rana سلمى" }));
+  open();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: typed } });
+  expect(read(lineOf("Kia Sorento"))).toContain("Kia Sorento");
+  expect(page()).not.toContain("Nissan Sunny");
+});
+
 describe("costs suppliers owe us", () => {
   test("costs suppliers owe us say what is left, and a list that was cut says so", async () => {
     orders(order());
@@ -247,8 +281,38 @@ describe("costs suppliers owe us", () => {
     expect(read(lineOf("New tyres"))).toContain("On the supplier500 JODCame back120 JODLeft380 JOD");
   });
 
+  test("costs that were all cancelled are not said to have come back", () => {
+    orders(order());
+    const cancelled = [cost({ amountRecoveredMinor: 0, remainingMinor: 500000, status: "REVERSED" }), cost({ _id: "c2", status: "REVERSED" })];
+    costs(cancelled);
+    const view = open();
+    expect(page()).not.toContain(words.OrdCostsBack);
+    expect(page()).toContain(words.OrdCostsNone);
+    costs(cancelled, false);
+    view.look();
+    expect(page()).not.toContain(words.OrdCostsNone);
+    expect(page()).toContain(words.OrdCostsCut);
+    costs([...cancelled, cost({ _id: "c3", remainingMinor: 0, status: "RECOVERED" })]);
+    view.look();
+    expect(page()).toContain(words.OrdCostsBack);
+  });
+
   test.each([
-    ["is still being recorded", { sourcePostingState: "PENDING" }],
+    ["PENDING", "OrdCostPosting_PENDING"],
+    ["FAILED", "OrdCostPosting_FAILED"],
+    ["REVERSED", "OrdCostPosting_REVERSED"],
+    ["NONE", "OrdCostPosting_NONE"],
+  ] as const)("a cost whose posting is %s says so in its own words", async (sourcePostingState, why) => {
+    orders(order());
+    costs([cost({ sourcePostingState })]);
+    open();
+    await openPart("Costs suppliers owe us");
+    expect(words[why]).toBeTruthy();
+    expect(read(lineOf("New tyres"))).toContain(words[why]);
+    expect(buttons()).not.toContain("Record money back");
+  });
+
+  test.each([
     ["came back whole", { remainingMinor: 0, status: "RECOVERED" }],
     ["was cancelled", { status: "REVERSED" }],
   ])("a cost that %s cannot be collected", async (_why, more) => {
@@ -256,7 +320,8 @@ describe("costs suppliers owe us", () => {
     costs([cost(more)]);
     open();
     await openPart("Costs suppliers owe us");
-    expect(read(lineOf("New tyres"))).toContain("New tyres");
+    // Nobody owes a cancelled cost, so nothing of it is said to be left.
+    expect(read(lineOf("New tyres")).includes(words.OrdCostLeft)).toBe("remainingMinor" in more);
     expect(buttons()).not.toContain("Record money back");
   });
 
@@ -289,6 +354,12 @@ describe("what was not read", () => {
     orders(order({ hasArrived: true }));
     server.rows[COSTS] = undefined;
     const view = open();
+    // A list on its way is not one that failed.
+    expect(words.OrdTurnWait).toBeTruthy();
+    expect(top()).toContain(words.OrdTurnWait);
+    expect(top()).not.toContain(words.OrdTurnUnsure);
+    server.rows[COSTS] = failed();
+    view.look();
     expect(top()).toContain(words.OrdTurnUnsure);
     costs([], false);
     view.look();

@@ -88,7 +88,13 @@ export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose
                   {children}
                 </fieldset>
                 <div className="mt-6 flex flex-wrap gap-2.5">
-                  <button type="submit" disabled={saving} className={cn(mainButton, "disabled:opacity-70 max-sm:flex-1")}>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    // The second half of a double click would answer a step that has only just come into view.
+                    onClick={(event) => event.detail > 1 && event.preventDefault()}
+                    className={cn(mainButton, "disabled:opacity-70 max-sm:flex-1")}
+                  >
                     {saving ? t("WorkSaving") : ok}
                   </button>
                   <button type="button" disabled={saving} onClick={onClose} className={outlineButton}>
