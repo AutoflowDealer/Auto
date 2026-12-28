@@ -1,0 +1,269 @@
+/** Costs from before the opening, taken off profit on paper: who records, who approves, and what is sent (SCRUM-1207). */
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { ConvexError } from "convex/values";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+const state = vi.hoisted(() => ({ locale: "en" as "en" | "ar", toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("convex/react", async () => (await import("./__fixtures__/partnersServer")).convexReact());
+vi.mock("@/components/ui/sonner", () => ({ toast: state.toast }));
+vi.mock("next/navigation", () => ({
+  useParams: () => ({ orgId: "org-a" }),
+  usePathname: () => "/org-a/accounting/partners",
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  notFound: () => { throw new Error("not found"); },
+  redirect: (to: string) => { throw new Error(`redirect ${to}`); },
+}));
+
+import { ACCOUNTANT, askedFor, LOOKS_ONLY, NOW, sentTo, server } from "../cash/__fixtures__/cashServer";
+import { headline, openPart, openRow, openWindow, page, press, type, windowGone, words } from "../cash/__fixtures__/openCash";
+import { APPROVE, CONTEXT, DRAFT, openingOf, plan, PLANS, REFUSE, REPORT, usualDay } from "./__fixtures__/partnersServer";
+
+const LOST = new Error("[CONVEX M(openingManagementSettlement:draftFromObservation)] [Request ID: 1] Server Error");
+const NOVEMBER = Date.UTC(2026, 10, 1);
+const ROW = "Profit that could be shared";
+const dialog = () => screen.getByRole("dialog");
+const waiting = () => document.getElementById("settlement-status")?.closest("section") ?? null;
+const without = (permission: string) => ACCOUNTANT.filter((one) => one !== permission);
+
+async function fill(amount = "7000.003", reference = " File 12 ") {
+  await openWindow(openRow(ROW), "Record an old settlement");
+  type(dialog(), /How much/, amount);
+  type(dialog(), /The first month/, String(NOVEMBER));
+  type(dialog(), /What proves it/, reference);
+  fireEvent.click(within(dialog()).getByLabelText("Yes"));
+}
+const send = () => press(dialog(), "Send it for approval");
+
+beforeEach(() => {
+  state.locale = "en";
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+  vi.stubGlobal("localStorage", { getItem: () => state.locale, setItem: vi.fn() });
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  state.toast.success.mockReset();
+  usualDay();
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("recording one", () => {
+  test("sends exactly what was typed, for the opening it was typed under", async () => {
+    await openPart("partners");
+    await fill();
+    expect(words(dialog())).toContain("7,000.003 JOD is taken off over seven months from November 2026, after somebody else approves it.");
+    send();
+    await windowGone();
+    expect(sentTo(DRAFT)).toEqual([{
+      orgId: "org-a", expectedOpeningVersion: "v1", totalMinor: 7_000_003, firstEffectiveMonth: NOVEMBER, supportingReference: " File 12 ",
+      classificationAttestation: "CONSUMED_BEFORE_OPENING_NOT_PREPAID_NOT_CAPITAL", expectedCurrency: "JOD", idempotencyKey: expect.stringMatching(/.+/),
+    }]);
+  });
+
+  test("nothing is chosen for anyone, and each missing answer is said", async () => {
+    await openPart("partners");
+    await openWindow(openRow(ROW), "Record an old settlement");
+    send();
+    await within(dialog()).findByText("Write an amount above zero.");
+    for (const needed of ["Choose the month.", "Write what proves it, up to 200 letters.", "Choose yes or no."]) expect(words(dialog())).toContain(needed);
+    expect(sentTo(DRAFT)).toEqual([]);
+  });
+
+  test("the first month is not before the opening's month", async () => {
+    await openPart("partners");
+    await openWindow(openRow(ROW), "Record an old settlement");
+    const months = [...within(dialog()).getByLabelText<HTMLSelectElement>(/The first month/).options].map(({ value }) => value);
+    expect(months.slice(0, 2)).toEqual(["", String(NOVEMBER)]);
+  });
+
+  test("costs that were not used up before the opening are not recorded", async () => {
+    await openPart("partners");
+    await fill();
+    fireEvent.click(within(dialog()).getByLabelText("No"));
+    expect(words(dialog())).toContain("Then it does not belong here, and nothing is recorded.");
+    send();
+    await waitFor(() => expect(sentTo(DRAFT)).toEqual([]));
+    expect(dialog()).toBeTruthy();
+  });
+
+  test("a lost answer keeps the key and what was typed, through a closed window", async () => {
+    await openPart("partners");
+    await fill();
+    server.command.mockRejectedValueOnce(LOST);
+    send();
+    await within(dialog()).findByRole("alert");
+    press(dialog(), "Go back");
+    await windowGone();
+    await openWindow(document.querySelector("main")!, "Record an old settlement");
+    expect(within(dialog()).getByLabelText<HTMLInputElement>(/How much/).value).toBe("7000.003");
+    send();
+    await windowGone();
+    const [first, again] = sentTo(DRAFT);
+    expect(again).toEqual(first);
+  });
+
+  test("an opening that was replaced under the window sends nothing, and the next window starts empty", async () => {
+    const { changed } = await openPart("partners");
+    await fill();
+    changed(() => { server.answers[CONTEXT] = openingOf("v2"); });
+    send();
+    await within(dialog()).findByText(/The first-day record changed while the window was open/);
+    expect(sentTo(DRAFT)).toEqual([]);
+    press(dialog(), "Go back");
+    await windowGone();
+    await openWindow(document.querySelector("main")!, "Record an old settlement");
+    expect(within(dialog()).getByLabelText<HTMLInputElement>(/How much/).value).toBe("");
+  });
+
+  test.each([
+    ["is being read", undefined],
+    ["cannot be read", new Error("offline")],
+  ])("sends nothing while the opening %s", async (_, answer) => {
+    const { changed } = await openPart("partners");
+    await fill();
+    changed(() => { server.answers[CONTEXT] = answer; });
+    send();
+    await within(dialog()).findByText(/We could not check the settlement now/);
+    expect(sentTo(DRAFT)).toEqual([]);
+  });
+
+  test("without a posted first day it says what is needed, and offers nothing", async () => {
+    server.answers[CONTEXT] = { actorId: "me", postedOpening: null };
+    await openPart("partners");
+    const row = openRow(ROW);
+    expect(words(row)).toContain("It needs the first-day balances recorded");
+    expect(within(row).queryAllByRole("button")).toEqual([]);
+  });
+
+  test.each([CONTEXT, PLANS])("while %s is read or has failed, nobody is told that there is none", async (name) => {
+    server.answers[name] = undefined;
+    const { changed } = await openPart("partners");
+    const row = openRow(ROW);
+    expect(words(row)).toContain("Checking the old settlement");
+    expect(words(row)).not.toContain("No old settlement");
+    changed(() => { server.answers[name] = new Error("offline"); });
+    expect(words(row)).toContain("We could not check the old settlement.");
+    expect(words(row)).not.toMatch(/No old settlement|Record an old settlement/);
+  });
+
+  test("one that was refused leaves room for another", async () => {
+    server.answers[PLANS] = [plan({ status: "REJECTED" })];
+    await openPart("partners");
+    expect(within(openRow(ROW)).getAllByRole("button").map(words)).toEqual(["Record an old settlement"]);
+  });
+});
+
+describe("one that waits", () => {
+  test("somebody else sees the seven exact parts, and approves with nothing but the plan", async () => {
+    server.answers[PLANS] = [plan({}, 7_000_003)];
+    await openPart("partners");
+    expect(headline("settlement-status")).toBe("An old settlement of 7,000.003 JOD is waiting.");
+    await openWindow(waiting()!, "Approve");
+    const said = words(dialog());
+    expect(said.match(/Month \d/g)).toHaveLength(7);
+    expect(said.match(/1,000 JOD/g)).toHaveLength(6);
+    expect(said).toMatch(/Month 7: May 2027 ?1,000\.003 JOD/);
+    expect(said).toContain("On paper only: it does not change the books or move cash");
+    press(dialog(), "Approve");
+    await windowGone();
+    expect(sentTo(APPROVE)).toEqual([{ orgId: "org-a", planId: "plan-1" }]);
+  });
+
+  test("somebody else refuses it", async () => {
+    server.answers[PLANS] = [plan()];
+    await openPart("partners");
+    await openWindow(waiting()!, "Refuse");
+    press(dialog(), "Refuse");
+    await windowGone();
+    expect(sentTo(REFUSE)).toEqual([{ orgId: "org-a", planId: "plan-1" }]);
+    expect(sentTo(APPROVE)).toEqual([]);
+  });
+
+  test("whoever recorded it is not offered to approve it, and may take it back", async () => {
+    server.answers[PLANS] = [plan({ createdBy: "me" as never })];
+    await openPart("partners");
+    expect(within(waiting()!).getAllByRole("button").map(words)).toEqual(["Refuse"]);
+    expect(words(waiting())).toContain("You recorded it, so somebody else approves it.");
+  });
+
+  test("before the server says who is looking, approving is not offered", async () => {
+    server.answers[PLANS] = [plan({ createdBy: "me" as never })];
+    server.answers[CONTEXT] = undefined;
+    await openPart("partners");
+    expect(within(waiting()!).queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
+  test("someone who only looks sees it, and decides nothing", async () => {
+    server.permissions = LOOKS_ONLY;
+    server.answers[PLANS] = [plan()];
+    await openPart("partners");
+    expect(within(waiting()!).queryAllByRole("button")).toEqual([]);
+  });
+
+  test.each([
+    ["decided by somebody else", [plan({ status: "REJECTED" })], /is not waiting any more/],
+    ["not readable", new Error("offline"), /We could not check the settlement now/],
+  ])("sends nothing when at the press it is %s", async (_, answer, said) => {
+    server.answers[PLANS] = [plan()];
+    const { changed } = await openPart("partners");
+    await openWindow(waiting()!, "Approve");
+    changed(() => { server.answers[PLANS] = answer; });
+    press(dialog(), "Approve");
+    await within(dialog()).findByText(said);
+    expect(sentTo(APPROVE)).toEqual([]);
+  });
+
+  test("a refusal by the server is said in its own words", async () => {
+    server.answers[PLANS] = [plan()];
+    await openPart("partners");
+    await openWindow(waiting()!, "Approve");
+    server.command.mockRejectedValueOnce(new ConvexError("A different person must approve this."));
+    press(dialog(), "Approve");
+    await within(dialog()).findByText("A different person must approve this.");
+  });
+});
+
+describe("one that is approved", () => {
+  test("says the profit in the books, what was taken off and what is left", async () => {
+    server.answers[PLANS] = [plan({ status: "APPROVED" })];
+    await openPart("partners");
+    expect(askedFor(REPORT)).toEqual([]);
+    const row = openRow(ROW);
+    expect(askedFor(REPORT)[0]).toEqual({ orgId: "org-a", planId: "plan-1", throughDate: NOW });
+    expect(words(row)).toMatch(/Net profit in the books ?9,500 JOD/);
+    expect(words(row)).toMatch(/Taken off for old costs ?2,000 JOD/);
+    expect(words(row)).toMatch(/Could be shared ?7,500 JOD/);
+    expect(words(row).match(/Taken off in/g)).toHaveLength(2);
+    expect(words(row).match(/To be taken off in/g)).toHaveLength(5);
+    expect(within(row).queryAllByRole("button")).toEqual([]);
+    expect(waiting()).toBeNull();
+  });
+
+  test.each([
+    ["en", "Profit that could be shared"],
+    ["ar", "الربح اللي ممكن يتوزع"],
+  ] as const)("is not read for someone who may not see costs (%s)", async (locale, name) => {
+    state.locale = locale;
+    server.permissions = without("view:cost_price");
+    server.answers[PLANS] = [plan({ status: "APPROVED" })];
+    await openPart("partners");
+    const row = openRow(name);
+    expect(askedFor(REPORT)).toEqual([]);
+    expect(row.querySelector("output")).toBeTruthy();
+    expect(words(row)).not.toContain("9,500");
+  });
+
+  test("a report that fails says so and shows no figure", async () => {
+    server.answers[PLANS] = [plan({ status: "APPROVED" })];
+    server.answers[REPORT] = new Error("offline");
+    await openPart("partners");
+    const row = openRow(ROW);
+    expect(words(row)).toContain("We could not check the old settlement.");
+    expect(words(row)).not.toMatch(/JOD/);
+    expect(headline("partners-status")).toContain("115,000 JOD");
+    expect(page()).toBeTruthy();
+  });
+});

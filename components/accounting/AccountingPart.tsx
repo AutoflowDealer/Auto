@@ -30,10 +30,10 @@ const Setup = dynamic(() => import("./AccountingSetupTab").then((file) => file.A
 const Reports = dynamic(() => import("./FinancialReportsTab").then((file) => file.FinancialReportsTab), { loading: Loading });
 const FixedAssets = dynamic(() => import("./FixedAssetsTab").then((file) => file.FixedAssetsTab), { loading: Loading });
 const Prepaid = dynamic(() => import("./PrepaidExpensesTab").then((file) => file.PrepaidExpensesTab), { loading: Loading });
-const Partners = dynamic(() => import("./PartnerEquityTab").then((file) => file.PartnerEquityTab), { loading: Loading });
+const Partners = dynamic(() => import("./partners/PartnersPage").then((file) => file.PartnersPage), { loading: Loading });
 
 /** The redesigned pages are not here: each has a frame, a way back and a title of its own. */
-const SCREENS: Record<Exclude<Part, "dues" | "cheques" | "cash" | "drawer" | "journal" | "manual">, () => ReactNode> = {
+const SCREENS: Record<Exclude<Part, "dues" | "cheques" | "cash" | "drawer" | "journal" | "manual" | "partners">, () => ReactNode> = {
   payments: () => <Collections tab="payments" />,
   "payment-links": () => <Collections tab="paymentLinks" />,
   "collection-reports": () => <Collections tab="reports" />,
@@ -45,7 +45,6 @@ const SCREENS: Record<Exclude<Part, "dues" | "cheques" | "cash" | "drawer" | "jo
   statements: () => <Reports />,
   assets: () => <FixedAssets />,
   prepaid: () => <Prepaid />,
-  partners: () => <Partners />,
 };
 /** As wide as they were: a few cards spread over a wide screen are hard to read across. */
 const NARROW: ReadonlySet<Part> = new Set(["match", "setup"]);
@@ -68,6 +67,7 @@ export function AccountingPart({ part }: Readonly<{ part: Part }>) {
   if (part === "drawer") return <Drawer />;
   if (part === "journal") return <Journal />;
   if (part === "manual") return <Manual />;
+  if (part === "partners") return <Partners />;
   const back = backFrom(part);
   return (
     <div key={part} className={cn("mx-auto w-full max-w-[1600px]", NARROW.has(part) && "max-w-5xl")}>

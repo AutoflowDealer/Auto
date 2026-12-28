@@ -7,6 +7,7 @@ import { accountingDrawerStandard } from "./accountingDrawer";
 import { accountingDuesStandard } from "./accountingDues";
 import { accountingFrontStandard } from "./accountingFront";
 import { accountingJournalStandard } from "./accountingJournal";
+import { accountingPartnersStandard } from "./accountingPartners";
 import { adsStandard } from "./ads";
 import { aiAdminStandard } from "./aiAdmin";
 import { alertsStandard } from "./alerts";
@@ -122,6 +123,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...accountingChequesStandard,
   ...accountingCashStandard,
   ...accountingDrawerStandard,
+  ...accountingPartnersStandard,
   ...accountingJournalStandard,
   ...aiAdminStandard,
   ...treasuryStandard,

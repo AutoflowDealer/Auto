@@ -15,7 +15,7 @@ describe("census reconciliation, by site identity", () => {
   // program (SCRUM-1128) and carry an explicit budget: the first test pays for
   // building it. Vitest per-test timeout: https://vitest.dev/api/#test-timeout
   const REAL_PICKER = "components/sales/wizard/hooks/usePickerAvailability.ts";
-  const REAL_PANEL = "components/accounting/OpeningManagementSettlementPanel.tsx";
+  const REAL_PANEL = "components/accounting/partners/SettlementWindows.tsx";
   let realProgram: ReturnType<typeof createClientProgram> | undefined;
   const realTreeProgram = () => (realProgram ??= createClientProgram([REAL_PICKER, REAL_PANEL], "tsconfig.json"));
 

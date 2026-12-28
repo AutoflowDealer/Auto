@@ -1,0 +1,51 @@
+/**
+ * The page's money windows. They stand apart from what was read, so an answer that changes the page does not take one
+ * away. What was typed and the identity of a command whose answer was lost stay here, whichever window is open.
+ */
+import { useState } from "react";
+import type { Id } from "@/convex/_generated/dataModel";
+import { useCommandIdentity } from "@/hooks/useCommandIdentity";
+import type { Said } from "../page/said";
+import { AddPartner, NO_PARTNER } from "./AddPartner";
+import { MoveMoney, NO_MONEY, type MoneyDraft } from "./MoveMoney";
+import type { MoneyKind } from "./PartnerRows";
+import type { Partner, PartnerPages } from "./partnersView";
+import { SettlementWindows, type SettlementWindow } from "./SettlementWindows";
+import type { SettlementReads } from "./useSettlementReads";
+
+export type PartnersWindow = Readonly<{ kind: "add" } | { kind: "move"; partner: Partner; move: MoneyKind }> | SettlementWindow;
+
+export function PartnerWindows({ orgId, said, pages, settlement, opened, onClose }: Readonly<{
+  orgId: Id<"organizations">;
+  said: Said;
+  pages: PartnerPages;
+  settlement: SettlementReads;
+  opened: PartnersWindow | null;
+  onClose: (window: PartnersWindow) => void;
+}>) {
+  const [added, setAdded] = useState(NO_PARTNER);
+  const [drafts, setDrafts] = useState<Readonly<Record<string, MoneyDraft>>>({});
+  const command = useCommandIdentity();
+  if (opened?.kind === "add") {
+    return <AddPartner orgId={orgId} said={said} draft={added} onDraft={setAdded} command={command} onClose={() => onClose(opened)} />;
+  }
+  if (opened?.kind === "move") {
+    const { partner, move } = opened;
+    const own = `${partner._id}:${move}`;
+    return (
+      <MoveMoney
+        key={own}
+        orgId={orgId}
+        said={said}
+        pages={pages}
+        partner={partner}
+        kind={move}
+        draft={drafts[own] ?? NO_MONEY}
+        onDraft={(draft) => setDrafts((all) => ({ ...all, [own]: draft }))}
+        command={command}
+        onClose={() => onClose(opened)}
+      />
+    );
+  }
+  return <SettlementWindows orgId={orgId} said={said} reads={settlement} opened={opened} onClose={onClose} />;
+}
