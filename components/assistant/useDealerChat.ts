@@ -245,12 +245,12 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
   async function submit(input: string) {
     const message = input.trim();
     if (!message || message.length > 1000 || locked || inFlight.current) return;
-    setNote("");
     if (screen && ["move", "حرك", "حرّك"].includes(message.toLowerCase())) {
-      setAbove((old) => !old);
+      movePanel();
       setText("");
       return;
     }
+    setNote("");
     const cancelling = cancelsReview(message);
     if (!pending && sending.current && sending.current.message !== message) {
       if (cancelling) {
@@ -400,11 +400,15 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       }
     }
   }
+  function movePanel() {
+    setAbove(!above);
+    setNote(above ? l("Moved to the bottom.", "نقلت المحادثة لتحت.") : l("Moved to the top.", "نقلت المحادثة لفوق."));
+  }
   function greet(message: string) {
     if (!/^(?:hi|hello|hey|مرحبا|اهلا|هلا|السلام عليكم)[!.؟]?$/u.test(words(message))) return false;
     const intro = l("Hi! What would you like to do in AutoFlow? Try one of these.", "أهلاً! شو بدّك تعمل بأوتوفلو؟ جرّب واحد من هالطلبات.");
     append(false, [intro, ...examples.filter(example => !/\d|١/u.test(example)).slice(0, 2)].join("\n"));
     return true;
   }
-  return { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, setAbove, surface, closePanel, busy, note, current, box, l, allowed, examples, recorder, listening, engine, recording, locked, record, submit };
+  return { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, movePanel, surface, closePanel, busy, note, current, box, l, allowed, examples, recorder, listening, engine, recording, locked, record, submit };
 }

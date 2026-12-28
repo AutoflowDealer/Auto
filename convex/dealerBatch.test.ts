@@ -46,6 +46,23 @@ async function setup() {
   return { t, roleId, send, review, expenses, net, debt, d };
 }
 
+test("Arabic possessive fractions cannot reuse reviews or receipts across midnight", async () => {
+  const { review, send, expenses, net } = await setup();
+  vi.setSystemTime(new Date("2026-12-27T20:59:00Z"));
+  const { confirm } = await review("دفعت ١٠ على تنظيف كاش");
+  const fraction = "دفعت عُشْرَهُ على تنظيف كاش";
+  expect((await send(fraction)).kind).toBe("blocked");
+  expect(await expenses()).toHaveLength(0);
+  expect((await confirm()).kind).toBe("done");
+  vi.setSystemTime(new Date("2026-12-27T21:02:00Z"));
+  for (const message of [
+    fraction, "دفعت عشره على تنظيف كاش", "دفعت خُمُسه بنزين كاش",
+    "دفعت خمسة بنزين كاش ثم مصروف معلق سُبْعَهُ تنظيف", "paid 5 fuel cash then دفعت تسعه تنظيف كاش",
+  ]) expect((await send(message)).kind, message).toBe("blocked");
+  expect(await expenses()).toHaveLength(1);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
 test("Arabic dual fractions never replay an integer receipt", async () => {
   const { review, send, expenses, net } = await setup();
   const { confirm } = await review("دفعت ٢٠ على تنظيف كاش");

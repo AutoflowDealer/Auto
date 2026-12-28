@@ -187,6 +187,18 @@ test.each(["Financial review", "كشف الحساب"])("authorization changes cl
   type("confirm");
   expect(api.confirm).not.toHaveBeenCalled();
 });
+test("moving page controls reports the new position without hiding the last reply", async () => {
+  type("screen");
+  await screen.findByRole("dialog", { name: "Page controls" });
+  const before = screen.getByRole("log").textContent;
+  type("move");
+  expect(screen.getByRole("status").textContent).toContain("Moved to the top");
+  expect(screen.getByRole("log").textContent).toBe(before);
+  type("حرّك");
+  expect(screen.getByRole("status").textContent).toContain("Moved to the bottom");
+  expect(api.send).not.toHaveBeenCalled();
+});
+
 test("page mode keeps the command input focused when the original dialog closes", async () => {
   const store = renderHook(() => useExpenseAssistantState());
   act(() => openExpenseAssistant());
