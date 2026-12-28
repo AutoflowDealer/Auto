@@ -72,6 +72,16 @@ The list of every old control is kept with the change: bank screen and drawer. I
 - **"Send back to count again" and a note on a count**: no such command or field.
 - **Who recorded a transfer, and how many there are in all**: not in what the server sends.
 
+## Raised in review, and decided
+
+- **The currency of the newest box can be out of date** after a dealership with no other financial record changes its
+  currency. Declined here: the screen before fell back to JOD in the same place. The server is to settle it (SCRUM-1294).
+- **An accountant cannot open the very first box.** Accepted: an owner or a manager opens it, until finance roles can
+  read the currency (SCRUM-1294).
+- **A time is written in Amman's zone without saying so** when the settings cannot be read. Declined here: it is the same
+  default as on the merged pages (SCRUM-1294).
+- **The statement upload rounds extra decimals, and a box's movements are read without a limit.** Both are as before.
+
 ## Five ways this could be wrong, and the test that catches each
 
 1. An unproved or failed balance shown as zero or inside a total: `CashPage.test.tsx`, "a bank whose history is not
