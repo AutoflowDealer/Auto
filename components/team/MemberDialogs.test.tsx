@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import MemberRoute from "@/app/(dashboard)/[orgId]/team/[membershipId]/page";
 import {
-  as, change, dialog, fill, held, isClosed, khaled, openRow, pageText, person, plain, press, rami, refuses, removal, roles, samer, server,
-  SERVER_SAYS_NO, startAgain, team, words,
+  as, change, dialog, fill, held, isClosed, khaled, openRow, pageText, person, plain, press, pressAgain, rami, refuses, removal, roles, samer,
+  server, SERVER_SAYS_NO, startAgain, team, words,
 } from "./__fixtures__/teamKit";
 
 vi.mock("convex/react", async () => (await import("./__fixtures__/teamKit")).convexReact);
@@ -95,7 +95,7 @@ describe("the role", () => {
     press(words.CrewRoleChange, dialog());
     await waitFor(() => expect(plain(alert())).toBe(plain(fill(words.CrewRoleElsewhere, { now: "Cashier" }))));
     expect(server.sent).toEqual([]);
-    press(words.CrewRoleChange, dialog());
+    await pressAgain(words.CrewRoleChange);
     await isClosed();
     expect(server.sent).toEqual([roleSent("r-manager")]);
   });
@@ -192,10 +192,10 @@ describe("the rate", () => {
     expect(dialog().getByRole<HTMLInputElement>("textbox").value).toBe("8");
     // It changes once more: the second press still shows it first.
     await change(teamWith({ commissionRate: 7 }));
-    press(words.CrewRateSave, dialog());
+    await pressAgain(words.CrewRateSave);
     await waitFor(() => expect(plain(alert())).toBe(fill(words.CrewRateElsewhere, { now: "7%" })));
     expect(server.sent).toEqual([]);
-    press(words.CrewRateSave, dialog());
+    await pressAgain(words.CrewRateSave);
     await isClosed();
     expect(server.sent).toEqual([rateSent(8)]);
   });

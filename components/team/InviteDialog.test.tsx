@@ -2,9 +2,11 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import TeamPage from "@/app/(dashboard)/[orgId]/team/page";
+import { PRE_413_OWNER_FALLBACK_PERMISSIONS } from "@/convex/utils/permissions";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import {
-  as, change, dialog, isClosed, khaled, pageText, plain, press, refuses, role, roles, server, SERVER_SAYS_NO, startAgain, words,
+  as, change, dialog, isClosed, khaled, pageText, plain, press, pressAgain, refuses, role, roles, server, SERVER_SAYS_NO, startAgain,
+  words,
 } from "./__fixtures__/teamKit";
 
 vi.mock("convex/react", async () => (await import("./__fixtures__/teamKit")).convexReact);
@@ -63,7 +65,7 @@ test("what is missing is said beside each field, no role is chosen beforehand, a
   await waitFor(() => expect(pageText()).toContain(words.CrewNewEmailNeed));
   for (const need of [words.CrewNewFirstNeed, words.CrewNewLastNeed, words.CrewRoleNeed]) expect(pageText()).toContain(need);
   write(words.CrewNewEmail, "lina@example");
-  press(words.CrewNewOk, dialog());
+  await pressAgain(words.CrewNewOk);
   await waitFor(() => expect(field(words.CrewNewEmail).getAttribute("aria-invalid")).toBe("true"));
   expect(added()).toEqual([]);
 });
@@ -92,7 +94,7 @@ test("an answer that never came says the person may have been added, and a refus
   press(words.CrewNewOk, dialog());
   await waitFor(() => expect(dialog().getByRole("alert").textContent).toBe(words.CrewNewUnsure));
   server.answers["memberships:createAccount"] = refuses(SERVER_SAYS_NO);
-  press(words.CrewNewOk, dialog());
+  await pressAgain(words.CrewNewOk);
   await waitFor(() => expect(dialog().getByRole("alert").textContent).toBe(words.CrewRefAllowed));
 });
 
@@ -120,7 +122,7 @@ test.each([
 test("a role only called OWNER is not said to be an owner's, and one the server takes as an owner's is", async () => {
   // Neither has the server's mark: it goes by the permissions then.
   const called = { ...role("r-called", "OWNER", ["view:users"]), isSystemOwnerRole: undefined };
-  const older = { ...roles.principal, name: "OWNER", isSystemOwnerRole: undefined };
+  const older = { ...role("r-older", "OWNER", PRE_413_OWNER_FALLBACK_PERMISSIONS), isSystemOwnerRole: undefined };
   server.rows["roles:list"] = [called, roles.sales];
   open();
   choose("Owner");

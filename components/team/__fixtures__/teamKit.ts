@@ -169,7 +169,9 @@ export const dialog = () => within(screen.getByRole("dialog"));
 export const button = (name: string) => screen.queryByRole<HTMLButtonElement>("button", { name });
 export const press = (name: string, where: { getByRole: typeof screen.getByRole } = screen) =>
   fireEvent.click(where.getByRole("button", { name }));
-export const isClosed = () => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+/** A press after a stopped or refused one: the reason is drawn a moment before the button can be pressed again. */
+export const pressAgain = (name: string) => waitFor(() => press(name, dialog()));
+export const isClosed =() => waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 /** Opens a closed row of the page of one person. */
 export const openRow = (title: string) => {
   const summary = [...document.querySelectorAll("summary")].find((one) => one.firstElementChild?.firstElementChild?.textContent === title);
