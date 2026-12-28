@@ -101,8 +101,8 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
         <div className="mt-2 space-y-2 border-t pt-2">
           {allowed("create:expenses") && /\b(?:paid|expenses?|spent|fuel)\b|مصروف|مصاريف|دفعت|صرف|بنزين/iu.test(correction) ? (
             <p className="text-sm text-muted-foreground">
-              {l("Use digits for amounts. Include how you paid for each item. For example, “paid 5 fuel cash then paid 10 cleaning cash”.",
-                "اكتب المبالغ بالأرقام وحدّد كيف دفعت كل بند. مثلاً «دفعت ٥ بنزين كاش ثم دفعت ١٠ تنظيف كاش».")}
+              {l("Use digits for each amount. Say what each expense was for and how you paid, or mark it as pending.",
+                "اكتب المبالغ بالأرقام. لكل مصروف، احكي على شو صرفت وكيف دفعت، أو حدّد إنه معلّق.")}
             </p>
           ) : (
             <p className="text-sm text-muted-foreground">

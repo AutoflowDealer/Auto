@@ -62,6 +62,20 @@ test("an Arabic greeting and quick replies never supply a financial amount", asy
   expect(api.send).not.toHaveBeenCalled();
 });
 
+test.each(["en", "ar"])("%s correction guidance never invents example amounts", async language => {
+  vi.stubGlobal("localStorage", { getItem: () => language, setItem: vi.fn() });
+  mounted.rerender(<LanguageProvider key={language}><DealerChat orgId={"org1" as Id<"organizations">}
+    permissions={["create:expenses"]} voice={false} owner={false} onExpenseForm={api.openExpense} /></LanguageProvider>);
+  api.send.mockResolvedValueOnce({ kind:"blocked", text:"Check the amount" });
+  type(language === "ar" ? "دفعت عشرين تنظيف كاش" : "paid twenty five cleaning cash");
+  await screen.findByText("Check the amount");
+  const log = screen.getByRole("log");
+  expect(log.textContent).toContain(language === "ar" ? "بالأرقام" : "Use digits");
+  expect(log.textContent).not.toMatch(/\p{Nd}/u);
+  type("help");
+  expect(log.textContent).not.toMatch(/expense 35|مصروف معلق ٣٥/u);
+});
+
 test("a delayed reply does not take focus back from the dashboard", async () => {
   let finish!: () => void;
   api.send.mockImplementationOnce(() => new Promise(resolve => {

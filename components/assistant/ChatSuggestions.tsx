@@ -33,7 +33,7 @@ export function chatExamples(allowed: Allowed, l: Translate) {
     allowed("create:leads") &&
       allowed("view:customers") &&
       l("New lead Ali from Instagram", "فرصة جديدة لعلي من إنستغرام"),
-    allowed("create:expenses") && l("Pending expense 35 for fuel", "مصروف معلق ٣٥ بنزين"),
+    allowed("create:expenses") && l("Detailed expense form", "نموذج المصروف التفصيلي"),
     allowed("view:finance") && l("Collections summary", "ملخص التحصيل"),
     allowed("view:reports") && l("Lead conversion this month", "تحويل الفرص هذا الشهر"),
     allowed("view:reports") && allowed("view:cost_price") && l("Inventory value", "قيمة المخزون"),
