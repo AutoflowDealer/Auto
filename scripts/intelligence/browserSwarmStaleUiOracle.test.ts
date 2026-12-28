@@ -40,6 +40,7 @@ function clean(overrides: Partial<StaleReversalObservation> = {}): StaleReversal
     actionArmedBeforeChange: true,
     actionAfterChange: "OFFERED",
     screenAnswer: "REFUSAL_TOAST",
+    staleRequestsSent: 1,
     posted: POSTED,
     reversed: REVERSED,
     afterStale: REVERSED,
@@ -52,6 +53,33 @@ function clean(overrides: Partial<StaleReversalObservation> = {}): StaleReversal
 describe("SCRUM-350 STALE_UI oracle (stale posted-expense reversal)", () => {
   it("is clean only when the ledger held and the screen refused", () => {
     expect(evaluateStaleReversal(clean())).toEqual({ violations: [], unjudged: [] });
+  });
+
+  describe("a screen that says that nothing was sent (SCRUM-1207)", () => {
+    const withheld = (staleRequestsSent: number | null, overrides: Partial<StaleReversalObservation> = {}) =>
+      evaluateStaleReversal(clean({ screenAnswer: "WITHHELD_TOAST", staleRequestsSent, ...overrides }));
+
+    it("is clean when its connection was heard and carried no reversal request", () => {
+      expect(withheld(0)).toEqual({ violations: [], unjudged: [] });
+    });
+
+    it("is a breach when a request left the page all the same", () => {
+      expect(withheld(1)).toEqual({ violations: [expect.stringMatching(/but 1 reversal request\(s\) left the page/)], unjudged: [] });
+    });
+
+    it("is unjudged when a request could have left unseen", () => {
+      expect(withheld(null)).toEqual({ violations: [], unjudged: [expect.stringMatching(/no open connection on which the server was heard/)] });
+    });
+
+    it("does not excuse a ledger that moved", () => {
+      const rewritten: LedgerSnapshot = {
+        events: REVERSED.events,
+        journals: { ...REVERSED.journals, j1: [line("expense", 99_000, 0), line("cash", 0, 99_000)] },
+      };
+      expect(withheld(0, { afterStale: rewritten }).violations).toEqual(
+        expect.arrayContaining([expect.stringMatching(/ledger across the stale reversal request changed/)]),
+      );
+    });
   });
 
   describe("breaches", () => {

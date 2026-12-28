@@ -30,6 +30,7 @@ import {
   isConvexSyncSocketUrl,
   parseConvexMutationRequest,
   parseConvexMutationResponse,
+  watchClose,
 } from "./browserSwarmConvexFrames";
 import {
   BrowserSwarmOracleInconclusiveError,
@@ -47,12 +48,24 @@ import {
   type IntentReplyRow,
   type IntentRepliesVerdict,
   type LedgerDecision,
-  type TabOutcome,
+  type StaleRetryOutcome,
 } from "./browserSwarmEconomicOracle";
 import {
   readSettledExpenseEffectSnapshot,
   type ExpenseAuthorityRefs,
 } from "./browserSwarmExpenseAuthority";
+import {
+  awaitUpdateOutcome,
+  gotoExpenses,
+  NOT_SENT_UNPROVEN,
+  openEditDialog,
+  recountNotSent,
+  retryStaleSave,
+  sentCount,
+  setPaidWithAmount,
+  UI_STEP_TIMEOUT_MS,
+} from "./browserSwarmExpenseScreen";
+import { EXPENSE_SCREEN } from "../../playwright/fixtures/expenseEither";
 
 export interface MissionArtifactPaths {
   root: string;
@@ -89,7 +102,6 @@ export interface MissionBrowserRuntime {
 export const CREATE_EXPENSE_UDF = /^expenses(\.js)?:create$/;
 const UPDATE_EXPENSE_UDF = /^expenses(\.js)?:update$/;
 const FINGERPRINT_CONFLICT = FINGERPRINT_CONFLICT_TEXT;
-export const UI_STEP_TIMEOUT_MS = 20_000;
 /** How long the race barrier waits for the second tab's save frame. */
 const RACE_BARRIER_TIMEOUT_MS = 10_000;
 const LOST_RESPONSE_RECOVERY_TIMEOUT_MS = 60_000;
@@ -177,12 +189,10 @@ interface RaceBarrier {
 }
 
 /**
- * Observes every Convex sync socket a page opens. It forwards every frame
- * unchanged, records the mutations that match `udfPattern` and their
- * responses, and — only when armed for one title — withholds that mutation's
- * response once and drops the connection, which is exactly a lost response:
- * the server committed, the client never heard, and the client reconnects and
- * retries. Nothing is forged or rewritten.
+ * Observes every Convex sync socket a page opens. It forwards every frame unchanged, records the mutations that match
+ * `udfPattern` and their responses, and — only when armed for one title — withholds that mutation's response once and
+ * drops the connection, which is exactly a lost response: the server committed, the client never heard, and the client
+ * reconnects and retries. Nothing is forged or rewritten.
  */
 export class ConvexSyncObserver {
   readonly mutations: ObservedMutation[] = [];
@@ -190,7 +200,8 @@ export class ConvexSyncObserver {
   readonly withheld: { title: string; requestId: number; pageLabel: string; connection: number }[] = [];
   /** Sync connections, numbered in the order the pages opened them (Codex DS-1). */
   private connections = 0;
-  /** Connections on which the server was heard after they opened, per page label. */
+  /** The newest connection of each page label while it is open, and those on which the server was ever heard. */
+  private readonly newestConnection = new Map<string, number>();
   private readonly answeredConnections = new Map<string, Set<number>>();
   private armedTitle: string | null = null;
   /** SCRUM-350: an outage that swallows one request and refuses reconnects for a while. */
@@ -247,11 +258,9 @@ export class ConvexSyncObserver {
   }
 
   /**
-   * SCRUM-350 NETWORK_RECOVERY: the request never arrives. The first mutation
-   * of `title` is swallowed before it reaches the server, the connection is
-   * dropped, and every reconnect is refused for `durationMs`; afterwards the
-   * network is back. The complement of the lost response, where the server
-   * committed and only the reply was lost.
+   * SCRUM-350 NETWORK_RECOVERY: the request never arrives. The first mutation of `title` is swallowed before it
+   * reaches the server, the connection is dropped, and every reconnect is refused for `durationMs`; afterwards the
+   * network is back. The complement of the lost response, where the server committed and only the reply was lost.
    */
   armOutage(title: string, durationMs: number): void {
     this.outage = { title, durationMs, until: null };
@@ -268,9 +277,8 @@ export class ConvexSyncObserver {
   }
 
   /**
-   * True when, after the outage dropped the connection that carried `title`,
-   * the same page was back on a NEWER connection and the server was heard on
-   * it: the client had a positively observed chance to resend.
+   * True when, after the outage dropped the connection that carried `title`, the same page was back on a NEWER
+   * connection and the server was heard on it: the client had a positively observed chance to resend.
    */
   reconnectedAfterOutage(title: string): boolean {
     const fault = this.dropped.find((entry) => entry.title === title);
@@ -279,10 +287,7 @@ export class ConvexSyncObserver {
     return heard !== undefined && [...heard].some((connection) => connection > fault.connection);
   }
 
-  /**
-   * Transmitted attempts of `title` that no delivered reply has answered. A
-   * withheld reply never reached the client, so it answers nothing.
-   */
+  /** Transmitted attempts of `title` that no delivered reply has answered; a withheld reply answers nothing. */
   unansweredFor(title: string): ObservedMutation[] {
     return this.mutationsFor(title).filter(
       (mutation) =>
@@ -296,16 +301,19 @@ export class ConvexSyncObserver {
   }
 
   /**
-   * SCRUM-826 DS-1: true when, after the lost-response fault dropped the
-   * connection that carried `title`, the same page was back on a NEWER
-   * connection and the server was heard on it. Only then did the client have
-   * a positively observed opportunity to retry.
+   * SCRUM-826 DS-1: true when, after the lost-response fault dropped the connection that carried `title`, the same
+   * page was back on a NEWER connection and the server was heard on it: a positively observed chance to retry.
    */
   reconnectedAfterLostResponse(title: string): boolean {
     const fault = this.withheld.find((entry) => entry.title === title);
     if (!fault) return false;
     const heard = this.answeredConnections.get(fault.pageLabel);
     return heard !== undefined && [...heard].some((connection) => connection > fault.connection);
+  }
+
+  /** True while this page's newest connection is open and the server was heard on it. */
+  heardFrom(pageLabel: string): boolean {
+    return this.answeredConnections.get(pageLabel)?.has(this.newestConnection.get(pageLabel) ?? 0) === true;
   }
 
   /** True once the client received a successful reply for an attempt of `title`. */
@@ -358,6 +366,10 @@ export class ConvexSyncObserver {
     const server = socket.connectToServer();
     this.connections += 1;
     const connection = this.connections;
+    this.newestConnection.set(pageLabel, connection);
+    watchClose(socket, server, () => {
+      if (this.newestConnection.get(pageLabel) === connection) this.newestConnection.delete(pageLabel);
+    });
     // Frames held behind the race barrier, in page order. While non-null,
     // every frame from this page queues so the socket order never changes.
     let queue: { message: SocketFrame; record?: ObservedMutation }[] | null = null;
@@ -462,13 +474,6 @@ export class ConvexSyncObserver {
 
 // ─── Expense UI drivers ──────────────────────────────────────────────────────
 
-export async function gotoExpenses(page: Page, orgId: string, timeout = UI_STEP_TIMEOUT_MS): Promise<void> {
-  await page.goto("/" + orgId + "/expenses", { waitUntil: "domcontentloaded" });
-  await page
-    .getByRole("button", { name: "Record Expense", exact: true })
-    .waitFor({ state: "visible", timeout });
-}
-
 /** Settles `work` or rejects the moment the mission is aborted (SCRUM-826 D5). */
 export function untilAborted<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
   if (signal.aborted) {
@@ -518,15 +523,15 @@ export async function openFreshDialog(
       reason: `${phase}: a dialog was still open, so the page trigger would resolve to its submit button (D1 P1)`,
     };
   }
-  await page.getByRole("button", { name: "Record Expense", exact: true }).click({ timeout });
+  await page.getByRole("button", { name: EXPENSE_SCREEN.open }).click({ timeout });
   await dialog
-    .getByRole("heading", { name: "Record Expense" })
+    .getByRole("heading", { name: EXPENSE_SCREEN.open })
     .waitFor({ state: "visible", timeout });
   const deadline = Date.now() + Math.min(timeout, FRESH_FORM_SETTLE_MS);
   for (;;) {
     signal.throwIfAborted();
-    const title = await dialog.getByLabel("Title / Description").inputValue({ timeout });
-    const amount = await dialog.getByLabel(/^Amount \(/).inputValue({ timeout });
+    const title = await dialog.getByLabel(EXPENSE_SCREEN.what).inputValue({ timeout });
+    const amount = await dialog.getByLabel(EXPENSE_SCREEN.amount).inputValue({ timeout });
     if (title === "" && (amount === "" || Number(amount) === 0)) return { kind: "OPEN", dialog };
     if (Date.now() >= deadline) {
       return {
@@ -575,7 +580,7 @@ export async function exitPhase(
       ? { kind: "CONFIRMED" }
       : { kind: "CLOSED_UNCONFIRMED" };
   }
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click({ timeout: uiStepMs });
+  await dialog.getByRole("button", { name: EXPENSE_SCREEN.cancel }).click({ timeout: uiStepMs });
   const dismissed = await untilAborted(signal, dialogClosedAfterSuccess(dialog, uiStepMs));
   return dismissed
     ? { kind: "CANCELLED" }
@@ -588,8 +593,8 @@ export async function fillNewExpense(
 ): Promise<void> {
   // Date / category / status / payment method keep their valid defaults
   // (today / OTHER / PAID / CASH): a PAID expense is the money-moving path.
-  await dialog.getByLabel("Title / Description").fill(intent.title);
-  await dialog.getByLabel(/^Amount \(/).fill(String(intent.amount));
+  await dialog.getByLabel(EXPENSE_SCREEN.what).fill(intent.title);
+  await dialog.getByLabel(EXPENSE_SCREEN.amount).fill(String(intent.amount));
 }
 
 /** Waits for the dialog to close, which the client does ONLY after success. */
@@ -1150,7 +1155,7 @@ async function runDuplicateSubmitAttack(
         async (dialog) => {
           observer.armLostResponse(lost.title);
           await dialog
-            .getByRole("button", { name: "Record Expense", exact: true })
+            .getByRole("button", { name: EXPENSE_SCREEN.submit })
             .click({ timeout: timeouts.uiStepMs });
         },
       );
@@ -1217,7 +1222,7 @@ async function runDuplicateSubmitAttack(
     // new command identity and exactly one new record (retirement works).
     await runUiPhase("Phase D (fresh control intent)", control, timeouts.uiStepMs, async (dialog) => {
       await dialog
-        .getByRole("button", { name: "Record Expense", exact: true })
+        .getByRole("button", { name: EXPENSE_SCREEN.submit })
         .click({ timeout: timeouts.uiStepMs });
     });
 
@@ -1330,74 +1335,6 @@ async function runDuplicateSubmitAttack(
 
 // ─── MULTI_TAB_RACE ──────────────────────────────────────────────────────────
 
-async function openEditDialog(page: Page, orgId: string, title: string, expenseId: string): Promise<Locator> {
-  await gotoExpenses(page, orgId);
-  // Search exhausts the paginated list, so the row is reachable however many
-  // expenses the shared preview already holds.
-  await page.getByPlaceholder("Search expenses...", { exact: true }).fill(title);
-  const row = page.locator("#row-" + expenseId);
-  await row.waitFor({ state: "visible", timeout: UI_STEP_TIMEOUT_MS });
-  await row.getByRole("button").first().click();
-  const dialog = page.getByRole("dialog");
-  await dialog
-    .getByRole("button", { name: "Save Changes", exact: true })
-    .waitFor({ state: "visible", timeout: UI_STEP_TIMEOUT_MS });
-  await dialog.getByLabel("Title / Description").waitFor({ state: "visible" });
-  return dialog;
-}
-
-async function setPaidWithAmount(page: Page, dialog: Locator, amount: number): Promise<void> {
-  await dialog.getByLabel(/^Amount \(/).fill(String(amount));
-  await dialog.getByLabel("Payment Status").click();
-  await page.getByRole("option", { name: "Paid", exact: true }).click();
-}
-
-async function awaitUpdateOutcome(
-  observer: ConvexSyncObserver,
-  pageLabel: string,
-  title: string,
-  sentBefore: number,
-  timeoutMs: number,
-  signal: AbortSignal,
-): Promise<
-  TabOutcome & {
-    requestId?: number;
-    transmittedAmount?: unknown;
-    sentSeq?: number | null;
-    responseSeq?: number;
-  }
-> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    signal.throwIfAborted();
-    const sent = observer
-      .mutationsFor(title)
-      .filter((mutation) => mutation.pageLabel === pageLabel)
-      .slice(sentBefore);
-    const request = sent[sent.length - 1];
-    if (request) {
-      const response = observer.responseFor(pageLabel, request.requestId);
-      if (response) {
-        const evidence = {
-          requestId: request.requestId,
-          transmittedAmount: request.args.amount,
-          sentSeq: request.sentSeq,
-          responseSeq: response.receivedSeq,
-        };
-        return response.success
-          ? { outcome: "SUCCESS", ...evidence }
-          : { outcome: "REFUSED", message: response.errorText ?? "", ...evidence };
-      }
-    }
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-  return { outcome: "UNKNOWN" };
-}
-
-function sentCount(observer: ConvexSyncObserver, pageLabel: string, title: string): number {
-  return observer.mutationsFor(title).filter((mutation) => mutation.pageLabel === pageLabel).length;
-}
-
 async function runMultiTabRaceAttack(
   runtimeApi: MissionBrowserRuntime,
   context: BrowserMissionExecutionContext,
@@ -1453,8 +1390,8 @@ async function runMultiTabRaceAttack(
     );
     expenseId = createdId;
 
-    const dialogA = await untilAborted(signal, openEditDialog(tabA, resolvedOrgId, title, createdId));
-    const dialogB = await untilAborted(signal, openEditDialog(tabB, resolvedOrgId, title, createdId));
+    const dialogA = await untilAborted(signal, openEditDialog(tabA, resolvedOrgId, createdId));
+    const dialogB = await untilAborted(signal, openEditDialog(tabB, resolvedOrgId, createdId));
     const intended = { A: MULTI_TAB_RACE_AMOUNTS.A, B: MULTI_TAB_RACE_AMOUNTS.B } as const;
     await untilAborted(signal, setPaidWithAmount(tabA, dialogA, intended.A));
     await untilAborted(signal, setPaidWithAmount(tabB, dialogB, intended.B));
@@ -1467,8 +1404,8 @@ async function runMultiTabRaceAttack(
     await untilAborted(
       signal,
       Promise.all([
-        dialogA.getByRole("button", { name: "Save Changes", exact: true }).click(),
-        dialogB.getByRole("button", { name: "Save Changes", exact: true }).click(),
+        dialogA.getByRole("button", { name: EXPENSE_SCREEN.save }).click(),
+        dialogB.getByRole("button", { name: EXPENSE_SCREEN.save }).click(),
       ]),
     );
     const barrierDeadline = Date.now() + timeouts.barrierMs;
@@ -1484,8 +1421,8 @@ async function runMultiTabRaceAttack(
       );
     }
     const [outcomeA, outcomeB] = await Promise.all([
-      awaitUpdateOutcome(observer, "tab-a", title, 0, timeouts.uiStepMs, signal),
-      awaitUpdateOutcome(observer, "tab-b", title, 0, timeouts.uiStepMs, signal),
+      awaitUpdateOutcome(observer, "tab-a", createdId, timeouts.uiStepMs, signal),
+      awaitUpdateOutcome(observer, "tab-b", createdId, timeouts.uiStepMs, signal),
     ]);
     for (const [label, outcome, amount] of [
       ["A", outcomeA, intended.A],
@@ -1500,18 +1437,13 @@ async function runMultiTabRaceAttack(
 
     // The losing tab's dialog stays open on refusal; it retries its stale form.
     const loser =
-      outcomeA.outcome === "REFUSED" ? { page: "tab-a", dialog: dialogA } :
-      outcomeB.outcome === "REFUSED" ? { page: "tab-b", dialog: dialogB } :
+      outcomeA.outcome === "REFUSED" ? { label: "tab-a", page: tabA, dialog: dialogA } :
+      outcomeB.outcome === "REFUSED" ? { label: "tab-b", page: tabB, dialog: dialogB } :
       null;
-    let staleRetry: TabOutcome = { outcome: "REFUSED", message: "Posted expenses are locked (no loser to retry)" };
+    let staleRetry: StaleRetryOutcome = { outcome: "REFUSED", message: "Posted expenses are locked (no loser to retry)" };
+    const sentBeforeRetry = loser ? sentCount(observer, loser.label, createdId) : 0;
     if (loser) {
-      const before = sentCount(observer, loser.page, title);
-      signal.throwIfAborted();
-      await untilAborted(
-        signal,
-        loser.dialog.getByRole("button", { name: "Save Changes", exact: true }).click(),
-      );
-      staleRetry = await awaitUpdateOutcome(observer, loser.page, title, before, timeouts.uiStepMs, signal);
+      staleRetry = await untilAborted(signal, retryStaleSave(observer, loser, createdId, timeouts.uiStepMs, signal));
     }
 
     const authorityClient = await untilAborted(signal, runtimeApi.authenticatedClient(tabA));
@@ -1524,6 +1456,10 @@ async function runMultiTabRaceAttack(
         { settleMs: timeouts.settleMs },
       ),
     );
+    // The screen said that nothing was sent; the settled ledger was read since, so a save that left late is counted.
+    if (loser && staleRetry.outcome === "NOT_SENT") {
+      staleRetry = recountNotSent(observer, loser.label, createdId, sentBeforeRetry);
+    }
     const authoritative = snapshot.expenses.find((row) => row.id === createdId);
     if (!authoritative) {
       throw new BrowserSwarmOracleInconclusiveError(
@@ -1547,6 +1483,8 @@ async function runMultiTabRaceAttack(
         ? null
         : evaluateExpenseSingleEffect(snapshot, { amount: race.winningAmount, status: "PAID" });
     const violations = [...race.violations, ...(effect?.violations ?? [])];
+    // The ledger comes first: only a race that nothing breached can be left unjudged.
+    if (violations.length === 0 && !race.passed) throw new BrowserSwarmOracleInconclusiveError(NOT_SENT_UNPROVEN);
 
     // The verdict is decided. From here on a proven breach is a product
     // verdict that no evidence or cleanup fault may retract (SCRUM-826 C-3).
@@ -1596,7 +1534,7 @@ async function runMultiTabRaceAttack(
         kind: "IDEMPOTENCY_SINGLE_EFFECT",
         passed,
         summary: passed
-          ? `Two tabs paid the same expense concurrently; exactly one (tab ${race.winner}) won, the loser and its stale retry were refused by the posting lock, and the backend holds one posting of the winning amount.`
+          ? `Two tabs paid the same expense concurrently; exactly one (tab ${race.winner}) won, the loser was refused by the posting lock, its stale retry was ${staleRetry.outcome === "NOT_SENT" ? "never sent" : "refused by it too"}, and the backend holds one posting of the winning amount.`
           : "Concurrent-tab race breached single economic effect: " +
             violations.join("; ") +
             (cleanupFailure === null
