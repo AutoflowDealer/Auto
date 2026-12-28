@@ -46,7 +46,13 @@ one to deposit next, and leaves it out of the count and the sum that go to the b
 
 Without a connection an answer can take as long as it likes, so a window can be left while it saves. The page then keeps the
 actions of that one cheque off, and its row says that the last step is not confirmed yet, until the answer comes. The answer
-is said on the page. After a reload the page does not remember this, and the server checks the state of the cheque again.
+is said on the page. Whoever reloads the page, or leaves it for another one and comes back, finds the actions on again: the
+page does not remember this, and the server checks the state of the cheque again.
+
+The amount of a replacement steps by the smallest part of its currency: the one recorded on the cheque, or else the
+dealership's. It is not sent when it rounds to zero in that currency, or in the dealership's, which is the one the server
+rounds a customer's cheque in. The dealership's currency comes from `manualJournalCurrency.getManualJournalOrgCurrency`,
+because it needs `view:finance` only and accountants may not read the settings. Until it is known, nothing can be sent.
 
 A cheque has no action of its own to register one: it always pays for a debt. "We got a cheque" opens the dues page, where
 each debt has that button.

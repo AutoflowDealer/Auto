@@ -4,6 +4,7 @@ import type { ChequeRow } from "../../collections/collectionShared";
 import { askedFor, december, NOW, server, usualDay } from "../../dues/__fixtures__/duesServer";
 
 export const LIST = "collections:listCheques";
+export const OWN_CURRENCY = "manualJournalCurrency:getManualJournalOrgCurrency";
 type Status = ChequeRow["status"];
 
 export const cheque = (id: string, customerName: string, more: Partial<ChequeRow> = {}): ChequeRow => ({
@@ -72,6 +73,7 @@ export function usualCheques() {
   server.answers["collections:listReceiptBankOptions"] = {
     banks: [{ _id: "bank-1", name: "Operating bank", currency: "JOD" }, { _id: "bank-2", name: "Second bank", currency: "JOD" }], truncated: false,
   };
+  server.answers[OWN_CURRENCY] = () => server.settings?.currency ?? "JOD";
   lists();
 }
 export const listsAsked = () => new Set(askedFor(LIST).map(({ status }) => status));

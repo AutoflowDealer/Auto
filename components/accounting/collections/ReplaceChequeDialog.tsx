@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { dateInputToUtcMs as dateInputToMs } from "@/lib/dateInput";
+import { moneyDisplayScale } from "@/lib/moneyDisplay";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,16 @@ function Replacement({ cheque, track, onOpenChange }: Omit<Props, "cheque"> & Re
   const [chequeDate, setChequeDate] = useState(todayInput);
   const [amount, setAmount] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  // Needs `view:finance` only: accountants may not read the settings.
+  const dealership = useQuery(api.manualJournalCurrency.getManualJournalOrgCurrency, activeOrgId ? { orgId: activeOrgId } : "skip");
+  const currency = cheque.currency || dealership;
+  const factorOf = (code: string) => 10 ** moneyDisplayScale(code);
+  const isWorth = (code: string | undefined) => {
+    const minor = code ? Math.round(Number(amount) * factorOf(code)) : 0;
+    return Number.isSafeInteger(minor) && minor > 0;
+  };
+  // The server rounds what replaces a customer's cheque in the dealership's currency: it must not come to nothing there either.
+  const amountCounts = isWorth(currency) && isWorth(dealership);
 
   async function submit() {
     if (!activeOrgId) return;
@@ -67,11 +78,11 @@ function Replacement({ cheque, track, onOpenChange }: Omit<Props, "cheque"> & Re
         <label className={field}>{t("Bank" as any)}<Input value={bank} onChange={(event) => setBank(event.target.value)} /></label>
         <label className={field}>{t("ChequeNumber" as any)}<Input value={chequeNumber} onChange={(event) => setChequeNumber(event.target.value)} /></label>
         <label className={field}>{t("ChequesField_date")}<Input type="date" value={chequeDate} onChange={(event) => setChequeDate(event.target.value)} /></label>
-        <label className={field}>{t("Amount" as any)}<Input type="number" min="0" step="0.001" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+        <label className={field}>{t("Amount" as any)}<Input type="number" min="0" step={currency ? 1 / factorOf(currency) : "any"} value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
       </div>
       <DialogFooter>
         <Button variant="outline" onClick={() => onOpenChange(false)}>{t("Cancel" as any)}</Button>
-        <Button onClick={submit} disabled={submitting || !bank || !chequeNumber || !amount}>{submitting ? t("Saving" as any) : t("Replace" as any)}</Button>
+        <Button onClick={submit} disabled={submitting || !bank || !chequeNumber || !amountCounts}>{submitting ? t("Saving" as any) : t("Replace" as any)}</Button>
       </DialogFooter>
     </>
   );

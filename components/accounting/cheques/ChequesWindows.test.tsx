@@ -5,9 +5,9 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { NOW, server } from "../dues/__fixtures__/duesServer";
+import { ACCOUNTANT, NOW, server } from "../dues/__fixtures__/duesServer";
 import { openPart, openRow, openWindow, press, windowGone, words } from "../dues/__fixtures__/openDues";
-import { AT_BANK, BACK, cheque, FINANCE, lists, only, page, TODAY, usualCheques } from "./__fixtures__/chequesServer";
+import { AT_BANK, BACK, cheque, FINANCE, lists, only, OWN_CURRENCY, page, TODAY, usualCheques } from "./__fixtures__/chequesServer";
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("@/components/ui/sonner", () => ({ toast }));
@@ -146,6 +146,48 @@ test.each(["Omar Khalil/They replaced it", "Omar Khalil/It came back"])("what wa
   expect(field(next, hint).value).toBe("");
 });
 
+/** The dealership's currency, the one recorded on the cheque, the step, amounts that come to nothing, and the smallest that does not. */
+const SMALLEST = [
+  ["a dealership in dollars", "USD", {}, "0.01", ["0.001", "0.004"], "0.01"],
+  ["a dealership in dinars", "JOD", {}, "0.001", ["0.0004"], "0.001"],
+  ["a cheque recorded in dollars, in a dealership in dinars", "JOD", { amountMinor: 60_000, currency: "USD" }, "0.01", ["0.001", "0.004"], "0.01"],
+  // The server rounds what replaces a customer's cheque in the dealership's currency, so 0.001 would be saved as nothing.
+  ["a cheque recorded in dinars, in a dealership in dollars", "USD", { amountMinor: 600_000, currency: "JOD" }, "0.001", ["0.001", "0.004"], "0.01"],
+] as const;
+
+test.each(SMALLEST)("a replacement steps by the smallest part of its currency, and is never sent for nothing: %s", async (_name, currency, face, step, nothing, smallest) => {
+  server.settings = { currency, currencySymbol: "", timezone: "Asia/Amman" };
+  only(cheque("one", "Omar Khalil", face));
+  await open();
+  const window = await openWindow(openRow("Omar Khalil"), /^They replaced it/);
+  const replace = within(window).getByRole<HTMLButtonElement>("button", { name: "Replace" });
+  fill(window, "Bank", "B");
+  fill(window, "Cheque number", "7");
+  const off = ["", "0", "-5", ...nothing].filter((amount) => {
+    fill(window, "Amount", amount);
+    return replace.disabled;
+  });
+  expect({ step: field(window, "Amount").step, off }).toEqual({ step, off: ["", "0", "-5", ...nothing] });
+  fill(window, "Amount", smallest);
+  await send(window, "Replace");
+  expect(sent("replaceCheque")).toMatchObject([{ chequeId: "one", amount: Number(smallest) }]);
+});
+
+test("a replacement waits for the currency, and someone who may not read the settings can send one too", async () => {
+  server.permissions = ACCOUNTANT.filter((permission) => permission !== "view:settings");
+  server.answers[OWN_CURRENCY] = undefined;
+  only(TODAY);
+  const { changed } = await open();
+  const window = await openWindow(openRow("Omar Khalil"), /^They replaced it/);
+  for (const [name, value] of [["Bank", "B"], ["Cheque number", "7"], ["Amount", "450"]]) fill(window, name, value);
+  const replace = within(window).getByRole<HTMLButtonElement>("button", { name: "Replace" });
+  expect(replace.disabled).toBe(true);
+  changed(() => (server.answers[OWN_CURRENCY] = "JOD"));
+  expect(replace.disabled).toBe(false);
+  await send(window, "Replace");
+  expect(sent("replaceCheque")).toMatchObject([{ chequeId: "today", amount: 450 }]);
+});
+
 /** Each action, and the button of its window that sends it. */
 const SENDS = [
   ["I deposited it", "Yes, I deposited it"],
@@ -282,6 +324,31 @@ test.each(LATE_ANSWERS)("an answer that comes after the window was left is said,
   await windowGone();
   expect(server.sent.map(({ args }) => args.chequeId)).toEqual(["faced", "second"]);
   expect(areOff(row)).toEqual([false, false, false, false]);
+});
+
+test("a cheque that leaves its list while its step has no answer is kept from a second one when it is back", async () => {
+  const late = noAnswerYet();
+  const none = () => lists({ HELD: page([]), RETURNED: page([]), DEPOSITED: page([]) });
+  only(FACED);
+  const { changed } = await open();
+  const window = await readyWindow("They replaced it");
+  press(window, "Replace");
+  press(window, "Cancel");
+  await windowGone();
+  changed(none);
+  expect(document.querySelector("[data-cheque]")).toBeNull();
+  changed(() => only(FACED));
+  expect(words(openRow("Omar Khalil"))).toContain(UNCONFIRMED);
+  expect(areOff(openRow("Omar Khalil"))).toEqual([true, true, true, true]);
+
+  // The answer comes while the cheque is on no list, and still lets go of it.
+  changed(none);
+  late.done();
+  await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+  changed(() => only(FACED));
+  expect(words(openRow("Omar Khalil"))).not.toContain(UNCONFIRMED);
+  expect(areOff(openRow("Omar Khalil"))).toEqual([false, false, false, false]);
+  expect(server.sent).toHaveLength(1);
 });
 
 test("a clearing that was left while it saved, and whose answer was then lost, is sent again as the same command", async () => {
