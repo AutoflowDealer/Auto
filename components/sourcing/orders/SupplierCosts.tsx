@@ -1,0 +1,85 @@
+"use client";
+import type { Read } from "@/components/leads/useLeadReads";
+import { MarketNotice } from "@/components/marketplace/requests/MarketTop";
+import { ClosedRow } from "@/components/page-kit/ClosedRow";
+import { outlineButton } from "@/components/page-kit/styles";
+import { interpolate } from "@/lib/i18n/interpolate";
+import { cn } from "@/lib/utils";
+import { ShortList } from "./OrderLists";
+import { Facts, TEXT_TONES, type OrdersPage } from "./OrderRowItem";
+import { canCollect, type Cost, type CostList } from "./orderRows";
+import { minorText, supplierText, totalText, type Said, type Tone } from "./orderWords";
+
+const TONES: Record<Cost["status"], Tone> = { OPEN: "warning", PARTIALLY_RECOVERED: "warning", RECOVERED: "good", REVERSED: "quiet" };
+
+/** What is left, or that nothing is. Older costs than the newest 200 are not in the list, so a cut list says "at least". */
+function summaryOf({ items, complete }: CostList, said: Said): string {
+  const { t } = said;
+  if (items.length === 0) return t("OrdCostsNone");
+  const left = items.filter(({ status, remainingMinor }) => status !== "REVERSED" && remainingMinor > 0);
+  const amount = totalText(said, left.map(({ remainingMinor, currency }) => ({ minor: remainingMinor, currency })));
+  if (amount) return interpolate(t(complete ? "OrdCostsLeft" : "OrdCostsAtLeast"), { amount });
+  return t(complete ? "OrdCostsBack" : "OrdCostsCut");
+}
+
+/** What we paid on a supplier's car and the supplier pays back. */
+export function SupplierCosts({ costs, page }: Readonly<{ costs: Read<CostList>; page: OrdersPage }>) {
+  const { said } = page;
+  const { t } = said;
+  if (costs.state === "failed")
+    return (
+      <div className="border-b py-4">
+        <MarketNotice text={t("OrdFailCosts")}>
+          <button type="button" onClick={costs.retry} className={outlineButton}>{t("WorkRetry")}</button>
+        </MarketNotice>
+      </div>
+    );
+  const list = costs.state === "ready" ? costs.data : null;
+  return (
+    <ClosedRow title={t("OrdCosts")} summary={list ? summaryOf(list, said) : t("OrdCostsWait")}>
+      <p className="text-muted-foreground">{t("OrdCostsNote")}</p>
+      {list && !list.complete && <p className="font-bold">{t("OrdCostsCut")}</p>}
+      {list && (
+        <ShortList lines={list.items} more={t("OrdShowMore")}>
+          {(cost) => <CostLine key={cost._id} cost={cost} page={page} />}
+        </ShortList>
+      )}
+    </ClosedRow>
+  );
+}
+
+function CostLine({ cost, page }: Readonly<{ cost: Cost; page: OrdersPage }>) {
+  const { said, canPay, onAsk } = page;
+  const { t } = said;
+  const isCollectible = canCollect(cost);
+  const waits = cost.status !== "REVERSED" && cost.sourcePostingState !== "POSTED";
+  const money = (minor: number) => minorText(said, minor, cost.currency);
+  return (
+    <li className="space-y-3 border-b px-1 py-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-5">
+        <div className="min-w-0">
+          <h3 className="font-bold"><bdi>{cost.expenseTitle?.trim() || t("OrdCostNoName")}</bdi></h3>
+          <p className="text-[0.9375rem] text-muted-foreground">
+            {cost.vehicleLabel && <><bdi>{cost.vehicleLabel}</bdi>{said.locale === "ar" ? "، " : ", "}</>}
+            <bdi>{supplierText(cost, said)}</bdi>
+          </p>
+        </div>
+        <p className={cn("text-[0.9375rem] font-semibold", TEXT_TONES[TONES[cost.status]])}>{t(`OrdCost_${cost.status}`)}</p>
+      </div>
+      <Facts
+        facts={[
+          [t("OrdCostDue"), money(cost.amountDueMinor)],
+          [t("OrdCostBack"), money(cost.amountRecoveredMinor)],
+          [t("OrdCostLeft"), money(cost.remainingMinor)],
+        ]}
+      />
+      {waits && <p className="text-muted-foreground">{t("OrdCostNotPosted")}</p>}
+      {isCollectible && canPay && (
+        <button type="button" aria-haspopup="dialog" onClick={() => onAsk({ kind: "collect", key: cost._id })} className={outlineButton}>
+          {t("OrdCollect")}
+        </button>
+      )}
+      {isCollectible && !canPay && <p className="text-muted-foreground">{t("OrdCostOther")}</p>}
+    </li>
+  );
+}
