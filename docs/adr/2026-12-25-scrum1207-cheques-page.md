@@ -53,7 +53,9 @@ The amount of a replacement steps by the smallest part of its currency: the one 
 dealership's. It is not sent when it rounds to zero in that currency, or in the dealership's, which is the one the server
 rounds a customer's cheque in. The dealership's currency comes from `manualJournalCurrency.getManualJournalOrgCurrency`,
 because it needs `view:finance` only and accountants may not read the settings. Until it is known, nothing can be sent. When
-it cannot be read, the window says so and offers another try; what was typed stays, and so does the page behind it.
+it cannot be read, the window says so and offers another try; what was typed stays, and so does the page behind it. The
+dealership's currency stands beside the amount, because the server records the replacement in it. When it changes from the
+one that stood there, the amount is emptied and typed again.
 
 A cheque has no action of its own to register one: it always pays for a debt. "We got a cheque" opens the dues page, where
 each debt has that button.

@@ -29,7 +29,7 @@ const cheque = (id: string, chequeNumber: string): ChequeRow => ({
 const track = <T,>(answer: Promise<T>) => answer;
 const FIRST = cheque("first", "000101");
 const SECOND = cheque("second", "000202");
-const FIELDS = ["Bank", "ChequeNumber", "Amount"] as const;
+const FIELDS = ["Bank", "ChequeNumber", "ExpPrepaidAmountInput"] as const;
 const typed = () => FIELDS.map((name) => screen.getByLabelText<HTMLInputElement>(name).value);
 const day = () => screen.getByLabelText<HTMLInputElement>("ChequesField_date");
 
@@ -41,7 +41,7 @@ afterEach(() => {
 test("what was typed for one cheque is gone when another one is opened", async () => {
   const view = render(<ReplaceChequeDialog cheque={FIRST} track={track} onOpenChange={() => {}} />);
   const usual = day().value;
-  for (const [name, value] of [["Bank", "Second Example Bank"], ["ChequeNumber", "77"], ["Amount", "450"]])
+  for (const [name, value] of [["Bank", "Second Example Bank"], ["ChequeNumber", "77"], ["ExpPrepaidAmountInput", "450"]])
     fireEvent.change(screen.getByLabelText(name), { target: { value } });
   fireEvent.change(day(), { target: { value: "2027-02-01" } });
   view.rerender(<ReplaceChequeDialog cheque={null} track={track} onOpenChange={() => {}} />);
@@ -57,7 +57,7 @@ test("the replacement is sent for the cheque in the window, as it was reviewed",
   send.mockResolvedValue("new");
   const closed = vi.fn();
   render(<ReplaceChequeDialog cheque={SECOND} track={track} onOpenChange={closed} />);
-  for (const [name, value] of [["Bank", "Second Example Bank"], ["ChequeNumber", "77"], ["Amount", "450"]])
+  for (const [name, value] of [["Bank", "Second Example Bank"], ["ChequeNumber", "77"], ["ExpPrepaidAmountInput", "450"]])
     fireEvent.change(screen.getByLabelText(name), { target: { value } });
   fireEvent.change(day(), { target: { value: "2027-02-01" } });
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Replace" }));

@@ -28,9 +28,11 @@ const lost = () => new TypeError("Failed to fetch");
 
 const open = () => openPart("cheques");
 const sent = (name: string) => server.sent.filter((one) => one.name === `collections:${name}`).map(({ args }) => args);
-/** A field by its label. The window of a returned cheque names its one only by the hint in it. */
+/** A field by its label, with or without the currency behind it. The window of a returned cheque names its one only by the hint in it. */
 const field = (window: HTMLElement, name: string) =>
-  within(window).queryByLabelText<HTMLInputElement>(name) ?? within(window).getByPlaceholderText<HTMLInputElement>(name);
+  within(window).queryByLabelText<HTMLInputElement>((label) => label === name || label.startsWith(`${name} (`)) ??
+  within(window).getByPlaceholderText<HTMLInputElement>(name);
+const labelOf = (input: HTMLElement) => words(input.closest("label"));
 const fill = (window: HTMLElement, name: string, value: string) => fireEvent.change(field(window, name), { target: { value } });
 /** Presses a window's button, and waits for the command to have been answered. */
 async function send(window: HTMLElement, button: string) {
@@ -168,7 +170,9 @@ test.each(SMALLEST)("a replacement steps by the smallest part of its currency, a
     fill(window, "Amount", amount);
     return replace.disabled;
   });
-  expect({ step: field(window, "Amount").step, off }).toEqual({ step, off: ["", "0", "-5", ...nothing] });
+  // The label names the currency the server records the replacement in, also when the old cheque carried another one.
+  expect({ label: labelOf(field(window, "Amount")), step: field(window, "Amount").step, off })
+    .toEqual({ label: `Amount (${currency})`, step, off: ["", "0", "-5", ...nothing] });
   fill(window, "Amount", smallest);
   await send(window, "Replace");
   expect(sent("replaceCheque")).toMatchObject([{ chequeId: "one", amount: Number(smallest) }]);
@@ -222,6 +226,7 @@ test.each(CURRENCY)("a currency that cannot be read is said in the window, and a
   changed(() => (server.answers[OWN_CURRENCY] = "JOD"));
   expect([alert(), within(window).queryByRole("status")]).toEqual(["", null]);
   expect(typed.map(([name]) => field(window, name).value)).toEqual(typed.map(([, value]) => value));
+  expect(labelOf(field(window, say.Amount))).toBe(`${say.Amount} (JOD)`);
   await send(window, say.Replace);
   await windowGone();
   expect(sent("replaceCheque")).toMatchObject([{ chequeId: "today", bank: "Second Example Bank", chequeNumber: "77", amount: 450 }]);
@@ -235,6 +240,49 @@ test("a window whose currency could not be read can be left, and the list behind
   await windowGone();
   await send(await openWindow(row, /^I deposited it/), "Yes, I deposited it");
   expect(server.sent.map(({ name, args }) => [name, args.chequeId])).toEqual([["collections:depositCheque", "today"]]);
+});
+
+/** The window of a replacement in a dealership in dinars, all filled in, and what stands in it. */
+async function filledInDinars() {
+  only(TODAY);
+  const { changed } = await open();
+  const window = await openWindow(openRow("Omar Khalil"), /^They replaced it/);
+  const day = getDictionary("en").ChequesField_date;
+  for (const [name, value] of [["Bank", "B"], ["Cheque number", "7"], [day, "2027-02-01"], ["Amount", "450"]]) fill(window, name, value);
+  const stands = () => ["Bank", "Cheque number", day, "Amount"].map((name) => field(window, name).value);
+  expect(stands()).toEqual(["B", "7", "2027-02-01", "450"]);
+  return { changed, window, stands };
+}
+/** The amount is empty and named in dollars, the rest still stands, and Replace waits until the amount is typed again. */
+async function askedAgainInDollars({ window, stands }: Awaited<ReturnType<typeof filledInDinars>>) {
+  const replace = within(window).getByRole<HTMLButtonElement>("button", { name: "Replace" });
+  expect({ stands: stands(), off: replace.disabled }).toEqual({ stands: ["B", "7", "2027-02-01", ""], off: true });
+  expect(labelOf(field(window, "Amount"))).toBe("Amount (USD)");
+  fill(window, "Amount", "630");
+  await send(window, "Replace");
+  expect(sent("replaceCheque")).toMatchObject([{ bank: "B", chequeNumber: "7", chequeDate: Date.UTC(2027, 1, 1), amount: 630 }]);
+}
+
+test("an amount typed in one currency is typed again when the currency changes while the window is open", async () => {
+  const opened = await filledInDinars();
+  opened.changed(() => (server.answers[OWN_CURRENCY] = "USD"));
+  await askedAgainInDollars(opened);
+});
+
+test("an amount typed in one currency is typed again when another one comes back after a failed read, and stays for the same one", async () => {
+  const opened = await filledInDinars();
+  const { changed, window, stands } = opened;
+  const failsThenAnswers = async (currency: string) => {
+    changed(() => (server.answers[OWN_CURRENCY] = new Error("synthetic")));
+    expect(within(window).queryByRole("alert")).not.toBeNull();
+    server.answers[OWN_CURRENCY] = currency;
+    press(window, getDictionary("en").WorkRetry);
+    await waitFor(() => expect([within(window).queryByRole("alert"), within(window).queryByRole("status")]).toEqual([null, null]));
+  };
+  await failsThenAnswers("JOD");
+  expect(stands()).toEqual(["B", "7", "2027-02-01", "450"]);
+  await failsThenAnswers("USD");
+  await askedAgainInDollars(opened);
 });
 
 /** Each action, and the button of its window that sends it. */

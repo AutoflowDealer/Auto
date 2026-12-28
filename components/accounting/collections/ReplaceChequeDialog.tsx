@@ -5,6 +5,7 @@ import { useMutation, useQueries, type RequestForQueries } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { dateInputToUtcMs as dateInputToMs } from "@/lib/dateInput";
+import { interpolate } from "@/lib/i18n/interpolate";
 import { moneyDisplayScale } from "@/lib/moneyDisplay";
 import { reportWidgetError } from "@/components/layout/OptionalWidgetBoundary";
 import { useOrg } from "@/components/providers/OrgProvider";
@@ -63,6 +64,13 @@ function Replacement({ cheque, track, onOpenChange }: Omit<Props, "cheque"> & Re
   const [amount, setAmount] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const { dealership, failed, askAgain } = useDealershipCurrency(activeOrgId);
+  // The server records what replaces a customer's cheque in the dealership's currency, whatever the old cheque carried.
+  // An amount typed while another one stood beside it is typed again.
+  const [shown, setShown] = useState(dealership);
+  if (dealership && dealership !== shown) {
+    setShown(dealership);
+    if (shown) setAmount("");
+  }
   const currency = cheque.currency || dealership;
   const factorOf = (code: string) => 10 ** moneyDisplayScale(code);
   const isWorth = (code: string | undefined) => {
@@ -99,7 +107,7 @@ function Replacement({ cheque, track, onOpenChange }: Omit<Props, "cheque"> & Re
         <label className={field}>{t("Bank" as any)}<Input value={bank} onChange={(event) => setBank(event.target.value)} /></label>
         <label className={field}>{t("ChequeNumber" as any)}<Input value={chequeNumber} onChange={(event) => setChequeNumber(event.target.value)} /></label>
         <label className={field}>{t("ChequesField_date")}<Input type="date" value={chequeDate} onChange={(event) => setChequeDate(event.target.value)} /></label>
-        <label className={field}>{t("Amount" as any)}<Input type="number" min="0" step={currency ? 1 / factorOf(currency) : "any"} value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+        <label className={field}>{dealership ? interpolate(t("ExpPrepaidAmountInput"), { currency: dealership }) : t("Amount" as any)}<Input type="number" min="0" step={currency ? 1 / factorOf(currency) : "any"} value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
       </div>
       {failed && (
         <div className="grid justify-items-start gap-2">
