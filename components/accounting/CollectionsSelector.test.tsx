@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { CollectionsTab } from "./CollectionsTab";
+import { ReceivableDialog } from "./collections/ReceivableDialog";
 
 let mockCustomerQueryArgs: any = null;
 let mockVehicleQueryArgs: any = null;
@@ -35,30 +35,12 @@ vi.mock("@/components/providers/LanguageProvider", () => ({
   }),
 }));
 
-vi.mock("@/hooks/useCurrencyFormatter", () => ({
-  useCurrencyFormatter: () => (val: number) => String(val),
-}));
-
-vi.mock("@/hooks/use-permissions", () => ({
-  usePermissions: () => ({
-    hasPermission: () => true,
-  }),
-}));
-
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
     useQuery: (reference: any, args: any) => {
       if (args === "skip") return undefined;
       const name = getFunctionName(reference);
-      if (name === "collections:summary") {
-        return {
-          receivablesCount: 0,
-          totalReceivables: 0,
-          chequesCount: 0,
-          totalCheques: 0,
-        };
-      }
       if (name === "customers:selectorOptions") {
         mockCustomerQueryArgs = args;
         if (args.search === "Outside1000") {
@@ -83,16 +65,11 @@ vi.mock("convex/react", async () => {
       }
       return undefined;
     },
-    usePaginatedQuery: () => ({
-      results: [],
-      status: "Done",
-      loadMore: vi.fn(),
-    }),
     useMutation: () => vi.fn().mockResolvedValue({}),
   };
 });
 
-describe("CollectionsTab Customer & Vehicle Searchable Selectors", () => {
+describe("New receivable: Customer & Vehicle Searchable Selectors", () => {
   afterEach(() => {
     cleanup();
     mockCustomerQueryArgs = null;
@@ -100,13 +77,8 @@ describe("CollectionsTab Customer & Vehicle Searchable Selectors", () => {
   });
 
   test("discovers and selects customer and vehicle outside first 1,000 via server-backed search", async () => {
-    render(<CollectionsTab />);
+    render(<ReceivableDialog open onOpenChange={vi.fn()} />);
 
-    // Open New Receivable Dialog
-    const newReceivableBtn = screen.getByText("NewReceivable");
-    fireEvent.click(newReceivableBtn);
-
-    // Dialog should open
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toBeDefined();
 

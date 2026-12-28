@@ -21,7 +21,11 @@
           "finance-dues",
           "dues",
           "cheques",
+          "payment-links",
           "drawer",
+          "payments",
+          "collection-reports",
+          "collection-requests",
           "cash",
           "match",
           "journal",
@@ -34,7 +38,6 @@
           "setup"
         ],
         "nestedReaders": [
-          "receivables",
           "cheques",
           "paymentLinks",
           "payments",
@@ -67,7 +70,7 @@
     "file": "playwright/tests/audit-role-access.spec.ts",
     "testName": "pilot Accounting traversal paints every section and nested reader"
   },
-  "fingerprint": "759d6a24001f0533ff7a602e3ab6f3a40b32cc21a5ad4b20d18eebb9525d97ba",
+  "fingerprint": "50c3992c211f273b3c2d43d103cf78246cb3b9ca580c8dd4523e4c5f1db8d30f",
   "sourceGlobs": [
     "app/**/accounting/**",
     "components/accounting/**",

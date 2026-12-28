@@ -42,6 +42,7 @@ vi.mock("next/navigation", () => ({
   },
 }));
 vi.mock("./CollectionsTab", () => ({ CollectionsTab: ({ tab }: { tab?: string }) => <p>collections {tab ?? "first tab"}</p> }));
+vi.mock("./dues/DuesPage", () => ({ DuesPage: () => <p>the dues page</p> }));
 vi.mock("./ClaimsTab", () => ({ ClaimsTab: () => <p>claims</p> }));
 vi.mock("./cash/CashPage", () => ({ CashPage: () => <p>the cash page</p> }));
 vi.mock("./drawer/DrawerPage", () => ({ DrawerPage: () => <p>the drawer page</p> }));
@@ -56,7 +57,6 @@ vi.mock("./PartnerEquityTab", () => ({ PartnerEquityTab: () => <p>partners</p> }
 
 /** Typed out, so a part that moves to another screen fails. */
 const PARTS = [
-  ["dues", "collections first tab"],
   ["cheques", "collections cheques"],
   ["finance-dues", "claims"],
   ["journal", "ledger"],
@@ -69,10 +69,17 @@ const PARTS = [
   ["partners", "partners"],
 ] as const;
 /** Each has a frame, a title and a mark of its own, which its own test looks for. */
-const OWN_PAGES = ["cash", "drawer"];
+const OWN_PAGES = ["dues", "cash", "drawer"];
 /** Reached from the page of cash and banks, and back to it. */
 const FROM_CASH = [["match", "matching"]] as const;
-const ADDRESSES = [...OWN_PAGES, ...PARTS.map(([part]) => part), ...FROM_CASH.map(([part]) => part)];
+/** Reached from the page of money owed to us, and back to it. The tabs of the old Collections screen. */
+const FROM_DUES = [
+  ["payments", "collections payments"],
+  ["payment-links", "collections paymentLinks"],
+  ["collection-reports", "collections reports"],
+  ["collection-requests", "collections approvals"],
+] as const;
+const ADDRESSES = [...OWN_PAGES, ...[...PARTS, ...FROM_DUES, ...FROM_CASH].map(([part]) => part)];
 
 const frontPage = (section?: string | string[]) =>
   AccountingPage({ params: Promise.resolve({ orgId: "org-a" }), searchParams: Promise.resolve({ section }) });
@@ -97,11 +104,14 @@ afterEach(() => {
 });
 
 const BACK = { name: "Back to accounting", href: "/org-a/accounting" };
+const BACK_TO_DUES = { name: "Back to money owed to us", href: "/org-a/accounting/dues" };
 const BACK_TO_CASH = { name: "Back to cash and banks", href: "/org-a/accounting/cash" };
 test.each([
   ...PARTS.map((row) => [...row, BACK] as const),
+  ...FROM_DUES.map((row) => [...row, BACK_TO_DUES] as const),
   ...FROM_CASH.map((row) => [...row, BACK_TO_CASH] as const),
 ])("/accounting/%s holds %s, under one title, with a way back", async (part, held, back) => {
+  state.permissions = ["view:finance", "manage:finance"];
   mount(await partPage(part));
   const hosted = await screen.findByText(held);
   expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
@@ -116,6 +126,18 @@ test.each(OWN_PAGES)("/accounting/%s is a page of its own, without the frame of 
   mount(await partPage(part));
   await screen.findByText(`the ${part} page`);
   expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+});
+
+test.each([
+  ["manage:finance", true],
+  ["approve:requests", true],
+  ["view:customers", false],
+])("/accounting/collection-requests with %s opens: %s", async (permission, opens) => {
+  state.permissions = ["view:finance", permission];
+  mount(await partPage("collection-requests"));
+  if (opens) await screen.findByText("collections approvals");
+  else expect(screen.getByText("Access Not Allowed")).toBeTruthy();
+  expect(document.querySelectorAll(PILOT_ACCOUNTING_PAGE("collection-requests"))).toHaveLength(opens ? 1 : 0);
 });
 
 test.each([
@@ -158,6 +180,7 @@ test("the side bar still marks Accounting as open on a part's page", () => {
 test("the role audit finds each page it opens, and visits all of them", async () => {
   const visited = new Set<string>(PILOT_ACCOUNTING_VIEWS.map(({ part }) => part));
   expect([...visited].sort()).toEqual(["", ...ADDRESSES].sort());
+  state.permissions = ["view:finance", "manage:finance"];
   for (const part of visited) {
     if (OWN_PAGES.includes(part)) continue;
     mount(part ? await partPage(part) : await frontPage());
