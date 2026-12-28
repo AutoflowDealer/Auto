@@ -5,16 +5,21 @@ import { ArrowUpLeft, ArrowUpRight, ListChecks, CarFront, UserRoundPlus, Message
 type Translate = (english: string, arabic: string) => string;
 type Allowed = (permission: string) => boolean;
 
+function taskQuestionExample(visible: boolean, l: Translate) {
+  return visible && l("What tasks do I have today?", "شو عندي مهام اليوم؟");
+}
+
 export function chatExamples(allowed: Allowed, l: Translate) {
+  const seeTasks = allowed("view:tasks");
   return [
-    allowed("view:tasks") && l("My tasks", "مهامي"),
-    allowed("view:tasks") && allowed("edit:tasks") && l("Complete task 1", "أنجز مهمة ١"),
-    allowed("view:tasks") &&
+    seeTasks && l("My tasks", "مهامي"),
+    seeTasks && allowed("edit:tasks") && l("Complete task 1", "أنجز مهمة ١"),
+    seeTasks &&
       allowed("edit:tasks") &&
       l("Reschedule task 1 to YYYY-MM-DD", "أجّل مهمة ١ إلى YYYY-MM-DD"),
     allowed("view:vehicles") && l("Available cars", "السيارات المتاحة"),
     allowed("create:customers") && l("Add customer Ali Saleh", "أضف عميل علي صالح"),
-    allowed("view:tasks") && l("What tasks do I have today?", "شو عندي مهام اليوم؟"),
+    taskQuestionExample(seeTasks, l),
     allowed("create:tasks") && l("Remind me to call Omar tomorrow", "ذكرني أتصل بعمر بكرة"),
     allowed("create:sales") &&
       allowed("view:sales") &&

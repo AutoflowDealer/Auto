@@ -45,10 +45,8 @@ async function task(ctx: MutationCtx, orgId: Id<"organizations">, input: string)
   if (leading) title = leading[2];
   const assignment = /(?:^| )(?:(?:assigned to|assign to|للموظف|للموظفة) )([\p{L}\p{M} '-]+)$/iu.exec(title);
   if (assignment) title = title.slice(0, assignment.index).trim();
-  const trailing =
-    /(?:^| )(?:(?:on|due|بتاريخ) )?(today|tomorrow|اليوم|بكرا|بكره|بكرة|غدا|[\d٠-٩]{4}-[\d٠-٩]{2}-[\d٠-٩]{2})$/iu.exec(
-      title,
-    );
+  const trailing = /(?:^| )(?:(?:on|due|بتاريخ) )?(today|tomorrow|اليوم|بكرا|بكره|بكرة|غدا)$/iu.exec(title)
+    ?? /(?:^| )(?:(?:on|due|بتاريخ) )?([\d٠-٩]{4}-[\d٠-٩]{2}-[\d٠-٩]{2})$/iu.exec(title);
   if (leading && trailing) return null;
   const when = leading ?? trailing;
   let date: string | undefined;

@@ -88,6 +88,23 @@ export const receipts: Record<AssistantIntent, [string, string]> = {
   expense: ["Unpaid expense recorded.", "تسجّل المصروف المعلق."],
 };
 
+async function replayQuestion(
+  ctx: MutationCtx, current: Awaited<ReturnType<typeof privateRow>>, message: string,
+): Promise<Reply> {
+  const { orgId, conversation: turn } = current;
+  const { ar } = turn;
+  if (current.message !== message.trim() || turn.state !== "reading" || !(await authorizeQuestion(ctx, orgId, message)))
+    return blocked(ar);
+  const command = questionCommand(message, turn.fields);
+  const answer = command && await readRecords(ctx, orgId, command, ar);
+  if (answer) return { kind: "done", ...answer };
+  return {
+    kind: "blocked",
+    text: ar ? "ما فهمت المطلوب بالضبط. جرّب تسأل عن قائمة واحدة أو حدّد الفترة." :
+      "I couldn’t match that request. Try one list or specify the time period.",
+  };
+}
+
 // The action and a concurrent retry can arrive in either order. Both must
 // recheck the same permission and snapshot before returning a stored review.
 export async function replayReview(
@@ -95,17 +112,7 @@ export async function replayReview(
 ): Promise<Reply> {
   const { orgId, conversation: turn } = current;
   const { ar } = turn;
-  if (current.model === QUESTION_MODEL) {
-    if (current.message !== message.trim() || turn.state !== "reading" || !(await authorizeQuestion(ctx, orgId, message)))
-      return blocked(ar);
-    const command = questionCommand(message, turn.fields);
-    const answer = command && await readRecords(ctx, orgId, command, ar);
-    return answer ? { kind: "done", ...answer } : {
-      kind: "blocked",
-      text: ar ? "ما فهمت المطلوب بالضبط. جرّب تسأل عن قائمة واحدة أو حدّد الفترة." :
-        "I couldn’t match that request. Try one list or specify the time period.",
-    };
-  }
+  if (current.model === QUESTION_MODEL) return await replayQuestion(ctx, current, message);
   const intent = assistantIntent(message);
   if (!intent || current.message !== message.trim()) return blocked(ar);
   await requireTenantAuth(ctx, orgId, capabilities[intent].permissions);

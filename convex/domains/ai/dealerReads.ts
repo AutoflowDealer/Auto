@@ -157,8 +157,8 @@ export async function readRecords(
       const start = dayStarts(await getOrgTimeZone(ctx, orgId), Date.now());
       const period = choices[command];
       const offset = period === "today" ? 0 : 1;
-      heading = period === "overdue" ? label("My overdue tasks", "مهامي المتأخرة")
-        : period === "today" ? label("My tasks due today", "مهامي اليوم") : label("My tasks due tomorrow", "مهامي بكرا");
+      const due = period === "today" ? label("My tasks due today", "مهامي اليوم") : label("My tasks due tomorrow", "مهامي بكرا");
+      heading = period === "overdue" ? label("My overdue tasks", "مهامي المتأخرة") : due;
       // Apply the business-day range before limiting, even with a backlog.
       const scanned = await ctx.db.query("tasks").withIndex("by_org_assignedTo_status_due", q => {
         const mine = q.eq("orgId", orgId).eq("assignedTo", user._id).eq("status", "PENDING");

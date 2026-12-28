@@ -268,6 +268,8 @@ test.each(["pending", "ready"])("language switch on remount cannot rebill a %s q
 test.each([
   ["ورجيني المهام اللي علي اليوم", "tasksToday", "مهامي اليوم"],
   ["المهام اللي عندي بكرا", "tasksTomorrow", "مهامي بكرا"],
+  ["شو علي اعمل اليوم؟", "tasksToday", "مهامي اليوم"],
+  ["شو عندي اعمل بكرا؟", "tasksTomorrow", "مهامي بكرا"],
   ["مهام عندي اليوم", "tasksToday", "مهامي اليوم"],
   ["ممكن تورجيني المهام اللي علي فات موعدها؟", "tasksOverdue", "مهامي المتأخرة"],
 ])("Jordanian compound task subject retains its date on replay: %s", async (input, operation, title) => {
