@@ -100,12 +100,19 @@ test.each(roles)("$name matches the page guards for every destination and both l
     for (const template of templates) {
       const routes =
         template === "accounting/[part]"
-          ? Object.values(ACCOUNTING_GROUPS)
-              .flat()
-              .map((part) => "accounting/" + part)
+          ? [
+              ...Object.values(ACCOUNTING_GROUPS).flat(),
+              "payments",
+              "payment-links",
+              "collection-reports",
+              "collection-requests",
+            ].map((part) => "accounting/" + part)
           : [template];
       for (const route of routes) {
-        const granted = outer && (route !== "accounting/manual" || has("manage:finance"));
+        const granted =
+          outer &&
+          (route !== "accounting/manual" || has("manage:finance")) &&
+          (route !== "accounting/collection-requests" || has("approve:requests") || has("manage:finance"));
         const href = "/" + route.replace(/\[\w+\]/u, "record_123");
         expect(access.allowsPath("/shop" + href), name + " " + href).toBe(granted);
         expect(access.allowsPath("/another" + href)).toBe(false);

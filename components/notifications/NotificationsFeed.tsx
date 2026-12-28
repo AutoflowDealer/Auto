@@ -6,6 +6,7 @@ import type { FunctionReturnType } from "convex/server";
 import { Ellipsis } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { accountingHref, mayOpenRequests } from "@/components/accounting/accountingParts";
 import { counted } from "@/components/dashboard/showroom/wording";
 import { CalmLine } from "@/components/page-kit/StatusPanel";
 import { useNow, When } from "@/components/page-kit/When";
@@ -55,7 +56,7 @@ const ASKING = new Set([
 
 /** Where it is settled. These requests are on a page inside the one their stored link opens. */
 function placeOf({ type, link }: Notice): string | undefined {
-  return type === "collection.approval_requested" && link?.endsWith("/accounting") ? `${link}/dues` : link;
+  return type === "collection.approval_requested" && link?.endsWith("/accounting") ? `${link}/collection-requests` : link;
 }
 
 /** Each change says when it was not saved, and returns whether it was. */
@@ -231,6 +232,8 @@ export function NotificationsFeed({ orgId, old }: Readonly<{ orgId: OrgId; old: 
   const allRead = status === "Exhausted";
   const openable = (notice: Notice) => {
     const place = placeOf(notice);
+    // The page of requests asks for more than the section it is in.
+    if (place === accountingHref(orgId, "collection-requests") && !mayOpenRequests(permissions)) return undefined;
     return place && mayOpen(place, orgId, permissions, isOwner) ? place : undefined;
   };
   // Something this person cannot get to does not need them, and it is not over either: the row says which.

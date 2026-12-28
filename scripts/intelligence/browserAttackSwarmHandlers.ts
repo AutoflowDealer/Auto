@@ -8,7 +8,7 @@ import {
   USER_AUTH_FILE,
   authenticatedConvexClient,
 } from "../../playwright/utils";
-import { LanguageNotAppliedError, languageControl, switchToJordanianArabic } from "../../playwright/fixtures/languageEither";
+import { LANGUAGE_SWITCH_TIMEOUT_MS, LanguageNotAppliedError, languageControl, switchToJordanianArabic } from "../../playwright/fixtures/languageEither";
 import type {
   BrowserAttackHandlerRegistry,
   BrowserMissionExecutionContext,
@@ -301,6 +301,7 @@ async function runRtlParityAttack(
   context: BrowserMissionExecutionContext,
 ): Promise<BrowserMissionEvidence> {
   const startedAt = new Date().toISOString();
+  const budget = missionBudget(context.mission.timeoutMs);
   const runtime = await openMissionBrowser(context);
   let cleanupStarted = false;
 
@@ -329,8 +330,9 @@ async function runRtlParityAttack(
     }
 
     // One press on an older build, a choice from a menu on a newer one. A button that shows an unknown language throws
-    // here; one that never comes to show Jordanian Arabic is a product answer, and the oracle fails.
-    const languageFault = await switchToJordanianArabic(runtime.page).then(
+    // here; a page that never comes to show Jordanian Arabic is a product answer, and the oracle fails.
+    const switchTimeout = budget(LANGUAGE_SWITCH_TIMEOUT_MS, "the language switch");
+    const languageFault = await switchToJordanianArabic(runtime.page, switchTimeout).then(
       () => null,
       (error: unknown) => {
         if (error instanceof LanguageNotAppliedError) return error.message;
@@ -451,7 +453,7 @@ function missionBudget(timeoutMs: number): MissionBudget {
     const left = deadline - Date.now();
     if (left <= 0) {
       throw new Error(
-        "UI/backend authority harness ran out of mission time before " + before + ".",
+        "Browser attack harness ran out of mission time before " + before + ".",
       );
     }
     return Math.min(wantedMs, left);

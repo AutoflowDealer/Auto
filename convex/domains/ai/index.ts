@@ -104,6 +104,7 @@ export { batchPlan, BATCH_MODEL, presentBatch } from "./dealerBatch";
 export { activeEmployee, assistantIntent, cancelsReview, currencyMatches, permitsPaidExtraction, words, type AssistantIntent } from "./assistantScope";
 export { capabilities, extract, parseFields, validCorrection, type Field } from "./dealerFields";
 export { localFields } from "./dealerLocal";
+export { interpretQuestion, QUESTION_MODEL } from "./dealerLanguage";
 export { readRecords } from "./dealerReads";
 export { prepare } from "./dealerReview";
 export { type ExpenseJob } from "./expenseProposalJob";

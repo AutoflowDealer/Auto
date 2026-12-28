@@ -15,7 +15,7 @@
       "rationale": "Customer lookup runs only with enabled, activeOrgId and selectedCustomerId. The Id<customers> assertion does not prove the selected string's table namespace; preserve that exact ID proof debt.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"248b786d2454952ea824eb62ac4619fdf08a17d8\"],[\"convex/customers.ts\",\"7c0c1429ac82abc3dfc7bfd015e2f11348c7f8b3\"]]"
+      "renewal": "SCRUM-1207 dues page refusal words 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): only the function that words a refusal changed; the calls and the lines that build their arguments are unchanged. Before it, a pure move on 2026-12-25 (the same kind of session):moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"1dfd72e8e2dc24159d550e00cb2cace5fa6f9fad\"],[\"convex/customers.ts\",\"7c0c1429ac82abc3dfc7bfd015e2f11348c7f8b3\"]]"
     },
     {
       "surface": "web",
@@ -30,7 +30,7 @@
       "rationale": "Vehicle lookup additionally excludes the literal none and skips without a selection. This excludes that sentinel but does not establish vehicles namespace validity for the asserted string.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"248b786d2454952ea824eb62ac4619fdf08a17d8\"],[\"convex/vehicles.ts\",\"2920eabf486524f5a7530a6754408b2d5584ce9d\"]]"
+      "renewal": "SCRUM-1207 dues page refusal words 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): only the function that words a refusal changed; the calls and the lines that build their arguments are unchanged. Before it, a pure move on 2026-12-25 (the same kind of session):moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"1dfd72e8e2dc24159d550e00cb2cace5fa6f9fad\"],[\"convex/vehicles.ts\",\"2920eabf486524f5a7530a6754408b2d5584ce9d\"]]"
     },
     {
       "surface": "web",
@@ -45,7 +45,7 @@
       "rationale": "Single-receivable common payload conditionally omits creditSystemKey or uses its three-literal assertion, matching the captured optional union in intent. No known unsupported literal was identified. New issue/date close the metadata hold; asserted membership and spread provenance remain UNKNOWN.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"248b786d2454952ea824eb62ac4619fdf08a17d8\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page refusal words 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): only the function that words a refusal changed; the calls and the lines that build their arguments are unchanged. Before it, a pure move on 2026-12-25 (the same kind of session):moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"1dfd72e8e2dc24159d550e00cb2cace5fa6f9fad\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
@@ -60,7 +60,7 @@
       "rationale": "Single receivable customerId comes from common after nonempty customer guard and an Id<customers> cast. Nonempty selection does not prove document namespace; retain ID proof debt without declaring wire acceptance.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"248b786d2454952ea824eb62ac4619fdf08a17d8\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page refusal words 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): only the function that words a refusal changed; the calls and the lines that build their arguments are unchanged. Before it, a pure move on 2026-12-25 (the same kind of session):moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"1dfd72e8e2dc24159d550e00cb2cace5fa6f9fad\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
@@ -75,7 +75,7 @@
       "rationale": "KNOWN DEFECT SCRUM-1210, not a contract skew: Single receivable dueDate directly calls the numeric UTC date wrapper. Native number shape is consistent; unresolved detector proof remains and calendar validity/finiteness is not certified.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"248b786d2454952ea824eb62ac4619fdf08a17d8\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page refusal words 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): only the function that words a refusal changed; the calls and the lines that build their arguments are unchanged. Before it, a pure move on 2026-12-25 (the same kind of session):moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"1dfd72e8e2dc24159d550e00cb2cace5fa6f9fad\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
@@ -90,7 +90,7 @@
       "rationale": "Single receivable common idempotencyKey is initialized with a receivable-create UUID string before the call. Native string requirement is consistent; acknowledgment covers spread/producer proof, not financial replay behavior.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"248b786d2454952ea824eb62ac4619fdf08a17d8\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page refusal words 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): only the function that words a refusal changed; the calls and the lines that build their arguments are unchanged. Before it, a pure move on 2026-12-25 (the same kind of session):moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"1dfd72e8e2dc24159d550e00cb2cace5fa6f9fad\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
@@ -105,7 +105,7 @@
       "rationale": "Single-receivable sourceType is asserted to the document's eight-literal union and the exact native union is present. The prior hold named missing issue/expiry without identifying an incompatible literal. The new proposal resolves tracking while retaining runtime-membership debt.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"248b786d2454952ea824eb62ac4619fdf08a17d8\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page refusal words 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): only the function that words a refusal changed; the calls and the lines that build their arguments are unchanged. Before it, a pure move on 2026-12-25 (the same kind of session):moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"1dfd72e8e2dc24159d550e00cb2cace5fa6f9fad\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
@@ -120,7 +120,7 @@
       "rationale": "Single receivable common vehicleId is conditionally omitted or cast from a selected string. Native optional vehicles ID allows omission but that does not validate the supplied string's namespace.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"248b786d2454952ea824eb62ac4619fdf08a17d8\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page refusal words 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): only the function that words a refusal changed; the calls and the lines that build their arguments are unchanged. Before it, a pure move on 2026-12-25 (the same kind of session):moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"1dfd72e8e2dc24159d550e00cb2cace5fa6f9fad\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
@@ -135,7 +135,7 @@
       "rationale": "Installment-plan common payload conditionally omits creditSystemKey or asserts one of its native three credit keys. Source/fingerprint remain unchanged. The proposed issue/date resolve the missing administrative fields; conditional spread and literal membership are not promoted to proof.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"248b786d2454952ea824eb62ac4619fdf08a17d8\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page refusal words 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): only the function that words a refusal changed; the calls and the lines that build their arguments are unchanged. Before it, a pure move on 2026-12-25 (the same kind of session):moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"1dfd72e8e2dc24159d550e00cb2cace5fa6f9fad\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
@@ -150,7 +150,7 @@
       "rationale": "Installment customerId uses the guarded common selected customer string cast to Id<customers>. Retain namespace proof debt; do not infer validity from the nonempty guard or annotation.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"248b786d2454952ea824eb62ac4619fdf08a17d8\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page refusal words 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): only the function that words a refusal changed; the calls and the lines that build their arguments are unchanged. Before it, a pure move on 2026-12-25 (the same kind of session):moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"1dfd72e8e2dc24159d550e00cb2cace5fa6f9fad\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
@@ -165,7 +165,7 @@
       "rationale": "KNOWN DEFECT SCRUM-1210, not a contract skew: Installment firstDueDate directly invokes dateInputToMs(dueDate), yielding numeric UTC conversion. Native required number matches primitive shape, with UNKNOWN and date-quality limits retained.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"248b786d2454952ea824eb62ac4619fdf08a17d8\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page refusal words 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): only the function that words a refusal changed; the calls and the lines that build their arguments are unchanged. Before it, a pure move on 2026-12-25 (the same kind of session):moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"1dfd72e8e2dc24159d550e00cb2cace5fa6f9fad\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
@@ -180,7 +180,7 @@
       "rationale": "Installment common idempotencyKey uses the same initialized UUID string as this submission's common payload. Native required string is known; spread/producer static proof remains the debt.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"248b786d2454952ea824eb62ac4619fdf08a17d8\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page refusal words 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): only the function that words a refusal changed; the calls and the lines that build their arguments are unchanged. Before it, a pure move on 2026-12-25 (the same kind of session):moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"1dfd72e8e2dc24159d550e00cb2cace5fa6f9fad\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
@@ -195,7 +195,7 @@
       "rationale": "Installment-plan sourceType uses the document union assertion against the captured optional eight-literal native union. There is no concrete contradicting value in the reviewed invocation. Adding issue/date resolves the metadata block only; enum membership stays UNKNOWN.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"248b786d2454952ea824eb62ac4619fdf08a17d8\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page refusal words 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): only the function that words a refusal changed; the calls and the lines that build their arguments are unchanged. Before it, a pure move on 2026-12-25 (the same kind of session):moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"1dfd72e8e2dc24159d550e00cb2cace5fa6f9fad\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
@@ -210,7 +210,7 @@
       "rationale": "Installment common vehicleId permits undefined or an asserted vehicles string. Omission matches optional native field; actual supplied table-ID validity remains unproven.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 pure move 2026-12-25 (Claude Code implementer session; not an independent review seat, not live-spec evidence): moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"248b786d2454952ea824eb62ac4619fdf08a17d8\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 dues page refusal words 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): only the function that words a refusal changed; the calls and the lines that build their arguments are unchanged. Before it, a pure move on 2026-12-25 (the same kind of session):moved from the components/accounting/CollectionsTab.tsx shard, whose earlier review history is in that shard at commit 2d6e89495; the call and the lines that build its arguments are unchanged. evidence-blobs [[\"components/accounting/collections/ReceivableDialog.tsx\",\"1dfd72e8e2dc24159d550e00cb2cace5fa6f9fad\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     }
   ]
 }

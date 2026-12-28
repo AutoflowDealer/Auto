@@ -7,7 +7,7 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { cn } from "@/lib/utils";
 import { LoadingAccountingState } from "./AccountingTabShared";
-import { accountingHref, type AccountingPart as Part } from "./accountingParts";
+import { accountingHref, isDuesPart, type AccountingPart as Part } from "./accountingParts";
 
 function Loading() {
   const { t } = useLanguage();
@@ -17,6 +17,7 @@ function Loading() {
 // Each screen's code is loaded only by the part that shows it. That needs the imports here, in a client component:
 // Next.js does not split a client component imported by a server one (its lazy loading guide). The options are
 // written out in each call: the build reads them there and refuses a variable.
+const Dues = dynamic(() => import("./dues/DuesPage").then((file) => file.DuesPage), { loading: Loading });
 const Collections = dynamic(() => import("./CollectionsTab").then((file) => file.CollectionsTab), { loading: Loading });
 const Claims = dynamic(() => import("./ClaimsTab").then((file) => file.ClaimsTab), { loading: Loading });
 const Banks = dynamic(() => import("./BankAccountsTab").then((file) => file.BankAccountsTab), { loading: Loading });
@@ -28,10 +29,14 @@ const FixedAssets = dynamic(() => import("./FixedAssetsTab").then((file) => file
 const Prepaid = dynamic(() => import("./PrepaidExpensesTab").then((file) => file.PrepaidExpensesTab), { loading: Loading });
 const Partners = dynamic(() => import("./PartnerEquityTab").then((file) => file.PartnerEquityTab), { loading: Loading });
 
-const SCREENS: Record<Part, () => ReactNode> = {
-  dues: () => <Collections />,
+/** The dues page is not here: it has a frame, a way back and a title of its own. */
+const SCREENS: Record<Exclude<Part, "dues">, () => ReactNode> = {
   cheques: () => <Collections tab="cheques" />,
   drawer: () => <Collections tab="cashDrawer" />,
+  payments: () => <Collections tab="payments" />,
+  "payment-links": () => <Collections tab="paymentLinks" />,
+  "collection-reports": () => <Collections tab="reports" />,
+  "collection-requests": () => <Collections tab="approvals" />,
   "finance-dues": () => <Claims />,
   cash: () => <Banks />,
   journal: () => <Ledger />,
@@ -46,21 +51,23 @@ const SCREENS: Record<Part, () => ReactNode> = {
 /** As wide as they were: a few cards spread over a wide screen are hard to read across. */
 const NARROW: ReadonlySet<Part> = new Set(["cash", "setup"]);
 
-/** One accounting page at its own address: a way back, its name, and the screen it has always been. */
+/** One accounting page at its own address: a way back, its name, and its screen. */
 export function AccountingPart({ part }: Readonly<{ part: Part }>) {
   const { t } = useLanguage();
   const { activeOrgId } = useOrg();
   if (!activeOrgId) return null;
+  if (part === "dues") return <Dues />;
+  const fromDues = isDuesPart(part);
   return (
     <div key={part} className={cn("mx-auto w-full max-w-[1600px]", NARROW.has(part) && "max-w-5xl")}>
       <div className="warm-shell">
         <Link
           prefetch={false}
-          href={accountingHref(activeOrgId)}
+          href={accountingHref(activeOrgId, fromDues ? "dues" : undefined)}
           className="inline-flex min-h-11 items-center gap-2 rounded-lg text-[0.9375rem] font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
-          {t("BooksBack")}
+          {t(fromDues ? "BooksBackDues" : "BooksBack")}
         </Link>
         <h1 className="text-[1.375rem] font-extrabold leading-snug md:text-[1.625rem]">{t(`Books_${part}`)}</h1>
         <p className="mb-4 text-[0.9375rem] text-muted-foreground">{t(`Books_${part}_hint`)}</p>

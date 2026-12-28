@@ -7,7 +7,7 @@ import {
 } from "./browserAttackSwarm";
 import { customersAr, customersEn } from "../../lib/i18n/domains/customers";
 import type { BrowserMissionExecutionContext } from "./browserAttackSwarmExecutor";
-import { documentIn, makeLanguageControl, type LanguageButton } from "./browserSwarmLanguageControlFixture";
+import { documentIn, makeLanguageControl, withFastClock, type LanguageButton } from "./browserSwarmLanguageControlFixture";
 
 const mocks = vi.hoisted(() => ({
   chromiumLaunch: vi.fn(),
@@ -16,7 +16,8 @@ const mocks = vi.hoisted(() => ({
   writeFile: vi.fn(async () => undefined),
 }));
 
-vi.mock("@playwright/test", () => ({
+vi.mock("@playwright/test", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@playwright/test")>()),
   chromium: { launch: mocks.chromiumLaunch },
 }));
 
@@ -337,7 +338,7 @@ function makeBrowserFixture(
     getByRole: vi.fn((role: string, options?: { name?: string | RegExp }) => {
       if (role === "dialog") return dialog;
       if (role === "button" && options?.name instanceof RegExp) return language.byName(options.name);
-      if (role === "menuitemradio") return { click: () => language.choose(String(options?.name)) };
+      if (role === "menuitemradio") return { click: (limit?: { timeout?: number }) => language.choose(String(options?.name), limit) };
       if (role === "button" && options?.name === "Add Customer") {
         return addCustomerButton;
       }
@@ -764,9 +765,7 @@ describe("SCRUM-350 initial browser attack handlers", () => {
   it("proves RTL parity against backend organization authority", async () => {
     const fixture = makeBrowserFixture(defaultScenario());
 
-    const evidence = await handlerFor("RTL_PARITY")(
-      executionContext("RTL_PARITY"),
-    );
+    const evidence = await handlerFor("RTL_PARITY")(executionContext("RTL_PARITY"));
 
     expect(evidence.oracle).toMatchObject({
       kind: "UI_BACKEND_AUTHORITY",
@@ -860,29 +859,44 @@ describe("SCRUM-350 initial browser attack handlers", () => {
   });
 
   it.each(["one-press", "menu", "named-menu"] as const)("accepts a page already in Arabic without a press (%s)", async (build) => {
-    const fixture = makeBrowserFixture(defaultScenario({ languageButton: { build, code: "AR" } }));
-
+    const fixture = makeBrowserFixture(defaultScenario({ languageButton: { build, code: "AR", leftoverStandard: true } }));
     const evidence = await handlerFor("RTL_PARITY")(executionContext("RTL_PARITY"));
-
     expect(evidence.oracle.passed).toBe(true);
     expect(fixture.language.button.click).not.toHaveBeenCalled();
   });
 
   it.each([
-    ["menu", "EN"], ["menu", "فصحى"], ["named-menu", "EN"], ["named-menu", "فصحى"],
-  ] as const)("chooses Jordanian Arabic in a build with a language %s that shows %s", async (build, code) => {
-    const fixture = makeBrowserFixture(defaultScenario({ languageButton: { build, code, appears: "late" } }));
-
+    ["menu", "EN", {}], ["menu", "فصحى", {}], ["named-menu", "EN", {}], ["named-menu", "فصحى", {}],
+    // The button shows AR while Standard Arabic loads, and before the saved language is applied.
+    ["named-menu", "فصحى", { busyLooks: 5 }], ["named-menu", "فصحى", { savedLateLooks: 5 }],
+    ["named-menu", "EN", { documentLateLooks: 5 }], ["named-menu", "EN", { noStorage: true }],
+  ] as const)("chooses Jordanian Arabic in a build with a language %s that shows %s, %j", async (build, code, late) => {
+    const fixture = makeBrowserFixture(defaultScenario({ languageButton: { build, code, appears: "late", ...late } }));
     const evidence = await handlerFor("RTL_PARITY")(executionContext("RTL_PARITY"));
-
     expect(evidence.oracle.passed).toBe(true);
-    expect(fixture.language.choose.mock.calls).toEqual([["العربية (الأردن)"]]);
+    expect(fixture.language.choose.mock.calls.map(([name]) => name)).toEqual(["العربية (الأردن)"]);
+    expect(fixture.language.shownCode()).toBe("AR");
   });
 
-  it.each(["press does nothing", "menu stays closed", "choice does nothing"] as const)("fails the product, not the harness, when the %s", async (fault) => {
+  it.each([
+    "press does nothing", "menu stays closed", "choice does nothing", "text stays Standard Arabic", "Jordanian text stays hidden", "button goes after the choice",
+  ] as const)("fails the product, not the harness, when the %s", async (fault) => {
     makeBrowserFixture(defaultScenario({ languageButton: { build: "named-menu", code: "فصحى", fault } }));
 
-    expect((await handlerFor("RTL_PARITY")(executionContext("RTL_PARITY"))).oracle.passed).toBe(false);
+    const evidence = await withFastClock(12_000, () => handlerFor("RTL_PARITY")(executionContext("RTL_PARITY")));
+    expect(evidence.oracle.passed).toBe(false);
+  });
+
+  it.each([
+    [30_000, 9_000, { pressTakesMs: 3_500, fault: "menu stays closed" }, "passed: false"], [1_500, 200, {}, "Error: Too little time"],
+    [5_000, 5_200, { pressTakesMs: 3_500, fault: "menu stays closed" }, "Error: The time for the language switch ran out"],
+    [5_000, 5_200, { pressTakesMs: 3_500, fault: "choice does nothing" }, "Error: The time for the language switch ran out"],
+    [30_000, 6_000, { code: "فصحى", savedLateLooks: Infinity }, "passed: true"], [30_000, 16_000, { savedLateLooks: Infinity }, "passed: false"],
+  ] as const)("with %i ms for the attack, ends the language switch in %i ms, with %j, as %s", async (left, within, button, result) => {
+    makeBrowserFixture(defaultScenario({ languageButton: { build: "named-menu", ...button } }));
+    const { mission, ...context } = executionContext("RTL_PARITY");
+    const run = withFastClock(within, () => handlerFor("RTL_PARITY")({ ...context, mission: { ...mission, timeoutMs: left + 15_000 } }));
+    expect(await run.then(({ oracle }) => `passed: ${oracle.passed}`, String)).toContain(result);
   });
 
   it("propagates a DOM oracle read failure as a harness error", async () => {
@@ -893,11 +907,7 @@ describe("SCRUM-350 initial browser attack handlers", () => {
       }),
     }));
 
-    await expect(
-      handlerFor("RTL_PARITY")(
-        executionContext("RTL_PARITY"),
-      ),
-    ).rejects.toThrow(/dom unavailable/);
+    await expect(handlerFor("RTL_PARITY")(executionContext("RTL_PARITY"))).rejects.toThrow(/dom unavailable/);
 
     expect(fixture.browser.close).toHaveBeenCalled();
   });
@@ -905,24 +915,16 @@ describe("SCRUM-350 initial browser attack handlers", () => {
   it("reports an RTL oracle failure when the authenticated organization is not backend-owned", async () => {
     makeBrowserFixture(defaultScenario({ backendOwnsOrg: false }));
 
-    const evidence = await handlerFor("RTL_PARITY")(
-      executionContext("RTL_PARITY"),
-    );
+    const evidence = await handlerFor("RTL_PARITY")(executionContext("RTL_PARITY"));
 
     expect(evidence.oracle.passed).toBe(false);
     expect(evidence.oracle.summary).toMatch(/diverged/);
   });
 
   it("treats a missing language control as a harness failure, not a product breach", async () => {
-    const fixture = makeBrowserFixture(
-      defaultScenario({ languageButton: { appears: "never" } }),
-    );
+    const fixture = makeBrowserFixture(defaultScenario({ languageButton: { appears: "never" } }));
 
-    await expect(
-      handlerFor("RTL_PARITY")(
-        executionContext("RTL_PARITY"),
-      ),
-    ).rejects.toThrow(/could not locate the EN\/AR language control/);
+    await expect(handlerFor("RTL_PARITY")(executionContext("RTL_PARITY"))).rejects.toThrow(/could not locate the EN\/AR language control/);
 
     expect(fixture.browser.close).toHaveBeenCalled();
   });

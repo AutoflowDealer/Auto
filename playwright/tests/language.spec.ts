@@ -1,11 +1,11 @@
 import { test, expect } from "@playwright/test";
 import {
   JORDANIAN,
+  JORDANIAN_TEXT,
   LANGUAGE_TEST_ID,
   STANDARD,
   chooseFromLanguageMenu,
   languageControl,
-  opensLanguageMenu,
   switchToJordanianArabic,
 } from "../fixtures/languageEither";
 
@@ -27,18 +27,19 @@ test.describe("language switcher", () => {
     await expect(control).toHaveText(/^ar$/i);
     await expect(html).toHaveAttribute("dir", "rtl");
     await expect(html).toHaveAttribute("lang", "ar");
-    const jordanianText = page.getByPlaceholder("ابحث عن صفحة", { exact: true }).first();
+    const jordanianText = page.getByPlaceholder(JORDANIAN_TEXT, { exact: true }).first();
     await expect(jordanianText).toBeVisible();
 
-    // A build from before the menu has no test id on its button and no second Arabic wording.
-    if ((await page.getByTestId(LANGUAGE_TEST_ID).count()) === 0) {
+    // A build from before the menu has neither the test id nor a menu on its button. One of the two is enough to be tested.
+    const opensMenu = (await control.getAttribute("aria-haspopup")) === "menu";
+    if (!opensMenu && (await page.getByTestId(LANGUAGE_TEST_ID).count()) === 0) {
       test.info().annotations.push({
         type: "not run",
         description: "Standard Arabic: this build has the one-press language button, without the menu.",
       });
       return;
     }
-    expect(await opensLanguageMenu(page), "the language button opens a menu").toBe(true);
+    await expect(control).toHaveAttribute("aria-haspopup", "menu");
 
     await chooseFromLanguageMenu(page, STANDARD.name);
     const standardText = page.getByPlaceholder("البحث عن صفحة", { exact: true }).first();

@@ -10,12 +10,22 @@ export const ACCOUNTING_GROUPS = {
   setup: ["setup"],
 } as const;
 
-export type AccountingGroup = keyof typeof ACCOUNTING_GROUPS;
-export type AccountingPart = (typeof ACCOUNTING_GROUPS)[AccountingGroup][number];
+/** Reached from the page of money owed to us, and not from the front page. Their words are in accountingDues.ts. */
+export const DUES_PARTS = ["payments", "payment-links", "collection-reports", "collection-requests"] as const;
 
-const PARTS: readonly string[] = Object.values(ACCOUNTING_GROUPS).flat();
+export type AccountingGroup = keyof typeof ACCOUNTING_GROUPS;
+type DuesPart = (typeof DUES_PARTS)[number];
+export type AccountingPart = (typeof ACCOUNTING_GROUPS)[AccountingGroup][number] | DuesPart;
+
+const PARTS: readonly string[] = [...Object.values(ACCOUNTING_GROUPS).flat(), ...DUES_PARTS];
+
+export const isDuesPart = (part: AccountingPart): part is DuesPart => DUES_PARTS.some((one) => one === part);
 
 export const isAccountingPart = (value: string): value is AccountingPart => PARTS.includes(value);
+
+/** Who opens the page of requests about debts, besides seeing finance: those who decide the requests, and those who send them. */
+export const REQUESTS_NEED: readonly string[] = ["approve:requests", "manage:finance"];
+export const mayOpenRequests = (permissions: readonly string[]) => REQUESTS_NEED.some((one) => permissions.includes(one));
 
 /** What `/accounting?section=<name>` opened before each page had an address (SCRUM-1207). `overview` is the front page. */
 const OLD_SECTIONS: ReadonlyMap<unknown, AccountingPart> = new Map([
