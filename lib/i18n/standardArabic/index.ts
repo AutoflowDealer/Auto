@@ -1,0 +1,151 @@
+import { customersAr } from "../domains/customers";
+import { reportsAr } from "../domains/reports";
+import { salesRecordsAr } from "../domains/sales/salesRecords";
+import { accountingFrontStandard } from "./accountingFront";
+import { adsStandard } from "./ads";
+import { aiAdminStandard } from "./aiAdmin";
+import { alertsStandard } from "./alerts";
+import { cashBalanceApprovalErrorsStandard } from "./cashBalanceApprovalErrors";
+import { cashFlowStandard } from "./cashFlow";
+import { commonStandard } from "./common";
+import { customerDeskStandard } from "./customerDesk";
+import { customerPageStandard } from "./customerPage";
+import { customersStandard } from "./customers";
+import { dashboardStandard } from "./dashboard";
+import { dealsDeskStandard } from "./dealsDesk";
+import { expensesStandard } from "./expenses";
+import { financeCompaniesStandard } from "./financeCompanies";
+import { leadDeskStandard } from "./leadDesk";
+import { leadsStandard } from "./leads";
+import { leadsDeskStandard } from "./leadsDesk";
+import { manualJournalScreenStandard } from "./manualJournalScreen";
+import { marketDeskStandard } from "./marketDesk";
+import { marketplaceStandard } from "./marketplace";
+import { notificationsStandard } from "./notifications";
+import { notificationsWithheldStandard } from "./notificationsWithheld";
+import { printsStandard } from "./prints";
+import { quotesStandard } from "./quotes";
+import { approvalStandard } from "./sales/approvals";
+import { customerReceiptStandard } from "./sales/customerReceipts";
+import { dealPageStandard } from "./sales/dealPage";
+import { dealPageAnswersStandard } from "./sales/dealPageAnswers";
+import { dealPageReasonsStandard } from "./sales/dealPageReasons";
+import { financeApplicationsStandard } from "./sales/financeApplications";
+import { salesOperationsStandard } from "./sales/salesOperations";
+import { salesQuotationsStandard } from "./sales/salesQuotations";
+import { salesRecordsStandard } from "./sales/salesRecords";
+import { saleWizardStandard } from "./sales/saleWizard";
+import { searchStandard } from "./search";
+import { settingsStandard } from "./settings";
+import { settingsAccountStandard } from "./settingsAccount";
+import { settingsAdsStandard } from "./settingsAds";
+import { settingsListsStandard } from "./settingsLists";
+import { settingsNetworkStandard } from "./settingsNetwork";
+import { settingsRecordsStandard } from "./settingsRecords";
+import { settingsRulesStandard } from "./settingsRules";
+import { settingsSocialStandard } from "./settingsSocial";
+import { settingsWebsiteStandard } from "./settingsWebsite";
+import { shellStandard } from "./shell";
+import { socialDeskStandard } from "./socialDesk";
+import { socialInboxStandard } from "./socialInbox";
+import { socialSmartReplyStandard } from "./socialSmartReply";
+import { supportInboxStandard } from "./supportInbox";
+import { tasksStandard } from "./tasks";
+import { teamChatStandard } from "./teamChat";
+import { vehicleDetailStandard } from "./vehicleDetails";
+import { vehicleLotStandard } from "./vehicleLot";
+import { vehiclePageStandard } from "./vehiclePage";
+import { vehiclesStandard } from "./vehicles";
+
+// The order of dictionaries.ts and domains/sales.ts, so that a key defined
+// twice is answered by the same domain here as there. A domain whose Arabic is
+// formal already has no file. Where a text is missing, `t` shows the present one.
+export const standardArabic: Readonly<Record<string, string>> = {
+  ...commonStandard,
+  ...shellStandard,
+  ...searchStandard,
+  ...dashboardStandard,
+  ...vehicleDetailStandard,
+  ...vehiclesStandard,
+  ...customersStandard,
+  ...leadsStandard,
+  // domains/sales.ts
+  ...salesRecordsStandard,
+  ...approvalStandard,
+  ...salesOperationsStandard,
+  ...financeApplicationsStandard,
+  ...salesQuotationsStandard,
+  ...customerReceiptStandard,
+  ...dealPageStandard,
+  ...dealPageAnswersStandard,
+  ...dealPageReasonsStandard,
+  ...saleWizardStandard,
+  // dictionaries.ts again
+  ...settingsStandard,
+  ...settingsAdsStandard,
+  ...settingsListsStandard,
+  ...settingsAccountStandard,
+  ...settingsRecordsStandard,
+  ...financeCompaniesStandard,
+  ...settingsRulesStandard,
+  ...settingsNetworkStandard,
+  ...settingsWebsiteStandard,
+  ...settingsSocialStandard,
+  ...expensesStandard,
+  ...socialInboxStandard,
+  ...socialSmartReplyStandard,
+  ...notificationsStandard,
+  ...notificationsWithheldStandard,
+  ...marketplaceStandard,
+  ...supportInboxStandard,
+  ...accountingFrontStandard,
+  ...aiAdminStandard,
+  ...cashFlowStandard,
+  ...manualJournalScreenStandard,
+  ...cashBalanceApprovalErrorsStandard,
+  ...adsStandard,
+  ...tasksStandard,
+  ...quotesStandard,
+  ...printsStandard,
+  ...vehicleLotStandard,
+  ...vehiclePageStandard,
+  ...teamChatStandard,
+  ...alertsStandard,
+  ...dealsDeskStandard,
+  ...leadsDeskStandard,
+  ...leadDeskStandard,
+  ...customerDeskStandard,
+  ...socialDeskStandard,
+  ...customerPageStandard,
+  ...marketDeskStandard,
+  // Defined in two domains. The one on screen has no standard text, because its
+  // Arabic is formal already, so the other domain's text must not take its place.
+  ImportCustomersDesc: customersAr.ImportCustomersDesc,
+  RowsHaveErrors: customersAr.RowsHaveErrors,
+  Contact: customersAr.Contact,
+  TotalCost: reportsAr.TotalCost,
+  Salesperson: salesRecordsAr.Salesperson,
+  // 11 to 99 take the accusative (99 يومًا); 100 to 102, 200 to 202 and so on
+  // the genitive (100 يوم), which is `_other` in the domain files. Jordanian
+  // says both alike, so the present texts have no `_many` to translate.
+  BillPeople_many: "{n} شخصًا",
+  BooksTodoCheques_many: "{n} شيكًا موعده خلال أسبوع",
+  BooksWaiting_many: "{n} طلبًا ينتظر قرارك",
+  CarDepositsHere_many: "{n} عربونًا لدينا",
+  CarExpenseCount_many: "{n} مصروفًا",
+  LotDays_many: "{n} يومًا",
+  LotEntered_many: "أُضيفت منذ {n} يومًا",
+  LotHere_many: "لدينا منذ {n} يومًا",
+  LotRequests_many: "[{n} طلبًا] بشأن سياراتك بانتظار موافقتك",
+  ProspectDays_many: "{n} يومًا",
+  ProspectQuoteCount_many: "{n} عرضًا",
+  ProspectSaidGiven_many: "أُسند {n} عميلًا محتملًا إلى البائع",
+  ProspectSaidLost_many: "سُجِّل السبب لـ {n} عميلًا محتملًا",
+  ProspectSaidStage_many: "تغيّرت مرحلة {n} عميلًا محتملًا",
+  QuoAge_many: "أُعدّ منذ {n} يومًا",
+  QuoAsked_many: "طُلب منذ {n} يومًا",
+  QuoSaved_many: "آخر حفظ منذ {n} يومًا",
+  SetSocOwn_many: "{n} نصًا كتبتها أنت",
+  ShowDays_many: "{n} يومًا",
+  TellNeeds_many: "{n} إشعارًا ينتظرك",
+};
