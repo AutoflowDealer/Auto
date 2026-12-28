@@ -107,7 +107,7 @@ describe("paying one amount", () => {
   });
 
   test("a second press while the first is on its way sends nothing more", async () => {
-    let arrive = (_: unknown) => {};
+    let arrive: (value: unknown) => void = () => {};
     server.writes[PAY] = () => new Promise((resolve) => { arrive = resolve; });
     openSupplier();
     const form = openWindow().querySelector("form")!;
