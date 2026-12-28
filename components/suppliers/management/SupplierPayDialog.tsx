@@ -18,18 +18,24 @@ type Banks = FunctionReturnType<typeof api.sourcingPayables.listPaymentBankOptio
 const WAYS = ["CASH", "BANK_TRANSFER"] as const;
 type Way = (typeof WAYS)[number];
 
-type Open = Readonly<{ row: StatementRow; taxAllowed: boolean }>;
+type Open = Readonly<{ row: StatementRow; taxAllowed: boolean; partPaid: boolean }>;
 /** What may be paid now, or the text that says why nothing may. */
-type Standing = Open | "SupPayNoAccess" | "SupPayFailed" | "SupPayChecking" | "SupPayGone" | `SupPayNot_${string}`;
+type Standing = Open | "SupPayNoAccess" | "SupPayFailed" | "SupPayChecking" | "SupPayGone" | "SupPayDisputed";
 
+/**
+ * Only a current and whole answer can be paid on. The statuses refused are those `markPaid` refuses: it takes the rest
+ * of a partly paid amount, and DUE_ON_SALE, which is what lifting a dispute leaves behind.
+ */
 function standingOf(id: string, statement: SupplierStatementData | Error | undefined, payable: Payable | Error | undefined): Standing {
   if (statement instanceof Error || payable instanceof Error) return "SupPayFailed";
   if (statement === undefined || payable === undefined) return "SupPayChecking";
   if (payable === null || payable.status === "PAID" || payable.status === "CANCELLED") return "SupPayGone";
-  if (payable.status !== "PENDING") return `SupPayNot_${payable.status}`;
+  if (payable.status === "DISPUTED") return "SupPayDisputed";
+  if (!statement.payable.complete) return "SupPayFailed";
   const row = statement.payable.rows.find((one) => one.kind === "PAYABLE" && one.id === id);
-  if (!row) return statement.payable.complete ? "SupPayGone" : "SupPayFailed";
-  return row.disputedMinor > 0 ? "SupPayNot_DISPUTED" : { row, taxAllowed: payable.vatReclassAllowed === true };
+  if (!row) return "SupPayGone";
+  if (row.disputedMinor > 0) return "SupPayDisputed";
+  return { row, taxAllowed: payable.vatReclassAllowed === true, partPaid: payable.status === "PARTIALLY_PAID" };
 }
 
 /** Why no bank account can be chosen, or null when one can. */
@@ -91,10 +97,8 @@ export function SupplierPayDialog({ said, orgId, supplierId, name, opened, nowMs
   );
   const banks: Banks | Error | undefined = useQueries(bankQueries).banks;
 
-  // A new hour asks for the account again. What it said before stands until then, and the server checks the amount itself.
-  const [held, setHeld] = useState<SupplierStatementData | null>(null);
-  if (statement && !(statement instanceof Error) && statement !== held) setHeld(statement);
-  const standing = sending ?? (mayPay ? standingOf(opened.id, statement ?? held ?? undefined, payable) : "SupPayNoAccess");
+  // A new hour asks for the account again. The form waits for that answer, and what was typed waits here with it.
+  const standing = sending ?? (mayPay ? standingOf(opened.id, statement, payable) : "SupPayNoAccess");
 
   const title = interpolate(t("SupPayTitle"), { name });
   if (typeof standing === "string") {
@@ -104,7 +108,7 @@ export function SupplierPayDialog({ said, orgId, supplierId, name, opened, nowMs
       </WorkDialog>
     );
   }
-  const { row, taxAllowed } = standing;
+  const { row, taxAllowed, partPaid } = standing;
   const shown = minorText(seenMinor, row.currency, locale);
   const trouble = way === "BANK_TRANSFER" ? bankTrouble(banks) : null;
   const choices = banks && !(banks instanceof Error) ? banks.banks : [];
@@ -159,6 +163,7 @@ export function SupplierPayDialog({ said, orgId, supplierId, name, opened, nowMs
           <p className="text-muted-foreground">{t("SupPayAmount")}</p>
           <p className="text-2xl font-extrabold"><bdi>{shown}</bdi></p>
           <p><bdi>{row.context?.source?.label || t(KIND_KEY[row.kind])}</bdi></p>
+          {partPaid && <p>{t("SupPayRest")}</p>}
         </>
       }
       note={t("SupPayWhole")}

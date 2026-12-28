@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { pageColours } from "@/components/page-kit/styles";
+import { useReturnFocus } from "@/components/page-kit/useReturnFocus";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { cn } from "@/lib/utils";
 
@@ -18,6 +19,8 @@ export function SupplierDialogFrame({ title, note, busy, onClose, children, ...c
   children: ReactNode;
 }> & Pick<ComponentProps<typeof DialogPrimitive.Content>, "role" | "onClickCapture" | "onCloseAutoFocus">) {
   const { t, isRtl } = useLanguage();
+  // `content` comes after it: a form that knows its own button gives the keyboard back itself.
+  const returnFocus = useReturnFocus();
   return (
     <DialogPrimitive.Root open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogPrimitive.Portal>
@@ -25,6 +28,7 @@ export function SupplierDialogFrame({ title, note, busy, onClose, children, ...c
           <DialogPrimitive.Content
             dir={isRtl ? "rtl" : "ltr"}
             {...(note ? {} : { "aria-describedby": undefined })}
+            {...returnFocus}
             {...content}
             className={cn(
               pageColours,

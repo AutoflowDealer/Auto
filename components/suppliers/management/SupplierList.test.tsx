@@ -1,4 +1,5 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   account, asked, AT, BALANCES, balancesOf, list, named, NAMES, namesOf, ORG, resetServer, SEARCH, server, side,
@@ -30,8 +31,27 @@ describe("the top of the list", () => {
   test("names the supplier who has waited longest, how late we are, and opens their account", () => {
     list([named("Aroma")], [late("Aroma", 2_000_000, "2026-12-19"), ...settled.slice(0, 4), late("Bloom", 9_500_500, "2026-12-12")]);
     openList();
-    expect(leadOfList()).toContain("We owe Bloom 9,500.500 JOD, 10 days late.");
+    expect(leadOfList()).toContain("We owe Bloom 9,500.500 JOD that is late. The oldest of it is 10 days late.");
     expect(linkTo("Open their account")).toBe(`/${ORG}/suppliers/bloom`);
+  });
+
+  // The server adds up a supplier's amounts and sends one day, that of the oldest: neither may be said of the other.
+  test("an amount is never given the age of its oldest part", () => {
+    list([named("Bloom"), named("Cedar")], [
+      late("Bloom", 200_000, "2026-12-12"),
+      account("Cedar", [side({ payableMinor: 300_000, overduePayableMinor: 100_000, oldestDueDate: "2026-12-19" })]),
+    ]);
+    openList();
+    expect(leadOfList()).not.toMatch(/200 JOD, 10 days late/);
+    expect(rowOf("Bloom")).toContain("All of it is late · The oldest is 10 days late");
+    expect(rowOf("Cedar")).toContain("100 JOD of it is late · The oldest is 3 days late");
+  });
+
+  test("before anything is late, the day is that of the first part", () => {
+    list([named("Bloom")], [account("Bloom", [side({ payableMinor: 200_000, oldestDueDate: "2026-12-30" })])]);
+    openList();
+    expect(leadOfList()).toContain("We owe Bloom 200 JOD. The first of it is due 30 Dec.");
+    expect(rowOf("Bloom")).toContain("First due day 30 Dec");
   });
 
   test("nothing is said about all suppliers until every account was read", () => {
@@ -66,7 +86,7 @@ describe("the top of the list", () => {
     expect(text()).not.toContain("Zain");
     press("Check the next ones");
     expect(asked(BALANCES).map(({ cursor }) => cursor)).toEqual([null, "5", "10", "15", "20", "25"]);
-    expect(leadOfList()).toContain("We owe Zain 1 JOD, one day late.");
+    expect(leadOfList()).toContain("We owe Zain 1 JOD that is late. The oldest of it is one day late.");
     press("Back to the ones before");
     expect(leadOfList()).toContain("25 accounts were checked.");
   });
@@ -107,7 +127,7 @@ describe("a supplier in the list", () => {
     expect(row).toContain("250 JOD of it is in dispute");
     expect(text()).not.toMatch(/5,500|6,500/);
     // The oldest due day may be theirs, so no days are counted from it.
-    expect(row).toContain("Late");
+    expect(row).toContain("All of it is late");
     expect(text()).not.toContain("days late");
   });
 
@@ -132,7 +152,7 @@ describe("the filters", () => {
     expect(rows()).toEqual(["Aroma", "Bloom"]);
     press("We owe");
     expect(rows()).toEqual(["Aroma", "Bloom"]);
-    press("Late");
+    press("We are late");
     expect(rows()).toEqual(["Aroma"]);
     press("They owe us");
     expect(rows()).toEqual(["Closed"]);
@@ -146,34 +166,115 @@ describe("the filters", () => {
     const read = server.answers[BALANCES];
     server.answers[BALANCES] = (args) => (args.cursor === "5" ? failed() : read(args));
     const page = openList();
-    press("Late");
+    press("We are late");
     expect(text()).toContain("None among the accounts we have checked so far.");
-    expect(text()).not.toContain("Nothing is late.");
+    expect(text()).not.toContain("We are not late with any supplier.");
     page.changed(() => { server.answers[BALANCES] = read; });
-    expect(text()).toContain("Nothing is late.");
+    expect(text()).toContain("We are not late with any supplier.");
+  });
+
+  test("the one for late amounts names its side, and what they are late with is not hidden by it", () => {
+    list([named("Bloom")], [account("Bloom", [side({ receivableMinor: 5_000, overdueReceivableMinor: 5_000, oldestDueDate: "2026-12-12" })])]);
+    openList();
+    press("We are late");
+    expect(text()).toContain("We are not late with any supplier.");
+    expect(text()).not.toMatch(/Nothing is late/);
+    press("They owe us");
+    expect(rowOf("Bloom")).toContain("They are late");
   });
 
   test("typing a name while one is on searches every supplier by name", () => {
     some();
     server.answers[SEARCH] = () => ({ rows: [named("Bloom")], truncated: false });
     openList();
-    press("Late");
+    press("We are late");
     vi.useFakeTimers({ now: AT });
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "blo" } });
     act(() => { vi.advanceTimersByTime(250); });
     expect(asked(SEARCH)).toEqual([{ orgId: ORG, query: "blo" }]);
     expect(rows()).toEqual(["Bloom"]);
-    press("Late");
+    press("We are late");
     expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
     expect(rows()).toEqual(["Aroma"]);
   });
 });
 
-test("the address that notices link to opens the list on what we owe", () => {
+describe("a new day on an open page", () => {
+  /** 23 December in Amman. The reads for it answer only what `then` says. */
+  function theNextDay(then: (args: Record<string, unknown>) => unknown) {
+    const read = server.answers[BALANCES];
+    server.answers[BALANCES] = (args) => (args.nowMs === AT ? read(args) : then(args));
+    act(() => { vi.advanceTimersByTime(24 * 3_600_000); });
+    expect(asked(BALANCES).at(-1)?.nowMs).toBe(AT + 24 * 3_600_000);
+  }
+  beforeEach(() => { vi.useFakeTimers({ now: AT }); });
+
+  test("until its accounts are read, yesterday's say nothing about all suppliers", () => {
+    list([named("Aroma")], settled);
+    const page = openList();
+    expect(leadOfList()).toContain("No supplier has an open amount we owe.");
+    expect(leadOfList()).toContain("All 12 accounts were checked.");
+    press("We are late");
+    expect(text()).toContain("We are not late with any supplier.");
+
+    // Not one read has answered, then only the first of three.
+    theNextDay(() => undefined);
+    const claims = /No supplier has|We are not late|accounts were checked|Nothing needed/;
+    expect(text()).not.toMatch(claims);
+    page.changed(() => { server.answers[BALANCES] = (args) => (args.cursor === null ? balancesOf(settled)(args) : undefined); });
+    expect(text()).not.toMatch(claims);
+
+    page.changed(() => { server.answers[BALANCES] = balancesOf(settled); });
+    expect(text()).toContain("We are not late with any supplier.");
+    expect(leadOfList()).toContain("All 12 accounts were checked.");
+    expect(leadOfList()).toContain("As of 23 Dec");
+  });
+
+  test("yesterday's amounts stay in view under yesterday's date, with yesterday's days", () => {
+    list([named("Aroma")], [late("Aroma", 2_000_000, "2026-12-12"), ...settled]);
+    const page = openList();
+    theNextDay(() => undefined);
+    expect(leadOfList()).toContain("The oldest of it is 10 days late.");
+    expect(leadOfList()).toContain("These amounts are from 22 Dec. We are checking them again…");
+    expect(leadOfList()).not.toContain("23 Dec");
+    expect(rowOf("Aroma")).toContain("The oldest is 10 days late");
+
+    page.changed(() => { server.answers[BALANCES] = balancesOf([late("Aroma", 2_000_000, "2026-12-12"), ...settled]); });
+    expect(leadOfList()).toContain("The oldest of it is 11 days late.");
+    expect(leadOfList()).toContain("As of 23 Dec");
+    expect(text()).not.toContain("22 Dec");
+  });
+
+  test("a new check that fails does not leave yesterday's answer standing", () => {
+    list([named("Aroma")], settled);
+    openList();
+    theNextDay(failed);
+    expect(screen.getByRole("alert").textContent).toContain("We could not check what we owe.");
+    expect(text()).not.toMatch(/No supplier has|accounts were checked/);
+  });
+});
+
+test("the address that notices link to opens the list on what we owe, and the feature map says it is that one", () => {
   list([named("Aroma"), named("Clear 1")], [late("Aroma", 2_000_000, "2026-12-19"), ...settled]);
   openBalances();
   expect(screen.getByRole("button", { name: "We owe" }).getAttribute("aria-pressed")).toBe("true");
   expect(rows()).toEqual(["Aroma"]);
+
+  expect(readFileSync("convex/supplierDueAlerts.ts", "utf8")).toContain("link: `/${orgId}/suppliers/balances`");
+  const { features } = JSON.parse(readFileSync("regression/feature-map.json", "utf8")) as { features: { route: string; entryPoints: { from: string }[] }[] };
+  expect(features.filter(({ entryPoints }) => entryPoints.some(({ from }) => from === "convex/supplierDueAlerts.ts")).map(({ route }) => route))
+    .toEqual(["/[orgId]/suppliers/balances"]);
+});
+
+test("closing the window that adds a supplier gives the keyboard back to its button", async () => {
+  list([named("Aroma")], []);
+  openList();
+  const add = screen.getByRole("button", { name: "Add supplier" });
+  add.focus();
+  fireEvent.click(add);
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(add));
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("a name with its tax number, and when a supplier is paid, are in reach", () => {

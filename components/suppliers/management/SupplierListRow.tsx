@@ -30,10 +30,8 @@ function Amounts({ said, account, today }: Readonly<{ said: Wording; account: Ba
         )}
         {side && side.lateMinor > 0 && (
           <p className="text-[0.9375rem] font-bold text-(--show-accent-text)">
-            {[
-              side.daysLate !== null && counted(said, "SupLateDays", side.daysLate),
-              side.lateMinor < side.oweMinor && interpolate(t("SupLatePart"), { amount: text(side.lateMinor) }),
-            ].filter(Boolean).join(" · ") || t("SupLate")}
+            {side.lateMinor < side.oweMinor ? interpolate(t("SupLatePart"), { amount: text(side.lateMinor) }) : t("SupLateAll")}
+            {side.daysLate !== null && <> · {counted(said, "SupOldestLate", side.daysLate)}</>}
           </p>
         )}
         {one.receivableMinor > 0 && (
@@ -44,7 +42,7 @@ function Amounts({ said, account, today }: Readonly<{ said: Wording; account: Ba
         )}
         {one.oldestDueDate && !side?.daysLate && (
           <p className={quiet}>
-            {interpolate(t(side?.dueDay ? "SupDue" : "SupOldest"), { date: dueDayText(one.oldestDueDate, today, locale) })}
+            {interpolate(t("SupOldest"), { date: dueDayText(one.oldestDueDate, today, locale) })}
           </p>
         )}
         {disputed && [one.disputedPayableMinor, one.disputedReceivableMinor].filter((minor) => minor > 0).map((minor, index) => (

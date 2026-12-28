@@ -1250,7 +1250,7 @@
         {
           "kind": "notification",
           "from": "convex/supplierDueAlerts.ts",
-          "note": ""
+          "note": "an amount due or late, on either side; opens the list on what we owe"
         }
       ],
       "access": {
@@ -1315,11 +1315,6 @@
           "kind": "link",
           "from": "components/suppliers/management/SupplierListRow.tsx",
           "note": "a supplier in the list"
-        },
-        {
-          "kind": "notification",
-          "from": "convex/supplierDueAlerts.ts",
-          "note": "an amount due or late"
         }
       ],
       "access": {

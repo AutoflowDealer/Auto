@@ -2,7 +2,7 @@
  * A dealership's settings hold a display symbol ("د.أ") beside the currency code. A formatter that takes the symbol for a
  * code does not know its scale and rounds dinars to two decimals. Every amount here is 316.854, on every part that shows one.
  */
-import { fireEvent, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import {
@@ -72,7 +72,7 @@ describe.each([["en", "JOD"], ["ar", "د.أ"]] as const)("amounts to the fils, i
     expect(text()).not.toMatch(ROUNDED);
   });
 
-  test("in the payment window: the amount, the button and the amount that has moved, and the exact fils are sent", () => {
+  test("in the payment window: the amount, the button and the amount that has moved, and the exact fils are sent", async () => {
     let now = FILS;
     Object.assign(server.answers, {
       [OPEN_ACCOUNTS]: () => statement(sectionOf([owed("pay-1", now, late)])),
@@ -80,17 +80,18 @@ describe.each([["en", "JOD"], ["ar", "د.أ"]] as const)("amounts to the fils, i
     });
     const page = openSupplier();
     fireEvent.click(screen.getAllByRole("button", { name: new RegExp(`316\\.854`) })[0]);
-    const pay = () => fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
+    // Each press is answered before the next one: the window takes no second press while it is busy.
+    const pay = () => act(async () => { fireEvent.submit(screen.getByRole("dialog").querySelector("form")!); });
     expect(exact(textOf(screen.getByRole("dialog")), unit)).toBeGreaterThanOrEqual(2);
     page.changed(() => { now = 2 * FILS; });
-    pay();
+    await pay();
     expect(textOf(screen.getByRole("alert"))).toContain(`633.708 ${unit}`);
     expect(written(PAY)).toEqual([]);
     page.changed(() => { now = FILS; });
-    pay();
+    await pay();
     expect(textOf(screen.getByRole("alert"))).toContain(`316.854 ${unit}`);
     expect(textOf(screen.getByRole("dialog"))).not.toMatch(ROUNDED);
-    pay();
+    await pay();
     expect(written(PAY)).toMatchObject([{ expectedSettlementAmountMinor: FILS }]);
   });
 });

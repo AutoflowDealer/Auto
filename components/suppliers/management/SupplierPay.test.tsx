@@ -105,6 +105,42 @@ describe("paying one amount", () => {
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBe(keys[1]);
   });
+
+  test("a second press while the first is on its way sends nothing more", async () => {
+    let arrive = (_: unknown) => {};
+    server.writes[PAY] = () => new Promise((resolve) => { arrive = resolve; });
+    openSupplier();
+    const form = openWindow().querySelector("form")!;
+    // The form itself, so that it is not only the greyed button that holds the second one back.
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(written(PAY)).toHaveLength(1);
+    expect((screen.getByRole("button", { name: "Saving…" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { arrive(null); });
+    expect(written(PAY)).toHaveLength(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // `sourcingPayables.markPaid` settles what is left (convex/sourcingPayables.test.ts, "new fractional instalments stay canonical").
+  test("the rest of a partly paid amount is paid, to the fils", async () => {
+    server.answers[OPEN_ACCOUNTS] = () => statement(sectionOf([owed("pay-1", 560)]));
+    server.answers[PAYABLE] = () => payable({ status: "PARTIALLY_PAID", amountDue: 5, amountPaid: 4.44 });
+    openSupplier();
+    fireEvent.click(screen.getByRole("button", { name: "Pay 0.560 JOD" }));
+    expect(dialogText()).toContain("Part of it was paid before. This pays all that is left.");
+    await confirm();
+    expect(written(PAY)).toMatchObject([{ payableId: "pay-1", expectedSettlementAmountMinor: 560 }]);
+  });
+
+  // Lifting a dispute leaves DUE_ON_SALE behind, and the server takes the payment as before the dispute.
+  test.each(["PENDING", "NOT_YET_DUE", "DUE_ON_SALE"])("the window offers what the page's button offers: %s", async (status) => {
+    server.answers[PAYABLE] = () => payable({ status });
+    openSupplier();
+    openWindow();
+    expect(dialogText()).not.toContain("Part of it was paid before.");
+    await confirm();
+    expect(written(PAY)).toMatchObject([{ expectedSettlementAmountMinor: 9_500_000 }]);
+  });
 });
 
 describe("what stops a payment", () => {
@@ -120,15 +156,42 @@ describe("what stops a payment", () => {
   });
 
   test.each([
-    ["NOT_YET_DUE", "Its time has not come yet"],
-    ["DUE_ON_SALE", "It is owed only once the car sells"],
-    ["PARTIALLY_PAID", "Part of it was paid before."],
     ["DISPUTED", "It is in dispute, so it cannot be paid."],
+    ["PAID", "This amount is no longer open."],
+    ["CANCELLED", "This amount is no longer open."],
   ])("a payable that is %s is explained and has no form", (status, words) => {
     server.answers[PAYABLE] = () => payable({ status });
     openSupplier();
     openWindow();
     expect(dialogText()).toContain(words);
+    noForm();
+  });
+
+  test("while the account is read again there is no form, and what was typed is still there after it", async () => {
+    vi.useFakeTimers({ now: AT });
+    const read = server.answers[OPEN_ACCOUNTS];
+    server.answers[OPEN_ACCOUNTS] = (args) => (args.nowMs === AT ? read(args) : undefined);
+    const page = openSupplier();
+    openWindow();
+    fireEvent.change(screen.getByRole("textbox", { name: /Note/ }), { target: { value: "half typed" } });
+    act(() => { vi.advanceTimersByTime(3_600_000); });
+    expect(asked(OPEN_ACCOUNTS).at(-1)).toMatchObject({ nowMs: AT + 3_600_000 });
+    expect(dialogText()).toContain("Checking the amount…");
+    noForm();
+
+    page.changed(() => { server.answers[OPEN_ACCOUNTS] = read; });
+    expect((screen.getByRole("textbox", { name: /Note/ }) as HTMLTextAreaElement).value).toBe("half typed");
+    await confirm();
+    expect(written(PAY)).toMatchObject([{ expectedSettlementAmountMinor: 9_500_000, paymentNotes: "half typed" }]);
+  });
+
+  test("an account that could be read only in part has no form, even when it holds this amount", () => {
+    const page = openSupplier();
+    openWindow();
+    page.changed(() => {
+      server.answers[OPEN_ACCOUNTS] = () => statement(sectionOf([owed("pay-1", 9_500_000)], { totals: [], complete: false, incompleteReason: "ROW_LIMIT" }));
+    });
+    expect(dialogText()).toContain("We could not check this amount");
     noForm();
   });
 

@@ -13,8 +13,10 @@ The list showed names without money, and the money was on another address, five 
 3. An account that is loading, failed, only partly read or not checked yet is never shown as zero, as "nothing needed" or with a total.
 4. "No supplier has an open amount we owe" is said only after every supplier's account was read whole, and never as "we owe nothing": older records without a supplier are not in these accounts, and the page says so beside it (SCRUM-879).
 5. A consigned (sourced) car is owed only by the server's statement. The page derives nothing from a sale price or a cost.
-6. A payment sends the amount the reader saw, and only if the freshest statement still says that amount.
-7. One press, one payment: the same key is sent again until the payment is recorded or the window is closed.
+6. A payment sends the amount the reader saw. The form is there only on a current and whole answer, and only if that answer still says this amount.
+7. One press, one payment: a second press while the first is on its way sends nothing, and the same key is sent again until the payment is recorded or the window is closed.
+8. An answer from before a new hour keeps its own date. It never supports a sentence about all suppliers, or a payment.
+9. The server sends the day of the oldest part, not of the amount. The two are said apart.
 
 ## Who sees and does what
 
@@ -30,10 +32,10 @@ Without them the reads are not sent, and the page says who has the amounts. The 
 ## Decisions
 
 - **The list carries the money.** Accounts are checked in five reads of five suppliers, the next one starting from the cursor the last one returned. "Check the next ones" moves on by 25. A supplier outside the checked ones says "not checked yet". The count that was checked is written with every sentence about all of them.
-- **The supplier who has waited longest leads.** The server's oldest due day covers both sides, so days late are said only where that currency has nothing on the other side. Otherwise the line says "late" without days.
+- **The supplier who has waited longest leads.** The server's oldest due day covers both sides, so days late are said only where that currency has nothing on the other side. Otherwise the line says "late" without days. The filter "We are late" covers our side only; what a supplier is late with stands under "They owe us".
 - **`/suppliers/balances` stays** and opens the same list on "We owe", because notices link to it.
 - **One supplier's page opens with one answer**: pay this, wait, nothing needed, or we could not read it all. Then one figure for each side, the open accounts, and closed rows that read only when opened.
-- **A full payment can be made from the page.** It is the same `sourcingPayables.markPaid` call as on the Sourcing screen. The page asks for the payable itself first and offers the form only while it waits for payment and is not disputed. It is checked again at the press: if the amount moved, the window says so and sends nothing.
+- **A full payment can be made from the page.** It is the same `sourcingPayables.markPaid` call as on the Sourcing screen. The window asks for the payable itself first and refuses what the server refuses: paid, cancelled or disputed. The rest of a partly paid amount can be paid, because `markPaid` settles what is left; the window says that a part was paid before. The amount is compared again at the press: if it moved, the window says so and sends nothing.
 - **No partial payment.** See below.
 - **Correcting a recorded payment stays off** for the pilot, and the page says so beside the payments.
 - **The net figure is gone.** The agreed design pays each side by itself.
@@ -42,14 +44,15 @@ Without them the reads are not sent, and the page says who has the amounts. The 
 
 - A partial payment that names the balance the reader saw (`expectedOutstandingMinor` on `recordPartialPayment`), checked in the same transaction and refused with `SUPPLIER_PAYMENT_CHANGED`.
 - One answer for "what do we owe all suppliers", per currency, with the oldest due day of each side.
+- The side in the link of a due notice. Every notice opens the list on "We owe", also one about what a supplier owes us.
 - A printable statement, how many cars a supplier has with us, our orders with them, and a history of the account.
 
 ## Five ways this could be wrong, and the test that catches each
 
 1. A partly read account shows an amount or a calm line: "an account read only in part shows no total and no calm line".
-2. "We owe nobody" while accounts are still unread: "nothing is said about all suppliers until every account was read".
+2. "We owe nobody" while accounts are unread, or from yesterday's answers: "nothing is said about all suppliers until every account was read", "until its accounts are read, yesterday's say nothing about all suppliers".
 3. The two sides are joined: "what we owe and what they owe us stay two amounts".
-4. A payment goes out for an amount that has changed: "an amount that moved while the window was open is said, and nothing is sent".
+4. A payment goes out for an amount that has changed, or on an old or cut answer: "an amount that moved while the window was open is said, and nothing is sent", "while the account is read again there is no form, and what was typed is still there after it", "an account that could be read only in part has no form, even when it holds this amount".
 5. Someone without the permission sees an amount or the button: "without the cost permission no balance is asked for", "without manage finance there is nothing to pay with".
 
 ## Sources

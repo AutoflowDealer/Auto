@@ -2,6 +2,7 @@ import Link from "next/link";
 import { counted, type Wording } from "@/components/dashboard/showroom/wording";
 import { StatusPanel } from "@/components/page-kit/StatusPanel";
 import { mainButton, outlineButton, panel, skeletonBar } from "@/components/page-kit/styles";
+import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { supplierHref, SupplierStatementPlanGate } from "./shared";
 import { dueDayText, minorText, mostUrgent } from "./supplierMoney";
@@ -9,12 +10,17 @@ import type { Accounts, Balances } from "./useSupplierBalances";
 
 const SENTENCE = "suppliers-now";
 
-function Waiting({ said }: Readonly<{ said: Wording }>) {
+const dayOf = (said: Wording, accounts: Accounts) => dueDayText(accounts.today, accounts.today, said.locale);
+/** Beside amounts that are being checked again: whose day they are from. */
+const again = (said: Wording, accounts: Accounts) => interpolate(said.t("SupAgain"), { date: dayOf(said, accounts) });
+
+function Waiting({ said, accounts }: Readonly<{ said: Wording; accounts?: Accounts }>) {
   return (
     <div className={cn(panel, "space-y-4 px-[18px] py-[22px] @min-[640px]:p-8")}>
       <output className="sr-only">{said.t("SupChecking")}</output>
       <span aria-hidden className={cn(skeletonBar, "block h-4 w-40")} />
       <span aria-hidden className={cn(skeletonBar, "block h-8 w-4/5")} />
+      {accounts?.older && <p className="text-muted-foreground">{again(said, accounts)}</p>}
     </div>
   );
 }
@@ -23,6 +29,7 @@ function Waiting({ said }: Readonly<{ said: Wording }>) {
 function HowFar({ said, accounts }: Readonly<{ said: Wording; accounts: Accounts }>) {
   const { t } = said;
   const { rows, reachedAll, unread, cutShort, next, before, retry } = accounts;
+  if (accounts.older) return <p className="text-muted-foreground">{t("SupApart")} {again(said, accounts)}</p>;
   return (
     <div className="space-y-3 text-muted-foreground">
       <p>
@@ -30,7 +37,7 @@ function HowFar({ said, accounts }: Readonly<{ said: Wording; accounts: Accounts
         {unread > 0 && <> {counted(said, "SupUnread", unread)}</>}
         {cutShort && <> {t("SupStoppedReading")}</>}
       </p>
-      <p>{t("SupAsOf")} <bdi>{dueDayText(accounts.today, accounts.today, said.locale)}</bdi></p>
+      <p>{t("SupAsOf")} <bdi>{dayOf(said, accounts)}</bdi></p>
       {(next || before || cutShort) && (
         <div className="flex flex-wrap gap-2.5 text-foreground">
           {next && <button type="button" onClick={next} className={outlineButton}>{t("SupNext")}</button>}
@@ -45,6 +52,8 @@ function HowFar({ said, accounts }: Readonly<{ said: Wording; accounts: Accounts
 function WhomWeOwe({ said, orgId, accounts }: Readonly<{ said: Wording; orgId: string; accounts: Accounts }>) {
   const { t, locale } = said;
   const lead = mostUrgent(accounts.rows, accounts.today);
+  // A read that has not answered can still name someone who has waited longer. Amounts from before it stay, with their date.
+  if (accounts.checking && !(accounts.older && lead)) return <Waiting said={said} accounts={accounts} />;
   if (!lead) {
     // No supplier at all: the list below says so.
     if (accounts.reachedAll && accounts.rows.length === 0) return null;
@@ -102,7 +111,6 @@ export function SupplierLead({ said, orgId, balances }: Readonly<{ said: Wording
     case "waiting":
       return <Waiting said={said} />;
     case "open":
-      // A later read can still name someone who has waited longer.
-      return balances.accounts.checking ? <Waiting said={said} /> : <WhomWeOwe said={said} orgId={orgId} accounts={balances.accounts} />;
+      return <WhomWeOwe said={said} orgId={orgId} accounts={balances.accounts} />;
   }
 }

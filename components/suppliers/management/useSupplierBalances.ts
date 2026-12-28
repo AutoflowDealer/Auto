@@ -16,11 +16,15 @@ type BalancePage = FunctionReturnType<typeof api.supplierBalances.list>;
 const HOUR_MS = 3_600_000;
 /** Convex keeps a failure while anything subscribes, so a read is asked again by letting go of it for one turn. */
 const LET_GO_MS = 50;
+/** How many reads of five suppliers follow each other. */
+const READS = 5;
 
 export type Accounts = Readonly<{
   rows: readonly BalanceRow[];
   /** Some of these reads have not answered yet. */
   checking: boolean;
+  /** These are from before the reads that have not finished yet. `today` is their own day, and they say nothing about now. */
+  older: boolean;
   /** A read after the first one failed: the rows before it stand. */
   cutShort: boolean;
   /** There is no supplier beside these. */
@@ -42,18 +46,19 @@ export type Balances =
   | { state: "failed"; retry: () => void }
   | { state: "open"; accounts: Accounts };
 
-/** One read of five suppliers. A new hour asks again, and the answer before it stays in view until the new one is here. */
+/** One read of five suppliers. */
 function useBalancePage(orgId: OrgId, nowMs: number, cursor: string | null | undefined): BalancePage | Error | undefined {
   const queries = useMemo(
     (): RequestForQueries => (cursor === undefined ? {} : { balances: { query: api.supplierBalances.list, args: { orgId, nowMs, cursor } } }),
     [orgId, nowMs, cursor],
   );
-  const answer: BalancePage | Error | undefined = useQueries(queries).balances;
-  const from = `${orgId} ${cursor}`;
-  const [held, setHeld] = useState<{ from: string; page: BalancePage } | null>(null);
-  if (answer && !(answer instanceof Error) && held?.page !== answer) setHeld({ from, page: answer });
-  return answer ?? (cursor !== undefined && held?.from === from ? held.page : undefined);
+  return useQueries(queries).balances;
 }
+
+/** The reads of one time that finished: every one of them answered, or the first ones did and then one failed. */
+type Reading = Readonly<{ from: string; nowMs: number; pages: readonly BalancePage[] }>;
+const sameReading = (one: Reading, other: Reading) =>
+  one.from === other.from && one.nowMs === other.nowMs && one.pages.length === other.pages.length && one.pages.every((page, index) => page === other.pages[index]);
 
 /** Where the next read starts, or nothing while this one has not answered or was the last. */
 const after = (page: BalancePage | Error | undefined) =>
@@ -96,36 +101,47 @@ export function useSupplierBalances(orgId: OrgId): Balances {
     if (failed !== null) reportWidgetError("supplier-balances", new Error(failed));
   }, [failed]);
 
+  const answered: BalancePage[] = [];
+  let cutShort = false;
+  for (const page of [first, second, third, fourth, fifth]) {
+    if (page === undefined) break;
+    if (page instanceof Error) { cutShort = true; break; }
+    answered.push(page);
+    if (page.isDone) break;
+  }
+  const last = answered[answered.length - 1];
+  const finished = last !== undefined && (cutShort || last.isDone || answered.length === READS);
+
+  // A new hour asks for everything again. Until its reads finish, the ones before it stay in view under their own date.
+  const [kept, setKept] = useState<Reading | null>(null);
+  const reading: Reading = { from: `${orgId} ${start}`, nowMs, pages: answered };
+  if (finished && !(kept && sameReading(kept, reading))) setKept(reading);
+  const older = !finished && kept?.from === reading.from ? kept : null;
+
   const retry = () => setLetGo(true);
   if (isLoading) return { state: "waiting" };
   if (!allowed) return { state: "withheld" };
   if (plan instanceof Error || first instanceof Error) return { state: "failed", retry };
   if (plan === undefined) return { state: "waiting" };
   if (!included) return { state: "plan" };
-  if (first === undefined) return { state: "waiting" };
+  if (last === undefined && !older) return { state: "waiting" };
 
-  const answered: BalancePage[] = [];
-  for (const page of [first, second, third, fourth, fifth]) {
-    if (page === undefined || page instanceof Error) break;
-    answered.push(page);
-    if (page.isDone) break;
-  }
-  const last = answered[answered.length - 1];
-  const rows = [...new Map(answered.flatMap(({ page }) => page).map((row) => [row.supplierId, row])).values()];
+  const shown = older ?? reading;
+  const rows = [...new Map(shown.pages.flatMap(({ page }) => page).map((row) => [row.supplierId, row])).values()];
   const unread = rows.filter((row) => !row.complete).length;
-  const cutShort = failed !== null;
-  const reachedAll = start === null && last.isDone;
-  const nextStart = answered.length === 5 && !last.isDone ? last.continueCursor : null;
+  const reachedAll = finished && start === null && last.isDone;
+  const nextStart = answered.length === READS && !last.isDone ? last.continueCursor : null;
   return {
     state: "open",
     accounts: {
       rows,
-      checking: !cutShort && answered.length < 5 && !last.isDone,
+      checking: !finished,
+      older: older !== null,
       cutShort,
       reachedAll,
       everything: reachedAll && unread === 0,
       unread,
-      today: dayInAmman(nowMs),
+      today: dayInAmman(shown.nowMs),
       ...(nextStart !== null && { next: () => setStarts([...starts, nextStart]) }),
       ...(starts.length > 1 && { before: () => setStarts(starts.slice(0, -1)) }),
       retry,

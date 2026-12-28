@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   asked, AT, BOOKS, CARS, GET, OPEN_ACCOUNTS, ORG, owed, resetServer, sectionOf, server, SETTLED, statement, supplier, theirs, usualSupplier,
@@ -42,7 +42,15 @@ describe("what is needed now", () => {
   test("nothing late is said calmly, with the next due day", () => {
     accounts([owed("pay-1", 9_500_000, { dueDate: "2026-12-30" })]);
     openSupplier();
-    expect(leadOfSupplier()).toContain("Nothing is late. We owe them 9,500 JOD, due 30 Dec.");
+    expect(leadOfSupplier()).toContain("We are not late. We owe them 9,500 JOD, due 30 Dec.");
+  });
+
+  test("being on time ourselves is not said of what they owe us", () => {
+    accounts([owed("pay-1", 9_500_000)], [theirs("claim-1", 3_000_000, { daysOverdue: 4, dueDate: "2026-12-18" })]);
+    openSupplier();
+    expect(leadOfSupplier()).toContain("We are not late. We owe them 9,500 JOD.");
+    expect(text()).not.toContain("Nothing is late");
+    expect(figures()).toContain("3,000 JOD of it is late");
   });
 
   test("what we owe and what they owe us stay two amounts", () => {
@@ -74,7 +82,7 @@ describe("what is needed now", () => {
     openSupplier();
     expect(leadOfSupplier()).toContain("We could not read the whole account, so there is no total.");
     expect(figures()).toContain("We oweWe could not read it");
-    expect(text()).not.toMatch(/Nothing is late|no open amount (with them|we owe)/i);
+    expect(text()).not.toMatch(/We are not late|no open amount (with them|we owe)/i);
     expect(payButton()).toBeNull();
   });
 
@@ -88,10 +96,10 @@ describe("what is needed now", () => {
   test("until the account answers, and when it fails, nothing is said about it", () => {
     server.answers[OPEN_ACCOUNTS] = () => undefined;
     const page = openSupplier();
-    expect(text()).not.toMatch(/Nothing is late|owe them|JOD/);
+    expect(text()).not.toMatch(/We are not late|owe them|JOD/);
     page.changed(() => { server.answers[OPEN_ACCOUNTS] = failed; });
     expect(screen.getByRole("alert").textContent).not.toContain("synthetic");
-    expect(text()).not.toMatch(/Nothing is late|owe them|JOD/);
+    expect(text()).not.toMatch(/We are not late|owe them|JOD/);
     expect(screen.getByRole("heading", { level: 1, name: "Bloom Motors" })).toBeTruthy();
   });
 
@@ -152,6 +160,16 @@ describe("the rest of the page", () => {
     expect(text()).toContain("We no longer get cars from them.");
     expect(text()).toContain("Closed down");
     expect(payButton()).toBeTruthy();
+  });
+
+  test("closing the window that stops a supplier gives the keyboard back to its button", async () => {
+    openSupplier();
+    const stop = within(openRow("Supplier details")).getByRole("button", { name: "Stop working with them" });
+    stop.focus();
+    fireEvent.click(stop);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(stop));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   test("an open account leads to its record", () => {
