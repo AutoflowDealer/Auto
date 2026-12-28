@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, expect, test, vi } from "vitest";
+import { eligible } from "@/convex/domains/ai/dealerLanguage";
 import { ALL_PERMISSIONS } from "@/convex/utils/permissions";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import { standardArabic } from "@/lib/i18n/standardArabic";
@@ -48,6 +49,12 @@ test("the commands named in the standard help are understood", () => {
   expect(list.text).toBe("1. اختر · حفظ\n2. اكتب · الاسم");
   expect(screenCommand("اكتب ٢ بقيمة علي", access, true, list.listing, true).review?.value).toBe("علي");
   expect(screenCommand("اختر ١", access, true, list.listing, true).review?.subject).toBe("حفظ");
+});
+
+test("the standard question about today's tasks asks what the usual one asks", () => {
+  const usual = "شو عندي مهام اليوم؟";
+  expect(eligible(usual)).toEqual(["tasksToday"]);
+  expect(eligible(wordingFor(true, true)("What tasks do I have today?", usual))).toEqual(["tasksToday"]);
 });
 
 test("a page is found by its standard name and by its usual Arabic name", () => {

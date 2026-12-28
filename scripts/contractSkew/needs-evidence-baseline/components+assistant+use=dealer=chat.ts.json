@@ -30,7 +30,7 @@
       "rationale": "ar is isRtl from useLanguage, which LanguageProvider computes as locale === \"ar\", a boolean. The validator is a required v.boolean(). No mismatch was seen in the source. The comparator sees the value as any, so this stays UNKNOWN. It tells the backend Arabic or English only, not which Arabic wording is shown.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1293 implementer source review 2026-12-28 (Claude Code implementer session; not an owner attestation, not an independent review seat, not live-spec evidence): new entry for a call that is already on main without one; this change moves the call and does not change its arguments. evidence-blobs [[\"components/assistant/useDealerChat.ts\",\"83f33402b6be27211a419d69dd5d1cfc5f14cd55\"],[\"convex/dealerAssistant.ts\",\"75401cfe9ad887bae6f442be31d47231428628b6\"]]"
+      "renewal": "SCRUM-1293 implementer source review 2026-12-28 (Claude Code implementer session; not an owner attestation, not an independent review seat, not live-spec evidence): new entry for a call that is already on main without one; this change moves the call and does not change its arguments. Reviewed again after PR #1265 changed the handler of send: its argument and reply validators did not change. evidence-blobs [[\"components/assistant/useDealerChat.ts\",\"83f33402b6be27211a419d69dd5d1cfc5f14cd55\"],[\"convex/dealerAssistant.ts\",\"992650d889a1d26694162df18b38c515c1ea6d0b\"]]"
     },
     {
       "surface": "web",
@@ -45,7 +45,7 @@
       "rationale": "listing is a ref typed string or undefined. It is set only from the listing field of the previous reply, which the reply validator declares as an optional string, and is undefined when the reply has none. The argument validator is v.optional(v.string()). No mismatch was seen in the source. The comparator sees the value as any, so this stays UNKNOWN; that the ids in the string still name records is not proved.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1293 implementer source review 2026-12-28 (Claude Code implementer session; not an owner attestation, not an independent review seat, not live-spec evidence): new entry for a call that is already on main without one; this change moves the call and does not change its arguments. evidence-blobs [[\"components/assistant/useDealerChat.ts\",\"83f33402b6be27211a419d69dd5d1cfc5f14cd55\"],[\"convex/dealerAssistant.ts\",\"75401cfe9ad887bae6f442be31d47231428628b6\"]]"
+      "renewal": "SCRUM-1293 implementer source review 2026-12-28 (Claude Code implementer session; not an owner attestation, not an independent review seat, not live-spec evidence): new entry for a call that is already on main without one; this change moves the call and does not change its arguments. Reviewed again after PR #1265 changed the handler of send: its argument and reply validators did not change. evidence-blobs [[\"components/assistant/useDealerChat.ts\",\"83f33402b6be27211a419d69dd5d1cfc5f14cd55\"],[\"convex/dealerAssistant.ts\",\"992650d889a1d26694162df18b38c515c1ea6d0b\"]]"
     },
     {
       "surface": "web",
@@ -60,7 +60,7 @@
       "rationale": "requestId is the id of the message being sent, made with crypto.randomUUID() just before the call and kept while the same text is sent again. The validator is v.optional(v.string()). No mismatch was seen in the source. The comparator sees the value as any, so this stays UNKNOWN; replay behaviour in the backend is not proved.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1293 implementer source review 2026-12-28 (Claude Code implementer session; not an owner attestation, not an independent review seat, not live-spec evidence): new entry for a call that is already on main without one; this change moves the call and does not change its arguments. evidence-blobs [[\"components/assistant/useDealerChat.ts\",\"83f33402b6be27211a419d69dd5d1cfc5f14cd55\"],[\"convex/dealerAssistant.ts\",\"75401cfe9ad887bae6f442be31d47231428628b6\"]]"
+      "renewal": "SCRUM-1293 implementer source review 2026-12-28 (Claude Code implementer session; not an owner attestation, not an independent review seat, not live-spec evidence): new entry for a call that is already on main without one; this change moves the call and does not change its arguments. Reviewed again after PR #1265 changed the handler of send: its argument and reply validators did not change. evidence-blobs [[\"components/assistant/useDealerChat.ts\",\"83f33402b6be27211a419d69dd5d1cfc5f14cd55\"],[\"convex/dealerAssistant.ts\",\"992650d889a1d26694162df18b38c515c1ea6d0b\"]]"
     }
   ]
 }
