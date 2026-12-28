@@ -46,9 +46,22 @@ async function setup() {
   return { t, roleId, send, review, expenses, net, debt, d };
 }
 
+test("Arabic dual fractions never replay an integer receipt", async () => {
+  const { review, send, expenses, net } = await setup();
+  const { confirm } = await review("دفعت ٢٠ على تنظيف كاش");
+  expect((await confirm()).kind).toBe("done");
+  for (const message of [
+    "دفعت عُشْرَيْن على تنظيف كاش", "دفعت عشرين على تنظيف كاش",
+    "دفعت خُمُسَيْن بنزين كاش", "paid 5 fuel cash then مصروف معلق خمسين تنظيف",
+    "مصروف معلق سُبْعَيْن تنظيف ثم دفعت ٥ بنزين كاش",
+  ]) expect((await send(message)).kind, message).toBe("blocked");
+  expect(await expenses()).toHaveLength(1);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
 test("spoken expenses share a numeric review, explicit confirmation and one receipt", async () => {
   const { review, send, expenses, net } = await setup();
-  const spoken = "دفعت خمسة بنزين كاش ثم دفعت عشر دنانير تنظيف كاش ثم مصروف معلق عشرين صيانة";
+  const spoken = "دفعت خمسة بنزين كاش ثم دفعت عشر دنانير تنظيف كاش ثم مصروف معلق ٢٠ صيانة";
   const { reply, confirm } = await review(spoken);
   for (const amount of [5, 10, 20]) expect(reply.text).toContain(" · " + amount + " JOD");
   const numeric = "دفعت ٥ بنزين كاش ثم دفعت ١٠ تنظيف كاش ثم مصروف معلق ٢٠ صيانة";

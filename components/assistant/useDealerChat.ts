@@ -88,7 +88,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       document.removeEventListener("transitionend", sync, true);
     };
   }, [screen]);
-  // Moving between the modal and a page portal remounts the composer.
+  // Moving between the chat and a page portal remounts the composer.
   // Wait for the previous focus scope to finish restoring focus.
   useEffect(() => {
     if (!screen) return;
@@ -395,7 +395,8 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       inFlight.current = false;
       if (alive.current) {
         setBusy(false);
-        box.current?.focus();
+        // The employee may have resumed work in another field while waiting.
+        if (current.current?.contains(document.activeElement)) box.current?.focus();
       }
     }
   }

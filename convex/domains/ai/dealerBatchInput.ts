@@ -54,10 +54,10 @@ const spokenAmounts = new Map<string, number>([
   ["ten", 10], ["عشرة", 10], ["عشره", 10],
   ["eleven", 11], ["twelve", 12], ["thirteen", 13], ["fourteen", 14], ["fifteen", 15],
   ["sixteen", 16], ["seventeen", 17], ["eighteen", 18], ["nineteen", 19],
-  ["twenty", 20], ["عشرين", 20], ["thirty", 30], ["ثلاثين", 30],
-  ["forty", 40], ["اربعين", 40], ["fifty", 50], ["خمسين", 50],
-  ["sixty", 60], ["ستين", 60], ["seventy", 70], ["سبعين", 70],
-  ["eighty", 80], ["ثمانين", 80], ["ninety", 90], ["تسعين", 90],
+  // Arabic tens can coincide with dual fractions after normalization
+  // (عُشْرَيْن → عشرين). Require digits before matching a prior receipt.
+  ["twenty", 20], ["thirty", 30], ["forty", 40], ["fifty", 50],
+  ["sixty", 60], ["seventy", 70], ["eighty", 80], ["ninety", 90],
 ]);
 // words() removes vowel marks. عُشر دينار is a fraction, never ten dinars.
 const beforePluralDinars = new Map([["خمس", 5], ["ست", 6], ["سبع", 7], ["تسع", 9], ["عشر", 10]]);

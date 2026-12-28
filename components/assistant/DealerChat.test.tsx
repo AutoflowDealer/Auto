@@ -43,6 +43,32 @@ function type(message: string) {
   fireEvent.change(field, { target: { value: message } });
   fireEvent.keyDown(field, { key: "Enter" });
 }
+test("opens with a local greeting and keeps the page available beside the chat", async () => {
+  const chat = await screen.findByRole("dialog");
+  expect(chat.getAttribute("aria-modal")).toBe("false");
+  expect(screen.getByRole("log").textContent).toContain("How can I help");
+  expect(document.activeElement).toBe(screen.getByRole("textbox"));
+  expect(api.send).not.toHaveBeenCalled();
+});
+
+test("a delayed reply does not take focus back from the dashboard", async () => {
+  let finish!: () => void;
+  api.send.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ kind: "done", text: "Task list ready" });
+  }));
+  const page = document.createElement("button");
+  document.body.append(page);
+  try {
+    type("My tasks");
+    page.focus();
+    finish();
+    await screen.findByText("Task list ready");
+    expect(document.activeElement).toBe(page);
+  } finally {
+    page.remove();
+  }
+});
+
 test("both turns remain in the conversation after a follow-up", async () => {
   api.send.mockResolvedValueOnce({ kind: "done", text: "Today’s tasks" })
     .mockResolvedValueOnce({ kind: "done", text: "Tomorrow’s tasks" });

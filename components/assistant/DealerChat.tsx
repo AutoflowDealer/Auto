@@ -65,7 +65,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
   useLayoutEffect(() => {
     const pane = log.current;
     const newest = pane?.lastElementChild;
-    if (!pane || !(newest instanceof HTMLElement)) return;
+    if (!last || !pane || !(newest instanceof HTMLElement)) return;
     // Start long reviews at item one. Reflow can move that item below the
     // composer. Follow it until the reader scrolls away.
     pane.scrollTop = newest.offsetTop;
@@ -78,20 +78,20 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
     sizes.observe(pane);
     sizes.observe(newest);
     return () => sizes.disconnect();
-  }, [last?.id, busy, screen]);
+  }, [last, busy, screen]);
   const confirming =
     approving &&
     (pending?.batch ? ["confirm all", "اعتمد الكل", "تأكيد الكل", "اعتمد الجميع"] : screen ? ["confirm", "اعتمد"] : ["confirm", "اعتمد", "تأكيد", "تاكيد"]).includes(text.trim().toLowerCase());
   const pressed = approving && (!text.trim() || confirming);
   const suggested = examples
-    .filter((ex) => !/[01١]/u.test(ex) && ex !== l("Pages", "الصفحات") && ex !== l("Screen", "الشاشة"))
+    .filter((ex) => !/[01١?؟]/u.test(ex) && ex !== l("Pages", "الصفحات") && ex !== l("Screen", "الشاشة"))
     .slice(0, 3);
   const line = (entry: (typeof entries)[number]) => (
     <div
       key={entry.id}
       className={cn(
         "w-fit max-w-full whitespace-pre-wrap rounded-2xl px-3 py-2 text-[0.9375rem] [overflow-wrap:anywhere]",
-        entry.user ? "ms-auto rounded-ee-sm bg-(--show-button) text-white" : "me-auto rounded-es-sm bg-(--show-page)",
+        entry.user ? "ms-auto rounded-ee-sm bg-(--show-button) text-white" : cn("me-auto rounded-es-sm", screen ? "bg-(--show-page)" : "bg-(--show-panel)"),
       )}
     >
       <span className="sr-only">{entry.user ? l("You", "إنت") : t("ExpenseAssistantOpen")} </span>
@@ -125,6 +125,12 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
     }
     return null;
   }
+  const shortcuts = (
+    <ChatSuggestions ar={ar} l={l} locked={locked} started={entries.length > 0} allowed={allowed}
+      suggested={suggested} submit={submit}
+      onExpenseForm={() => void submit(l("Detailed expense form", "نموذج المصروف التفصيلي"))}
+      choose={(value) => { setText(value); box.current?.focus(); }} />
+  );
   const contents = (
     <>
       {screen ? (
@@ -142,15 +148,15 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
           </button>
         </div>
       ) : (
-        <header className="pe-10">
-          <DialogTitle className="flex items-center gap-2 text-[1.375rem] font-extrabold leading-snug tracking-normal sm:text-2xl">
-            <Sparkles aria-hidden className="size-6 shrink-0 text-(--show-accent-text)" />
+        <header className="shrink-0 bg-(--show-button) px-4 py-3 pe-12 text-white">
+          <DialogTitle className="flex items-center gap-2 text-lg font-bold leading-snug tracking-normal">
+            <Sparkles aria-hidden className="size-5 shrink-0" />
             {t("ExpenseAssistantOpen")}
           </DialogTitle>
-          <DialogDescription className="mt-1 text-start text-[0.9375rem] leading-relaxed">
+          <DialogDescription className="mt-1 text-start text-xs text-white">
             {l(
-              "For work at your dealership. You review changes before they’re saved.",
-              "لشغل معرضك. بتراجع التغييرات قبل ما تنحفظ.",
+              "Review changes before saving.",
+              "بتراجع التغييرات قبل ما تنحفظ.",
             )}
           </DialogDescription>
         </header>
@@ -158,12 +164,21 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
       <div
         ref={current}
         className={cn(
-          "min-w-0 rounded-[18px] bg-(--show-panel)",
-          screen ? "space-y-2 p-2.5 text-sm" : "space-y-3 p-4 sm:rounded-[22px] sm:p-5",
+          "min-w-0",
+          screen ? "space-y-2 rounded-[18px] bg-(--show-panel) p-2.5 text-sm" : "flex min-h-0 flex-1 flex-col gap-2 px-3 py-3",
         )}
       >
         <div ref={log} aria-live="polite" role="log" tabIndex={entries.length ? 0 : undefined} aria-label={l("Conversation", "المحادثة")}
-          className="relative max-h-[42dvh] space-y-3 overflow-y-auto overscroll-contain pe-1 [overflow-anchor:none] empty:hidden">
+          className={cn("relative space-y-3 overflow-y-auto overscroll-contain pe-1 [overflow-anchor:none]",
+            screen ? "max-h-[42dvh] empty:hidden" : "min-h-32 flex-1 py-1")}>
+          {!screen && !entries.length && (
+            <div className="flex min-h-full flex-col justify-end gap-3">
+              <p className="me-5 w-fit rounded-2xl rounded-es-sm bg-(--show-panel) px-4 py-3">
+                {l("Hi! How can I help at your dealership today?", "أهلًا! شو بدّك أساعدك فيه بالمعرض اليوم؟")}
+              </p>
+              {shortcuts}
+            </div>
+          )}
           {(screen ? entries.slice(-1) : entries).map(line)}
           {busy && <p role="status">{l("Working…", "لحظة…")}</p>}
         </div>
@@ -172,25 +187,18 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
             {l("Check the latest reply before confirming", "راجع آخر رد قبل ما تعتمد")}
           </p>
         )}
-        {!entries.length && (
-          <label htmlFor="assistant-message" className="block text-xl font-extrabold">
-            {hint}
-          </label>
-        )}
+        {!pending && !screen && entries.length > 0 && shortcuts}
         <textarea
           id="assistant-message"
           ref={box}
           readOnly={locked}
-          dir="auto"
-          rows={screen ? 1 : 2}
+          dir={text ? "auto" : undefined}
+          rows={1}
           enterKeyHint="send"
-          className={cn(
-            "field-sizing-content block w-full resize-none overflow-hidden rounded-xl border border-input bg-(--show-page) text-base leading-relaxed placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text)",
-            screen ? "min-h-11 px-3 py-2" : "min-h-16 px-4 py-3",
-          )}
+          className="field-sizing-content block max-h-28 min-h-11 w-full shrink-0 resize-none overflow-y-auto rounded-xl border border-input bg-(--show-page) px-3 py-2 text-base leading-relaxed placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
           aria-label={hint}
           placeholder={
-            entries.length ? hint : l("Type or use keyboard dictation", "اكتب أو استخدم إملاء لوحة المفاتيح")
+            entries.length ? hint : l("Type or record a message…", "اكتب أو سجّل رسالة…")
           }
           value={text}
           onChange={(e) => setText(e.target.value)}
@@ -201,8 +209,8 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
             }
           }}
         />
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <div className="me-auto flex items-center gap-1">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          <div className="me-auto flex min-w-0 flex-wrap items-center gap-1">
             <button
               type="button"
               className={cn(outlineButton, "gap-2 px-3 disabled:opacity-50", recording && "text-destructive")}
@@ -214,7 +222,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
             </button>
             <select
               aria-label={l("Spoken language", "لغة التسجيل")}
-              className="min-h-11 rounded-xl border border-input bg-(--show-page) px-2 text-sm font-semibold"
+              className="min-h-11 max-w-32 rounded-xl border border-input bg-(--show-page) px-1 text-sm font-semibold"
               disabled={locked}
               value={speechLanguage}
               onChange={(event) => {
@@ -248,11 +256,11 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
           </button>
         </div>
         {!screen && !pending && !!text.trim() && (
-          <p className="text-sm text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {l("When you send, Claude may process your text for AutoFlow.", "عند الإرسال، قد يعالج Claude نصّ طلبك لأوتوفلو.")}
           </p>
         )}
-        <p role="status" className="text-sm text-muted-foreground empty:hidden">
+        <p role="status" className="text-xs text-muted-foreground empty:hidden">
           {recording
             ? listening
               ? l("Listening on this device…", "عم بسمعك على هالجهاز…")
@@ -267,12 +275,6 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
                   : voiceHint())}
         </p>
       </div>
-      {!pending && !screen && (
-        <ChatSuggestions ar={ar} l={l} locked={locked} started={entries.length > 0} allowed={allowed}
-          suggested={suggested} submit={submit}
-          onExpenseForm={() => void submit(l("Detailed expense form", "نموذج المصروف التفصيلي"))}
-          choose={(value) => { setText(value); box.current?.focus(); }} />
-      )}
     </>
   );
   return (

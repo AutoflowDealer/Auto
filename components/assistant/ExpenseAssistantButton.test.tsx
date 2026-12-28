@@ -93,10 +93,14 @@ describe("ExpenseAssistantButton visibility", () => {
     const c = copy(locale);
     const button = await screen.findByRole("button", { name: c.ExpenseAssistantOpen });
     expect(button.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
     expect(stubs.queryCalls).toContainEqual({ name: "aiAssistant:getAvailability", args: { orgId: "org_b1039" } });
     expect(screen.getByTestId("assistant-open").textContent).toBe("closed");
     fireEvent.click(button);
     expect(screen.getByTestId("assistant-open").textContent).toBe("open");
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(button);
+    expect(screen.getByTestId("assistant-open").textContent).toBe("closed");
     expect(document.documentElement.dir).toBe(locale === "ar" ? "rtl" : "ltr");
   });
 

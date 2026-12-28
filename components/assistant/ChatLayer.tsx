@@ -2,7 +2,8 @@
 
 import type { ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Root as Dialog, Portal, Content, Close } from "@radix-ui/react-dialog";
+import { X } from "lucide-react";
 import { pageColours } from "@/components/page-kit/styles";
 import { cn } from "@/lib/utils";
 import { closeExpenseAssistant } from "./expenseAssistantStore";
@@ -49,30 +50,36 @@ export function ChatLayer({screen, ar, above, box, layer, surface, returnFocusTo
   return (
     <Dialog
       open
+      modal={false}
       onOpenChange={(open) => {
         if (!open) closeExpenseAssistant();
       }}
     >
-      <DialogContent
-        tall
-        closeLabel={closeLabel}
-        data-autoflow-chat=""
-        dir={ar ? "rtl" : "ltr"}
-        className={cn(
-          pageColours,
-          "flex min-w-0 max-w-xl flex-col gap-5 rounded-[18px] border-none bg-(--show-page) p-5 text-base font-medium leading-[1.6] [overflow-wrap:anywhere] sm:rounded-[22px] sm:p-7 [&>button:last-child]:end-3 [&>button:last-child]:top-3",
-        )}
-        onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          if (!layer.current?.isConnected) returnFocusTo?.focus();
-        }}
-        onOpenAutoFocus={(event) => {
-          event.preventDefault();
-          box.current?.focus();
-        }}
-      >
-        {children}
-      </DialogContent>
+      <Portal>
+        <Content
+          aria-modal="false"
+          onInteractOutside={(event) => event.preventDefault()}
+          data-autoflow-chat=""
+          dir={ar ? "rtl" : "ltr"}
+          className={cn(
+            pageColours,
+            "fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] end-2 z-40 flex h-[min(40rem,calc(100dvh-1rem))] w-[min(25rem,calc(100vw-1rem))] min-w-0 flex-col overflow-y-auto overscroll-contain rounded-[20px] border bg-(--show-page) text-base font-medium leading-normal shadow-2xl [overflow-wrap:anywhere] md:bottom-22 md:end-5 md:h-[min(40rem,calc(100dvh-6.5rem))] print:hidden",
+          )}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (!layer.current?.isConnected) returnFocusTo?.focus();
+          }}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            box.current?.focus();
+          }}
+        >
+          {children}
+          <Close aria-label={closeLabel} className="absolute end-2 top-3 grid size-11 place-items-center rounded-full text-white hover:bg-white/15 focus-visible:outline-2">
+            <X aria-hidden className="size-5" />
+          </Close>
+        </Content>
+      </Portal>
     </Dialog>
   );
 }
