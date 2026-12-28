@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "file": "components/assistant/useDealerChat.ts",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/assistant/useDealerChat.ts",
+      "callSiteId": "components/assistant/useDealerChat.ts:146:30",
+      "functionId": "aiAssistant:transcribeVoiceNote",
+      "contractPath": "audio",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "the backend declares bytes and the client sends an object; an ArrayBuffer is indistinguishable from any other object here, so the value is NOT verified",
+      "fingerprint": "bd2f38e61aa26000",
+      "multiplicity": 1,
+      "rationale": "audio is the awaited result of blob.arrayBuffer() on the recorded Blob, after a check that the blob is not empty and not over MAX_VOICE_NOTE_BYTES. The validator is a required v.bytes(). No mismatch was seen in the source. The comparator cannot tell an ArrayBuffer from another object, so this stays UNKNOWN; the audio format and the transcription are not proved.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1293 implementer source review 2026-12-28 (Claude Code implementer session; not an owner attestation, not an independent review seat, not live-spec evidence): new entry for a call that is already on main without one; this change moves the call and does not change its arguments. evidence-blobs [[\"components/assistant/useDealerChat.ts\",\"83f33402b6be27211a419d69dd5d1cfc5f14cd55\"],[\"convex/aiAssistant.ts\",\"b2d317781d7d38e89b0dbbb4b7fc438b1d9f8f47\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/assistant/useDealerChat.ts",
+      "callSiteId": "components/assistant/useDealerChat.ts:355:17",
+      "functionId": "dealerAssistant:send",
+      "contractPath": "ar",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (boolean) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "850d30f22e1c7e10",
+      "multiplicity": 1,
+      "rationale": "ar is isRtl from useLanguage, which LanguageProvider computes as locale === \"ar\", a boolean. The validator is a required v.boolean(). No mismatch was seen in the source. The comparator sees the value as any, so this stays UNKNOWN. It tells the backend Arabic or English only, not which Arabic wording is shown.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1293 implementer source review 2026-12-28 (Claude Code implementer session; not an owner attestation, not an independent review seat, not live-spec evidence): new entry for a call that is already on main without one; this change moves the call and does not change its arguments. evidence-blobs [[\"components/assistant/useDealerChat.ts\",\"83f33402b6be27211a419d69dd5d1cfc5f14cd55\"],[\"convex/dealerAssistant.ts\",\"75401cfe9ad887bae6f442be31d47231428628b6\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/assistant/useDealerChat.ts",
+      "callSiteId": "components/assistant/useDealerChat.ts:355:17",
+      "functionId": "dealerAssistant:send",
+      "contractPath": "listing",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "6e0c6096c4713e94",
+      "multiplicity": 1,
+      "rationale": "listing is a ref typed string or undefined. It is set only from the listing field of the previous reply, which the reply validator declares as an optional string, and is undefined when the reply has none. The argument validator is v.optional(v.string()). No mismatch was seen in the source. The comparator sees the value as any, so this stays UNKNOWN; that the ids in the string still name records is not proved.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1293 implementer source review 2026-12-28 (Claude Code implementer session; not an owner attestation, not an independent review seat, not live-spec evidence): new entry for a call that is already on main without one; this change moves the call and does not change its arguments. evidence-blobs [[\"components/assistant/useDealerChat.ts\",\"83f33402b6be27211a419d69dd5d1cfc5f14cd55\"],[\"convex/dealerAssistant.ts\",\"75401cfe9ad887bae6f442be31d47231428628b6\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/assistant/useDealerChat.ts",
+      "callSiteId": "components/assistant/useDealerChat.ts:355:17",
+      "functionId": "dealerAssistant:send",
+      "contractPath": "requestId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "f09536d8369f9c1a",
+      "multiplicity": 1,
+      "rationale": "requestId is the id of the message being sent, made with crypto.randomUUID() just before the call and kept while the same text is sent again. The validator is v.optional(v.string()). No mismatch was seen in the source. The comparator sees the value as any, so this stays UNKNOWN; replay behaviour in the backend is not proved.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1293 implementer source review 2026-12-28 (Claude Code implementer session; not an owner attestation, not an independent review seat, not live-spec evidence): new entry for a call that is already on main without one; this change moves the call and does not change its arguments. evidence-blobs [[\"components/assistant/useDealerChat.ts\",\"83f33402b6be27211a419d69dd5d1cfc5f14cd55\"],[\"convex/dealerAssistant.ts\",\"75401cfe9ad887bae6f442be31d47231428628b6\"]]"
+    }
+  ]
+}
