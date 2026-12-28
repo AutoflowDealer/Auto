@@ -44,6 +44,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
   const chat = useDealerChat({ orgId, permissions, owner, voice, onExpenseForm });
   const { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, surface, closePanel, busy, current, box, l, allowed, examples, listening } = chat;
   const { note, recorder, canCapture, transcribing, speechLanguage, setSpeechLanguage, allowService, recording, locked, record, submit, movePanel } = useDealerVoice(chat, voice);
+  const recordLabel = recording ? l("Stop", "إيقاف") : l("Record", "سجّل");
   const accept = pending?.batch ? l("Confirm all", "اعتمد الكل") : l("Confirm", "اعتمد");
   const cancel = l("Cancel", "إلغاء");
   const approving = !cancelOnly && (!!review || pending?.kind === "review");
@@ -190,38 +191,44 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
           </p>
         )}
         {!pending && !screen && entries.length > 0 && shortcuts}
-        <textarea
-          id="assistant-message"
-          ref={box}
-          readOnly={locked}
-          dir={text ? "auto" : undefined}
-          rows={1}
-          enterKeyHint="send"
-          className="field-sizing-content block max-h-28 min-h-11 w-full shrink-0 resize-none overflow-y-auto rounded-xl border border-input bg-(--show-page) px-3 py-2 text-base leading-relaxed placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
-          aria-label={hint}
-          placeholder={
-            entries.length ? hint : l("Type or record a message…", "اكتب أو سجّل رسالة…")
-          }
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              if (!e.repeat) void submit(text);
+        <div className="flex shrink-0 items-end gap-1 rounded-2xl border border-input bg-(--show-page) p-1 focus-within:outline-2 focus-within:outline-(--show-accent-text)">
+          <textarea
+            id="assistant-message"
+            ref={box}
+            readOnly={locked}
+            dir={text ? "auto" : undefined}
+            rows={1}
+            enterKeyHint="send"
+            className="field-sizing-content block max-h-28 min-h-11 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent px-2 py-2 text-base leading-relaxed outline-none placeholder:text-muted-foreground"
+            aria-label={hint}
+            placeholder={
+              entries.length ? hint : l("Type or record a message…", "اكتب أو سجّل رسالة…")
             }
-          }}
-        />
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                if (!e.repeat) void submit(text);
+              }
+            }}
+          />
+          <button
+            type="button"
+            title={recordLabel}
+            aria-label={recordLabel}
+            className={cn(
+              "grid size-11 shrink-0 place-items-center rounded-full focus-visible:outline-2 focus-visible:outline-current disabled:opacity-50",
+              recording ? "bg-destructive/10 text-destructive" : "bg-(--show-panel) text-(--show-accent-text) hover:bg-(--show-pill)",
+            )}
+            disabled={busy || transcribing || recorder.state === "starting"}
+            onClick={record}
+          >
+            {recording ? <Square aria-hidden className="size-5 fill-current" /> : <Mic aria-hidden className="size-5" />}
+          </button>
+        </div>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           <div className="me-auto flex min-w-0 flex-wrap items-center gap-1">
-            <button
-              type="button"
-              className={cn(outlineButton, "gap-2 px-3 disabled:opacity-50", recording && "text-destructive")}
-              disabled={busy || transcribing || recorder.state === "starting"}
-              onClick={record}
-            >
-              {recording ? <Square aria-hidden className="size-5" /> : <Mic aria-hidden className="size-5" />}
-              {recording ? l("Stop", "إيقاف") : l("Record", "سجّل")}
-            </button>
             <select
               aria-label={l("Spoken language", "لغة التسجيل")}
               className="min-h-11 max-w-32 rounded-xl border border-input bg-(--show-page) px-1 text-sm font-semibold"

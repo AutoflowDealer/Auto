@@ -415,6 +415,24 @@ test("the microphone remains discoverable without a configured speech service or
   expect(screen.getByRole("textbox").hasAttribute("readonly")).toBe(false);
 });
 
+test("the mic shares the composer and dictation follows supported browser languages until overridden", () => {
+  const mic = screen.getByRole("button", { name: "Record" });
+  expect(screen.getByRole("textbox").parentElement).toBe(mic.parentElement);
+  const language = screen.getByRole("combobox", { name: "Spoken language" }) as HTMLSelectElement;
+  const prefer = (...languages: string[]) => {
+    vi.stubGlobal("navigator", { languages, language: languages[0] });
+    act(() => { window.dispatchEvent(new Event("languagechange")); });
+  };
+  prefer("fr-FR", "ar-JO", "en-GB");
+  expect(language.value).toBe("ar");
+  prefer("fr-FR");
+  expect(language.value).toBe("en");
+  fireEvent.change(language, { target: { value: "ar" } });
+  prefer("en-US");
+  expect(language.value).toBe("ar");
+  expect(api.send).not.toHaveBeenCalled();
+});
+
 test("a recorded Arabic command on an English screen stays editable until Send", async () => {
   const nativeStart = vi.fn();
   vi.stubGlobal("SpeechRecognition", class {
@@ -442,15 +460,20 @@ test("a recorded Arabic command on an English screen stays editable until Send",
     }
   });
   const language = screen.getByRole("combobox", { name: "Spoken language" });
-  await act(async () => { fireEvent.change(language, { target: { value: "ar" } }); });
+  vi.stubGlobal("navigator", { ...navigator, languages: ["ar-JO"] });
+  act(() => { window.dispatchEvent(new Event("languagechange")); });
   fireEvent.click(screen.getByRole("button", { name: "Record" }));
   const stop = await screen.findByRole("button", { name: "Stop" });
   expect(language.hasAttribute("disabled")).toBe(true);
+  vi.stubGlobal("navigator", { ...navigator, languages: ["en-US"] });
+  act(() => { window.dispatchEvent(new Event("languagechange")); });
+  expect(screen.getByDisplayValue("العربية")).toBe(language);
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
   expect(api.send).not.toHaveBeenCalled();
   fireEvent.click(stop);
   await screen.findByDisplayValue("مهامي");
   expect(transcribed).toHaveBeenCalledExactlyOnceWith("ar");
+  expect(screen.getByDisplayValue("English")).toBe(language);
   expect(nativeStart).not.toHaveBeenCalled();
   expect(release).toHaveBeenCalledOnce();
   expect(terminate).toHaveBeenCalledOnce();

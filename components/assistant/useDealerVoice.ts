@@ -1,11 +1,24 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { useDealerChat } from "./useDealerChat";
 import { appendDictation } from "./deviceSpeech";
 import { useVoiceNoteRecorder, type RecordedVoiceNote } from "./useVoiceNoteRecorder";
 import { browserCanRecordVoice, MAX_VOICE_NOTE_BYTES } from "./voiceNote";
 import { localTranscript } from "./localVoice";
+
+function subscribeLanguage(onChange: () => void) {
+  window.addEventListener("languagechange", onChange);
+  return () => window.removeEventListener("languagechange", onChange);
+}
+
+function preferredLanguage() {
+  for (const locale of navigator.languages?.length ? navigator.languages : [navigator.language]) {
+    const code = locale?.split("-", 1)[0]?.toLowerCase();
+    if (code === "ar" || code === "en") return code;
+  }
+  return undefined;
+}
 
 // Local dictation contributes editable text only. The existing chat owns all
 // submissions, native browser dictation and any explicitly chosen server recording.
@@ -20,7 +33,7 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
   useLayoutEffect(() => {
     if (!voice) cancelService();
   }, [voice, cancelService]);
-  const speechLanguage = chosen ?? uiLanguage;
+  const preferred = useSyncExternalStore(subscribeLanguage, preferredLanguage, () => undefined);
   const captureLanguage = useRef<"ar" | "en">(uiLanguage);
   const [transcribing, setTranscribing] = useState(false);
   const [note, setNote] = useState("");
@@ -67,7 +80,12 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
     },
   });
   const canCapture = browserCanRecordVoice() && typeof OfflineAudioContext === "function" && typeof Worker === "function";
-  const locked = chat.locked || transcribing || recorder.state !== "idle";
+  const capturing = transcribing || recorder.state !== "idle";
+  const locked = chat.locked || capturing;
+  // A preference change only applies to the next clip. Native-only fallback
+  // uses the language pack already checked by useDealerChat.
+  const speechLanguage = capturing ? captureLanguage.current
+    : chosen ?? (canCapture || !chat.engine ? preferred ?? uiLanguage : uiLanguage);
   function record() {
     if (recorder.state === "recording") return recorder.stop();
     if (chat.recording) return chat.record();
