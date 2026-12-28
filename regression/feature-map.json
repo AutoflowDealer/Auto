@@ -318,6 +318,7 @@
         "convex/collections.ts",
         "convex/customerFacts.ts",
         "convex/customers.ts",
+        "convex/dashboardLiquidity.ts",
         "convex/deposits.ts",
         "convex/financialAudit.ts",
         "convex/fixedAssets.ts",
@@ -349,12 +350,17 @@
         {
           "kind": "link",
           "from": "components/accounting/front/AccountingFront.tsx",
-          "note": "one door for each page, but the four reached from the dues page"
+          "note": "one door for each page, but those reached from the dues page and from the cash page"
         },
         {
           "kind": "link",
           "from": "components/accounting/dues/DuesPage.tsx",
           "note": "payments, payment links, collection reports, requests about debts and the cheques"
+        },
+        {
+          "kind": "link",
+          "from": "components/accounting/cash/Places.tsx",
+          "note": "/accounting/match and /accounting/drawer"
         },
         {
           "kind": "redirect",
@@ -413,7 +419,7 @@
         {
           "covers": "interaction",
           "testName": null,
-          "gap": "no scripted browser scenario records anything on the dues, payments, payment-links, collection-reports, collection-requests, finance-dues, cheques, drawer, prepaid, assets or partners page; the traversal only opens them"
+          "gap": "no scripted browser scenario records anything on the dues, payments, payment-links, collection-reports, collection-requests, finance-dues, cheques, drawer, match, prepaid, assets or partners page; the traversal only opens them"
         }
       ]
     },

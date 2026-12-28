@@ -170,10 +170,8 @@ test.each(CASES)("%s %s is whole: every text exists, in its own language", async
 });
 
 test.each([
-  ["en", "drawer"],
-  ["ar", "drawer"],
-  ["en", "cash"],
-  ["ar", "cash"],
+  ["en", "collection-reports"],
+  ["ar", "collection-reports"],
 ] as const)("%s /accounting/%s, inside the same bars", { timeout: 30_000 }, async (locale, part) => {
   state.locale = locale;
   state.pathname = `/org-a/accounting/${part}`;
@@ -184,5 +182,5 @@ test.each([
   await waitFor(() => expect(document.querySelector(`[data-accounting-page="${part}"] h2`)).toBeTruthy(), { timeout: 20_000 });
   capture(`page-${part}`);
   // The real screen starts on the tab its address names.
-  if (part === "drawer") expect(document.querySelector('[role="tab"][aria-selected="true"]')!.id).toMatch(/-trigger-cashDrawer$/);
+  expect(document.querySelector('[role="tab"][aria-selected="true"]')!.id).toMatch(/-trigger-reports$/);
 });

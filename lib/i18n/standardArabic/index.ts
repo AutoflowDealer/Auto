@@ -1,7 +1,9 @@
 import { customersAr } from "../domains/customers";
 import { reportsAr } from "../domains/reports";
 import { salesRecordsAr } from "../domains/sales/salesRecords";
+import { accountingCashStandard } from "./accountingCash";
 import { accountingChequesStandard } from "./accountingCheques";
+import { accountingDrawerStandard } from "./accountingDrawer";
 import { accountingDuesStandard } from "./accountingDues";
 import { accountingFrontStandard } from "./accountingFront";
 import { accountingJournalStandard } from "./accountingJournal";
@@ -62,6 +64,7 @@ import { supportInboxStandard } from "./supportInbox";
 import { tasksStandard } from "./tasks";
 import { teamStandard } from "./team";
 import { teamChatStandard } from "./teamChat";
+import { treasuryStandard } from "./treasury";
 import { vehicleDetailStandard } from "./vehicleDetails";
 import { vehicleLotStandard } from "./vehicleLot";
 import { vehiclePageStandard } from "./vehiclePage";
@@ -117,8 +120,11 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...accountingFrontStandard,
   ...accountingDuesStandard,
   ...accountingChequesStandard,
+  ...accountingCashStandard,
+  ...accountingDrawerStandard,
   ...accountingJournalStandard,
   ...aiAdminStandard,
+  ...treasuryStandard,
   ...cashFlowStandard,
   ...manualJournalScreenStandard,
   ...cashBalanceApprovalErrorsStandard,

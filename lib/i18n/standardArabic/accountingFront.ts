@@ -110,5 +110,4 @@ export const accountingFrontStandard: Record<keyof typeof accountingFrontAr, str
   BooksDoorLate: "{amount}، منها {late} متأخرة",
   BooksDoorSetup: "كل الحسابات الأساسية جاهزة",
   BooksDoorNoCheques: "لا يوجد شيك موعده خلال أسبوع",
-  BooksCountElsewhere: "لعدّ الصندوق صفحة خاصة:",
 };

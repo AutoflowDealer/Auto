@@ -24,7 +24,6 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/sonner";
-import { CashDrawerPanel } from "./collections/CashDrawerPanel";
 import { PaymentLinksPanel } from "./collections/PaymentLinksPanel";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import { collectionActionErrorMessage } from "./collections/collectionActionErrorMessage";
@@ -54,8 +53,8 @@ type ApprovalRow = Doc<"collectionApprovalRequests"> & {
 
 const weekFromNowInput = daysFromTodayDateInput(7);
 
-/** What there is to collecting beside the debts and the cheques, which have pages of their own. Each accounting address opens its own tab. */
-export function CollectionsTab({ tab = "payments" }: { tab?: "cashDrawer" | "payments" | "paymentLinks" | "reports" | "approvals" }) {
+/** What there is to collecting beside the debts, the cheques and the cash drawer, which have pages of their own. Each accounting address opens its own tab. */
+export function CollectionsTab({ tab = "payments" }: { tab?: "payments" | "paymentLinks" | "reports" | "approvals" }) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
   const formatCurrency = useCurrencyFormatter();
@@ -152,7 +151,6 @@ export function CollectionsTab({ tab = "payments" }: { tab?: "cashDrawer" | "pay
             inside its own frame so Approvals (the refund queue) stays reachable. */}
         <TabsList className="max-w-full justify-start overflow-x-auto bg-muted/50 border border-border">
           <TabsTrigger value="paymentLinks">{t("PaymentLinks" as any)}</TabsTrigger>
-          <TabsTrigger value="cashDrawer">{t("CashDrawer" as any)}</TabsTrigger>
           <TabsTrigger value="payments">{t("Payments" as any)}</TabsTrigger>
           <TabsTrigger value="reports">{t("Reports" as any)}</TabsTrigger>
           {(canApprove || canManage) && <TabsTrigger value="approvals">{t("Approvals" as any)}</TabsTrigger>}
@@ -160,10 +158,6 @@ export function CollectionsTab({ tab = "payments" }: { tab?: "cashDrawer" | "pay
 
         <TabsContent value="paymentLinks">
           <PaymentLinksPanel />
-        </TabsContent>
-
-        <TabsContent value="cashDrawer">
-          <CashDrawerPanel />
         </TabsContent>
 
         <TabsContent value="payments" className="space-y-3">

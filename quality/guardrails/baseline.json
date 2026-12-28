@@ -33,7 +33,6 @@
     "components/accounting/FixedAssetsTab.tsx": 921,
     "components/accounting/PartnerEquityTab.tsx": 816,
     "components/accounting/PrepaidExpensesTab.tsx": 1402,
-    "components/accounting/collections/CashDrawerPanel.tsx": 647,
     "components/accounting/collections/PaymentLinksPanel.tsx": 731,
     "components/accounting/setup/OpeningAllocationEditor.tsx": 942,
     "components/accounting/setup/OpeningBalanceApprovalPanel.tsx": 870,
@@ -129,11 +128,6 @@
     },
     {
       "rule": "components-no-convex-utils",
-      "from": "components/accounting/BankAccountsTab.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
       "from": "components/accounting/ClaimsTab.tsx",
       "to": "convex/utils/permissions"
     },
@@ -185,11 +179,6 @@
     {
       "rule": "components-no-convex-utils",
       "from": "components/accounting/PrepaidExpensesTab.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/accounting/collections/CashDrawerPanel.tsx",
       "to": "convex/utils/permissions"
     },
     {

@@ -27,6 +27,7 @@
           "collection-reports",
           "collection-requests",
           "cash",
+          "match",
           "journal",
           "manual",
           "close",
@@ -38,7 +39,6 @@
         ],
         "nestedReaders": [
           "paymentLinks",
-          "cashDrawer",
           "payments",
           "reports",
           "approvals",
@@ -69,7 +69,7 @@
     "file": "playwright/tests/audit-role-access.spec.ts",
     "testName": "pilot Accounting traversal paints every section and nested reader"
   },
-  "fingerprint": "7d88c32ee467601d58aa03790d238ee0923ee5533de08574aa835f4897524368",
+  "fingerprint": "a651c9f9e310a86b5e0bf699ab43872fca3e53d6f8bab1c57281bfe23087e834",
   "sourceGlobs": [
     "app/**/accounting/**",
     "components/accounting/**",

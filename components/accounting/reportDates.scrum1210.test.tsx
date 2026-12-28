@@ -37,7 +37,6 @@ vi.mock("@/hooks/useCurrencyFormatter", () => ({
   useCurrencyFormatterInCurrency: () => (n: number) => `${n} JOD`,
 }));
 vi.mock("@/hooks/useCommandIdentity", () => ({ useCommandIdentity: () => ({ for: () => "key1", retire: () => {} }) }));
-vi.mock("@/components/accounting/collections/CashDrawerPanel", () => ({ CashDrawerPanel: () => null }));
 vi.mock("@/components/accounting/collections/PaymentLinksPanel", () => ({ PaymentLinksPanel: () => null }));
 vi.mock("@/components/accounting/collections/InstallmentCalendar", () => ({ InstallmentCalendar: () => null }));
 vi.mock("./reports/TrialBalanceReport", () => ({ TrialBalanceReport: () => <div>trial-balance-body</div> }));
