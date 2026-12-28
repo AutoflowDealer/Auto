@@ -10,8 +10,13 @@ export type LanguageButton = {
   appears?: "at once" | "late" | "never";
   /** For this many looks a menu button is busy and shows AR, as while Standard Arabic loads. */
   busyLooks?: number;
-  /** For this many looks the button shows AR and is not busy, while the saved language is not applied yet. */
+  /** For this many looks the button shows AR and is not busy, while the saved language is not applied yet. With Infinity
+   *  it never is, as when the texts of Standard Arabic failed to load. */
   savedLateLooks?: number;
+  /** The browser refuses the page its storage. */
+  noStorage?: boolean;
+  /** A press on the button ends only after this time. */
+  pressTakesMs?: number;
   /** After a press or a choice, the document changes only at this look. */
   documentLateLooks?: number;
   fault?:
@@ -19,7 +24,8 @@ export type LanguageButton = {
     | "choice does nothing"
     | "menu stays closed"
     | "text stays Standard Arabic"
-    | "button goes after the choice";
+    | "Jordanian text stays hidden"
+    |"button goes after the choice";
 };
 
 export type FakeDocument = { lang: string; dir: string };
@@ -91,6 +97,7 @@ export function makeLanguageControl(options: LanguageButton = {}, document: Fake
   };
   const show = (next: string) => {
     code = next;
+    savedLateLooks = 0;
     save();
     if (fault !== "text stays Standard Arabic") textCode = next;
     documentLateLooks = options.documentLateLooks ?? 0;
@@ -102,14 +109,23 @@ export function makeLanguageControl(options: LanguageButton = {}, document: Fake
     return name === "aria-busy" ? String(busyLooks > 0) : null;
   };
   const finderText = () => (showsArMeanwhile() || textCode === JORDANIAN.code ? JORDANIAN_TEXT : `not ${JORDANIAN_TEXT}`);
+  const finder = {
+    getClientRects: () => [{}],
+    // As in a browser: `visibility: hidden` counts only when it is asked for.
+    checkVisibility: (asked?: CheckVisibilityOptions) => !(fault === "Jordanian text stays hidden" && asked?.visibilityProperty),
+  };
+  const getItem = (key: string) => {
+    if (options.noStorage) throw new Error("SecurityError: Access is denied for this document.");
+    return saved.get(key) ?? null;
+  };
   /** The button in its page, as far as the helper reads them. */
   const element = () => ({
     textContent: text(),
     getAttribute: attribute,
     ownerDocument: {
       documentElement: { ...document },
-      defaultView: { localStorage: { getItem: (key: string) => saved.get(key) ?? null } },
-      querySelectorAll: () => [{ placeholder: finderText(), getClientRects: () => [{}] }],
+      defaultView: { localStorage: { getItem } },
+      querySelectorAll: () => [{ ...finder, placeholder: finderText() }],
     },
   });
   const passOneLook = () => {
@@ -133,6 +149,8 @@ export function makeLanguageControl(options: LanguageButton = {}, document: Fake
     }),
     click: vi.fn(async (limit?: Limit): Promise<void> => {
       if (gone) return neverFound("locator.click", limit);
+      const { pressTakesMs } = options;
+      if (pressTakesMs) await new Promise((resolve) => setTimeout(resolve, pressTakesMs));
       if (fault === "press does nothing") return;
       if (build === "one-press") show(code === "EN" ? JORDANIAN.code : "EN");
       else menuOpen = fault !== "menu stays closed";

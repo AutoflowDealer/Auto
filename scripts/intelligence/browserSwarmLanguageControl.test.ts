@@ -55,7 +55,7 @@ describe("switchToJordanianArabic", () => {
     const failure = await failureOf(page);
 
     expect(failure).toBeInstanceOf(LanguageNotAppliedError);
-    expect(String(failure)).toContain(`still shows ${STANDARD.code}`);
+    expect(String(failure)).toContain(`"code":"${STANDARD.code}"`);
     expect(language.choose).toHaveBeenCalledTimes(1);
     expect(document).toEqual({ lang: "ar", dir: "rtl" });
   });

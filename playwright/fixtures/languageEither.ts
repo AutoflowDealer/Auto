@@ -16,6 +16,10 @@ export const JORDANIAN_TEXT = getDictionary("ar").NavFindPage;
 const KNOWN_CODES: readonly string[] = ["EN", JORDANIAN.code, STANDARD.code];
 const PRESS_TIMEOUT_MS = 5_000;
 const SETTLE_TIMEOUT_MS = 10_000;
+/** The app shows AR until the saved language is applied, and for good when the texts of Standard Arabic failed to load. */
+const SAVED_LANGUAGE_WAIT_MS = 5_000;
+/** With less than this left, a page that works could not show the language in time either. */
+const LEAST_TIME_MS = 2_000;
 export const LANGUAGE_SWITCH_TIMEOUT_MS = 25_000;
 
 /** The app was asked for a language and did not show it: a fault of the app, not of the harness. */
@@ -41,30 +45,43 @@ async function press(target: Locator, what: string, timeout: number): Promise<vo
   }
 }
 
-export async function chooseFromLanguageMenu(page: Page, name: string, timeout = PRESS_TIMEOUT_MS): Promise<void> {
-  await press(languageControl(page), "The language button", timeout);
-  await press(page.getByRole("menuitemradio", { name, exact: true }), `"${name}" in the language menu`, timeout);
+/** `timeLeft` is asked before each of the two presses, so a slow first press leaves less time for the second. */
+export async function chooseFromLanguageMenu(page: Page, name: string, timeLeft = () => PRESS_TIMEOUT_MS): Promise<void> {
+  await press(languageControl(page), "The language button", timeLeft());
+  await press(page.getByRole("menuitemradio", { name, exact: true }), `"${name}" in the language menu`, timeLeft());
 }
 
-type ShownLanguage = { code: string; menu: boolean; lang: string; dir: string; jordanianText: boolean };
+type ShownLanguage = {
+  code: string;
+  busy: boolean;
+  /** The button shows AR while the page has another language saved. */
+  otherSaved: boolean;
+  menu: boolean;
+  lang: string;
+  dir: string;
+  jordanianText: boolean;
+};
 
-/**
- * Runs in the page, so that all of it is from one moment. AR counts as "loading" while the button is busy, and while a
- * different saved language is not applied yet: the app shows AR meanwhile.
- */
+/** Runs in the page, so that all of it is from one moment. */
 function readLanguage(button: Element, jordanianText: string): ShownLanguage {
   const page = button.ownerDocument;
-  const saved = page.defaultView?.localStorage;
   const code = (button.textContent ?? "").trim().toUpperCase();
-  const busy = button.getAttribute("aria-busy") === "true";
-  const otherSaved = saved?.getItem("autoflow-locale") === "en" || saved?.getItem("autoflow-arabic") === "standard";
+  let otherSaved = false;
+  try {
+    const saved = page.defaultView?.localStorage;
+    otherSaved = saved?.getItem("autoflow-locale") === "en" || saved?.getItem("autoflow-arabic") === "standard";
+  } catch {
+    // The browser refuses the page its storage: nothing is saved, and the app works without it.
+  }
   return {
-    code: busy || (code === "AR" && otherSaved) ? "loading" : code,
+    code,
+    busy: button.getAttribute("aria-busy") === "true",
+    otherSaved: code === "AR" && otherSaved,
     menu: button.getAttribute("aria-haspopup") === "menu",
     lang: page.documentElement.lang,
     dir: page.documentElement.dir,
     jordanianText: Array.from(page.querySelectorAll("input")).some(
-      (field) => field.placeholder === jordanianText && field.getClientRects().length > 0,
+      (field) => field.placeholder === jordanianText && field.checkVisibility({ visibilityProperty: true }),
     ),
   };
 }
@@ -94,8 +111,8 @@ async function settledLanguage(
   return shown;
 }
 
-const showsJordanian = ({ code, lang, dir, jordanianText }: ShownLanguage) =>
-  code === JORDANIAN.code && lang === "ar" && dir === "rtl" && jordanianText;
+const showsJordanian = ({ code, busy, otherSaved, lang, dir, jordanianText }: ShownLanguage) =>
+  code === JORDANIAN.code && !busy && !otherSaved && lang === "ar" && dir === "rtl" && jordanianText;
 
 /**
  * Puts the page in Jordanian Arabic, whichever language it shows now. Returns only once the button, the document and a
@@ -104,25 +121,34 @@ const showsJordanian = ({ code, lang, dir, jordanianText }: ShownLanguage) =>
 export async function switchToJordanianArabic(page: Page, timeout = LANGUAGE_SWITCH_TIMEOUT_MS): Promise<void> {
   const end = performance.now() + timeout;
   const atMost = (wanted: number) => Math.max(1, Math.min(wanted, end - performance.now()));
+  const pressTime = () => atMost(PRESS_TIMEOUT_MS);
+  const needTime = () => {
+    if (end - performance.now() < LEAST_TIME_MS) throw new Error("Too little time is left to switch the language");
+  };
 
-  const before = await settledLanguage(page, atMost(SETTLE_TIMEOUT_MS), ({ code }) => code !== "loading");
+  needTime();
+  const savedWaitEnd = performance.now() + Math.min(SAVED_LANGUAGE_WAIT_MS, timeout / 2);
+  const before = await settledLanguage(
+    page,
+    atMost(SETTLE_TIMEOUT_MS),
+    ({ busy, otherSaved }) => !busy && (!otherSaved || performance.now() >= savedWaitEnd),
+  );
   if (before === null) throw new Error("The language button could not be read");
-  if (before.code === "loading") throw new LanguageNotAppliedError("The language control never finished loading");
+  if (before.busy) throw new LanguageNotAppliedError("The language control never finished loading");
   if (!KNOWN_CODES.includes(before.code)) {
     throw new Error(`The language control shows an unknown language: ${before.code}`);
   }
 
-  if (before.code !== JORDANIAN.code) {
-    if (before.menu) await chooseFromLanguageMenu(page, JORDANIAN.name, atMost(PRESS_TIMEOUT_MS));
-    else await press(languageControl(page), "The language button", atMost(PRESS_TIMEOUT_MS));
+  // The one-press button would leave Arabic, so with that one an AR that hides another saved language only fails below.
+  if (before.code !== JORDANIAN.code || (before.menu && before.otherSaved)) {
+    needTime();
+    if (before.menu) await chooseFromLanguageMenu(page, JORDANIAN.name, pressTime);
+    else await press(languageControl(page), "The language button", pressTime());
   }
 
   const after = await settledLanguage(page, atMost(SETTLE_TIMEOUT_MS), showsJordanian);
   if (after === null) throw new LanguageNotAppliedError("The language button is gone after Jordanian Arabic was chosen");
   if (!showsJordanian(after)) {
-    throw new LanguageNotAppliedError(
-      `The page is not in Jordanian Arabic: the button still shows ${after.code}, the document is ` +
-        `${after.lang}/${after.dir}, Jordanian text ${after.jordanianText ? "is" : "is not"} on screen`,
-    );
+    throw new LanguageNotAppliedError(`The page is not in Jordanian Arabic, it shows ${JSON.stringify(after)}`);
   }
 }

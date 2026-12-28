@@ -871,19 +871,17 @@ describe("SCRUM-350 initial browser attack handlers", () => {
     ["menu", "EN", {}], ["menu", "فصحى", {}], ["named-menu", "EN", {}], ["named-menu", "فصحى", {}],
     // The button shows AR while Standard Arabic loads, and before the saved language is applied.
     ["named-menu", "فصحى", { busyLooks: 5 }], ["named-menu", "فصحى", { savedLateLooks: 5 }],
-    ["named-menu", "EN", { documentLateLooks: 5 }],
+    ["named-menu", "EN", { documentLateLooks: 5 }], ["named-menu", "EN", { noStorage: true }],
   ] as const)("chooses Jordanian Arabic in a build with a language %s that shows %s, %j", async (build, code, late) => {
     const fixture = makeBrowserFixture(defaultScenario({ languageButton: { build, code, appears: "late", ...late } }));
-
     const evidence = await handlerFor("RTL_PARITY")(executionContext("RTL_PARITY"));
-
     expect(evidence.oracle.passed).toBe(true);
     expect(fixture.language.choose.mock.calls.map(([name]) => name)).toEqual(["العربية (الأردن)"]);
     expect(fixture.language.shownCode()).toBe("AR");
   });
 
   it.each([
-    "press does nothing", "menu stays closed", "choice does nothing", "text stays Standard Arabic", "button goes after the choice",
+    "press does nothing", "menu stays closed", "choice does nothing", "text stays Standard Arabic", "Jordanian text stays hidden", "button goes after the choice",
   ] as const)("fails the product, not the harness, when the %s", async (fault) => {
     makeBrowserFixture(defaultScenario({ languageButton: { build: "named-menu", code: "فصحى", fault } }));
 
@@ -891,12 +889,14 @@ describe("SCRUM-350 initial browser attack handlers", () => {
     expect(evidence.oracle.passed).toBe(false);
   });
 
-  it("gives up on the language within the time the mission has left", async () => {
-    makeBrowserFixture(defaultScenario({ languageButton: { build: "named-menu", busyLooks: Infinity } }));
-    const context = executionContext("RTL_PARITY");
-    const nearlyOver = { ...context, mission: { ...context.mission, timeoutMs: 20_000 } };
-    const evidence = await withFastClock(6_000, () => handlerFor("RTL_PARITY")(nearlyOver));
-    expect(evidence.oracle.passed).toBe(false);
+  it.each([
+    [5_000, { busyLooks: Infinity }, "passed: false"], [5_000, { pressTakesMs: 3_000, fault: "menu stays closed" }, "passed: false"],
+    [30_000, { code: "فصحى", savedLateLooks: Infinity }, "passed: true"], [1_500, {}, "Error: Too little time"],
+  ] as const)("ends the language switch in 6 s, with %i ms for the attack and %j, as %s", async (left, button, result) => {
+    makeBrowserFixture(defaultScenario({ languageButton: { build: "named-menu", ...button } }));
+    const { mission, ...context } = executionContext("RTL_PARITY");
+    const run = withFastClock(6_000, () => handlerFor("RTL_PARITY")({ ...context, mission: { ...mission, timeoutMs: left + 15_000 } }));
+    expect(await run.then(({ oracle }) => `passed: ${oracle.passed}`, String)).toContain(result);
   });
 
   it("propagates a DOM oracle read failure as a harness error", async () => {
