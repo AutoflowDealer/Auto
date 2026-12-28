@@ -72,6 +72,33 @@ test("money put in is reviewed first, then sent once with nothing added", async 
   expect(toast.success).toHaveBeenCalledWith("The money put in is recorded.");
 });
 
+test.each([
+  ["Record it", RECORD, () => toReview()],
+  ["Record it", RECORD, () => toReview("316.854", "Took money out")],
+  ["Add the partner", ADD, async () => {
+    await openWindow(document.body, "Add a partner");
+    type(dialog(), /^Name/, "Huda");
+    choose("No");
+    review();
+    await within(dialog()).findByText(/without money/);
+  }],
+])("one press of %s sends %s once, and so does a second press before the answer", async (name, command, fill) => {
+  await openPart("partners");
+  await fill();
+  const button = await within(dialog()).findByRole("button", { name });
+  expect(dialog().querySelectorAll("form button:not([type=button])")).toEqual(expect.objectContaining({ length: 1, 0: button }));
+  let answer = (_: unknown) => {};
+  server.command.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+  fireEvent.click(button);
+  expect(sentTo(command)).toHaveLength(1);
+  fireEvent.click(button);
+  fireEvent.submit(dialog().querySelector("form")!);
+  expect(sentTo(command)).toHaveLength(1);
+  answer("ok");
+  await windowGone();
+  expect(sentTo(command)).toHaveLength(1);
+});
+
 test("money taken out lowers the share, and is sent as a draw with its notes", async () => {
   await openPart("partners");
   await start("Sami", "Took money out");

@@ -156,6 +156,28 @@ describe("recording one", () => {
   });
 });
 
+test.each([
+  ["Send it for approval", DRAFT, () => fill()],
+  ["Approve", APPROVE, () => openWindow(waiting()!, "Approve")],
+  ["Refuse", REFUSE, () => openWindow(waiting()!, "Refuse")],
+])("one press of %s sends %s once, and so does a second press before the answer", async (name, command, start) => {
+  if (command !== DRAFT) server.answers[PLANS] = [plan()];
+  await openPart("partners");
+  await start();
+  const button = within(dialog()).getByRole("button", { name });
+  expect(dialog().querySelectorAll("form button:not([type=button])")).toHaveLength(1);
+  let answer = (_: unknown) => {};
+  server.command.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+  fireEvent.click(button);
+  expect(sentTo(command)).toHaveLength(1);
+  fireEvent.click(button);
+  fireEvent.submit(dialog().querySelector("form")!);
+  expect(sentTo(command)).toHaveLength(1);
+  answer("ok");
+  await windowGone();
+  expect(sentTo(command)).toHaveLength(1);
+});
+
 describe("one that waits", () => {
   test("somebody else sees the seven exact parts, and approves with nothing but the plan", async () => {
     server.answers[PLANS] = [plan({}, 7_000_003)];

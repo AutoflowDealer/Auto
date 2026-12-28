@@ -79,7 +79,7 @@ const accountingPartnersMessages = defineBilingualMessages({
     "ما قدرنا نقرأ عملة المعرض، فما بينسجّل مبلغ هلأ.",
   ],
   PartnersNeedMethod: ["Choose how.", "اختار كيف."],
-  PartnersTooMuch: ["That is more than the share, {amount}.", "هذا أكثر من الحصة، {amount}."],
+  PartnersTooMuch: ["That is more than the share, {amount}.", "هاد أكثر من الحصة، {amount}."],
   PartnersReview: ["Review", "راجع"],
   PartnersChange: ["Change it", "غيّر"],
   PartnersPutEffect: [
