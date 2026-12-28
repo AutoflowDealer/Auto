@@ -25,6 +25,7 @@
 import { describe, expect, test } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 
 const ROOT = join(__dirname, "..", "..");
 const SCAN_DIRS = ["components", "app", "hooks", "lib"];
@@ -47,8 +48,51 @@ type ApiReference = { path: string; hook: HookKind | null };
 
 /** A segment of an `api` reference: `.name`, `["name"]`, `['name']` or `` [`name`] ``. */
 const SEGMENT = /\s*(?:\.\s*([A-Za-z_$][\w$]*)|\[\s*(["'`])([A-Za-z_$][\w$/]*)\2\s*\])/y;
-/** `{ query: api.x.y, args }` is how `useQueries` is given a query. */
-const HOOK_BEFORE = /(?:\b(useQuery|usePaginatedQuery|useMutation)\(|\{\s*(query):)\s*$/;
+const HOOK_BEFORE = /\b(useQuery|usePaginatedQuery|useMutation)\(\s*$/;
+/** `{ query: api.x.y, args }` is how `useQueries` is given a query, when it reaches that hook. */
+const QUERY_OBJECT_BEFORE = /\{\s*query:\s*$/;
+
+const isCallOf = (node: ts.Node, hook: string): node is ts.CallExpression =>
+  ts.isCallExpression(node) && node.expression.getText() === hook;
+
+/** The variable is handed to `useQueries(name)`, and its name stands nowhere else in the source. */
+function goesOnlyToUseQueries(name: ts.BindingName): boolean {
+  const others: ts.Node[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) && node.text === name.getText() && node !== name) others.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(name.getSourceFile());
+  return others.length > 0 && others.every(({ parent }) => isCallOf(parent, "useQueries"));
+}
+
+/**
+ * Whether the object around position `at` is proven to reach `useQueries`: it is written inside the call, or
+ * inside a variable (through `useMemo` or not) that goes only there.
+ */
+function reachesUseQueries(source: string, at: number): boolean {
+  const file = ts.createSourceFile("source.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const innermost = (node: ts.Node): ts.Node => {
+    const child = ts.forEachChild(node, (one) => (one.getStart() <= at && at < one.end ? one : undefined));
+    return child ? innermost(child) : node;
+  };
+  let node = innermost(file);
+  while (!ts.isObjectLiteralExpression(node) && node.parent) node = node.parent;
+  for (node = node.parent; node; node = node.parent) {
+    if (isCallOf(node, "useQueries")) return true;
+    if (ts.isVariableDeclaration(node)) return goesOnlyToUseQueries(node.name);
+    const takenOut = ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
+    if (takenOut || (ts.isCallExpression(node) && !isCallOf(node, "useMemo"))) return false;
+  }
+  return false;
+}
+
+function hookKind(source: string, at: number): HookKind | null {
+  const before = source.slice(Math.max(0, at - 40), at);
+  const hook = HOOK_BEFORE.exec(before)?.[1];
+  if (hook) return hook === "useMutation" ? "mutation" : "query";
+  return QUERY_OBJECT_BEFORE.test(before) && reachesUseQueries(source, at) ? "query" : null;
+}
 
 /**
  * Every `api.<module>.<function>` reference in `source`, dotted or bracketed, with
@@ -67,11 +111,9 @@ function apiReferences(source: string): ApiReference[] {
     const before = source.slice(Math.max(0, match.index - 40), match.index);
     // `typeof api.x.y` only names a return type; the function is still checked where a hook calls it.
     if (/\btypeof\s*$/.test(before)) continue;
-    const given = HOOK_BEFORE.exec(before);
-    const hook = given?.[1] ?? given?.[2];
     found.push({
       path: `${segments.slice(0, -1).join("/")}:${segments[segments.length - 1]}`,
-      hook: hook === undefined ? null : hook === "useMutation" ? "mutation" : "query",
+      hook: hookKind(source, match.index),
     });
   }
   return found;
@@ -186,6 +228,20 @@ describe("SCRUM-724 mount: every backend function the mounted money UI calls exi
       { path: "collections:summary", hook: "query" },
       { path: "nested/dir:fn", hook: null },
     ]);
+  });
+
+  test.each<[string, HookKind | null, string]>([
+    ["written inside the call", "query", `useQueries({ one: { query: api.collections.summary, args } })`],
+    ["in the variable that the call gets", "query",
+      `const queries = useMemo((): RequestForQueries => (off ? {} : { one: { query: api.collections.summary, args } }), [off]); useQueries(queries);`],
+    ["stored, and used nowhere", null, `const one = { query: api.collections.summary };`],
+    ["stored, and taken out for a mutation", null, `const one = { query: api.collections.summary }; useMutation(one.query);`],
+    ["in a variable that also goes elsewhere", null,
+      `const queries = { one: { query: api.collections.summary } }; useQueries(queries); useMutation(queries.one.query);`],
+    ["taken out on the spot, beside a call of the hook", null,
+      `const queries = {}; useQueries(queries); useMutation({ query: api.collections.summary }.query);`],
+  ])("a query object counts only when it reaches useQueries: %s", (_, hook, source) => {
+    expect(apiReferences(source)).toEqual([{ path: "collections:summary", hook }]);
   });
 
   test("every reference is passed straight to a Convex hook, so its kind can be checked", () => {
