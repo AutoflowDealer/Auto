@@ -141,19 +141,57 @@ describe("the dealership's own currency", () => {
     expect(words(dialog())).toContain("1.234 USD");
   });
 
-  test("a role that reads neither still records, as before: no currency is named and nothing is quoted", async () => {
-    server.permissions = without(NO_SETTINGS, "view:finance");
-    await record();
-    fillAmount("12,345");
-    expect(line()).toBe(OFF);
-    press(dialog(), "Record it");
-    await waitFor(() => expect(alerts()).toEqual([EITHER_WAY]));
-    fill("How much?", "1.23");
-    expect(line()).toBe(OFF);
-    press(dialog(), "Record it");
-    await windowGone();
-    expect(amounts()).toEqual([1.23]);
-    expect(toast.error).not.toHaveBeenCalled();
+  describe("when neither read is open to this person", () => {
+    const TWO = "The dealership's currency could not be read, so an amount typed here takes at most two decimals.";
+    beforeEach(() => {
+      server.permissions = without(NO_SETTINGS, "view:finance");
+    });
+
+    test("a third decimal is refused, because the server could round it away, and nothing is sent", async () => {
+      await record();
+      fillAmount("1.234");
+      expect(line()).toBe(TWO);
+      press(dialog(), "Record it");
+      await waitFor(() => expect(alerts()).toEqual([TWO]));
+      expect(server.sent).toEqual([]);
+    });
+
+    test("two decimals are sent, no currency is named and nothing is quoted", async () => {
+      await record();
+      fillAmount("12,345");
+      press(dialog(), "Record it");
+      await waitFor(() => expect(alerts()).toEqual([EITHER_WAY]));
+      fill("How much?", "1.23");
+      expect(line()).toBe(TWO);
+      press(dialog(), "Record it");
+      await windowGone();
+      expect(amounts()).toEqual([1.23]);
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    test("a stored amount that nobody touched goes back as it is, and a finer one typed over it does not", async () => {
+      server.pages = [[{ ...POWER, amount: 1.234, taxAmount: 0.123 }]];
+      openPage();
+      await settled();
+      await openWindow(openRow("Electricity"), "Edit");
+      fill("How much?", "1.235");
+      fill("Tax included in it", "0.124");
+      press(dialog(), "Save");
+      await waitFor(() => expect(alerts()).toEqual([TWO, TWO]));
+      expect(server.sent).toEqual([]);
+      fill("How much?", "1.234");
+      fill("Tax included in it", "0.123");
+      press(dialog(), "Save");
+      await windowGone();
+
+      // The window that only asks how it was paid has no amount to type.
+      await openWindow(openRow("Electricity"), "Pay it");
+      pick("Cash box");
+      expect(line()).toBe(OFF);
+      press(dialog(), "Record the payment");
+      await windowGone();
+      expect(server.sent.map(({ args }) => [args.status, args.amount, args.taxAmount])).toEqual([["PENDING", 1.234, 0.123], ["PAID", 1.234, 0.123]]);
+    });
   });
 });
 

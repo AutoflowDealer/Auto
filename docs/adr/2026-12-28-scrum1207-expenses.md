@@ -18,7 +18,7 @@ shown in English to an Arabic reader.
 3. "Nothing is waiting", "no expenses" and a count without "at least" are said only when the list was read to its end.
    Loading, read in part, failed and empty are four different sentences.
 4. Recording, editing, paying, deleting and reversing send the arguments they sent before. Two edits are not sent, and the
-   window says why: one that pays an amount finer than its currency (see below), and one that takes an expense paid from a bank
+   window says why: one that pays an amount finer than its known currency (see below), and one that takes an expense paid from a bank
    back to not paid. The old form sent the second without its bank, and the server refuses each of those, as it did before
    (`convex/utils/expenses/expenseUpdatePlan.ts:93`). The server's test of it goes with SCRUM-1296.
    A second try after a lost answer keeps its command identity and must carry the same details.
@@ -60,11 +60,16 @@ The server decides every action again. The page only leaves out buttons that can
   The old form sent it. Tests: "is not paid until it is corrected, and the payment window opens where that is done" and "an edit does
   not change it to paid while its amount is that fine" (and its tax). An edit that leaves it not paid, or already paid, is sent as before.
 - **The currency is the dealership's own, never one that stands in.** The page and its windows take it from the settings, or, for a
-  reader without `view:settings`, from `getManualJournalOrgCurrency`, which needs `view:finance` (`useExpenseMoney.ts`). Until it is
-  read, and when that fails, amounts are shown without a currency and as stored, the window says so, quotes nothing and sends
-  nothing. The page used to write JOD meanwhile and count its three decimals. A role with neither permission, which no built-in role
-  that may record an expense is, records as before: no currency is named and nothing is quoted. Tests: "the dealership's own currency"
-  in `ExpenseAmounts.test.tsx`.
+  reader without `view:settings`, from `getManualJournalOrgCurrency`, which needs `view:finance` (`useExpenseMoney.ts`). Until one of
+  them is read, and when the second fails, amounts are shown without a currency and as stored, and Record, Edit and Pay say so, quote
+  nothing and send nothing. Delete and Undo go on, because they send ids and a reason and no amount. When the read of the
+  settings itself fails, the whole page gives way to the error screen, as it did before. The page used to write JOD meanwhile and
+  count its three decimals. Tests: "the dealership's own currency" in `ExpenseAmounts.test.tsx`.
+- **When the currency cannot be read, a typed amount takes at most two decimals.** That is a reader for whom neither read is open; no
+  built-in role that may record an expense is one. No currency is named and nothing is quoted. The server takes any number of
+  decimals and books the currency's own, so 1.234 would become 1.23 where the currency has two. The old form's box stepped by 0.01 and
+  took no third decimal either. The window says this under its questions and beside the amount. A stored amount that nobody touched
+  goes back as it is, and is paid as it is, as before. Tests: "when neither read is open to this person" in the same file.
 - **An expense paid from a bank does not go back to not paid here.** The server refuses it. The window says that, and that nothing was
   changed, and sends nothing.
 - **"It was already sent to the books".** The server gives one refusal for an expense that is written in the books and for one that

@@ -881,6 +881,7 @@
         "components/tasks/TaskFields.tsx",
         "components/tasks/WorkDialog.tsx",
         "convex/expenses.ts",
+        "convex/manualJournalCurrency.ts",
         "convex/memberships.ts",
         "convex/orgSettings.ts",
         "convex/organizations.ts",

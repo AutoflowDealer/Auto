@@ -104,26 +104,33 @@ const EITHER_WAY = /^[\d٠-٩۰-۹]{1,3}[,٬][\d٠-٩۰-۹]{3}$/;
 
 type NumberProblem = "EMPTY" | "WRONG" | "TOO_PRECISE" | "UNCLEAR";
 /** The number in `text`, at `scale` decimals. Text nobody changed gives back the stored number as it is. */
-function readNumber(text: string, scale: number, stored?: number): { value: number } | { problem: NumberProblem } {
+function readNumber(text: string, scale: number, stored?: number, commaIsClear = true): { value: number } | { problem: NumberProblem } {
   if (stored !== undefined && text === String(stored)) return { value: stored };
   const plain = text.trim();
   // Neither reading is guessed at: the other one would be a thousand times off.
-  if (scale === 3 && EITHER_WAY.test(plain)) return { problem: "UNCLEAR" };
+  if (!commaIsClear && EITHER_WAY.test(plain)) return { problem: "UNCLEAR" };
   const read = parseMajorToMinor(GROUPED.test(plain) ? plain.replace(/[,٬]/g, "") : plain, scale);
   if (read.ok) return { value: read.minor / 10 ** scale };
   return { problem: read.problem === "EMPTY" || read.problem === "TOO_PRECISE" ? read.problem : "WRONG" };
 }
 
-/**
- * The dealership's currency, or null for someone who may not see it. A typed number is then read at three decimals, the
- * most any supported currency has: a comma that could mean two amounts is refused, and nothing typed is cut.
- */
+/** The dealership's currency, or null when this person cannot read it. */
 type Currency = string | null;
-const scaleOf = (currency: Currency) => (currency === null ? 3 : moneyDisplayScale(currency));
+/** The most decimals that any supported currency has. */
+const MOST_SCALE = 3;
+/** How many decimals the dealership's currency can have: the most of any, while it is not known which one it is. */
+const scaleOf = (currency: Currency) => (currency === null ? MOST_SCALE : moneyDisplayScale(currency));
+/**
+ * How many decimals a typed amount may have. Two when the currency cannot be read: the server would round a third one
+ * away in a currency of two. The old form took no more than two in any currency.
+ */
+const typedScale = (currency: Currency) => (currency === null ? 2 : moneyDisplayScale(currency));
+const readMoney = (text: string, currency: Currency, stored?: number) =>
+  readNumber(text, typedScale(currency), stored, scaleOf(currency) < MOST_SCALE);
 
 /** The amount as typed so far, or null while it is not one: for the line that says what will happen. */
 export function amountSoFar(draft: ExpenseDraft, currency: Currency, stored?: number): number | null {
-  const read = readNumber(draft.amount, scaleOf(currency), stored);
+  const read = readMoney(draft.amount, currency, stored);
   return "value" in read && read.value > 0 ? read.value : null;
 }
 
@@ -148,8 +155,11 @@ export function amountInFull(amount: number, currency: Currency): string {
   return amount.toLocaleString("en-US", { numberingSystem: "latn", minimumFractionDigits: scale, maximumFractionDigits: scale });
 }
 
-/** What is said the same way about every number. Anything else is said by the field itself. */
-const NUMBER_WORDS: Partial<Record<NumberProblem, Word>> = { TOO_PRECISE: "SpendNeedFewerDigits", UNCLEAR: "SpendNeedClear" };
+/** What is said the same way about every amount. Anything else is said by the field itself. */
+const numberWords = (currency: Currency): Partial<Record<NumberProblem, Word>> => ({
+  TOO_PRECISE: currency === null ? "SpendTwoDecimals" : "SpendNeedFewerDigits",
+  UNCLEAR: "SpendNeedClear",
+});
 const MAX_TITLE = 100;
 const MAX_NOTES = 1000;
 const MAX_MONTHS = 600;
@@ -164,17 +174,17 @@ export function readDraft(
   }>,
 ): { values: ExpenseFormValues } | { mistakes: ExpenseMistakes } {
   const mistakes: ExpenseMistakes = {};
-  const scale = scaleOf(currency);
+  const saidOf = numberWords(currency);
   if (!draft.title.trim()) mistakes.title = "SpendNeedWhat";
   else if (draft.title.length > MAX_TITLE) mistakes.title = "SpendNeedShorter";
 
-  const amount = readNumber(draft.amount, scale, stored?.amount);
-  if ("problem" in amount) mistakes.amount = NUMBER_WORDS[amount.problem] ?? "SpendNeedAmount";
+  const amount = readMoney(draft.amount, currency, stored?.amount);
+  if ("problem" in amount) mistakes.amount = saidOf[amount.problem] ?? "SpendNeedAmount";
   else if (amount.value <= 0) mistakes.amount = "SpendNeedAmount";
 
   // What the supplier bears carries no tax and is not spread over months.
-  const tax = supplierBears || !draft.tax.trim() ? { value: 0 } : readNumber(draft.tax, scale, stored?.taxAmount);
-  if ("problem" in tax) mistakes.tax = NUMBER_WORDS[tax.problem] ?? "SpendNeedTax";
+  const tax = supplierBears || !draft.tax.trim() ? { value: 0 } : readMoney(draft.tax, currency, stored?.taxAmount);
+  if ("problem" in tax) mistakes.tax = saidOf[tax.problem] ?? "SpendNeedTax";
   else if ("value" in amount && tax.value > amount.value) mistakes.tax = "SpendNeedTaxLess";
 
   // Only a stored number can be this fine: one that is typed is read at the scale of the currency. The payment is booked

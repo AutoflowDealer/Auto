@@ -213,6 +213,11 @@ const expensesPageMessages = defineBilingualMessages({
     "Your role does not show the dealership's currency, so the amount stands here without it.",
     "صلاحيتك ما بتبيّن عملة المعرض، فالمبلغ مكتوب هون بدونها.",
   ],
+  // The same where an amount can be typed, and beside an amount with more decimals than that
+  SpendTwoDecimals: [
+    "The dealership's currency could not be read, so an amount typed here takes at most two decimals.",
+    "ما قدرنا نقرأ عملة المعرض، فالمبلغ اللي بتكتبه هون بياخد منزلتين عشريتين بالكثير.",
+  ],
 
   // What is missing, beside its field
   SpendNeedWhat: ["Write what it was for.", "اكتب شو المصروف."],

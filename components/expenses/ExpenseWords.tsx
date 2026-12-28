@@ -31,15 +31,18 @@ export function About({ title, amount, car }: Readonly<{ title: string; amount: 
 export const CURRENCY_UNKNOWN = { loading: "SpendCurrencyReading", failed: "SpendCurrencyFailed", off: "SpendCurrencyOff" } as const;
 
 /** The line under the questions: what the button will do, or why that is not said. */
-export function WhatWillHappen({ money, draft, expense, paid, supplierBears }: Readonly<{
+export function WhatWillHappen({ money, draft, expense, paid, supplierBears, asksAmount }: Readonly<{
   money: ReturnType<typeof useExpenseMoney>;
   draft: ExpenseDraft;
   expense: Expense;
   paid: boolean;
   supplierBears: boolean;
+  /** Whether the window has a box for the amount. */
+  asksAmount: boolean;
 }>) {
   const { t } = useLanguage();
   const said = () => {
+    if (money.state === "off" && asksAmount) return t("SpendTwoDecimals");
     if (money.state !== "ready") return t(CURRENCY_UNKNOWN[money.state]);
     const amount = amountSoFar(draft, money.code, expense?.amount);
     if (paid || amount === null || draft.source === null) return null;

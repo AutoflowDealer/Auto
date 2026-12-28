@@ -365,7 +365,7 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
           />
         </>
       )}
-      <WhatWillHappen money={money} draft={draft} expense={expense} paid={paid} supplierBears={supplierBears} />
+      <WhatWillHappen money={money} draft={draft} expense={expense} paid={paid} supplierBears={supplierBears} asksAmount={!short} />
     </WorkDialog>
   );
 }

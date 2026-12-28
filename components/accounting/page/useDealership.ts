@@ -23,8 +23,3 @@ export function useDealership(): Dealership {
   }
   return { reading: false, currency: settings?.currency || "JOD", timeZone: resolveOrgTimeZone(settings?.timezone) };
 }
-
-/** The zone that hours are written in: the dealership's, or that of the person's own device when they may not read it. */
-export function zoneShown({ timeZone }: Dealership): string {
-  return timeZone ?? resolveOrgTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
-}

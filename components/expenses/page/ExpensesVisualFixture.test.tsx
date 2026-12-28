@@ -188,7 +188,11 @@ const STATES: Record<string, { set?: () => void; then?: () => unknown }> = {
     server.permissions = without(SENIOR, "view:settings");
     server.answers[CURRENCY] = new Error("synthetic");
   }, then: fillIn },
-  "currency-not-shown": { set: () => (server.permissions = without(SENIOR, "view:settings", "view:finance")), then: fillIn },
+  "currency-not-shown": { set: () => (server.permissions = without(SENIOR, "view:settings", "view:finance")), then: async () => {
+    await fillIn();
+    press(window_(), "SpendRecordOk");
+    await within(window_()).findByRole("alert");
+  } },
   "edit-paid": { then: () => act("rent", "SpendEdit") },
   "edit-unpaid": { then: () => act("towing", "SpendEdit") },
   pay: { then: async () => {
