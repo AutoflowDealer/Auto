@@ -136,7 +136,7 @@ export function CostBackDialog({ orgId, opened, live, said, unheard, onUnheard, 
     setWrong(null);
     setSending(true);
     try {
-      await recordReceipt(receipt.args);
+      await recordReceipt({ ...receipt.args, idempotencyKey: receipt.args.idempotencyKey });
       onUnheard(undefined);
       toast.success(t("OrdBackDone"));
       return true;
