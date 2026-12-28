@@ -3,20 +3,12 @@
  * docs/adr/2026-12-25-scrum1207-dues-page.md: every figure is one a read returned, a part of a figure says "at least",
  * and nothing is said to be zero or on time before the read behind it answered in full.
  */
-import { counted, dayAndMonth, type Wording } from "@/components/dashboard/showroom/wording";
+import { counted } from "@/components/dashboard/showroom/wording";
 import type { Id } from "@/convex/_generated/dataModel";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { formatMoneyAmount, formatMoneyDisplay } from "@/lib/moneyDisplay";
-import { dueDayKey, orgDayCalendarKeyRange } from "@/lib/orgBusinessDay";
-import type { DuesRead, Owing, Today, Totals } from "./useDuesReads";
-
-/** The reader's language, the currency of the figures ("" until it is known), and which day it is. */
-export type Said = Wording & Readonly<{ currency: string; today: Today }>;
-
-/** A figure as it reads inside a sentence of either direction. */
-export const money = ({ currency, locale }: Said, amount: number) =>
-  `\u2068${currency ? formatMoneyDisplay(amount, currency, locale) : formatMoneyAmount(amount, "", 3)}\u2069`;
-export const atLeast = (said: Said, amount: number) => interpolate(said.t("BooksAtLeast"), { amount: money(said, amount) });
+import { dueDayKey } from "@/lib/orgBusinessDay";
+import { DAY_MS, dayText, money, todayKey, type Said } from "../page/said";
+import type { DuesRead, Owing, Totals } from "./useDuesReads";
 
 /** What is left on a debt now: the figure, and its words. */
 export type Left = Readonly<{ amount: number; words: string }>;
@@ -88,22 +80,6 @@ export type Show = "all" | "late" | "next";
 /** Late people first, each group in the server's order. */
 export const groupOf = (person: Person): Exclude<Show, "all"> => (person.late > 0 ? "late" : "next");
 
-/** Letters that people write in more than one way are the same letter to a search: أ and ا, ة and ه, é and e. */
-const plain = (text: string) =>
-  text
-    .normalize("NFKD")
-    .replaceAll("\u0640", "")
-    .replace(/([\p{Script=Latin}\p{Script=Arabic}])\p{M}+/gu, "$1")
-    .replaceAll("ة", "ه")
-    .replaceAll("ى", "ي")
-    .toLowerCase();
-/** Every word that was typed is somewhere in the name. */
-export function isNamed(name: string, typed: string): boolean {
-  const own = plain(name);
-  return plain(typed).split(/\s+/).every((word) => own.includes(word));
-}
-
-const DAY_MS = 86_400_000;
 export type When = Readonly<{ words: string; day?: string; late: boolean }>;
 
 /**
@@ -111,9 +87,8 @@ export type When = Readonly<{ words: string; day?: string; late: boolean }>;
  * does not agree with that word: someone who may not read the dealership's time zone has only their own device's day.
  */
 export function whenDue(said: Said, { dueDate, late }: { dueDate: number; late?: boolean }): When {
-  const { asOf, timeZone } = said.today;
-  const due = dueDayKey(dueDate, timeZone);
-  const days = Math.round((due - orgDayCalendarKeyRange(timeZone, asOf).start) / DAY_MS);
+  const due = dueDayKey(dueDate, said.today.timeZone);
+  const days = Math.round((due - todayKey(said.today)) / DAY_MS);
   const day = dayText(said, due);
   if (late)
     return {
@@ -123,14 +98,6 @@ export function whenDue(said: Said, { dueDate, late }: { dueDate: number; late?:
     };
   if (late === false && days === 0) return { words: said.t("DuesToday"), late: false };
   return { words: interpolate(said.t("DuesDay"), { day }), late: false };
-}
-
-/** The day itself, with its year when that is not this one. `key` is a calendar day kept as midnight UTC. */
-function dayText({ locale, today: { asOf, timeZone } }: Said, key: number): string {
-  const year = new Date(key).getUTCFullYear();
-  const thisYear = new Date(orgDayCalendarKeyRange(timeZone, asOf).start).getUTCFullYear();
-  const day = dayAndMonth(locale, key, "UTC", "long");
-  return `\u2068${year === thisYear ? day : `${day} ${year}`}\u2069`;
 }
 
 /** One debt that can be acted on, as the windows need it. An invoice is not one: it is paid from its deal. */

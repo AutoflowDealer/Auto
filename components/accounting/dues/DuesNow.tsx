@@ -2,7 +2,8 @@ import { StatusPanel } from "@/components/page-kit/StatusPanel";
 import { mainButton, outlineButton, panel, skeletonBar } from "@/components/page-kit/styles";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
-import type { DuesView, Person, Said } from "./duesView";
+import type { Said } from "../page/said";
+import type { DuesView, Person } from "./duesView";
 import { personName } from "./PersonRow";
 import type { Owing } from "./useDuesReads";
 

@@ -43,6 +43,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("./CollectionsTab", () => ({ CollectionsTab: ({ tab }: { tab?: string }) => <p>collections {tab ?? "first tab"}</p> }));
 vi.mock("./dues/DuesPage", () => ({ DuesPage: () => <p>the dues page</p> }));
+vi.mock("./cheques/ChequesPage", () => ({ ChequesPage: () => <p>the cheques page</p> }));
 vi.mock("./ClaimsTab", () => ({ ClaimsTab: () => <p>claims</p> }));
 vi.mock("./cash/CashPage", () => ({ CashPage: () => <p>the cash page</p> }));
 vi.mock("./drawer/DrawerPage", () => ({ DrawerPage: () => <p>the drawer page</p> }));
@@ -57,7 +58,6 @@ vi.mock("./PartnerEquityTab", () => ({ PartnerEquityTab: () => <p>partners</p> }
 
 /** Typed out, so a part that moves to another screen fails. */
 const PARTS = [
-  ["cheques", "collections cheques"],
   ["finance-dues", "claims"],
   ["close", "setup close"],
   ["setup", "setup settings"],
@@ -67,7 +67,7 @@ const PARTS = [
   ["partners", "partners"],
 ] as const;
 /** Redesigned pages. Each has a frame, a way back, a title and the mark of its own: its own test checks them. */
-const OWN_PAGES = ["dues", "cash", "drawer", "journal", "manual"];
+const OWN_PAGES = ["dues", "cheques", "cash", "drawer", "journal", "manual"];
 /** Reached from the page of cash and banks, and back to it. */
 const FROM_CASH = [["match", "matching"]] as const;
 /** Reached from the page of money owed to us, and back to it. The tabs of the old Collections screen. */

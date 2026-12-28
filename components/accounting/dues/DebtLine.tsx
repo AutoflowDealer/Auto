@@ -3,11 +3,9 @@ import Link from "next/link";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { outlineButton } from "@/components/page-kit/styles";
 import { cn } from "@/lib/utils";
-import { money, type Debt, type DebtAct, type OnAct, type Said, type When } from "./duesView";
-
-/** A quiet button or link beside the outlined one. */
-export const quietAction =
-  "inline-flex min-h-11 items-center rounded-lg px-1 font-semibold underline decoration-(--show-pill-hover)/40 underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-(--show-accent-text)";
+import { quietAction } from "../page/parts";
+import { money, type Said } from "../page/said";
+import type { Debt, DebtAct, OnAct, When } from "./duesView";
 
 /** Around <DebtLine>s. Its lines keep the same columns, so one with a button makes room for buttons in all of them. */
 export function DebtList({ children }: Readonly<{ children: ReactNode }>) {

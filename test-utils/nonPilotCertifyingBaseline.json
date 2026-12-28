@@ -1,7 +1,6 @@
 {
   "note": "SCRUM-810: legacy suites that replace pilot configuration through a mock, opening or closing a door. They are NON-PILOT-CERTIFYING and cannot satisfy SCRUM-760 G2/G3/G7. Round 2 widened the detector (import() form, .ts/.js suffix, backticks, computed specifiers, mocks of any module that declares or re-exports a switch) and added convex/dealCommissionsPilot.test.ts, the one suite it newly found. Its mock closes the commission-lines door. After that one-time widening this list may only shrink: add the header NON-PILOT-CERTIFYING to a suite you touch, or make it pilot certifying, and remove it here.",
   "files": [
-    "components/accounting/CollectionsTabFcCheque.test.tsx",
     "components/accounting/CollectionsTabLegacyRefund.test.tsx",
     "components/applications/cockpit/DealCockpitView.test.tsx",
     "components/applications/cockpit/DealCustodyPanel.test.tsx",

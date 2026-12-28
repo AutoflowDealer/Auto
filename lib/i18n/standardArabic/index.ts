@@ -2,6 +2,7 @@ import { customersAr } from "../domains/customers";
 import { reportsAr } from "../domains/reports";
 import { salesRecordsAr } from "../domains/sales/salesRecords";
 import { accountingCashStandard } from "./accountingCash";
+import { accountingChequesStandard } from "./accountingCheques";
 import { accountingDrawerStandard } from "./accountingDrawer";
 import { accountingDuesStandard } from "./accountingDues";
 import { accountingFrontStandard } from "./accountingFront";
@@ -39,6 +40,7 @@ import { salesOperationsStandard } from "./sales/salesOperations";
 import { salesQuotationsStandard } from "./sales/salesQuotations";
 import { salesRecordsStandard } from "./sales/salesRecords";
 import { saleWizardStandard } from "./sales/saleWizard";
+import { settlementErrorsStandard } from "./sales/settlementErrors";
 import { searchStandard } from "./search";
 import { settingsStandard } from "./settings";
 import { settingsAccountStandard } from "./settingsAccount";
@@ -79,6 +81,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...customersStandard,
   ...leadsStandard,
   // domains/sales.ts
+  ...settlementErrorsStandard,
   ...salesRecordsStandard,
   ...approvalStandard,
   ...salesOperationsStandard,
@@ -113,6 +116,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...supplierPagesStandard,
   ...accountingFrontStandard,
   ...accountingDuesStandard,
+  ...accountingChequesStandard,
   ...accountingCashStandard,
   ...accountingDrawerStandard,
   ...accountingJournalStandard,
@@ -151,6 +155,9 @@ export const standardArabic: Readonly<Record<string, string>> = {
   BooksWaiting_many: "{n} طلبًا ينتظر قرارك",
   CarDepositsHere_many: "{n} عربونًا لدينا",
   CarExpenseCount_many: "{n} مصروفًا",
+  ChequesBack_many: "{n} شيكًا رجع من البنك",
+  ChequesHeld_many: "معك {n} شيكًا.",
+  ChequesPassed_many: "مضى على موعده {n} يومًا",
   CrewPeople_many: "{n} شخصًا",
   CrewRoleGone_many: "حُذف دور [{n} شخصًا].",
   DuesLateDays_many: "متأخرة {n} يومًا",

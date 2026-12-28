@@ -8,22 +8,6 @@ import { Badge } from "@/components/ui/badge";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { collectionLabel, statusBadgeClass } from "./collectionLabels";
 
-/**
- * "Drawer: {name}" with the drawer name isolated. A finance company's name is
- * free text (Latin in an Arabic screen, "Co." or "(Jordan)" endings): unisolated,
- * its trailing punctuation reorders against the surrounding direction.
- */
-export function DrawerLine({ template, name }: { template: string; name: string }) {
-  const [before, after = ""] = template.split("{name}");
-  return (
-    <>
-      {before}
-      <bdi>{name}</bdi>
-      {after}
-    </>
-  );
-}
-
 export function Metric({ icon: Icon, label, value, tone, incomplete, net, uncertain }: { icon: React.ComponentType<{ className?: string }>; label: string; value: string; tone?: "success" | "danger"; incomplete?: boolean; net?: boolean; uncertain?: boolean }) {
   const { t } = useLanguage();
   const color = tone === "success" ? "text-emerald-600 dark:text-emerald-400" : tone === "danger" ? "text-rose-600 dark:text-rose-400" : "text-foreground";

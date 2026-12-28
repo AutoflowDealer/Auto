@@ -6,7 +6,6 @@ import { ClosedRow, ClosedRows } from "@/components/page-kit/ClosedRow";
 import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
 import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
 import { outlineButton } from "@/components/page-kit/styles";
-import { useReturnFocus } from "@/components/page-kit/useReturnFocus";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -21,14 +20,16 @@ import { InstallmentCalendar } from "../collections/InstallmentCalendar";
 import { KeyedApprovalRequestDialog } from "../collections/ApprovalRequestDialog";
 import { PaymentDialog } from "../collections/PaymentDialog";
 import { ReceivableDialog } from "../collections/ReceivableDialog";
+import { BackToAccounting, openRow, quietAction } from "../page/parts";
+import { currencyFor, money, type Said, type Today } from "../page/said";
+import { useOpenWindow } from "../page/useOpenWindow";
 import { useAsOf } from "../useAsOf";
-import { quietAction } from "./DebtLine";
 import { DuesNow } from "./DuesNow";
-import { duesView, money, type Debt, type DebtAct, type Left, type OnAct, type Person, type Said } from "./duesView";
-import { openRow, People, type Choice } from "./People";
+import { duesView, type Debt, type DebtAct, type Left, type OnAct, type Person } from "./duesView";
+import { People, type Choice } from "./People";
 import type { PersonShared } from "./PersonRow";
 import { RecordedDebts, type Watched } from "./RecordedDebts";
-import { useDuesTotals, type Today } from "./useDuesReads";
+import { useDuesTotals } from "./useDuesReads";
 import { WatchDebt } from "./WatchDebt";
 
 type OrgId = Id<"organizations">;
@@ -130,15 +131,9 @@ function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
   const records = hasPermission(PERMISSIONS.MANAGE_FINANCE);
   const seesCustomers = hasPermission(PERMISSIONS.VIEW_CUSTOMERS);
   const today: Today = { asOf: useAsOf(), timeZone: resolveOrgTimeZone(settings?.timezone) };
-  // The code the server counts in, never the symbol: the number of decimals follows from the code. A dealership without
-  // stored settings counts in JOD (`getOrgCurrency`). Whoever may not read the settings gets the amount without one.
-  const unset = settings === null && hasPermission(PERMISSIONS.VIEW_SETTINGS);
-  const currency = settings || unset ? settings?.currency || "JOD" : "";
+  const currency = currencyFor(settings, hasPermission(PERMISSIONS.VIEW_SETTINGS));
   const said: Said = { t, locale: locale === "ar" ? "ar" : "en", currency, today };
-  const [opened, setOpened] = useState<Opened | null>(null);
-  /** The window open now, for a save that began under an earlier one. */
-  const openNow = useRef<Opened | null>(null);
-  const focus = useReturnFocus();
+  const window = useOpenWindow<Opened>();
 
   /** What is left now on the debt of the open window. `undefined`: not heard yet. `null`: it is not there any more. */
   const present = useRef<Left | null | undefined>(undefined);
@@ -147,38 +142,27 @@ function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
   };
 
   function open(next: Opened) {
-    focus.onOpenAutoFocus();
     present.current = undefined;
-    openNow.current = next;
-    setOpened(next);
+    window.open(next);
   }
   /**
    * Asked at the moment of pressing. A new amount is said once and the window takes it over, so the next press sends.
    * A refund is about money that was paid, not about what is left.
    */
   function movedSince(): string | null {
-    const window = openNow.current;
-    if (!window || window.act === "new" || window.act === "refund") return null;
-    const { debt } = window;
+    const asked = window.current();
+    if (!asked || asked.act === "new" || asked.act === "refund") return null;
+    const { debt } = asked;
     const now = present.current;
     if (now === undefined || now?.amount === debt.outstandingAmount) return null;
     if (now === null) return t("DuesMovedGone");
     if (now.amount <= 0) return t("DuesMovedSettled");
-    const fresh = { ...window, debt: { ...debt, outstandingAmount: now.amount } };
-    openNow.current = fresh;
-    setOpened(fresh);
+    window.replace({ ...asked, debt: { ...debt, outstandingAmount: now.amount } });
     return interpolate(t("DuesMovedAmount"), { amount: now.words });
-  }
-  function close(window: Opened | null) {
-    if (window !== openNow.current) return;
-    openNow.current = null;
-    // The keyboard goes back once the window is gone: until then the window holds it.
-    flushSync(() => setOpened(null));
-    focus.onCloseAutoFocus(new Event("close"));
   }
   const actOnPersons: OnAct = (act, debt) => open({ act, debt, from: "person" });
   const actOnRecorded: OnAct = (act, debt) => open({ act, debt, from: "recorded" });
-  const watching = opened && opened.act !== "new" ? opened : null;
+  const watching = window.opened && window.opened.act !== "new" ? window.opened : null;
   const recorded = {
     orgId,
     said,
@@ -189,14 +173,7 @@ function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
   return (
     <PageFrame className="space-y-7 pb-10">
       <div className="space-y-2">
-        <Link
-          prefetch={false}
-          href={accountingHref(orgId)}
-          className="-my-2 inline-flex min-h-11 items-center gap-2 rounded-lg font-bold text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
-        >
-          <span aria-hidden>{locale === "ar" ? "→" : "←"}</span>
-          {t("BooksBack")}
-        </Link>
+        <BackToAccounting orgId={orgId} said={said} />
         <PageHead
           title={t("DuesTitle")}
           note={t("DuesNote")}
@@ -250,7 +227,7 @@ function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
         <MorePages orgId={orgId} seesRequests={mayOpenRequests(permissions)} said={said} />
       </div>
       {watching?.from === "person" && <WatchDebt key={watching.debt._id} orgId={orgId} debt={watching.debt} said={said} onNow={onNow} />}
-      {records && <DuesWindows opened={opened} movedSince={movedSince} onClose={close} />}
+      {records && <DuesWindows opened={window.opened} movedSince={movedSince} onClose={window.close} />}
     </PageFrame>
   );
 }

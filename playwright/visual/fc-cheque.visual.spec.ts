@@ -11,7 +11,7 @@ import { captureWithDiagnostics } from "./browserCaptureDiagnostics";
  * EN and AR x light and dark x 390px and 1280px, for
  *   - the FcChequePanel in every state (unattested, unattested read-only,
  *     attested/correctable, re-registrable) and its two dialogs,
- *   - the Collections cheques table with FC rows beside an ordinary row,
+ *   - the cheques page with FC rows beside an ordinary row,
  *   - the SaleDialog on a financed sale (Cancel withheld, deal link) and on a
  *     cash sale (Cancel still offered).
  *
@@ -54,7 +54,7 @@ const SCENARIOS = [
   "panel-none",
   "attest-dialog",
   "correct-dialog",
-  "collections",
+  "cheques",
   "saledialog-financed",
   "saledialog-cash",
   // SCRUM-239
@@ -208,12 +208,7 @@ for (const scenario of SCENARIOS) {
                 .map((el) => `${el.tagName}.${String(el.className).slice(0, 60)}`);
               return { mainScroll: main.scrollWidth - main.clientWidth, docScroll: document.documentElement.scrollWidth - vw, wide };
             });
-            // The Collections page's own seven-tab strip is wider than a phone
-            // (present on origin/main, untouched by SCRUM-447): it is reported, not
-            // asserted, so it cannot mask what THIS change adds. The cheques table
-            // sits in its own `overflow-x-auto` wrapper and is judged by screenshot.
-            if (scenario === "collections") console.log(`PAGE-SCROLL collections ${locale} ${theme} ${viewport.name}: ${overflow.mainScroll}`);
-            else expect(overflow.mainScroll, `main scrolls sideways ${JSON.stringify(overflow)}`).toBeLessThanOrEqual(0);
+            expect(overflow.mainScroll, `main scrolls sideways ${JSON.stringify(overflow)}`).toBeLessThanOrEqual(0);
             if (MODALS.has(scenario)) {
               expect(overflow.wide, `modal paints outside the viewport ${JSON.stringify(overflow)}`).toEqual([]);
             }
