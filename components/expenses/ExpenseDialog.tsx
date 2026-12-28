@@ -1,740 +1,395 @@
 "use client";
-
-import { useState, useEffect, useRef } from "react";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
-import { useQuery, useMutation, usePaginatedQuery } from "convex/react";
-import { api } from "@/convex/_generated/api";
-import { Doc, Id } from "@/convex/_generated/dataModel";
-import { useOrg } from "@/components/providers/OrgProvider";
+import { useRef, useState, type ReactNode } from "react";
+import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
+import { NON_PREPAID_EXPENSE_CATEGORIES } from "@autoflow/shared";
+import { NoteField, SelectField, TextField, type Match } from "@/components/tasks/TaskFields";
+import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
+import { useOrg } from "@/components/providers/OrgProvider";
 import { toast } from "@/components/ui/sonner";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@/components/ui/dialog";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { SearchableSelect } from "@/components/ui/searchable-select";
-import { Checkbox } from "@/components/ui/checkbox";
-import { PaymentMethodSelect, type PaymentMethod } from "@/components/payments/PaymentMethodSelect";
-import { CostBearerSelect } from "@/components/expenses/CostBearerSelect";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
-import { getLocalizedErrorMessage, isConvexError } from "@/lib/errors";
-import { SupplierSelect } from "@/components/suppliers/SupplierSelect";
-import { expenseSchema, ExpenseFormValues, ExpenseDialogProps } from "./expense.schema";
-import { newExpenseFormValues } from "./newExpenseFormValues";
+import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
+import { isConvexError } from "@/lib/errors";
+import { interpolate } from "@/lib/i18n/interpolate";
 import { ExpenseAssistantNotice, focusAssistantNotice } from "./ExpenseAssistantNotice";
+import { BearerField, CarField, DayField, MoreDetails, PayeeFields } from "./ExpenseFormFields";
+import { ExpensePaymentFields, PaidFromText, type OfferedBank } from "./ExpensePaymentFields";
+import type { ExpenseDialogProps, ExpenseFormValues } from "./expense.schema";
+import {
+  MORE_FIELDS,
+  amountSoFar,
+  carName,
+  isoDay,
+  openingDraft,
+  readDraft,
+  wasPaid,
+  type ExpenseDraft,
+  type ExpenseMistakes,
+} from "./expenseForm";
+import { expenseRefusal } from "./expenseRefusals";
 
 /** One create-expense intent per dialog session. */
 const CREATE_EXPENSE_INTENT = "create-expense";
+/** What the short payment window shows. A mistake anywhere else opens the whole form. */
+const PAYING_FIELDS: readonly string[] = ["source", "bank", "date"] satisfies readonly (keyof ExpenseMistakes)[];
+/** A new answer to one question settles what was said about these. */
+const SETTLES: Partial<Record<keyof ExpenseDraft, readonly (keyof ExpenseMistakes)[]>> = {
+  source: ["source", "bank"],
+  bankAccountId: ["bank"],
+  date: ["date", "startDate"],
+  several: ["months", "startDate"],
+  costBearer: ["tax", "months", "startDate"],
+};
 
-export function ExpenseDialog({ open, onOpenChange, expense, assistantProposal }: ExpenseDialogProps) {
-  const commandId = useCommandIdentity();
-  const uncertainSubmission = useRef<ExpenseFormValues | null>(null);
-  const lastOfferedBank = useRef<{ id: string; name: string; currency: string } | null>(null);
-  // Closing the dialog ends the intent. Without this, reopening it to record a
-  // DIFFERENT expense would reuse the previous identity and be refused as a
-  // fingerprint conflict instead of recording a new one.
-  useEffect(() => {
-    if (!open) {
-      commandId.retire(CREATE_EXPENSE_INTENT);
-      uncertainSubmission.current = null;
-      lastOfferedBank.current = null;
-    }
-  }, [open, commandId]);
+/**
+ * Records an expense, changes one, or records its payment. It exists only while it is open, so what is typed, the
+ * retry key and an unanswered try all end with it: the next expense is a new command.
+ */
+export function ExpenseDialog({ open, ...rest }: ExpenseDialogProps) {
   const { activeOrgId } = useOrg();
+  return open && activeOrgId ? <ExpenseWindow orgId={activeOrgId} {...rest} /> : null;
+}
+
+function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying = false, movedSince }: Readonly<
+  Omit<ExpenseDialogProps, "open"> & { orgId: Id<"organizations"> }
+>) {
   const { t } = useLanguage();
   const money = useMoneyDisplay();
-
-  const availableVehicles = useQuery(
-    api.vehicles.listAll,
-    activeOrgId ? { orgId: activeOrgId, status: "AVAILABLE" } : "skip"
-  );
-  const { results: memberships } = usePaginatedQuery(
-    api.memberships.list,
-    activeOrgId ? { orgId: activeOrgId } : "skip",
-    { initialNumItems: 100 }
-  );
-
+  const commandId = useCommandIdentity();
   const createExpense = useMutation(api.expenses.create);
   const updateExpense = useMutation(api.expenses.update);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const availableVehicles = useQuery(api.vehicles.listAll, { orgId, status: "AVAILABLE" });
+  const { results: memberships } = usePaginatedQuery(api.memberships.list, { orgId }, { initialNumItems: 100 });
 
-  const form = useForm<ExpenseFormValues>({
-    resolver: zodResolver(expenseSchema as any),
-    defaultValues: {
-      title: "",
-      amount: 0,
-      taxAmount: 0,
-      date: new Date().toISOString().split('T')[0],
-      category: "OTHER",
-      vehicleId: "none",
-      status: "PAID",
-      vendor: "", vendorSupplierId: "",
-      payerId: "none",
-      paymentMethod: "CASH",
-      bankAccountId: "",
-      notes: "",
-      isPrepaid: false,
-      amortizationMonths: undefined,
-      amortizationStartDate: "",
-      costBearer: "SHOWROOM",
-    },
-  });
-  const paymentStatus = form.watch("status");
-  const paymentMethod = form.watch("paymentMethod");
-  const bankAccountId = form.watch("bankAccountId") ?? "";
-  const needsBank = paymentStatus === "PAID" && paymentMethod !== "CASH";
-  const bankOptions = useQuery(
-    api.expenses.listPaymentBankOptions,
-    needsBank && activeOrgId ? { orgId: activeOrgId } : "skip"
-  );
-  const offeredBank = bankOptions?.banks.find((bank) => bank._id === bankAccountId);
-  useEffect(() => {
-    if (offeredBank) {
-      lastOfferedBank.current = { id: offeredBank._id, name: offeredBank.name, currency: offeredBank.currency };
+  const [draft, setDraft] = useState<ExpenseDraft>(() => openingDraft(expense, assistantProposal, paying));
+  const [mistakes, setMistakes] = useState<ExpenseMistakes>({});
+  const [short, setShort] = useState(paying);
+  // Bumped when a mistake sits under "More details", which then has to be open.
+  const [opened, setOpened] = useState(0);
+  const [chosenCar, setChosenCar] = useState<Match | null>(() => carOf(expense, t("SpendForCar")));
+  const [retried, setRetried] = useState<OfferedBank | null>(null);
+  const uncertain = useRef<ExpenseFormValues | null>(null);
+  const busy = useRef(false);
+
+  const paid = Boolean(expense) && wasPaid(expense ?? {});
+  const needsBank = draft.source !== null && draft.source !== "UNPAID" && draft.source !== "CASH";
+  const bankOptions = useQuery(api.expenses.listPaymentBankOptions, needsBank ? { orgId } : "skip");
+  const offeredBank = bankOptions?.banks.find((bank) => bank._id === draft.bankAccountId);
+
+  const selectedVehicle = availableVehicles?.find((car) => car._id === draft.vehicleId);
+  // The choice exists only for a supplier's car. An expense a supplier bears keeps showing it when its car is no
+  // longer among the ones for sale.
+  const showBearer =
+    selectedVehicle?.sourceType === "SOURCED" ||
+    draft.costBearer === "SUPPLIER" ||
+    (expense?.costBearer === "SUPPLIER" && draft.vehicleId === expense.vehicleId);
+  const supplierBears = showBearer && draft.costBearer === "SUPPLIER";
+
+  function change(part: Partial<ExpenseDraft>) {
+    setDraft((before) => ({ ...before, ...part }));
+    const settled = (Object.keys(part) as (keyof ExpenseDraft)[]).flatMap((field) => SETTLES[field] ?? [field as keyof ExpenseMistakes]);
+    setMistakes((before) => {
+      const left = { ...before };
+      for (const field of settled) delete left[field];
+      return left;
+    });
+  }
+  function show(found: ExpenseMistakes) {
+    setMistakes(found);
+    if (Object.keys(found).some((field) => !PAYING_FIELDS.includes(field))) setShort(false);
+    if (MORE_FIELDS.some((field) => found[field])) setOpened((count) => count + 1);
+    return false;
+  }
+  const says = (field: keyof ExpenseMistakes) => {
+    const word = mistakes[field];
+    return word && t(word);
+  };
+
+  async function save(): Promise<boolean> {
+    if (busy.current) return false;
+    const read = readDraft(draft, { currency: money.code, stored: expense, supplierBears });
+    if ("mistakes" in read) return show(read.mistakes);
+    const { values } = read;
+    // The first try may have been recorded. Only the same details under the same key cannot count twice.
+    if (uncertain.current && JSON.stringify(values) !== JSON.stringify(uncertain.current)) {
+      toast.error(t("SpendRetrySame"));
+      return false;
     }
-  }, [offeredBank]);
-  const isPrepaid = form.watch("isPrepaid");
-  const expenseDateValue = form.watch("date");
-  const selectedVehicleId = form.watch("vehicleId");
-  const costBearer = form.watch("costBearer");
-
-  // SCRUM-389: the bearer choice exists only for a supplier's (SOURCED) car.
-  // An existing supplier-borne expense keeps showing it even if its car is no
-  // longer in the AVAILABLE list this dialog loads.
-  const selectedVehicle = availableVehicles?.find((v: Doc<"vehicles">) => v._id === selectedVehicleId);
-  const showCostBearer = selectedVehicle?.sourceType === "SOURCED" || expense?.costBearer === "SUPPLIER";
-  // Immutable once PAID — the server refuses the change; the control says so first.
-  const paidExpenseLocked = !!expense && (expense.status ?? "PAID") === "PAID";
-  // The server resolves this link again. An unavailable vehicle also cannot
-  // prove a supplier here, including older pending expenses outside this list.
-  const supplierIdentityUnavailable = !selectedVehicle?.sourcedSupplierId;
-  const isSupplierBorne = showCostBearer && costBearer === "SUPPLIER";
-
-  useEffect(() => {
-    if (!showCostBearer && form.getValues("costBearer") !== "SHOWROOM") {
-      form.setValue("costBearer", "SHOWROOM");
-    }
-  }, [showCostBearer, form]);
-
-  useEffect(() => {
-    if (expense && open) {
-      const date = new Date(expense.date);
-      form.reset({
-        title: expense.title,
-        amount: expense.amount,
-        taxAmount: expense.taxAmount || 0,
-        date: date.toISOString().split('T')[0],
-        category: expense.category as any,
-        vehicleId: expense.vehicleId || "none",
-        status: expense.status || "PAID",
-        vendor: expense.vendor || "", vendorSupplierId: expense.vendorSupplierId ?? "",
-        payerId: expense.payerId || "none",
-        paymentMethod: (expense.paymentMethod || "CASH") as PaymentMethod,
-        bankAccountId: expense.bankAccountId ?? "",
-        notes: expense.notes || "",
-        isPrepaid: expense.isPrepaid ?? false,
-        amortizationMonths: expense.amortizationMonths ?? undefined,
-        amortizationStartDate: expense.amortizationStartDate
-          ? new Date(expense.amortizationStartDate).toISOString().split('T')[0]
-          : "",
-        costBearer: expense.costBearer ?? "SHOWROOM",
-      });
-    } else if (open && !expense) {
-      // The create defaults; a form opened from the assistant starts from its proposal (SCRUM-1039).
-      form.reset(newExpenseFormValues(assistantProposal));
-    }
-  }, [expense, open, form, assistantProposal]);
-
-  const onSubmit = async (values: ExpenseFormValues) => {
-    if (!activeOrgId) return;
-    if (uncertainSubmission.current && JSON.stringify(values) !== JSON.stringify(uncertainSubmission.current)) {
-      toast.error(t("ExpenseRetrySameDetails" as any));
-      return;
-    }
-    const retryingUncertainSubmission = uncertainSubmission.current !== null;
     const bankPayment = values.status === "PAID" && values.paymentMethod !== "CASH";
-    const unchangedPaidExpense = !!expense && (expense.status ?? "PAID") === "PAID" &&
-      values.paymentMethod === (expense.paymentMethod ?? "CASH") &&
-      (values.bankAccountId ?? "") === (expense.bankAccountId ?? "");
-    const canUseBank = bankOptions !== undefined && bankOptions.truncated !== true &&
-      bankOptions.banks.some((bank) => bank._id === values.bankAccountId);
-    if (bankPayment && !unchangedPaidExpense && !retryingUncertainSubmission && (!values.bankAccountId || !canUseBank)) {
-      toast.error(t("ServerError_EXPENSE_BANK_INVALID" as any));
-      return;
+    const unchangedPaidExpense =
+      paid &&
+      values.status === "PAID" &&
+      values.paymentMethod === (expense?.paymentMethod ?? "CASH") &&
+      (values.bankAccountId ?? "") === (expense?.bankAccountId ?? "");
+    const canUseBank = Boolean(offeredBank) && bankOptions?.truncated !== true;
+    if (bankPayment && !unchangedPaidExpense && !uncertain.current && !canUseBank) return show({ bank: "SpendNeedBank" });
+    const moved = movedSince?.();
+    if (moved) {
+      toast.error(t(moved));
+      return false;
     }
-    setIsSubmitting(true);
+
+    busy.current = true;
     try {
       const parsedDate = new Date(values.date).getTime();
       const parsedVehicleId = values.vehicleId === "none" ? undefined : (values.vehicleId as Id<"vehicles">);
       const parsedPayerId = values.payerId === "none" ? undefined : (values.payerId as Id<"users">);
-      // null (distinct from undefined) means "explicitly cleared" — only
-      // meaningful on update, where it tells the server to unset a
-      // previously-stored value rather than leave it untouched.
-      const parsedAmortizationStartDate: number | null | undefined = values.isPrepaid
-        ? values.amortizationStartDate
-          ? new Date(values.amortizationStartDate).getTime()
-          : null
-        : undefined;
+      const payeeSupplierId = supplierBears && values.vendorSupplierId ? (values.vendorSupplierId as Id<"suppliers">) : undefined;
+      // null tells the server to clear a stored day; undefined leaves it alone.
+      let parsedStartDate: number | null | undefined;
+      if (values.isPrepaid) parsedStartDate = values.amortizationStartDate ? new Date(values.amortizationStartDate).getTime() : null;
 
       if (expense) {
-        // The server is the authority on whether this is actually allowed:
-        // convex/expenses.ts's update() rejects any paymentMethod change once
-        // the expense has real accounting exposure ("Posted expenses are
-        // locked..."). Gating it here too just silently dropped a
-        // user-entered value instead of surfacing that error.
+        let bankAccountId: Id<"bankAccounts"> | null | undefined = bankPayment ? (values.bankAccountId as Id<"bankAccounts">) : null;
+        if (unchangedPaidExpense) bankAccountId = undefined;
         await updateExpense({
-          orgId: activeOrgId,
+          orgId,
           expenseId: expense._id,
           title: values.title,
           amount: values.amount,
-          // 0 must reach the server: omitting it keeps the stored VAT, which
-          // blocks switching a PENDING expense to a SUPPLIER bearer.
+          // 0 must reach the server: leaving it out keeps the stored tax, which refuses a cost the supplier bears.
           taxAmount: values.taxAmount ?? 0,
-          date: values.date === new Date(expense.date).toISOString().split("T")[0] ? undefined : parsedDate,
-          category: values.category as any,
-          vehicleId: parsedVehicleId === expense.vehicleId ? undefined : parsedVehicleId ?? null,
+          date: values.date === isoDay(expense.date) ? undefined : parsedDate,
+          category: values.category,
+          vehicleId: parsedVehicleId === expense.vehicleId ? undefined : (parsedVehicleId ?? null),
           status: values.status,
-          vendor: values.vendor, vendorSupplierId: isSupplierBorne && values.vendorSupplierId ? values.vendorSupplierId as Id<"suppliers"> : undefined,
-          payerId: parsedPayerId === undefined ? null : parsedPayerId,
+          vendor: values.vendor,
+          vendorSupplierId: payeeSupplierId,
+          payerId: parsedPayerId ?? null,
           paymentMethod: values.status === "PAID" && !unchangedPaidExpense ? values.paymentMethod : undefined,
-          bankAccountId: unchangedPaidExpense ? undefined : bankPayment ? values.bankAccountId as Id<"bankAccounts"> : null,
+          bankAccountId,
           notes: values.notes,
           isPrepaid: values.isPrepaid ?? false,
           amortizationMonths: values.isPrepaid ? values.amortizationMonths : undefined,
-          amortizationStartDate: parsedAmortizationStartDate,
-          // Sent only when it actually changes, so an ordinary edit of a paid
-          // expense never trips the bearer's immutability.
-          costBearer:
-            (values.costBearer ?? "SHOWROOM") !== (expense.costBearer ?? "SHOWROOM")
-              ? values.costBearer
-              : undefined,
+          amortizationStartDate: parsedStartDate,
+          // Sent only when it changes, so an ordinary edit of a paid expense is not refused for it.
+          costBearer: values.costBearer === (expense.costBearer ?? "SHOWROOM") ? undefined : values.costBearer,
         });
-        toast.success(t("ExpenseUpdatedSuccess" as any));
+        toast.success(t(paying ? "SpendDone_paid" : "SpendDone_edited"));
       } else {
-        // One intent per dialog session: stable while the dialog is open, so a
-        // failed submit retried from the same form is the SAME command, and
-        // retired when the dialog closes so the next expense is a new one.
         await createExpense({
+          // The same key until the server answers: a second try of a lost answer is the same command.
           idempotencyKey: commandId.for(CREATE_EXPENSE_INTENT),
-          orgId: activeOrgId,
+          orgId,
           title: values.title,
           amount: values.amount,
           taxAmount: values.taxAmount || undefined,
           date: parsedDate,
-          category: values.category as any,
+          category: values.category,
           vehicleId: parsedVehicleId,
           status: values.status,
-          vendor: values.vendor, vendorSupplierId: isSupplierBorne && values.vendorSupplierId ? values.vendorSupplierId as Id<"suppliers"> : undefined,
+          vendor: values.vendor,
+          vendorSupplierId: payeeSupplierId,
           payerId: parsedPayerId,
           paymentMethod: values.status === "PAID" ? values.paymentMethod : undefined,
-          bankAccountId: bankPayment ? values.bankAccountId as Id<"bankAccounts"> : undefined,
+          bankAccountId: bankPayment ? (values.bankAccountId as Id<"bankAccounts">) : undefined,
           notes: values.notes,
           isPrepaid: values.isPrepaid ?? false,
           amortizationMonths: values.isPrepaid ? values.amortizationMonths : undefined,
-          // create's schema has no concept of "clearing" a field that doesn't
-          // exist yet — null only means something on update.
-          amortizationStartDate: parsedAmortizationStartDate ?? undefined,
-          costBearer: isSupplierBorne ? "SUPPLIER" : undefined,
+          amortizationStartDate: parsedStartDate ?? undefined,
+          costBearer: supplierBears ? "SUPPLIER" : undefined,
         });
-        toast.success(t("ExpenseRecordedSuccess" as any));
+        toast.success(t("SpendDone_recorded"));
       }
-      onOpenChange(false);
+      return true;
     } catch (error) {
       if (isConvexError(error)) {
-        if (!expense) {
-          commandId.retire(CREATE_EXPENSE_INTENT);
-        }
-        uncertainSubmission.current = null;
+        if (!expense) commandId.retire(CREATE_EXPENSE_INTENT);
+        uncertain.current = null;
+        setRetried(null);
       } else {
-        uncertainSubmission.current = values;
+        uncertain.current = values;
+        if (offeredBank) setRetried({ id: offeredBank._id, name: offeredBank.name, currency: offeredBank.currency });
       }
-      toast.error(getLocalizedErrorMessage(error, t));
+      toast.error(expenseRefusal(error, t));
+      return false;
     } finally {
-      setIsSubmitting(false);
+      busy.current = false;
     }
-  };
+  }
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl max-h-[90dvh] overflow-y-auto" onOpenAutoFocus={!expense && assistantProposal ? focusAssistantNotice : undefined}>
-        <DialogHeader>
-          <DialogTitle>{expense ? t("EditExpense" as any) : t("RecordExpense" as any)}</DialogTitle>
-          <DialogDescription>
-            {expense
-              ? t("UpdateExpenseDetails" as any)
-              : t("LogNewExpense" as any)}
-            {!expense && assistantProposal && <ExpenseAssistantNotice proposal={assistantProposal} />}
-          </DialogDescription>
-        </DialogHeader>
-
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <FormField
-                control={form.control}
-                name="title"
-                render={({ field }) => (
-                  <FormItem className="md:col-span-2">
-                    <FormLabel>{t("TitleDesc" as any)} <span className="text-red-500">*</span></FormLabel>
-                    <FormControl>
-                      <Input placeholder="e.g. Brake pad replacement" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="amount"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("Amount" as any)} ({money.label}) <span className="text-red-500">*</span></FormLabel>
-                    <FormControl>
-                      <Input type="number" step="0.01" placeholder="250" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="taxAmount"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("VatAmount" as any)} ({t("Optional" as any)})</FormLabel>
-                    <FormControl>
-                      <Input type="number" step="0.01" placeholder="0" disabled={isSupplierBorne} {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="date"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("Date" as any)} <span className="text-red-500">*</span></FormLabel>
-                    <FormControl>
-                      <Input type="date" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="category"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("Category" as any)}</FormLabel>
-                    <Select onValueChange={field.onChange} defaultValue={field.value} value={field.value}>
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue placeholder={t("SelectCategory" as any)} />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="REPAIR">{t("Repair" as any)}</SelectItem>
-                        <SelectItem value="MAINTENANCE">{t("Maintenance" as any)}</SelectItem>
-                        <SelectItem value="DETAILING">{t("Detailing" as any)}</SelectItem>
-                        <SelectItem value="TRANSPORT">{t("Transport" as any)}</SelectItem>
-                        <SelectItem value="MARKETING">{t("Marketing" as any)}</SelectItem>
-                        <SelectItem value="OFFICE">{t("Office" as any)}</SelectItem>
-                        <SelectItem value="RENT">{t("Rent" as any)}</SelectItem>
-                        <SelectItem value="UTILITIES">{t("Utilities" as any)}</SelectItem>
-                        <SelectItem value="SALARIES">{t("Salaries" as any)}</SelectItem>
-                        <SelectItem value="FEES">{t("ProfessionalFees" as any)}</SelectItem>
-                        <SelectItem value="OTHER">{t("Other" as any)}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="vehicleId"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("AssociatedVehicle" as any)}</FormLabel>
-                    <FormControl>
-                      <SearchableSelect
-                        value={field.value}
-                        onValueChange={field.onChange}
-                        placeholder={t("SelectVehicle" as any)}
-                        noneLabel={t("GeneralNoVehicle" as any)}
-                        options={availableVehicles?.map((v: Doc<"vehicles">) => ({
-                          value: v._id,
-                          label: `${v.year} ${v.make} ${v.model}`,
-                          subLabel: (v.vin ?? "").slice(-6),
-                        })) ?? []}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              {showCostBearer && (
-                <FormField
-                  control={form.control}
-                  name="costBearer"
-                  render={({ field }) => (
-                    <FormItem className="md:col-span-2">
-                      <FormLabel>{t("CostBearerLabel" as any)}</FormLabel>
-                      <CostBearerSelect
-                        t={t}
-                        testId="expense-cost-bearer"
-                        value={field.value ?? "SHOWROOM"}
-                        disabled={paidExpenseLocked}
-                        supplierDisabled={supplierIdentityUnavailable}
-                        onValueChange={(value) => {
-                          field.onChange(value);
-                          // A supplier-borne cost carries no VAT and is never
-                          // prepaid; clear both rather than let the server refuse.
-                          if (value === "SUPPLIER") {
-                            form.setValue("taxAmount", 0);
-                            form.setValue("isPrepaid", false);
-                            form.setValue("amortizationMonths", undefined);
-                          }
-                        }}
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        {costBearerHint(t, paidExpenseLocked, supplierIdentityUnavailable, isSupplierBorne)}
-                      </p>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              )}
-
-              <FormField
-                control={form.control}
-                name="status"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("PaymentStatus" as any)}</FormLabel>
-                    <Select onValueChange={field.onChange} defaultValue={field.value} value={field.value}>
-                      <FormControl>
-                        <SelectTrigger>
-                          <SelectValue placeholder={t("SelectStatus" as any)} />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="PAID">{t("Paid" as any)}</SelectItem>
-                        <SelectItem value="PENDING">{t("Pending" as any)}</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              {isSupplierBorne ? (
-                <ExpensePartyFields form={form} orgId={activeOrgId} locked={paidExpenseLocked} bearerName={selectedVehicle?.sourcedFromName} />
-              ) : (
-              <FormField
-                control={form.control}
-                name="vendor"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t("VendorPayee" as any)}</FormLabel>
-                    <FormControl>
-                      <Input placeholder="e.g. Joe's Repair Shop" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              )}
-
-              {paymentStatus === "PAID" && (
-                <FormField
-                  control={form.control}
-                  name="paymentMethod"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t("PaymentMethodLabel" as any)}</FormLabel>
-                      <FormControl>
-                        {paidExpenseLocked ? (
-                          <p className="rounded-md border border-input px-3 py-2 text-sm">
-                            {t(`PaymentMethod_${field.value}` as any)}
-                          </p>
-                        ) : (
-                          <PaymentMethodSelect
-                            t={t as any}
-                            value={field.value as PaymentMethod}
-                            onValueChange={field.onChange}
-                          />
-                        )}
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              )}
-
-              {needsBank && paidExpenseLocked && (
-                <div className="md:col-span-2 space-y-1">
-                  <p className="text-sm font-medium">{t("ExpenseBankLabel" as any)}</p>
-                  <p className="text-sm" role="status">
-                    {offeredBank
-                      ? <><bdi>{offeredBank.name}</bdi> · {offeredBank.currency}</>
-                      : t(expense?.bankAccountId ? "ExpenseBankPreviouslyRecorded" as any : "ExpenseBankHistoricalMissing" as any)}
-                  </p>
-                  <p className="text-xs text-muted-foreground">{t("ExpenseBankLocked" as any)}</p>
-                </div>
-              )}
-
-              {needsBank && !paidExpenseLocked && (
-                <FormField
-                  control={form.control}
-                  name="bankAccountId"
-                  render={({ field }) => (
-                    <FormItem className="md:col-span-2">
-                      <FormLabel>{t("ExpenseBankLabel" as any)}</FormLabel>
-                      <Select
-                        value={offeredBank?._id ?? ""}
-                        onValueChange={field.onChange}
-                        disabled={bankOptions === undefined || bankOptions.truncated || bankOptions.banks.length === 0 || isSubmitting}
-                      >
-                        <FormControl>
-                          <SelectTrigger aria-label={t("ExpenseBankLabel" as any)}>
-                            <SelectValue placeholder={t("ExpenseBankChoose" as any)} />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {(bankOptions?.banks ?? []).map((bank) => (
-                            <SelectItem key={bank._id} value={bank._id}>
-                              <bdi>{bank.name}</bdi> · {bank.currency}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      {bankOptions?.truncated && <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{t("ExpenseBankTooMany" as any)}</p>}
-                      {uncertainSubmission.current?.bankAccountId === bankAccountId && !offeredBank && lastOfferedBank.current?.id === bankAccountId && (
-                        <p role="status" className="text-xs text-muted-foreground">
-                          {t("ExpenseRetryBank" as any)} <bdi>{lastOfferedBank.current.name}</bdi> · {lastOfferedBank.current.currency}
-                        </p>
-                      )}
-                      {bankOptions && !bankOptions.truncated && bankOptions.banks.length === 0 && <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">{t("ExpenseBankUnavailable" as any)}</p>}
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              )}
-
-              <FormField
-                control={form.control}
-                name="payerId"
-                render={({ field }) => (
-                  <FormItem className="md:col-span-2">
-                    <FormLabel>{t("PaidByPerson" as any)}</FormLabel>
-                    <FormControl>
-                      <SearchableSelect
-                        value={field.value}
-                        onValueChange={field.onChange}
-                        placeholder={t("SelectTeamMember" as any)}
-                        noneLabel={t("NotSpecified" as any)}
-                        options={memberships?.map((m) => ({
-                          value: m.userId,
-                          label: m.userName,
-                          subLabel: m.roleName || undefined,
-                        })) ?? []}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              {paymentStatus === "PAID" && !isSupplierBorne && (
-                <div className="md:col-span-2 rounded-md border p-3 space-y-3">
-                  <FormField
-                    control={form.control}
-                    name="isPrepaid"
-                    render={({ field }) => (
-                      <FormItem className="flex flex-row items-start gap-3 space-y-0">
-                        <FormControl>
-                          <Checkbox
-                            checked={!!field.value}
-                            onCheckedChange={(checked) => {
-                              const on = checked === true;
-                              field.onChange(on);
-                              if (!on) form.setValue("amortizationMonths", undefined);
-                            }}
-                          />
-                        </FormControl>
-                        <div className="space-y-0.5 leading-tight">
-                          <FormLabel className="font-normal">{t("PrepaidExpenseLabel" as any)}</FormLabel>
-                          <p className="text-xs text-muted-foreground">{t("PrepaidExpenseHint" as any)}</p>
-                        </div>
-                      </FormItem>
-                    )}
-                  />
-
-                  {isPrepaid && (
-                    <div className="flex flex-wrap gap-3">
-                      <FormField
-                        control={form.control}
-                        name="amortizationMonths"
-                        render={({ field }) => (
-                          <FormItem className="max-w-[220px]">
-                            <FormLabel>{t("AmortizationMonthsLabel" as any)} <span className="text-red-500">*</span></FormLabel>
-                            <FormControl>
-                              <Input
-                                type="number"
-                                min="1"
-                                step="1"
-                                placeholder={t("AmortizationMonthsPlaceholder" as any)}
-                                value={field.value ?? ""}
-                                onChange={(e) => field.onChange(e.target.value === "" ? undefined : Number(e.target.value))}
-                              />
-                            </FormControl>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-
-                      <FormField
-                        control={form.control}
-                        name="amortizationStartDate"
-                        render={({ field }) => (
-                          <FormItem className="max-w-[220px]">
-                            <FormLabel>{t("AmortizationStartDateLabel" as any)}</FormLabel>
-                            <FormControl>
-                              <Input type="date" min={expenseDateValue || undefined} {...field} />
-                            </FormControl>
-                            <p className="text-xs text-muted-foreground">{t("AmortizationStartDateHint" as any)}</p>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <FormField
-                control={form.control}
-                name="notes"
-                render={({ field }) => (
-                  <FormItem className="md:col-span-2">
-                    <FormLabel>{t("Notes" as any)}</FormLabel>
-                    <FormControl>
-                      <textarea
-                        className="flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                        placeholder={t("AnyExtraDetails" as any)}
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-4">
-              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-                {t("Cancel" as any)}
-              </Button>
-              <Button type="submit" disabled={isSubmitting}>
-                {isSubmitting ? t("Saving" as any) : expense ? t("SaveChanges" as any) : t("RecordExpense" as any)}
-              </Button>
-            </div>
-          </form>
-        </Form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** The hint under the cost-bearer control, in priority order: paid lock, missing supplier link, supplier-borne. */
-function costBearerHint(
-  t: (key: any) => string,
-  paidExpenseLocked: boolean,
-  supplierIdentityUnavailable: boolean,
-  isSupplierBorne: boolean,
-): string | null {
-  if (paidExpenseLocked) return t("CostBearerLockedHint");
-  if (supplierIdentityUnavailable) return t("CostBearerSupplierLinkRequired");
-  if (isSupplierBorne) return t("CostBearerSupplierHint");
-  return null;
-}
-
-function ExpensePartyFields({ form, orgId, locked, bearerName }: Readonly<{
-  form: ReturnType<typeof useForm<ExpenseFormValues>>;
-  orgId: Id<"organizations"> | null | undefined;
-  locked: boolean;
-  bearerName: string | undefined;
-}>) {
-  const { t } = useLanguage();
-  return (
-    <FormField
-      control={form.control}
-      name="vendorSupplierId"
-      render={({ field }) => (
-        <FormItem className="md:col-span-2">
-          <FormLabel>{t("ExpenseServicePayee")}</FormLabel>
-          <FormControl>
-            <SupplierSelect
-              orgId={orgId}
-              value={field.value}
-              valueLabel={form.getValues("vendor")}
-              onChange={party => {
-                field.onChange(party.id);
-                form.setValue("vendor", party.displayName);
-              }}
-              disabled={locked}
-              ariaLabel={t("ExpenseServicePayee")}
-            />
-          </FormControl>
-          <ExpenseBearerField name={bearerName} />
-          <p className="text-xs text-muted-foreground">{t("ExpenseBearerExplanation")}</p>
-          {locked && <p className="text-xs text-muted-foreground">{t("ExpensePayeeLocked")}</p>}
-          <FormMessage />
-        </FormItem>
-      )}
+  const payee = (
+    <PayeeFields
+      draft={draft}
+      change={change}
+      orgId={orgId}
+      supplierBears={supplierBears}
+      paid={paid}
+      bearerName={selectedVehicle?.sourcedFromName}
     />
   );
+  const paidFrom =
+    expense && paid ? (
+      <PaidFromText expense={expense} draft={draft} change={change} banks={bankOptions} />
+    ) : (
+      <ExpensePaymentFields
+        draft={draft}
+        change={change}
+        sourceError={says("source")}
+        bankError={says("bank")}
+        banks={bankOptions}
+        retried={retried}
+        paying={paying}
+      />
+    );
+  const people = peopleOf(memberships, expense);
+  const day = (
+    <DayField
+      label={t("SpendWhichDay")}
+      hint={paying ? t("SpendPayDayHint") : undefined}
+      value={draft.date}
+      onChange={(date) => change({ date })}
+      error={says("date")}
+    />
+  );
+  const amount = amountSoFar(draft, money.code, expense?.amount);
+  const { title, ok, note } = wordsOf({ expense, paid, paying });
+
+  return (
+    <WorkDialog
+      title={t(title)}
+      ok={t(ok)}
+      about={paying && expense && <About title={expense.title} amount={money.format(expense.amount)} car={chosenCar?.name} />}
+      note={
+        !expense && assistantProposal ? (
+          <>
+            {t("SpendRecordNote")}
+            <ExpenseAssistantNotice proposal={assistantProposal} />
+          </>
+        ) : (
+          note && t(note)
+        )
+      }
+      onSubmit={save}
+      onClose={() => onOpenChange(false)}
+      onOpenFocus={!expense && assistantProposal ? focusAssistantNotice : focusFirstField}
+    >
+      {short ? (
+        <>
+          {paidFrom}
+          {day}
+          <SelectField
+            optional
+            label={t("SpendWho")}
+            value={draft.payerId ?? "none"}
+            onChange={(payerId) => change({ payerId })}
+            options={[["none", t("SpendNobody")], ...people]}
+          />
+          {payee}
+        </>
+      ) : (
+        <>
+          <TextField
+            wide
+            label={t("SpendWhat")}
+            placeholder={t("SpendWhatHint")}
+            value={draft.title}
+            onChange={(what) => change({ title: what })}
+            error={says("title")}
+          />
+          <TextField
+            label={interpolate(t("SpendHowMuch"), { currency: money.label })}
+            inputMode="decimal"
+            value={draft.amount}
+            onChange={(typed) => change({ amount: typed })}
+            error={says("amount")}
+          />
+          {day}
+          {paidFrom}
+          <SelectField
+            label={t("SpendWhichKind")}
+            value={isOffered(draft.category) ? draft.category : ""}
+            onChange={(category) => change({ category })}
+            options={[
+              ...(isOffered(draft.category) ? [] : [["", t("SpendNeedKind")] as const]),
+              ...NON_PREPAID_EXPENSE_CATEGORIES.map((kind) => [kind, t(`SpendKind_${kind}`)] as const),
+            ]}
+            error={says("category")}
+          />
+          <CarField
+            cars={availableVehicles}
+            chosen={draft.vehicleId === "none" ? null : chosenCar}
+            onChoose={(car) => {
+              const sourced = availableVehicles?.find(({ _id }) => _id === car?.id)?.sourceType === "SOURCED";
+              setChosenCar(car);
+              change({ vehicleId: car?.id ?? "none", ...(sourced ? {} : { costBearer: "SHOWROOM" }) });
+            }}
+          />
+          {showBearer && (
+            <BearerField
+              bearer={draft.costBearer ?? "SHOWROOM"}
+              paid={paid}
+              supplierKnown={Boolean(selectedVehicle?.sourcedSupplierId)}
+              onChange={(costBearer) =>
+                // What the supplier bears carries no tax and is not spread; both go here, so the server need not refuse.
+                change(costBearer === "SUPPLIER" ? { costBearer, tax: "0", several: false, months: "" } : { costBearer })
+              }
+            />
+          )}
+          {payee}
+          <NoteField optional label={t("SpendNote")} value={draft.notes ?? ""} onChange={(notes) => change({ notes })} error={says("notes")} />
+          <MoreDetails
+            key={opened}
+            draft={draft}
+            change={change}
+            says={says}
+            startOpen={opened > 0 || hasMore(draft)}
+            people={people}
+            supplierBears={supplierBears}
+          />
+        </>
+      )}
+      {!paid && amount !== null && draft.source !== null && (
+        <p role="status" className="rounded-[14px] bg-(--show-panel) px-4 py-3 font-semibold sm:col-span-full">
+          {interpolate(t(`SpendWill_${draft.source}`), { amount: money.format(amount) })}
+          {supplierBears && ` ${t("SpendWillSupplier")}`}
+        </p>
+      )}
+    </WorkDialog>
+  );
 }
 
-function ExpenseBearerField({ name }: Readonly<{ name: string | undefined }>) {
-  const { t } = useLanguage();
+const isOffered = (category: string) => (NON_PREPAID_EXPENSE_CATEGORIES as readonly string[]).includes(category);
+const hasMore = (draft: ExpenseDraft) => Number(draft.tax) > 0 || (draft.payerId ?? "none") !== "none" || draft.several;
+
+function carOf(expense: ExpenseDialogProps["expense"], unnamed: string): Match | null {
+  return expense?.vehicleId ? { id: expense.vehicleId, name: expense.vehicleSummary ? carName(expense.vehicleSummary) : unnamed } : null;
+}
+
+/** The team, and whoever paid this expense when they are not in it any more: an edit does not take them off. */
+function peopleOf(team: readonly { userId: string; userName: string }[], expense: ExpenseDialogProps["expense"]) {
+  const people = team.map(({ userId, userName }) => [userId, userName] as const);
+  const payer = expense?.payerId;
+  if (!payer || team.some(({ userId }) => userId === payer)) return people;
+  return [...people, [payer, expense.payerName ?? "—"] as const];
+}
+
+function wordsOf({ expense, paid, paying }: Readonly<{ expense: ExpenseDialogProps["expense"]; paid: boolean; paying: boolean }>) {
+  if (!expense) return { title: "SpendRecord", ok: "SpendRecordOk", note: "SpendRecordNote" } as const;
+  if (paying) return { title: "SpendPayTitle", ok: "SpendPayOk", note: undefined } as const;
+  return { title: "SpendEditTitle", ok: "SpendSave", note: paid ? ("SpendEditPaidNote" as const) : undefined } as const;
+}
+
+/** What a window is about: the expense, its amount, and the car when it has one. */
+export function About({ title, amount, car }: Readonly<{ title: string; amount: string; car?: string }>): ReactNode {
   return (
-    <label className="block space-y-2">
-      <span className="text-sm font-medium">{t("ExpenseBearerSupplier")}</span>
-      <Input readOnly value={name || t("ExpenseBearerUnavailable")} />
-    </label>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+      <span className="min-w-0">
+        <b className="block text-[1.0625rem]"><bdi>{title}</bdi></b>
+        {car && <span className="block text-muted-foreground"><bdi>{car}</bdi></span>}
+      </span>
+      <b className="text-[1.125rem] tabular-nums"><bdi>{amount}</bdi></b>
+    </div>
   );
+}
+
+/** The keyboard starts at the first question, not at the button that closes the window. */
+function focusFirstField(event: Event) {
+  const window = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  const first = window?.querySelector<HTMLElement>("fieldset input, fieldset select");
+  if (!first) return;
+  event.preventDefault();
+  first.focus();
 }

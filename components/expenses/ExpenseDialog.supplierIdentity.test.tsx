@@ -57,12 +57,12 @@ describe("P4a expense supplier identity explanation", () => {
     network.mutate.mockReset();
     network.mutate.mockRejectedValue(new ConvexError({ code: "SUPPLIER_IDENTITY_UNRESOLVED", message: "Private diagnostic must not render" }));
     render(<LanguageProvider><ExpenseDialog open onOpenChange={() => undefined} expense={pendingExpense} /><Toaster /></LanguageProvider>);
-    const hint = dictionaries[locale].CostBearerSupplierLinkRequired;
+    const hint = dictionaries[locale].SpendBearerNeedsLink;
     expect(await screen.findByText(hint)).toBeTruthy();
     expect(document.documentElement.dir).toBe(locale === "ar" ? "rtl" : "ltr");
     // An older pending SUPPLIER expense is still shown truthfully. The server
     // remains the authority when this stale form is submitted.
-    fireEvent.click(screen.getByRole("button", { name: dictionaries[locale].SaveChanges }));
+    fireEvent.click(screen.getByRole("button", { name: dictionaries[locale].SpendSave }));
     await waitFor(() => expect(network.mutate).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(dictionaries[locale].ServerError_SUPPLIER_IDENTITY_UNRESOLVED)).toBeTruthy();
     expect(screen.queryByText("Private diagnostic must not render")).toBeNull();

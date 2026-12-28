@@ -1,7 +1,7 @@
 /**
  * SCRUM-1039: the expense form opened from the assistant. The assistant only
  * proposes values; the form is the same create form, the staff member checks it
- * and only their own click on Record Expense calls `expenses.create`.
+ * and only their own click on "Record it" calls `expenses.create`.
  *
  * Only network and the authenticated organization context are replaced. The
  * form, language provider, selects and toast renderer are real. jsdom has no
@@ -74,8 +74,9 @@ function renderDialog(locale: Locale, props: { assistantProposal?: ExpensePropos
   );
 }
 
-function input(placeholder: string): HTMLInputElement {
-  return screen.getByPlaceholderText(placeholder) as HTMLInputElement;
+/** A field by its question, whatever stands after it: the currency, or that it is optional. */
+function field(question: string): HTMLInputElement {
+  return screen.getByLabelText<HTMLInputElement>(question.replace(" ({currency})", ""), { exact: false });
 }
 
 describe("ExpenseDialog opened from the assistant", () => {
@@ -83,13 +84,14 @@ describe("ExpenseDialog opened from the assistant", () => {
     renderDialog(locale, { assistantProposal: rentProposal });
     const c = copy(locale);
     expect(await screen.findByText(c.ExpenseAssistantNoticeTitle)).toBeTruthy();
-    await waitFor(() => expect(input("e.g. Brake pad replacement").value).toBe("Office rent"));
-    expect(input("250").value).toBe("120");
-    expect(input("0").value).toBe("15");
+    await waitFor(() => expect(field(c.SpendWhat).value).toBe("Office rent"));
+    expect(field(c.SpendHowMuch).value).toBe("120");
+    // Tax is under "More details", which is open because there is some.
+    expect(field(c.SpendTax).value).toBe("15");
     expect(screen.getByDisplayValue("2026-11-20")).toBeTruthy();
-    expect(input("e.g. Joe's Repair Shop").value).toBe("Al Noor Properties");
-    expect((screen.getByPlaceholderText(c.AnyExtraDetails) as HTMLTextAreaElement).value).toBe("November");
-    expect(screen.getByRole("combobox", { name: c.Category }).textContent).toContain(c.Rent);
+    expect(field(c.SpendToWhom).value).toBe("Al Noor Properties");
+    expect(field(c.SpendNote).value).toBe("November");
+    expect(field(c.SpendWhichKind).value).toBe("RENT");
     expect(document.documentElement.dir).toBe(locale === "ar" ? "rtl" : "ltr");
     // The notice is part of the dialog's accessible description, so it is read on open.
     const dialog = screen.getByRole("dialog");
@@ -98,15 +100,15 @@ describe("ExpenseDialog opened from the assistant", () => {
     expect(description).toContain(c.ExpenseAssistantNoticeTitle);
   });
 
-  test.each(["en", "ar"] as const)("%s saves nothing until the user clicks Record Expense, then exactly once with the visible values", async (locale) => {
+  test.each(["en", "ar"] as const)("%s saves nothing until the user records it, then exactly once with the visible values", async (locale) => {
     renderDialog(locale, { assistantProposal: rentProposal });
     const c = copy(locale);
-    await waitFor(() => expect(input("e.g. Brake pad replacement").value).toBe("Office rent"));
+    await waitFor(() => expect(field(c.SpendWhat).value).toBe("Office rent"));
     expect(network.mutate).not.toHaveBeenCalled();
 
     // The user corrects one field before saving; the saved value is the visible one.
-    fireEvent.change(input("250"), { target: { value: "125" } });
-    fireEvent.click(screen.getByRole("button", { name: c.RecordExpense }));
+    fireEvent.change(field(c.SpendHowMuch), { target: { value: "125" } });
+    fireEvent.click(screen.getByRole("button", { name: c.SpendRecordOk }));
 
     await waitFor(() => expect(network.mutate).toHaveBeenCalledTimes(1));
     expect(network.mutate.mock.calls[0][0]).toEqual({
@@ -135,13 +137,12 @@ describe("ExpenseDialog opened from the assistant", () => {
   test.each(["en", "ar"] as const)("%s leaves absent optional fields at the form defaults", async (locale) => {
     renderDialog(locale, { assistantProposal: { amount: 35, category: "TRANSPORT", date: "2026-11-27", title: "Fuel" } });
     const c = copy(locale);
-    await waitFor(() => expect(input("e.g. Brake pad replacement").value).toBe("Fuel"));
-    expect(input("0").value).toBe("0");
-    expect(input("e.g. Joe's Repair Shop").value).toBe("");
-    expect((screen.getByPlaceholderText(c.AnyExtraDetails) as HTMLTextAreaElement).value).toBe("");
+    await waitFor(() => expect(field(c.SpendWhat).value).toBe("Fuel"));
+    expect(field(c.SpendToWhom).value).toBe("");
+    expect(field(c.SpendNote).value).toBe("");
     expect(screen.queryByText(c.ExpenseAssistantNoticeCategory)).toBeNull();
     expect(screen.queryByText(c.ExpenseAssistantNoticePaymentMethod)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: c.RecordExpense }));
+    fireEvent.click(screen.getByRole("button", { name: c.SpendRecordOk }));
     await waitFor(() => expect(network.mutate).toHaveBeenCalledTimes(1));
     expect(network.mutate.mock.calls[0][0]).toMatchObject({ taxAmount: undefined, vendor: "", notes: "", paymentMethod: "CASH", status: "PAID", payerId: undefined, vehicleId: undefined });
   });
@@ -151,20 +152,21 @@ describe("ExpenseDialog opened from the assistant", () => {
     const c = copy(locale);
     expect(await screen.findByText(c.ExpenseAssistantNoticeCategory)).toBeTruthy();
     expect(screen.getByText(c.ExpenseAssistantNoticePaymentMethod)).toBeTruthy();
-    await waitFor(() => expect(input("e.g. Brake pad replacement").value).toBe("Office rent"));
-    expect(screen.getByRole("combobox", { name: c.Category }).textContent).toContain(c.Other);
-    fireEvent.click(screen.getByRole("button", { name: c.RecordExpense }));
+    await waitFor(() => expect(field(c.SpendWhat).value).toBe("Office rent"));
+    expect(field(c.SpendWhichKind).value).toBe("OTHER");
+    fireEvent.click(screen.getByRole("button", { name: c.SpendRecordOk }));
     await waitFor(() => expect(network.mutate).toHaveBeenCalledTimes(1));
     expect(network.mutate.mock.calls[0][0]).toMatchObject({ category: "OTHER", paymentMethod: "CASH" });
   });
 
   test("a proposed card payment is shown, and the bank stays the user's choice", async () => {
     renderDialog("en", { assistantProposal: { ...rentProposal, paymentMethod: "CARD" } });
-    await waitFor(() => expect(input("e.g. Brake pad replacement").value).toBe("Office rent"));
-    expect(screen.getAllByText(dictionaries.en.PaymentMethod_CARD).length).toBeGreaterThan(0);
+    const c = copy("en");
+    await waitFor(() => expect(field(c.SpendWhat).value).toBe("Office rent"));
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: c.SpendFrom_CARD }).checked).toBe(true);
     // No bank was proposed and none is chosen: the existing bank rule refuses before any call.
-    fireEvent.click(screen.getByRole("button", { name: dictionaries.en.RecordExpense }));
-    await waitFor(() => expect(screen.getByText(dictionaries.en.ServerError_EXPENSE_BANK_INVALID)).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: c.SpendRecordOk }));
+    await waitFor(() => expect(screen.getByText(c.SpendNeedBank)).toBeTruthy());
     expect(network.mutate).not.toHaveBeenCalled();
   });
 });
@@ -173,16 +175,16 @@ describe("ExpenseDialog without a proposal is unchanged", () => {
   test.each(["en", "ar"] as const)("%s create mode: no notice, today's defaults, and the same create payload", async (locale) => {
     renderDialog(locale);
     const c = copy(locale);
-    expect(await screen.findByRole("button", { name: c.RecordExpense })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: c.SpendRecordOk })).toBeTruthy();
     expect(screen.queryByText(c.ExpenseAssistantNoticeTitle ?? "Filled by the assistant")).toBeNull();
     const today = new Date().toISOString().split("T")[0];
-    expect(input("e.g. Brake pad replacement").value).toBe("");
+    expect(field(c.SpendWhat).value).toBe("");
     expect(screen.getByDisplayValue(today)).toBeTruthy();
-    expect(screen.getByRole("combobox", { name: c.Category }).textContent).toContain(c.Other);
+    expect(field(c.SpendWhichKind).value).toBe("OTHER");
 
-    fireEvent.change(input("e.g. Brake pad replacement"), { target: { value: "Car wash" } });
-    fireEvent.change(input("250"), { target: { value: "10" } });
-    fireEvent.click(screen.getByRole("button", { name: c.RecordExpense }));
+    fireEvent.change(field(c.SpendWhat), { target: { value: "Car wash" } });
+    fireEvent.change(field(c.SpendHowMuch), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: c.SpendRecordOk }));
     await waitFor(() => expect(network.mutate).toHaveBeenCalledTimes(1));
     expect(network.mutate.mock.calls[0][0]).toEqual({
       idempotencyKey: expect.stringMatching(/^create-expense:/),
@@ -214,9 +216,9 @@ describe("ExpenseDialog without a proposal is unchanged", () => {
     };
     renderDialog(locale, { expense });
     const c = copy(locale);
-    await waitFor(() => expect(input("e.g. Brake pad replacement").value).toBe("Stored title"));
+    await waitFor(() => expect(field(c.SpendWhat).value).toBe("Stored title"));
     expect(screen.getByDisplayValue("2026-01-05")).toBeTruthy();
     expect(screen.queryByText(c.ExpenseAssistantNoticeTitle ?? "Filled by the assistant")).toBeNull();
-    expect(screen.getByRole("button", { name: c.SaveChanges })).toBeTruthy();
+    expect(screen.getByRole("button", { name: c.SpendSave })).toBeTruthy();
   });
 });

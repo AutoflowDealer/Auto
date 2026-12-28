@@ -54,7 +54,8 @@ import { closeExpenseAssistant, openExpenseAssistant } from "./expenseAssistantS
 
 type Locale = "en" | "ar";
 const copy = (locale: Locale) => dictionaries[locale] as Record<string, string>;
-const TITLE_PLACEHOLDER = "e.g. Brake pad replacement";
+/** What the expense was for: the form's first field. */
+const titleField = (locale: Locale = "en") => screen.getByLabelText<HTMLInputElement>(copy(locale).SpendWhat);
 const READY = {
   status: "ready",
   proposal: { amount: 120, category: "RENT", date: "2026-11-28", title: "Office rent", vendorName: "Al Noor", paymentMethod: "CASH" },
@@ -137,8 +138,8 @@ describe("A key pressed in the assistant panel never saves the form it opens", (
 
     stubs.view = READY;
     rerender();
-    const form = await screen.findByRole("dialog", { name: c.RecordExpense });
-    await waitFor(() => expect((screen.getByPlaceholderText(TITLE_PLACEHOLDER) as HTMLInputElement).value).toBe("Office rent"));
+    const form = await screen.findByRole("dialog", { name: c.SpendRecord });
+    await waitFor(() => expect(titleField(locale).value).toBe("Office rent"));
     await waitFor(() => expect(form.contains(document.activeElement)).toBe(true));
 
     press("Enter");
@@ -151,7 +152,7 @@ describe("A key pressed in the assistant panel never saves the form it opens", (
     expect(notice).not.toBeNull();
     expect(focused).toBe(notice);
     expect(focused.textContent).toContain(c.ExpenseAssistantNoticeTitle);
-    expect(screen.getByRole("dialog", { name: c.RecordExpense })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: c.SpendRecord })).toBeTruthy();
   });
 
   test("Enter pressed again and again across the handover (while reading, as it becomes ready, as the form opens) saves nothing", async () => {
@@ -169,7 +170,7 @@ describe("A key pressed in the assistant panel never saves the form it opens", (
     await settle();
     press("Enter");
     press(" ");
-    await screen.findByRole("dialog", { name: dictionaries.en.RecordExpense });
+    await screen.findByRole("dialog", { name: dictionaries.en.SpendRecord });
     for (let i = 0; i < 3; i += 1) {
       await settle();
       press("Enter");
@@ -178,7 +179,7 @@ describe("A key pressed in the assistant panel never saves the form it opens", (
     await settle();
     expect(stubs.create).not.toHaveBeenCalled();
     expect(stubs.request).toHaveBeenCalledTimes(1);
-    const form = screen.getByRole("dialog", { name: dictionaries.en.RecordExpense });
+    const form = screen.getByRole("dialog", { name: dictionaries.en.SpendRecord });
     expect(form.contains(document.activeElement)).toBe(true);
     expect(FORM_CONTROLS.has((document.activeElement as HTMLElement).tagName)).toBe(false);
     expect(screen.queryByRole("dialog", { name: dictionaries.en.ExpenseAssistantTitle })).toBeNull();
@@ -194,7 +195,7 @@ describe("A key pressed in the assistant panel never saves the form it opens", (
     await settle();
     stubs.view = READY;
     rerender();
-    const form = await screen.findByRole("dialog", { name: dictionaries.en.RecordExpense });
+    const form = await screen.findByRole("dialog", { name: dictionaries.en.SpendRecord });
     await waitFor(() => expect(form.contains(document.activeElement)).toBe(true));
     expect(openerFocused).toBe(0);
 
@@ -212,11 +213,11 @@ describe("A key pressed in the assistant panel never saves the form it opens", (
     await settle();
     stubs.view = READY;
     rerender();
-    const form = await screen.findByRole("dialog", { name: dictionaries.en.RecordExpense });
+    const form = await screen.findByRole("dialog", { name: dictionaries.en.SpendRecord });
     await waitFor(() => expect(form.contains(document.activeElement)).toBe(true));
 
     // The deliberate step: Tab or a click puts focus in the field.
-    const title = screen.getByPlaceholderText(TITLE_PLACEHOLDER) as HTMLInputElement;
+    const title = titleField();
     act(() => title.focus());
     press("Enter");
     await waitFor(() => expect(stubs.create).toHaveBeenCalledTimes(1));
@@ -237,10 +238,10 @@ describe("The expense form opened by its own button keeps its focus and Enter be
 
   test("create: the Title field has focus and Enter in it submits the filled form", async () => {
     renderPlainDialog();
-    const title = (await screen.findByPlaceholderText(TITLE_PLACEHOLDER)) as HTMLInputElement;
+    const title = await waitFor(() => titleField());
     await waitFor(() => expect(document.activeElement).toBe(title));
     fireEvent.change(title, { target: { value: "Car wash" } });
-    fireEvent.change(screen.getByPlaceholderText("250"), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText("How much? (JOD)"), { target: { value: "10" } });
     act(() => title.focus());
     press("Enter");
     await waitFor(() => expect(stubs.create).toHaveBeenCalledTimes(1));
@@ -253,7 +254,7 @@ describe("The expense form opened by its own button keeps its focus and Enter be
       title: "Stored title", amount: 40, date: Date.UTC(2026, 0, 5), category: "OFFICE", status: "PENDING", paymentMethod: "CASH",
     };
     renderPlainDialog(expense);
-    const title = (await screen.findByPlaceholderText(TITLE_PLACEHOLDER)) as HTMLInputElement;
+    const title = await waitFor(() => titleField());
     await waitFor(() => expect(title.value).toBe("Stored title"));
     await waitFor(() => expect(document.activeElement).toBe(title));
   });
