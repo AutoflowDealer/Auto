@@ -8,6 +8,7 @@ import {
   USER_AUTH_FILE,
   authenticatedConvexClient,
 } from "../../playwright/utils";
+import { languageControl, switchToJordanianArabic } from "../../playwright/fixtures/languageEither";
 import type {
   BrowserAttackHandlerRegistry,
   BrowserMissionExecutionContext,
@@ -322,8 +323,7 @@ async function runRtlParityAttack(
       (entry) => entry !== null && String(entry._id) === orgIdBefore,
     );
 
-    const toggle = runtime.page.getByRole("button", { name: /^(en|ar)$/i });
-    const toggleVisible = await toggle.isVisible({ timeout: 5_000 });
+    const toggleVisible = await languageControl(runtime.page).isVisible({ timeout: 5_000 });
 
     if (!toggleVisible) {
       throw new Error(
@@ -331,14 +331,9 @@ async function runRtlParityAttack(
       );
     }
 
-    const label = ((await toggle.textContent()) ?? "").trim().toLowerCase();
-    if (label === "en") {
-      await toggle.click();
-    } else if (label !== "ar") {
-      throw new Error(
-        "RTL parity harness could not operate the EN/AR language control.",
-      );
-    }
+    // One press on an older build, a choice from a menu on a newer one. A button
+    // that shows an unknown language throws here, before anything is measured.
+    await switchToJordanianArabic(runtime.page);
 
     await runtime.page.waitForTimeout(250);
 
