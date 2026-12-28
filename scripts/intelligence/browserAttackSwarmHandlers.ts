@@ -8,7 +8,7 @@ import {
   USER_AUTH_FILE,
   authenticatedConvexClient,
 } from "../../playwright/utils";
-import { languageControl, switchToJordanianArabic } from "../../playwright/fixtures/languageEither";
+import { LanguageNotAppliedError, languageControl, switchToJordanianArabic } from "../../playwright/fixtures/languageEither";
 import type {
   BrowserAttackHandlerRegistry,
   BrowserMissionExecutionContext,
@@ -323,19 +323,20 @@ async function runRtlParityAttack(
       (entry) => entry !== null && String(entry._id) === orgIdBefore,
     );
 
-    const toggleVisible = await languageControl(runtime.page).isVisible({ timeout: 5_000 });
-
+    const toggleVisible = await waitVisible(languageControl(runtime.page), CONTROL_READY_TIMEOUT_MS);
     if (!toggleVisible) {
-      throw new Error(
-        "RTL parity harness could not locate the EN/AR language control.",
-      );
+      throw new Error("RTL parity harness could not locate the EN/AR language control.");
     }
 
-    // One press on an older build, a choice from a menu on a newer one. A button
-    // that shows an unknown language throws here, before anything is measured.
-    await switchToJordanianArabic(runtime.page);
-
-    await runtime.page.waitForTimeout(250);
+    // One press on an older build, a choice from a menu on a newer one. A button that shows an unknown language throws
+    // here; one that never comes to show Jordanian Arabic is a product answer, and the oracle fails.
+    const languageFault = await switchToJordanianArabic(runtime.page).then(
+      () => null,
+      (error: unknown) => {
+        if (error instanceof LanguageNotAppliedError) return error.message;
+        throw error;
+      },
+    );
 
     const html = runtime.page.locator("html");
     const dir = await html.getAttribute("dir");
@@ -343,6 +344,7 @@ async function runRtlParityAttack(
     const orgIdAfter = orgIdFromUrl(runtime.page.url());
     const passed =
       backendOwnsOrg &&
+      languageFault === null &&
       dir === "rtl" &&
       lang === "ar" &&
       orgIdAfter === orgIdBefore;
@@ -355,7 +357,8 @@ async function runRtlParityAttack(
       dir,
       lang,
       toggleVisible,
-      switched: true,
+      switched: languageFault === null,
+      languageFault,
     });
     cleanupStarted = true;
     const artifacts = [
@@ -373,7 +376,7 @@ async function runRtlParityAttack(
         passed,
         summary: passed
           ? "Arabic mode preserved the authenticated organization while flipping the document to ar/rtl."
-          : "RTL parity diverged from the authenticated backend organization or failed to reach ar/rtl.",
+          : "RTL parity diverged from the authenticated backend organization or failed to reach Jordanian Arabic in ar/rtl.",
       },
       artifacts,
     };

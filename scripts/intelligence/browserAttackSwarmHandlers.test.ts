@@ -7,7 +7,7 @@ import {
 } from "./browserAttackSwarm";
 import { customersAr, customersEn } from "../../lib/i18n/domains/customers";
 import type { BrowserMissionExecutionContext } from "./browserAttackSwarmExecutor";
-import { makeLanguageControl, type LanguageButtonBuild } from "./browserSwarmLanguageControlFixture";
+import { documentIn, makeLanguageControl, type LanguageButton } from "./browserSwarmLanguageControlFixture";
 
 const mocks = vi.hoisted(() => ({
   chromiumLaunch: vi.fn(),
@@ -44,9 +44,7 @@ import { createInitialBrowserAttackHandlers, missionBrowserRuntime } from "./bro
 
 type Scenario = {
   orgId: string;
-  languageButtonVisible: boolean;
-  languageButtonBuild: LanguageButtonBuild;
-  initialLanguageButton: "EN" | "AR" | "فصحى";
+  languageButton?: LanguageButton;
   addCustomerVisible: boolean;
   // The Add Customer control only renders this long after /customers loads
   // (the app shows "Loading your workspace..." until then). Absent = instant.
@@ -103,9 +101,6 @@ type Scenario = {
 function defaultScenario(overrides: Partial<Scenario> = {}): Scenario {
   return {
     orgId: "org_preview_1",
-    languageButtonVisible: true,
-    languageButtonBuild: "one-press",
-    initialLanguageButton: "EN",
     addCustomerVisible: true,
     dialogVisible: true,
     searchControlVisible: true,
@@ -167,8 +162,7 @@ function makeBrowserFixture(
 ) {
   const state = {
     currentUrl: "http://127.0.0.1:3000/" + scenario.orgId + "/dashboard",
-    lang: scenario.initialLanguageButton === "EN" ? "en" : "ar",
-    dir: scenario.initialLanguageButton === "EN" ? "ltr" : "rtl",
+    ...documentIn(scenario.languageButton),
     dialogOpened: false,
     dialogClosed: false,
     submitted: false,
@@ -181,8 +175,7 @@ function makeBrowserFixture(
     closed: false,
   };
 
-  const { languageButtonBuild: build, initialLanguageButton: code, languageButtonVisible: visible } = scenario;
-  const language = makeLanguageControl({ build, code, visible, document: state });
+  const language = makeLanguageControl(scenario.languageButton, state);
 
   // Real Playwright: isVisible() answers for this instant and ignores any
   // timeout; waitFor() is what waits, and rejects with a TimeoutError.
@@ -866,8 +859,8 @@ describe("SCRUM-350 initial browser attack handlers", () => {
     });
   });
 
-  it.each(["one-press", "menu", "named-menu"] as const)("accepts a page already in Arabic without a press (%s)", async (languageButtonBuild) => {
-    const fixture = makeBrowserFixture(defaultScenario({ languageButtonBuild, initialLanguageButton: "AR" }));
+  it.each(["one-press", "menu", "named-menu"] as const)("accepts a page already in Arabic without a press (%s)", async (build) => {
+    const fixture = makeBrowserFixture(defaultScenario({ languageButton: { build, code: "AR" } }));
 
     const evidence = await handlerFor("RTL_PARITY")(executionContext("RTL_PARITY"));
 
@@ -877,13 +870,19 @@ describe("SCRUM-350 initial browser attack handlers", () => {
 
   it.each([
     ["menu", "EN"], ["menu", "فصحى"], ["named-menu", "EN"], ["named-menu", "فصحى"],
-  ] as const)("chooses Jordanian Arabic in a build with a language %s that shows %s", async (languageButtonBuild, initialLanguageButton) => {
-    const fixture = makeBrowserFixture(defaultScenario({ languageButtonBuild, initialLanguageButton }));
+  ] as const)("chooses Jordanian Arabic in a build with a language %s that shows %s", async (build, code) => {
+    const fixture = makeBrowserFixture(defaultScenario({ languageButton: { build, code, appears: "late" } }));
 
     const evidence = await handlerFor("RTL_PARITY")(executionContext("RTL_PARITY"));
 
     expect(evidence.oracle.passed).toBe(true);
     expect(fixture.language.choose.mock.calls).toEqual([["العربية (الأردن)"]]);
+  });
+
+  it.each(["press does nothing", "menu stays closed", "choice does nothing"] as const)("fails the product, not the harness, when the %s", async (fault) => {
+    makeBrowserFixture(defaultScenario({ languageButton: { build: "named-menu", code: "فصحى", fault } }));
+
+    expect((await handlerFor("RTL_PARITY")(executionContext("RTL_PARITY"))).oracle.passed).toBe(false);
   });
 
   it("propagates a DOM oracle read failure as a harness error", async () => {
@@ -916,7 +915,7 @@ describe("SCRUM-350 initial browser attack handlers", () => {
 
   it("treats a missing language control as a harness failure, not a product breach", async () => {
     const fixture = makeBrowserFixture(
-      defaultScenario({ languageButtonVisible: false }),
+      defaultScenario({ languageButton: { appears: "never" } }),
     );
 
     await expect(
