@@ -60,6 +60,8 @@ interface Faults {
   sendsAllTheSame?: boolean;
   /** Nothing from the server was ever seen on the page's connection. */
   connectionNeverHeard?: boolean;
+  /** The screen after already says that nothing was sent when the expense is reversed elsewhere, before the late click. */
+  saidBefore?: boolean;
 }
 
 const GONE = "Expense not found.";
@@ -70,6 +72,9 @@ const TOASTS = {
   unclassified: "Rate limit exceeded. Try again in 3s",
 } as const;
 type ToastKind = keyof typeof TOASTS;
+/** The screen after puts the server's refusal in its own words. */
+const toastText = (kind: ToastKind): string =>
+  kind === "refusal" && expenseScreenShown() === "after" ? "This expense was already deleted." : TOASTS[kind];
 
 interface FakeEvent {
   _id: string;
@@ -208,7 +213,12 @@ class World {
   }
 
   toastKind(): ToastKind | null {
-    return this.toast;
+    return this.toast ?? (this.faults.saidBefore && this.reversedOnce ? "withheld" : null);
+  }
+
+  /** The list is long: the screen has the expense only once it was opened by the expense's own link. */
+  listsExpense(): boolean {
+    return !this.faults.rowMissing && this.calls.includes("ui:goto /org1/expenses?highlightId=exp1");
   }
 }
 
@@ -236,22 +246,23 @@ function fakePage(world: World): Page {
     locator: (selector: string) => {
       if (selector === "#row-exp1") {
         return expenseRow({
-          isListed: () => !world.faults.rowMissing,
+          isListed: () => world.listsExpense(),
           remove: () => {
             world.calls.push("ui:open delete dialog");
             world.phase = "confirm";
           },
         });
       }
+      const wantsAny = selector === "[data-sonner-toast]";
       const wantsSuccess = !selector.includes(":not([data-type='success'])");
       const kind = () => {
         const shown = world.toastKind();
-        return shown !== null && (shown === "success") === wantsSuccess ? shown : null;
+        return shown !== null && (wantsAny || (shown === "success") === wantsSuccess) ? shown : null;
       };
       return {
         first: () => ({
           isVisible: async () => kind() !== null,
-          innerText: async () => TOASTS[kind() ?? "success"],
+          innerText: async () => toastText(kind() ?? "success"),
         }),
       };
     },
@@ -368,6 +379,11 @@ describe("STALE_UI handler: the screen that looks for the expense before it send
   it("is INCONCLUSIVE when it says so and its connection was never heard", async () => {
     await inconclusive({ connectionNeverHeard: true }, /its connection was never heard/);
   });
+
+  it("is INCONCLUSIVE, without the late click, when the sentence already stood there before it", async () => {
+    const h = await inconclusive({ saidBefore: true, silentScreen: true }, /already stood on the screen before the late click/);
+    expect(h.world.lateClicked).toBe(false);
+  });
 });
 
 describeBothScreens("SCRUM-350 STALE_UI handler: a correct product", () => {
@@ -410,6 +426,7 @@ describeBothScreens("SCRUM-350 STALE_UI handler: a correct product", () => {
     const text = JSON.stringify(h.evidence);
     expect(text).not.toContain("Expense not found");
     expect(text).not.toContain("no longer in the list");
+    expect(text).not.toContain("already deleted");
     expect(text).not.toContain("Rate limit");
   });
 });

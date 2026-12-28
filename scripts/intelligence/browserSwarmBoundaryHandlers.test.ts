@@ -555,8 +555,9 @@ class FakePage {
   }
 
   private expenseRow(id: string) {
+    const isKept = () => this.world.expenses.has(id) && !this.world.deletedExpenses.has(id) && !this.world.faults.uiNoRow;
     return expenseRow({
-      isListed: () => this.world.expenses.has(id) && !this.world.deletedExpenses.has(id) && !this.world.faults.uiNoRow,
+      isListed: () => isKept() && this.visited.at(-1)?.endsWith("?highlightId=" + id) === true, // a long list: only by its link
       remove: () => {
         this.deleteTarget = id;
         this.needsReversal = false;
@@ -638,7 +639,7 @@ class FakePage {
   // still partial must be recognised from its own label instead.
   getByRole(role?: string, options?: { name?: string | RegExp }) {
     if (role === "dialog") return this.roleTarget === null ? this.expenseDialog() : this.roleDialog();
-    if (role && this.visited.at(-1)?.endsWith("/expenses")) return openButton(role, options, () => true, () => undefined);
+    if (role && this.visited.at(-1)?.split("?")[0]?.endsWith("/expenses")) return openButton(role, options, () => true, () => undefined);
     const control = { waitFor: async () => undefined, isVisible: async () => false };
     return { ...control, first: () => control };
   }

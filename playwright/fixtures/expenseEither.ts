@@ -19,6 +19,9 @@ export const EXPENSE_SCREEN = {
   reverse: /^(Reverse & Delete|Undo it)$/,
 } as const;
 
+/** How the new screen words the server's "Expense not found.", the answer to undoing an expense that is already undone. */
+export const EXPENSE_ALREADY_GONE = /^This expense was already deleted\.$/;
+
 /**
  * The new screen compares an expense with the list again before it sends. When the expense moved, it sends nothing and
  * says one of these. They are claims of the screen: whoever reads them still has to see that nothing was sent.

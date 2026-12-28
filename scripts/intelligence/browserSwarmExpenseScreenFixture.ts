@@ -112,6 +112,7 @@ export function nowhere(what: string) {
     isEnabled: late,
     count: async () => 0,
     isVisible: async () => false,
+    or: <Other>(other: Other) => ({ first: () => other }),
   };
 }
 
@@ -138,11 +139,14 @@ export interface ExpenseRowHooks {
   isListed(): boolean;
   edit?(): void;
   remove?(): void;
+  /** A row that is no table row and has no summary either: its buttons stand open, "Pay it" first among them. */
+  hasNoSummary?: boolean;
 }
 
 /** One expense in the list. On the screen after, its buttons can be pressed only while its summary is open. */
 export function expenseRow(hooks: ExpenseRowHooks) {
-  const folds = expenseScreenShown() !== "before";
+  const isTableRow = expenseScreenShown() === "before";
+  const folds = !isTableRow && !hooks.hasNoSummary;
   const names: Readonly<Record<string, string | undefined>> = ROW_BUTTONS[expenseScreenShown()];
   let isOpen = false;
   const button = (which: string | undefined) => {
@@ -162,10 +166,10 @@ export function expenseRow(hooks: ExpenseRowHooks) {
     },
     isVisible: async () => hooks.isListed(),
     locator: (selector: string) => {
+      if (selector === "td") return { count: async () => (isTableRow ? 6 : 0) };
       if (selector === "details[open]") return { count: async () => (isOpen ? 1 : 0) };
       if (selector !== "summary") throw new Error(`unexpected selector in a row: ${selector}`);
       return {
-        count: async () => (folds ? 1 : 0),
         click: async () => {
           if (!folds) throw timeout("the summary of the row");
           isOpen = !isOpen;

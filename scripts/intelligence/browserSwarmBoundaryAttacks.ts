@@ -39,7 +39,7 @@ import {
 import { runBoundaryMission, type BoundaryMissionEnv } from "./browserSwarmBoundaryHarness";
 import { EXPENSE_SCREEN } from "../../playwright/fixtures/expenseEither";
 import { untilAborted, type MissionBrowserRuntime } from "./browserSwarmEconomicAttacks";
-import { UI_STEP_TIMEOUT_MS, expenseRowButtons, gotoExpenses } from "./browserSwarmExpenseScreen";
+import { UI_STEP_TIMEOUT_MS, expenseRowButtons, gotoExpense, gotoExpenses } from "./browserSwarmExpenseScreen";
 import { BrowserSwarmOracleInconclusiveError } from "./browserSwarmEconomicOracle";
 import { depositVoidTransitionSpec } from "./browserSwarmLifecycleAttack";
 
@@ -1008,6 +1008,7 @@ function lifecycleReversalSpec(options: Required<BoundaryAttackOptions>) {
       // be completed means the attack could not be exercised, never a pass, and
       // never a direct call that would sidestep the screen.
       try {
+        await untilAborted(signal, gotoExpense(page, orgId, expenseId));
         await reverseOnExpenseScreen(page, signal, expenseId, `${nonce} canonical reversal`);
       } catch (error) {
         if (signal.aborted) throw error;

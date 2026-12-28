@@ -54,7 +54,14 @@ interface Faults {
   /** Abort the mission this many ms after the first update is transmitted. */
   abortAfterUpdateMs?: number;
   /** The screen after: what the losing tab does with its stale save, where a right one says CHANGED and sends nothing. */
-  staleSave?: "sent" | "said, and sent at once" | "said, and sent later" | "said before it" | "cannot check";
+  staleSave?:
+    | "sent"
+    | "said, and sent at once"
+    | "said, and sent later"
+    | "said, and sent under another title"
+    | "sent, and said later"
+    | "said before it"
+    | "cannot check";
 }
 
 interface ExpenseRecord {
@@ -86,7 +93,7 @@ class FakeBackend {
   }
 
   update(args: Record<string, unknown>): { ok: true } | { ok: false; message: string } {
-    const row = this.expenses.find((expense) => expense._id === String(args.id));
+    const row = this.expenses.find((expense) => expense._id === String(args.expenseId));
     if (!row) return { ok: false, message: "Expense not found" };
     if (row.status === "PAID" && !this.faults.noPostingLock) return { ok: false, message: LOCKED };
     row.amount = Number(args.amount);
@@ -139,6 +146,7 @@ class FakeTab {
   dialog: { id: string; title: string; amount: number; status: string } | null = null;
   /** The sentence the tab shows. */
   said = "";
+  private url = "";
 
   constructor(
     private readonly backend: FakeBackend,
@@ -191,8 +199,13 @@ class FakeTab {
     this.dialog = { id, title: row.title, amount: row.amount, status: row.status };
   }
 
+  goto(url: string): void {
+    this.url = url;
+  }
+
+  /** The list is long: a tab has an expense only once it was opened by that expense's own link. */
   lists(id: string): boolean {
-    return this.backend.expenses.some((expense) => expense._id === id);
+    return this.url.endsWith("?highlightId=" + id) && this.backend.expenses.some((expense) => expense._id === id);
   }
 
   save(): void {
@@ -203,6 +216,12 @@ class FakeTab {
     if (!isStale || expenseScreenShown() !== "after") return this.send(dialog);
     const { staleSave } = this.backend.faults;
     if (staleSave === "sent") return this.send(dialog);
+    if (staleSave === "sent, and said later") {
+      this.send(dialog);
+      setTimeout(() => (this.said = CHANGED), 500);
+      return;
+    }
+    if (staleSave === "said, and sent under another title") this.send({ ...dialog, title: dialog.title + " (changed)" });
     this.said = staleSave === "cannot check" ? CANNOT_CHECK : CHANGED;
     if (staleSave === "said, and sent at once") this.send(dialog);
     if (staleSave === "said, and sent later") setTimeout(() => this.send(dialog), 5);
@@ -210,12 +229,13 @@ class FakeTab {
 
   private send(dialog: NonNullable<FakeTab["dialog"]>): void {
     this.nextRequestId += 1;
+    const { id: expenseId, ...fields } = dialog;
     this.fromPage?.(
       JSON.stringify({
         type: "Mutation",
         requestId: this.nextRequestId,
         udfPath: "expenses:update",
-        args: [{ orgId: "org1", ...dialog }],
+        args: [{ orgId: "org1", expenseId, ...fields }],
       }),
     );
   }
@@ -226,13 +246,21 @@ function editWindow(tab: FakeTab) {
   const pay = async () => {
     if (tab.dialog) tab.dialog.status = "PAID";
   };
+  const cashBox = {
+    waitFor: async () => undefined,
+    count: async () => 1,
+    click: pay,
+    or: () => ({ first: () => cashBox }),
+  };
   return {
     getByRole: (role: string, options?: { name?: string | RegExp }) =>
       tab.dialog && role === "button" && controlNamed(["save"], options?.name)
         ? { waitFor: async () => undefined, click: async () => tab.save() }
         : nowhere(`${role} ${String(options?.name)} in the window of an expense`),
     getByLabel: (label: string | RegExp) => {
-      if (label === "Payment Status" && expenseScreenShown() === "before") return { click: async () => undefined };
+      if (label === "Payment Status" && expenseScreenShown() === "before") {
+        return { waitFor: async () => undefined, click: async () => undefined };
+      }
       const control = tab.dialog ? controlNamed(["what", "amount"], label) : null;
       if (control === null) return nowhere(`the field ${String(label)}`);
       return {
@@ -242,8 +270,7 @@ function editWindow(tab: FakeTab) {
         },
       };
     },
-    getByText: (text: string) =>
-      text === "Cash box" && expenseScreenShown() === "after" ? { count: async () => 1, click: pay } : nowhere(text),
+    getByText: (text: string) => (text === "Cash box" && expenseScreenShown() === "after" ? cashBox : nowhere(text)),
   };
 }
 
@@ -251,7 +278,7 @@ function fakePage(tab: FakeTab): Page {
   return {
     routeWebSocket: (matcher: unknown, handler: (socket: WebSocketRoute) => void) =>
       tab.routeWebSocket(matcher, handler),
-    goto: async () => null,
+    goto: async (url: string) => tab.goto(url),
     getByRole: (role: string, options?: { name?: string | RegExp }) => {
       if (role === "dialog") return editWindow(tab);
       if (role !== "option") return openButton(role, options, () => tab.dialog === null, () => undefined);
@@ -262,8 +289,6 @@ function fakePage(tab: FakeTab): Page {
         },
       };
     },
-    getByPlaceholder: (words: string | RegExp) =>
-      controlNamed(["search"], words) ? { fill: async () => undefined } : nowhere(`the search ${String(words)}`),
     getByText: (sentence: RegExp) => ({ first: () => ({ isVisible: async () => sentence.test(tab.said) }) }),
     locator: (selector: string) => {
       const id = selector.replace(/^#row-/, "");
@@ -294,7 +319,8 @@ interface Harness {
   queriesAtAbort: () => number | null;
 }
 
-function harness(faults: Faults = {}, uiStepMs = 5_000): Harness {
+/** A stale retry is watched for the whole `uiStepMs`, so the tests keep it short. */
+function harness(faults: Faults = {}, uiStepMs = 1_500): Harness {
   const backend = new FakeBackend(faults);
   const controller = new AbortController();
   let queriesAtAbort: number | null = null;
@@ -383,7 +409,12 @@ describe("MULTI_TAB_RACE: the stale save on the screen that compares with the li
     expect(oracle).toMatchObject({ passed: true, summary: expect.stringContaining("its stale retry was refused by it too") });
   }, 30_000);
 
-  it.each(["said, and sent at once", "said, and sent later"] as const)("the sentence is not believed: %s", async (staleSave) => {
+  it.each([
+    "said, and sent at once",
+    "said, and sent later",
+    "said, and sent under another title",
+    "sent, and said later",
+  ] as const)("the sentence is not believed: %s", async (staleSave) => {
     const { oracle } = await harness({ staleSave }).run();
     expect(oracle.passed).toBe(false);
     expect(oracle.summary).toMatch(/said that nothing was sent, but 1 save\(s\) left it after the stale retry/);
@@ -463,7 +494,7 @@ describeBothScreens("SCRUM-826 MULTI_TAB_RACE handler", () => {
   }, 30_000);
 
   it("D5: an aborted mission stops waiting for replies and never reads authority afterwards", async () => {
-    const h = harness({ silentUpdates: true, abortAfterUpdateMs: 50 });
+    const h = harness({ silentUpdates: true, abortAfterUpdateMs: 50 }, 5_000);
     const started = Date.now();
     await expect(h.run()).rejects.toThrow(/mission timed out/);
     // Well under the 5 s reply wait: the handler quiesced on the abort.

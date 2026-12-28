@@ -1,6 +1,6 @@
 /** How the browser attacks find their controls on both expenses screens, and what a save made there counts as (SCRUM-1207). */
 import type { Locator, Page } from "@playwright/test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EXPENSE_SCREEN, EXPENSE_WITHHELD } from "../../playwright/fixtures/expenseEither";
 import type { ConvexSyncObserver } from "./browserSwarmEconomicAttacks";
 import {
@@ -8,11 +8,12 @@ import {
   evaluateConcurrentEditRace,
   type StaleRetryOutcome,
 } from "./browserSwarmEconomicOracle";
-import { expenseRowButtons, retryStaleSave } from "./browserSwarmExpenseScreen";
+import { expenseRowButtons, retryStaleSave, setPaidWithAmount, UI_STEP_TIMEOUT_MS } from "./browserSwarmExpenseScreen";
 import {
   controlNamed,
   describeBothScreens,
   expenseRow,
+  nowhere,
   showExpenseScreen,
   type ExpenseControl,
 } from "./browserSwarmExpenseScreenFixture";
@@ -68,6 +69,69 @@ describeBothScreens("the buttons of an expense's row", () => {
   });
 });
 
+it("a new row without its summary is a failed step: no button is taken by its place", async () => {
+  showExpenseScreen("after");
+  const pressed: string[] = [];
+  const locator = expenseRow({
+    isListed: () => true,
+    edit: () => void pressed.push("edit"),
+    remove: () => void pressed.push("remove"),
+    hasNoSummary: true,
+  }) as unknown as Locator;
+  await expect(expenseRowButtons(locator)).rejects.toThrow(/Timeout .*the summary of the row/);
+  expect(pressed).toEqual([]);
+});
+
+describe("paying in the window of an expense", () => {
+  /** A window whose controls write down the limit each step was given; `paidBy` is the one it asks the payment with. */
+  function editWindow(paidBy: "Cash box" | "Payment Status" | null) {
+    const limits: Record<string, number | undefined> = {};
+    const control = (name: string) => {
+      const step = (what: string) => async (first?: unknown, second?: { timeout?: number }) => {
+        limits[`${name} ${what}`] = (what === "fill" ? second : (first as { timeout?: number } | undefined))?.timeout;
+      };
+      const self = {
+        fill: step("fill"),
+        click: step("click"),
+        waitFor: step("waitFor"),
+        count: async () => 1,
+        or: () => ({ first: () => self }),
+      };
+      return self;
+    };
+    const payment = (name: string) => (name === paidBy ? control(name) : nowhere(name));
+    const dialog = {
+      getByLabel: (label: string | RegExp) => (label === "Payment Status" ? payment(label) : control("amount")),
+      getByText: (text: string) => payment(text),
+    } as unknown as Locator;
+    const page = { getByRole: () => control("Paid") } as unknown as Page;
+    return { limits, pay: () => setPaidWithAmount(page, dialog, 50) };
+  }
+
+  it("each step has the step limit, on the new window", async () => {
+    const { limits, pay } = editWindow("Cash box");
+    await pay();
+    const limit = UI_STEP_TIMEOUT_MS;
+    expect(limits).toEqual({ "amount fill": limit, "Cash box waitFor": limit, "Cash box click": limit });
+  });
+
+  it("each step has the step limit, on the old window", async () => {
+    const { limits, pay } = editWindow("Payment Status");
+    await pay();
+    const limit = UI_STEP_TIMEOUT_MS;
+    expect(limits).toEqual({
+      "amount fill": limit,
+      "Payment Status waitFor": limit,
+      "Payment Status click": limit,
+      "Paid click": limit,
+    });
+  });
+
+  it("a window with neither control is a failed step", async () => {
+    await expect(editWindow(null).pay()).rejects.toThrow(/Timeout/);
+  });
+});
+
 it("a row whose buttons have neither set of names is a failed step", async () => {
   showExpenseScreen("neither");
   const { locator, pressed } = row();
@@ -79,27 +143,53 @@ it("a row whose buttons have neither set of names is a failed step", async () =>
 
 describe("a stale save made again on the losing tab", () => {
   /** A tab that has already sent one save, and does what `onSave` says when the next one is pressed. */
-  function losingTab(onSave: (tab: { send(): void; say(sentence: string): void }) => void, before = "") {
+  function losingTab(onSave: (tab: { send(): void; say(sentence: string): void }) => void, before = "", pressMs = 0) {
     let said = before;
-    const sent = [{ pageLabel: "B", requestId: 1, args: { amount: 80 }, sentSeq: 1 }];
+    const args = { expenseId: "exp1", amount: 80 };
+    const sent = [{ pageLabel: "B", requestId: 1, args, sentSeq: 1 }];
     const observer = {
-      mutationsFor: () => sent,
+      mutations: sent,
       responseFor: (_label: string, requestId: number) =>
         requestId === 1 ? undefined : { success: false, errorText: LOCKED, receivedSeq: 9 },
     } as unknown as ConvexSyncObserver;
-    const press = () =>
+    const press = async () => {
+      if (pressMs > 0) await new Promise((resolve) => setTimeout(resolve, pressMs));
       onSave({
-        send: () => void sent.push({ pageLabel: "B", requestId: sent.length + 1, args: { amount: 80 }, sentSeq: 8 }),
+        send: () => void sent.push({ pageLabel: "B", requestId: sent.length + 1, args, sentSeq: 8 }),
         say: (sentence) => {
           said = sentence;
         },
       });
+    };
     const page = {
       getByText: (words: RegExp) => ({ first: () => ({ isVisible: async () => words.test(said) }) }),
     } as unknown as Page;
-    const dialog = { getByRole: () => ({ click: async () => press() }) } as unknown as Locator;
-    return { sent, retry: () => retryStaleSave(observer, { page, dialog, label: "B" }, "t", 500, new AbortController().signal) };
+    const dialog = { getByRole: () => ({ click: press }) } as unknown as Locator;
+    return { sent, retry: () => retryStaleSave(observer, { page, dialog, label: "B" }, "exp1", 500, new AbortController().signal) };
   }
+
+  it("a sentence that comes after the backend's refusal still counts, against the save that left", async () => {
+    const tab = losingTab(({ say, send }) => {
+      send();
+      setTimeout(() => say(NOTHING_SENT), 300);
+    });
+    expect(await tab.retry()).toEqual({ outcome: "NOT_SENT", leftLater: 1 });
+  });
+
+  it("the press and the watching share one limit", async () => {
+    vi.useFakeTimers();
+    try {
+      const started = Date.now();
+      const tab = losingTab((losing) => losing.send(), "", 400);
+      const ended = tab.retry().then((outcome) => ({ outcome: outcome.outcome, took: Date.now() - started }));
+      await vi.advanceTimersByTimeAsync(5_000);
+      // 500 ms for both, and at most the one poll (200 ms) that was under way when they ended.
+      expect((await ended).outcome).toBe("REFUSED");
+      expect((await ended).took).toBeLessThanOrEqual(700);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("the sentence, and no save after the press, is NOT_SENT", async () => {
     expect(await losingTab((tab) => tab.say(NOTHING_SENT)).retry()).toEqual({ outcome: "NOT_SENT", leftLater: 0 });

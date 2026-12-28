@@ -1392,8 +1392,8 @@ async function runMultiTabRaceAttack(
     );
     expenseId = createdId;
 
-    const dialogA = await untilAborted(signal, openEditDialog(tabA, resolvedOrgId, title, createdId));
-    const dialogB = await untilAborted(signal, openEditDialog(tabB, resolvedOrgId, title, createdId));
+    const dialogA = await untilAborted(signal, openEditDialog(tabA, resolvedOrgId, createdId));
+    const dialogB = await untilAborted(signal, openEditDialog(tabB, resolvedOrgId, createdId));
     const intended = { A: MULTI_TAB_RACE_AMOUNTS.A, B: MULTI_TAB_RACE_AMOUNTS.B } as const;
     await untilAborted(signal, setPaidWithAmount(tabA, dialogA, intended.A));
     await untilAborted(signal, setPaidWithAmount(tabB, dialogB, intended.B));
@@ -1423,8 +1423,8 @@ async function runMultiTabRaceAttack(
       );
     }
     const [outcomeA, outcomeB] = await Promise.all([
-      awaitUpdateOutcome(observer, "tab-a", title, 0, timeouts.uiStepMs, signal),
-      awaitUpdateOutcome(observer, "tab-b", title, 0, timeouts.uiStepMs, signal),
+      awaitUpdateOutcome(observer, "tab-a", createdId, timeouts.uiStepMs, signal),
+      awaitUpdateOutcome(observer, "tab-b", createdId, timeouts.uiStepMs, signal),
     ]);
     for (const [label, outcome, amount] of [
       ["A", outcomeA, intended.A],
@@ -1443,9 +1443,9 @@ async function runMultiTabRaceAttack(
       outcomeB.outcome === "REFUSED" ? { label: "tab-b", page: tabB, dialog: dialogB } :
       null;
     let staleRetry: StaleRetryOutcome = { outcome: "REFUSED", message: "Posted expenses are locked (no loser to retry)" };
-    const sentBeforeRetry = loser ? sentCount(observer, loser.label, title) : 0;
+    const sentBeforeRetry = loser ? sentCount(observer, loser.label, createdId) : 0;
     if (loser) {
-      staleRetry = await untilAborted(signal, retryStaleSave(observer, loser, title, timeouts.uiStepMs, signal));
+      staleRetry = await untilAborted(signal, retryStaleSave(observer, loser, createdId, timeouts.uiStepMs, signal));
     }
 
     const authorityClient = await untilAborted(signal, runtimeApi.authenticatedClient(tabA));
@@ -1460,7 +1460,7 @@ async function runMultiTabRaceAttack(
     );
     // The screen said that nothing was sent; the settled ledger was read since, so a save that left late is counted.
     if (loser && staleRetry.outcome === "NOT_SENT") {
-      staleRetry = { outcome: "NOT_SENT", leftLater: sentCount(observer, loser.label, title) - sentBeforeRetry };
+      staleRetry = { outcome: "NOT_SENT", leftLater: sentCount(observer, loser.label, createdId) - sentBeforeRetry };
     }
     const authoritative = snapshot.expenses.find((row) => row.id === createdId);
     if (!authoritative) {

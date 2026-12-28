@@ -2,7 +2,7 @@
  * SCRUM-350 LIFE-1 — executable NAVIGATION_RACE browser attack on an economic lifecycle.
  *
  * The owner seat posts a run-unique synthetic expense (a real ledger posting),
- * visits the dashboard and then the expenses screen so browser history has
+ * visits the dashboard and then the expense's own link so browser history has
  * somewhere to go back to, and drives the screen's Delete flow until the
  * posted expense flips the dialog into "Reverse & Delete" with its reason
  * typed. It clicks that action and, without waiting for the dialog, goes
@@ -45,7 +45,7 @@ import { runBoundaryMission, type BoundaryMissionEnv } from "./browserSwarmBound
 import { describeError, type LedgerSnapshot } from "./browserSwarmBoundaryOracle";
 import { EXPENSE_SCREEN } from "../../playwright/fixtures/expenseEither";
 import { untilAborted, type MissionBrowserRuntime } from "./browserSwarmEconomicAttacks";
-import { UI_STEP_TIMEOUT_MS, gotoExpenses } from "./browserSwarmExpenseScreen";
+import { UI_STEP_TIMEOUT_MS, gotoExpense, gotoExpenses } from "./browserSwarmExpenseScreen";
 import { evaluateNavigationRace, raceOutcome } from "./browserSwarmNavigationRaceOracle";
 
 export interface NavigationRaceAttackOptions {
@@ -93,16 +93,17 @@ function realSleep(ms: number): Promise<void> {
 const onExpensesScreen = (env: BoundaryMissionEnv): boolean => /\/expenses\/?(?:[?#].*)?$/.test(env.page.url());
 
 /**
- * Reads whether the reloaded screen lists the expense. Absence only counts once the sentinel row (a different,
- * posted, untouched expense) is visible, i.e. once the list has loaded; otherwise the listing is unread (null).
- * A listed expense needs no sentinel. The wait is bounded by `uiSettleMs`.
+ * Reads whether the reloaded screen lists the expense, with the list searched for this mission's own two titles.
+ * Absence only counts once the sentinel (a different, posted, untouched expense) is the one row drawn: then the
+ * list has loaded, and the search left nothing that could have pushed the target off the 50 rows the screen of
+ * SCRUM-1207 draws. Otherwise the listing is unread (null). A listed expense needs no sentinel. The wait is
+ * bounded by `uiSettleMs`.
  *
  * Load-order assumption: the target is created BEFORE the sentinel (and before any product expense made later),
  * and the product's `expenses.list` is one paginated `by_org` query read in ascending (creation) order. So a
- * visible sentinel implies the page holding the target has loaded; a sentinel pushed to a later page (a large
- * organization) only makes the listing unread. If the list's order or paging changes, this reading is invalid
- * and the handler and its tests must change with it. The screen of SCRUM-1207 draws the 50 newest rows, and the
- * target and the sentinel, both dated now, are first among them.
+ * visible sentinel implies the page holding the target has loaded; a sentinel on a page that is not read (a very
+ * large organization) only makes the listing unread. If the list's order or paging changes, this reading is
+ * invalid and the handler and its tests must change with it.
  */
 async function readRowListing(
   env: BoundaryMissionEnv,
@@ -111,19 +112,23 @@ async function readRowListing(
   sentinelId: string,
   expectedListed: boolean,
 ): Promise<"LISTED" | "NOT_LISTED" | null> {
-  const row = env.page.locator(`#row-${expenseId}`);
-  const sentinel = env.page.locator(`#row-${sentinelId}`);
+  const { page, signal, nonce } = env;
+  await untilAborted(signal, page.getByPlaceholder(EXPENSE_SCREEN.search).fill(nonce, UI_STEP));
+  const look = async () => ({
+    listed: await untilAborted(signal, page.locator(`#row-${expenseId}`).isVisible()),
+    loaded: await untilAborted(signal, page.locator(`#row-${sentinelId}`).isVisible()),
+    drawn: await untilAborted(signal, page.locator('[id^="row-"]').count()),
+  });
   const deadline = Date.now() + options.uiSettleMs;
-  let listed = await untilAborted(env.signal, row.isVisible());
-  let loaded = await untilAborted(env.signal, sentinel.isVisible());
-  while (!(loaded && listed === expectedListed) && Date.now() < deadline) {
-    await untilAborted(env.signal, options.sleep(options.pollMs));
-    listed = await untilAborted(env.signal, row.isVisible());
-    loaded = await untilAborted(env.signal, sentinel.isVisible());
+  let seen = await look();
+  while (!(seen.loaded && seen.listed === expectedListed && (seen.listed || seen.drawn === 1)) && Date.now() < deadline) {
+    await untilAborted(signal, options.sleep(options.pollMs));
+    seen = await look();
   }
-  env.detail.sentinelVisible = loaded;
-  if (listed) return "LISTED";
-  return loaded ? "NOT_LISTED" : null;
+  env.detail.sentinelVisible = seen.loaded;
+  env.detail.rowsDrawn = seen.drawn;
+  if (seen.listed) return "LISTED";
+  return seen.loaded && seen.drawn === 1 ? "NOT_LISTED" : null;
 }
 
 function navigationRaceSpec(options: Required<NavigationRaceAttackOptions>) {
@@ -139,8 +144,6 @@ function navigationRaceSpec(options: Required<NavigationRaceAttackOptions>) {
       const org = orgId as Id<"organizations">;
       const extraWait = { remainingMs: options.queuedPostingExtraMs };
 
-      // History needs an entry before the expenses screen to go back to.
-      await untilAborted(signal, page.goto(`/${orgId}/dashboard`, NAVIGATION));
       await untilAborted(signal, gotoExpenses(page, orgId));
 
       const settings: unknown = await untilAborted(signal, client.query(api.orgSettings.get, { orgId: org }));
@@ -186,6 +189,9 @@ function navigationRaceSpec(options: Required<NavigationRaceAttackOptions>) {
       const sentinelPosted = await readSettledLedger(env, options, sentinelId, { until: isPosted, extraWait });
 
       try {
+        // History needs an entry before the expenses screen to go back to.
+        await untilAborted(signal, page.goto(`/${orgId}/dashboard`, NAVIGATION));
+        await untilAborted(signal, gotoExpense(page, orgId, expenseId));
         await armReversalOnExpenseScreen(page, signal, expenseId, `${nonce} interrupted reversal`);
       } catch (error) {
         if (signal.aborted) throw error;
