@@ -2,7 +2,7 @@
  * SCRUM-1207: an amount is never guessed at when it is typed, and never rounded when it is shown. Through the page's
  * real address. The rules are in docs/adr/2026-12-28-scrum1207-expenses.md.
  */
-import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { cleanup, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { amountScale } from "@/components/expenses/expenseForm";
 import { NOW, POWER, server, SETTINGS, usualDay } from "./__fixtures__/expensesServer";

@@ -19,7 +19,8 @@ shown in English to an Arabic reader.
    Loading, read in part, failed and empty are four different sentences.
 4. Recording, editing, paying, deleting and reversing send the arguments they sent before. Two edits are not sent, and the
    window says why: one that pays an amount finer than its currency (see below), and one that takes an expense paid from a bank
-   back to not paid. The old form sent the second without its bank, and the server refuses each of those.
+   back to not paid. The old form sent the second without its bank, and the server refuses each of those, as it did before
+   (`convex/utils/expenses/expenseUpdatePlan.ts:93`). The server's test of it goes with SCRUM-1296.
    A second try after a lost answer keeps its command identity and must carry the same details.
 5. A window about one expense compares it at the moment of pressing with the newest row the page holds. If it is gone or
    changed, the page says so and sends nothing.
