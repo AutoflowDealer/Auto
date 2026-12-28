@@ -114,29 +114,36 @@ function readNumber(text: string, scale: number, stored?: number): { value: numb
   return { problem: read.problem === "EMPTY" || read.problem === "TOO_PRECISE" ? read.problem : "WRONG" };
 }
 
+/**
+ * The dealership's currency, or null for someone who may not see it. A typed number is then read at three decimals, the
+ * most any supported currency has: a comma that could mean two amounts is refused, and nothing typed is cut.
+ */
+type Currency = string | null;
+const scaleOf = (currency: Currency) => (currency === null ? 3 : moneyDisplayScale(currency));
+
 /** The amount as typed so far, or null while it is not one: for the line that says what will happen. */
-export function amountSoFar(draft: ExpenseDraft, currency: string, stored?: number): number | null {
-  const read = readNumber(draft.amount, moneyDisplayScale(currency), stored);
+export function amountSoFar(draft: ExpenseDraft, currency: Currency, stored?: number): number | null {
+  const read = readNumber(draft.amount, scaleOf(currency), stored);
   return "value" in read && read.value > 0 ? read.value : null;
 }
 
 /**
  * How many decimals an amount is shown with: those of its currency, or as many as it was stored with when they are more.
- * The server keeps any number of them, so 1.234 USD must not be shown as 1.23.
+ * The server keeps any number of them, so 1.234 USD must not be shown as 1.23. Without a currency, as stored.
  */
-export function amountScale(amount: number, currency: string): number {
+export function amountScale(amount: number, currency: Currency): number {
   const [digits, exponent = "0"] = String(amount).split("e");
   const stored = (digits.split(".")[1]?.length ?? 0) - Number(exponent);
-  return Math.min(Math.max(moneyDisplayScale(currency), stored), MOST_DECIMALS);
+  return Math.min(Math.max(currency === null ? 0 : moneyDisplayScale(currency), stored), MOST_DECIMALS);
 }
 /** The most that every browser's `Intl.NumberFormat` takes. */
 const MOST_DECIMALS = 20;
 
 /** Whether a stored amount has more decimals than its currency. The books would round it, so it cannot be paid as it is. */
-export const isTooFine = (amount: number, currency: string) => amountScale(amount, currency) > moneyDisplayScale(currency);
+export const isTooFine = (amount: number, currency: Currency) => amountScale(amount, currency) > scaleOf(currency);
 
 /** An amount with every decimal, 1,250.000, so that what was typed can be compared with what was read. */
-export function amountInFull(amount: number, currency: string): string {
+export function amountInFull(amount: number, currency: Currency): string {
   const scale = amountScale(amount, currency);
   return amount.toLocaleString("en-US", { numberingSystem: "latn", minimumFractionDigits: scale, maximumFractionDigits: scale });
 }
@@ -151,13 +158,13 @@ const MAX_MONTHS = 600;
 export function readDraft(
   draft: ExpenseDraft,
   { currency, stored, supplierBears }: Readonly<{
-    currency: string;
+    currency: Currency;
     stored: Doc<"expenses"> | null | undefined;
     supplierBears: boolean;
   }>,
 ): { values: ExpenseFormValues } | { mistakes: ExpenseMistakes } {
   const mistakes: ExpenseMistakes = {};
-  const scale = moneyDisplayScale(currency);
+  const scale = scaleOf(currency);
   if (!draft.title.trim()) mistakes.title = "SpendNeedWhat";
   else if (draft.title.length > MAX_TITLE) mistakes.title = "SpendNeedShorter";
 

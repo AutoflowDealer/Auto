@@ -1,17 +1,17 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useMutation } from "convex/react";
-import { About } from "@/components/expenses/ExpenseDialog";
+import { About } from "@/components/expenses/ExpenseWords";
 import type { Moved } from "@/components/expenses/expense.schema";
-import { amountScale, carName } from "@/components/expenses/expenseForm";
+import { carName } from "@/components/expenses/expenseForm";
 import { expenseRefusal, IN_THE_BOOKS, NOT_IN_THE_BOOKS } from "@/components/expenses/expenseRefusals";
+import { useExpenseMoney } from "@/components/expenses/useExpenseMoney";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { NoteField } from "@/components/tasks/TaskFields";
 import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { toast } from "@/components/ui/sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { getErrorMessage } from "@/lib/errors";
 import { isUnpaid, type Expense } from "./expenseView";
 
@@ -49,7 +49,7 @@ export function ExpenseDelete({ orgId, expense, mayUndo, movedSince, onClose }: 
   onClose: () => void;
 }>) {
   const { t } = useLanguage();
-  const money = useMoneyDisplay();
+  const money = useExpenseMoney(orgId);
   const removeExpense = useMutation(api.expenses.remove);
   const reverseExpense = useMutation(api.expenses.reverseExpense);
   const [step, setStep] = useState<Step>("delete");
@@ -98,7 +98,7 @@ export function ExpenseDelete({ orgId, expense, mayUndo, movedSince, onClose }: 
       about={
         <About
           title={expense.title}
-          amount={money.format(expense.amount, money.code, amountScale(expense.amount, money.code))}
+          amount={money.write(expense.amount)}
           car={expense.vehicleSummary ? carName(expense.vehicleSummary) : undefined}
         />
       }

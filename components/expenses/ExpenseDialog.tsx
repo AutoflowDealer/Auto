@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useMutation } from "convex/react";
 import { NON_PREPAID_EXPENSE_CATEGORIES, isNonPrepaidExpenseCategory } from "@autoflow/shared";
 import { NoteField, SelectField, TextField, type Match } from "@/components/tasks/TaskFields";
@@ -10,7 +10,6 @@ import { toast } from "@/components/ui/sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
-import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { isConvexError } from "@/lib/errors";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { ExpenseAssistantNotice, focusAssistantNotice } from "./ExpenseAssistantNotice";
@@ -20,11 +19,7 @@ import { ExpensePaymentFields, PaidFromText, type OfferedBank } from "./ExpenseP
 import type { ExpenseDialogProps, ExpenseFormValues } from "./expense.schema";
 import {
   MORE_FIELDS,
-  amountInFull,
-  amountScale,
-  amountSoFar,
   carName,
-  isTooFine,
   isoDay,
   openingDraft,
   readDraft,
@@ -33,6 +28,8 @@ import {
   type ExpenseMistakes,
 } from "./expenseForm";
 import { expenseRefusal } from "./expenseRefusals";
+import { About, CURRENCY_UNKNOWN, WhatWillHappen, wordsOf } from "./ExpenseWords";
+import { useExpenseMoney } from "./useExpenseMoney";
 
 /** One create-expense intent per dialog session. */
 const CREATE_EXPENSE_INTENT = "create-expense";
@@ -60,7 +57,7 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
   Omit<ExpenseDialogProps, "open"> & { orgId: Id<"organizations"> }
 >) {
   const { t } = useLanguage();
-  const money = useMoneyDisplay();
+  const money = useExpenseMoney(orgId);
   const commandId = useCommandIdentity();
   const createExpense = useMutation(api.expenses.create);
   const updateExpense = useMutation(api.expenses.update);
@@ -122,6 +119,11 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
 
   async function save(): Promise<boolean> {
     if (busy.current) return false;
+    // How many decimals an amount may have is not known yet. The window says so already; this is said to the press.
+    if (money.state === "loading" || money.state === "failed") {
+      toast.error(t(CURRENCY_UNKNOWN[money.state]));
+      return false;
+    }
     const read = readDraft(draft, { currency: money.code, stored: expense, supplierBears });
     if ("mistakes" in read) return show(read.mistakes);
     const { values } = read;
@@ -258,14 +260,13 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
       error={says("date")}
     />
   );
-  const amount = amountSoFar(draft, money.code, expense?.amount);
   const { title, ok, note } = wordsOf({ expense, paid, paying });
 
   return (
     <WorkDialog
       title={t(title)}
       ok={t(ok)}
-      about={paying && expense && <About title={expense.title} amount={money.format(expense.amount, money.code, amountScale(expense.amount, money.code))} car={chosenCar?.name} />}
+      about={paying && expense && <About title={expense.title} amount={money.write(expense.amount)} car={chosenCar?.name} />}
       note={
         !expense && assistantProposal ? (
           <>
@@ -313,7 +314,7 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
             error={says("title")}
           />
           <TextField
-            label={interpolate(t("SpendHowMuch"), { currency: money.label })}
+            label={money.label === null ? t("SpendHowMuchPlain") : interpolate(t("SpendHowMuch"), { currency: money.label })}
             inputMode="decimal"
             value={draft.amount}
             onChange={(typed) => change({ amount: typed })}
@@ -364,12 +365,7 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
           />
         </>
       )}
-      {!paid && amount !== null && draft.source !== null && (draft.source === "UNPAID" || !isTooFine(amount, money.code)) && (
-        <p role="status" className="rounded-[14px] bg-(--show-panel) px-4 py-3 font-semibold sm:col-span-full">
-          {interpolate(t(`SpendWill_${draft.source}`), { amount: `${amountInFull(amount, money.code)} ${money.label}` })}
-          {supplierBears && ` ${t("SpendWillSupplier")}`}
-        </p>
-      )}
+      <WhatWillHappen money={money} draft={draft} expense={expense} paid={paid} supplierBears={supplierBears} />
     </WorkDialog>
   );
 }
@@ -395,25 +391,6 @@ function peopleOf(team: readonly { userId: string; userName: string }[], named: 
     if (person && !people.some(([id]) => id === person[0])) people.push(person);
   }
   return people;
-}
-
-function wordsOf({ expense, paid, paying }: Readonly<{ expense: ExpenseDialogProps["expense"]; paid: boolean; paying: boolean }>) {
-  if (!expense) return { title: "SpendRecord", ok: "SpendRecordOk", note: "SpendRecordNote" } as const;
-  if (paying) return { title: "SpendPayTitle", ok: "SpendPayOk", note: undefined } as const;
-  return { title: "SpendEditTitle", ok: "SpendSave", note: paid ? ("SpendEditPaidNote" as const) : undefined } as const;
-}
-
-/** What a window is about: the expense, its amount, and the car when it has one. */
-export function About({ title, amount, car }: Readonly<{ title: string; amount: string; car?: string }>): ReactNode {
-  return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-      <span className="min-w-0">
-        <b className="block text-[1.0625rem]"><bdi>{title}</bdi></b>
-        {car && <span className="block text-muted-foreground"><bdi>{car}</bdi></span>}
-      </span>
-      <b className="text-[1.125rem] tabular-nums"><bdi>{amount}</bdi></b>
-    </div>
-  );
 }
 
 /** The keyboard starts at the first question, not at the button that closes the window. */

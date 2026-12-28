@@ -59,6 +59,14 @@ The server decides every action again. The page only leaves out buttons that can
   currency, paying it and changing it to paid send nothing: the whole form opens at that field and says to correct it there first.
   The old form sent it. Tests: "is not paid until it is corrected, and the payment window opens where that is done" and "an edit does
   not change it to paid while its amount is that fine" (and its tax). An edit that leaves it not paid, or already paid, is sent as before.
+- **The currency is the dealership's own, never one that stands in.** The page and its windows take it from the settings, or, for a
+  reader without `view:settings`, from `getManualJournalOrgCurrency`, which needs `view:finance` (`useExpenseMoney.ts`). Until it is
+  read, and when that fails, amounts are shown without a currency and as stored, the window says so, quotes nothing and sends
+  nothing. The page used to write JOD meanwhile and count its three decimals. A role with neither permission, which no built-in role
+  that may record an expense is, records as before: no currency is named and nothing is quoted. Tests: "the dealership's own currency"
+  in `ExpenseAmounts.test.tsx`.
+- **An expense paid from a bank does not go back to not paid here.** The server refuses it. The window says that, and that nothing was
+  changed, and sends nothing.
 - **"It was already sent to the books".** The server gives one refusal for an expense that is written in the books and for one that
   still waits to be. Undoing the first writes an opposite entry, undoing the second cancels the waiting one. The window
   cannot know which it is, so its words are true of both and promise nothing about entries.

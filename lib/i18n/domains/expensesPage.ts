@@ -135,6 +135,7 @@ const expensesPageMessages = defineBilingualMessages({
   SpendWhat: ["What was it for?", "شو المصروف؟"],
   SpendWhatHint: ["e.g. Brake pad replacement", "مثلاً: تغيير بريكات"],
   SpendHowMuch: ["How much? ({currency})", "كم؟ ({currency})"],
+  SpendHowMuchPlain: ["How much?", "كم؟"],
   SpendWhichDay: ["Which day?", "أي يوم؟"],
   SpendPayDayHint: ["The payment is recorded on this day.", "الدفع بيتسجّل بهاليوم."],
   SpendWhichKind: ["What kind?", "أي نوع؟"],
@@ -199,6 +200,19 @@ const expensesPageMessages = defineBilingualMessages({
   SpendWill_CHEQUE: ["A cheque for {amount} goes out, and it counts as out of the bank now.", "بيطلع شيك بـ {amount}، وبينحسب من هلأ إنه طلع من البنك."],
   SpendWill_UNPAID: ["{amount} is written down as not paid yet. Nothing leaves now.", "{amount} بتنكتب إنها لسا ما اندفعت. ما بيطلع شي هلأ."],
   SpendWillSupplier: ["The car's supplier owes it back to us.", "مورّد السيارة لازم يرجّعها إلنا."],
+  // Said in its place while the dealership's currency is not known. Nothing is sent then, except by a role that never sees it.
+  SpendCurrencyReading: [
+    "We are still reading the dealership's currency. Nothing can be sent before that.",
+    "لسا عم نقرأ عملة المعرض. ما بينبعت شي قبل ما نعرفها.",
+  ],
+  SpendCurrencyFailed: [
+    "We could not read the dealership's currency, so nothing can be sent now. Load the page again.",
+    "ما قدرنا نقرأ عملة المعرض، فما بينبعت شي هلأ. حدّث الصفحة وجرّب كمان مرة.",
+  ],
+  SpendCurrencyOff: [
+    "Your role does not show the dealership's currency, so the amount stands here without it.",
+    "صلاحيتك ما بتبيّن عملة المعرض، فالمبلغ مكتوب هون بدونها.",
+  ],
 
   // What is missing, beside its field
   SpendNeedWhat: ["Write what it was for.", "اكتب شو المصروف."],
@@ -273,8 +287,8 @@ const expensesPageMessages = defineBilingualMessages({
     "انبعت عالحسابات، فالمبلغ واليوم والنوع والسيارة ومن وين اندفع ما بيتغيّروا. احذفه وسجّله من جديد.",
   ],
   SpendRefusedFromBank: [
-    "It was paid from a bank, so it cannot go back to not paid. If it was not paid, delete it and record it again.",
-    "اندفع من بنك، فما بيرجع لـ«لسا ما اندفع». إذا ما اندفع فعلاً، احذفه وسجّله من جديد.",
+    "It was paid from a bank, so it cannot go back to not paid here. Nothing was changed.",
+    "اندفع من بنك، فما بيرجع لـ«لسا ما اندفع» من هون. ما تغيّر شي.",
   ],
   SpendRefusedSalary: ["Salaries are recorded on the salaries page, so they are not counted twice.", "الرواتب بتتسجّل من صفحة الرواتب، حتى ما تنحسب مرتين."],
   SpendRefusedBearer: ["Who bears a paid expense cannot change.", "مين بيتحمّل المصروف ما بيتغيّر بعد الدفع."],

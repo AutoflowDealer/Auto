@@ -58,12 +58,15 @@ export const LIST = "expenses:list";
 export const BANKS = "expenses:listPaymentBankOptions";
 export const CARS = "vehicles:listAll";
 export const TEAM = "memberships:list";
+/** The dealership's currency for someone who may not read its settings. */
+export const CURRENCY = "manualJournalCurrency:getManualJournalOrgCurrency";
 /** What a dealership has stored that never changed its settings (convex/orgSettings.ts). The symbol is not a currency code. */
 export const SETTINGS = { currency: "JOD", currencySymbol: "د.أ", timezone: "Asia/Amman" };
 
 export const server = {
   permissions: SENIOR,
-  settings: SETTINGS,
+  /** Undefined while they are read. */
+  settings: SETTINGS as typeof SETTINGS | undefined,
   /** The address after its question mark. */
   search: "",
   /** The pages of expenses, an Error the read fails with, or undefined while the first page is read. */
@@ -148,6 +151,7 @@ export async function convexReact() {
     const name = getFunctionName(ref);
     if (name === "memberships:getMyMembership") return { userId: "me", isSystemOwnerRole: false, permissions: server.permissions };
     if (name === "orgSettings:get") return server.permissions.includes("view:settings") ? server.settings : null;
+    if (name === CURRENCY && !(name in server.answers)) return server.settings?.currency;
     return name in server.answers ? server.answers[name] : (shell[name] ?? null);
   };
   return {

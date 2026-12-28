@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ExpenseDialog } from "@/components/expenses/ExpenseDialog";
-import { amountScale } from "@/components/expenses/expenseForm";
+import { useExpenseMoney } from "@/components/expenses/useExpenseMoney";
 import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
 import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
 import { mainButton, panel, skeletonBar } from "@/components/page-kit/styles";
@@ -12,7 +12,6 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useHighlightRow } from "@/hooks/useHighlightRow";
-import { useMoneyDisplay } from "@/hooks/useMoneyDisplay";
 import { usePermissions } from "@/hooks/use-permissions";
 import { PERMISSIONS } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
@@ -132,11 +131,11 @@ function Read({ orgId, seesCars, records, heldRef, ...shared }: RowShared & Read
 function Expenses({ orgId }: Readonly<{ orgId: OrgId }>) {
   const { t, locale } = useLanguage();
   const { hasPermission, isLoading } = usePermissions();
-  const { code, format } = useMoneyDisplay();
+  const money = useExpenseMoney(orgId);
   const said: Said = {
     t,
     locale: locale === "ar" ? "ar" : "en",
-    money: (amount) => format(amount, code, amountScale(amount, code)),
+    money: money.write,
     year: new Date(useNow()).getUTCFullYear(),
   };
   const records = hasPermission(PERMISSIONS.CREATE_EXPENSES);

@@ -2,10 +2,10 @@
  * SCRUM-1207: an amount is never guessed at when it is typed, and never rounded when it is shown. Through the page's
  * real address. The rules are in docs/adr/2026-12-28-scrum1207-expenses.md.
  */
-import { cleanup, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { amountScale } from "@/components/expenses/expenseForm";
-import { NOW, POWER, server, SETTINGS, usualDay } from "./__fixtures__/expensesServer";
+import { CURRENCY, NOW, POWER, SENIOR, server, SETTINGS, usualDay, without } from "./__fixtures__/expensesServer";
 import {
   dialog, facts, field, fill, main, openPage, openRow, openWindow, pick, press, rowOf, settled, unfold, waiting, windowGone, words,
 } from "./__fixtures__/openExpenses";
@@ -18,6 +18,9 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   notFound: vi.fn(),
 }));
+
+const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("@/components/ui/sonner", () => ({ toast }));
 
 const EITHER_WAY = "This can be read as two different amounts. Write it without the comma, or with a point before the decimals.";
 const DOLLARS = { ...SETTINGS, currency: "USD", currencySymbol: "$" };
@@ -43,11 +46,116 @@ afterEach(() => {
 });
 
 async function record() {
-  openPage();
+  const page = openPage();
   await settled();
   await openWindow(main(), "Record an expense");
   fill("What was it for?", "Fuel");
+  return page;
 }
+
+describe("the dealership's own currency", () => {
+  const READING = "We are still reading the dealership's currency. Nothing can be sent before that.";
+  const FAILED = "We could not read the dealership's currency, so nothing can be sent now. Load the page again.";
+  const OFF = "Your role does not show the dealership's currency, so the amount stands here without it.";
+  /** As the accountants of the built-in roles are: they read the accounts and not the settings. */
+  const NO_SETTINGS = without(SENIOR, "view:settings");
+  /** The line under the questions. */
+  const line = () => words(within(dialog()).queryByRole("status"));
+  /** Whatever stands behind the question. */
+  const fillAmount = (value: string) => fireEvent.change(within(dialog()).getByLabelText(/^How much\?/), { target: { value } });
+  const TOO_FINE = "This is finer than the currency allows.";
+  beforeEach(() => {
+    server.settings = DOLLARS;
+    toast.error.mockClear();
+  });
+
+  test("someone who may not read the settings gets it from the accounts, never the JOD that stands in", async () => {
+    server.permissions = NO_SETTINGS;
+    await record();
+    fillAmount("1.234");
+    expect(line()).toBe("");
+    expect(field("How much? (USD)").value).toBe("1.234");
+    expect(words(rowOf("Electricity").querySelector("summary"))).toContain("95.50 USD");
+    press(dialog(), "Record it");
+    await waitFor(() => expect(alerts()).toEqual([TOO_FINE]));
+    expect(server.sent).toEqual([]);
+    fill("How much? (USD)", "1.23");
+    expect(line()).toBe("1.23 USD leaves the cash box.");
+  });
+
+  test.each([
+    ["the settings", SENIOR, () => (server.settings = undefined), () => (server.settings = DOLLARS)],
+    ["the accounts", NO_SETTINGS, () => (server.answers[CURRENCY] = undefined), () => (server.answers[CURRENCY] = "USD")],
+  ])("while %s are still read it says so, and 1.234 is neither quoted nor sent", async (_, permissions, hold, arrive) => {
+    server.permissions = permissions;
+    hold();
+    const page = await record();
+    fillAmount("1.234");
+    expect(line()).toBe(READING);
+    expect(words(document.body)).not.toContain("JOD");
+    press(dialog(), "Record it");
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(READING));
+    expect(server.sent).toEqual([]);
+
+    page.changed(arrive);
+    expect(field("How much? (USD)").value).toBe("1.234");
+    expect(line()).toBe("");
+    press(dialog(), "Record it");
+    await waitFor(() => expect(alerts()).toEqual([TOO_FINE]));
+    expect(server.sent).toEqual([]);
+    fill("How much? (USD)", "1.23");
+    press(dialog(), "Record it");
+    await windowGone();
+    expect(amounts()).toEqual([1.23]);
+  });
+
+  test("when it cannot be read it says so, and nothing is quoted or sent", async () => {
+    server.permissions = NO_SETTINGS;
+    server.answers[CURRENCY] = new Error("synthetic");
+    await record();
+    fillAmount("1.234");
+    expect(line()).toBe(FAILED);
+    press(dialog(), "Record it");
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(FAILED));
+    expect(server.sent).toEqual([]);
+  });
+
+  test("a payment and a deletion name the amount without a currency until it is there, and no payment is sent", async () => {
+    server.permissions = NO_SETTINGS;
+    server.answers[CURRENCY] = undefined;
+    server.pages = [[{ ...POWER, amount: 1.234 }]];
+    const page = openPage();
+    await settled();
+    await openWindow(openRow("Electricity"), "Delete");
+    expect(words(dialog())).toMatch(/1\.234(?! [A-Z]{3})/);
+    press(dialog(), "Go back");
+    await windowGone();
+    await openWindow(openRow("Electricity"), "Pay it");
+    pick("Cash box");
+    expect(words(dialog())).toMatch(/1\.234(?! [A-Z]{3})/);
+    expect(line()).toBe(READING);
+    press(dialog(), "Record the payment");
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(READING));
+    expect(server.sent).toEqual([]);
+    page.changed(() => (server.answers[CURRENCY] = "USD"));
+    expect(words(dialog())).toContain("1.234 USD");
+  });
+
+  test("a role that reads neither still records, as before: no currency is named and nothing is quoted", async () => {
+    server.permissions = without(NO_SETTINGS, "view:finance");
+    await record();
+    fillAmount("12,345");
+    expect(line()).toBe(OFF);
+    press(dialog(), "Record it");
+    await waitFor(() => expect(alerts()).toEqual([EITHER_WAY]));
+    fill("How much?", "1.23");
+    expect(line()).toBe(OFF);
+    press(dialog(), "Record it");
+    await windowGone();
+    expect(amounts()).toEqual([1.23]);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+});
 
 describe("a comma in an amount", () => {
   test.each(["12,345", "1,250", "0,500", "١٢٬٣٤٥"])("%s is not guessed at where the currency has three decimals", async (typed) => {

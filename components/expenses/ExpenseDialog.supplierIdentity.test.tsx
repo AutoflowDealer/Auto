@@ -21,6 +21,7 @@ vi.mock("convex/react", async () => {
       if (name === "orgSettings:get") return { currency: "JOD" };
       return undefined;
     },
+    useQueries: () => ({}),
     usePaginatedQuery: () => ({ results: [], status: "Exhausted", loadMore: vi.fn() }),
     useMutation: () => network.mutate,
   };

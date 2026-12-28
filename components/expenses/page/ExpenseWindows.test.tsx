@@ -321,7 +321,7 @@ describe("editing and paying", () => {
     pick("Not paid yet");
     await tried("Save");
     expect(words(within(dialog()).getByRole("alert"))).toBe(
-      "It was paid from a bank, so it cannot go back to not paid. If it was not paid, delete it and record it again.",
+      "It was paid from a bank, so it cannot go back to not paid here. Nothing was changed.",
     );
     expect(server.sent).toEqual([]);
     // What was typed is still there, and with "Paid" chosen again it is saved.

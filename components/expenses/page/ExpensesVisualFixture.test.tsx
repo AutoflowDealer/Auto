@@ -15,7 +15,7 @@ import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import type { Id } from "@/convex/_generated/dataModel";
 import { expensesPageAr, expensesPageEn } from "@/lib/i18n/domains/expensesPage";
-import { ACCOUNTANT, BANKS, CARS, day, many, NOW, ROWS, SENIOR, server, SOURCED, TEAM, usualDay, without } from "./__fixtures__/expensesServer";
+import { ACCOUNTANT, BANKS, CARS, CURRENCY, day, many, NOW, ROWS, SENIOR, server, SOURCED, TEAM, usualDay, without } from "./__fixtures__/expensesServer";
 import type { Expense } from "./expenseView";
 
 const state = vi.hoisted(() => ({ locale: "en" as "en" | "ar" }));
@@ -180,6 +180,15 @@ const STATES: Record<string, { set?: () => void; then?: () => unknown }> = {
     await waitFor(() => expect(window_().querySelector('input[type="checkbox"]')).toBeTruthy());
     fireEvent.click(window_().querySelector('input[type="checkbox"]')!);
   } },
+  "currency-reading": { set: () => {
+    server.permissions = without(SENIOR, "view:settings");
+    server.answers[CURRENCY] = undefined;
+  }, then: fillIn },
+  "currency-failed": { set: () => {
+    server.permissions = without(SENIOR, "view:settings");
+    server.answers[CURRENCY] = new Error("synthetic");
+  }, then: fillIn },
+  "currency-not-shown": { set: () => (server.permissions = without(SENIOR, "view:settings", "view:finance")), then: fillIn },
   "edit-paid": { then: () => act("rent", "SpendEdit") },
   "edit-unpaid": { then: () => act("towing", "SpendEdit") },
   pay: { then: async () => {
