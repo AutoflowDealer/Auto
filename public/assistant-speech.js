@@ -12,7 +12,7 @@ env.backends.onnx.wasm.proxy = false;
 self.onmessage = async ({ data }) => {
   try {
     if (!(data.samples instanceof Float32Array) || !["ar", "en"].includes(data.language)) throw new Error("Invalid recording input");
-    const recognize = await pipeline("automatic-speech-recognition", "whisper-base", {
+    const recognize = await pipeline("automatic-speech-recognition", "whisper-small", {
       dtype: "q8",
       device: "wasm",
     });

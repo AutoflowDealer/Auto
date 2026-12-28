@@ -8,9 +8,11 @@ import { ANTHROPIC_DRAFT_MODEL } from "./anthropicAdapter";
 import { clauses } from "./dealerBatchInput";
 import { batchPlan, BATCH_MODEL, presentBatch } from "./dealerBatch";
 import { localFields } from "./dealerLocal";
+import { authorizeQuestion, eligible, periodFollowUp, QUESTION_MODEL, questionCommand } from "./dealerLanguage";
+import { readSealedProviderKey } from "./keyStore";
 import { readRecords } from "./dealerReads";
 import { isAiDraftEnabledForOrg } from "./settings";
-import { requestExpenseProposalForStaff, EXPENSE_PROPOSAL_EXPIRY_MS } from "./expenseProposalRequest";
+import { dealershipToday, requestExpenseProposalForStaff, EXPENSE_PROPOSAL_EXPIRY_MS } from "./expenseProposalRequest";
 import { loadExpenseJobData, type ExpenseJob } from "./expenseProposalJob";
 import { activeEmployee, assistantIntent, currencyMatches, permitsPaidExtraction, words, type AssistantIntent } from "./assistantScope";
 import { capabilities } from "./dealerFields";
@@ -23,7 +25,7 @@ export type Reply =
 export type Start = {
   kind: "read";
   job: Extract<ExpenseJob, { ok: true }>;
-  intent: AssistantIntent;
+  intent: AssistantIntent | "question";
   proposalId: Proposal;
 };
 export const reviewWindow = 10 * 60_000;
@@ -86,6 +88,23 @@ export const receipts: Record<AssistantIntent, [string, string]> = {
   expense: ["Unpaid expense recorded.", "تسجّل المصروف المعلق."],
 };
 
+async function replayQuestion(
+  ctx: MutationCtx, current: Awaited<ReturnType<typeof privateRow>>, message: string,
+): Promise<Reply> {
+  const { orgId, conversation: turn } = current;
+  const { ar } = turn;
+  if (current.message !== message.trim() || turn.state !== "reading" || !(await authorizeQuestion(ctx, orgId, message)))
+    return blocked(ar);
+  const command = questionCommand(message, turn.fields);
+  const answer = command && await readRecords(ctx, orgId, command, ar);
+  if (answer) return { kind: "done", ...answer };
+  return {
+    kind: "blocked",
+    text: ar ? "ما فهمت المطلوب بالضبط. جرّب تسأل عن قائمة واحدة أو حدّد الفترة." :
+      "I couldn’t match that request. Try one list or specify the time period.",
+  };
+}
+
 // The action and a concurrent retry can arrive in either order. Both must
 // recheck the same permission and snapshot before returning a stored review.
 export async function replayReview(
@@ -93,6 +112,7 @@ export async function replayReview(
 ): Promise<Reply> {
   const { orgId, conversation: turn } = current;
   const { ar } = turn;
+  if (current.model === QUESTION_MODEL) return await replayQuestion(ctx, current, message);
   const intent = assistantIntent(message);
   if (!intent || current.message !== message.trim()) return blocked(ar);
   await requireTenantAuth(ctx, orgId, capabilities[intent].permissions);
@@ -124,7 +144,9 @@ export async function beginReview(ctx: MutationCtx, args: {
         : bound;
       const turn = current.conversation;
       if (current.status === "pending" && turn.state === "reading" && current.message === message.trim()) {
-        await requireTenantAuth(ctx, orgId, capabilities.expense.permissions);
+        if (current.model === QUESTION_MODEL) {
+          if (!(await authorizeQuestion(ctx, orgId, message))) return blocked(ar);
+        } else await requireTenantAuth(ctx, orgId, capabilities.expense.permissions);
         return {kind:"processing", text: ar ? "الطلب قيد المعالجة. أعد إرسال نفس النص بعد قليل."
           : "Still processing. Send the same message again in a moment."};
       }
@@ -150,7 +172,8 @@ export async function beginReview(ctx: MutationCtx, args: {
     });
     await ctx.scheduler.runAt(original.requestedAt + reviewWindow, internal.dealerAssistant.clearReview, {proposalId});
   };
-  const batch = await batchPlan(ctx, orgId, message, ar, undefined, undefined, remember);
+  const question = eligible(message).length > 0;
+  const batch = question ? null : await batchPlan(ctx, orgId, message, ar, undefined, undefined, remember);
   if (batch) {
     if ("kind" in batch) return batch;
     const { proposalId } = await requestExpenseProposalForStaff(ctx, { orgId, message: batch.message }, batch.userId);
@@ -158,10 +181,39 @@ export async function beginReview(ctx: MutationCtx, args: {
     await ctx.scheduler.runAfter(reviewWindow, internal.dealerAssistant.clearReview, { proposalId });
     return await presentBatch(ctx, proposalId, batch.steps, ar, batch.key, batch.businessDay, batch.required);
   }
-  const records = await readRecords(ctx, orgId, message, ar);
+  const records = await readRecords(ctx, orgId, periodFollowUp(message, args.listing) ?? message, ar);
   if (records) return { kind: "done", ...records };
-  const intent = assistantIntent(message);
-  if (!intent) return blocked(ar);
+  const intent = question ? null : assistantIntent(message);
+  if (!intent) {
+    const userId = await authorizeQuestion(ctx, orgId, message);
+    if (!userId) return blocked(ar);
+    // Resolve lost replies even after remount. Cache only the interpretation,
+    // never the employee's records. Recheck access and query fresh on replay.
+    const recent = await ctx.db.query("aiAssistantProposals").withIndex("by_requester_batch",
+      q => q.eq("orgId", orgId).eq("requestedBy", userId).eq("model", QUESTION_MODEL)
+        .gt("requestedAt", Date.now() - reviewWindow)).order("desc").take(21);
+    const same = recent.find(row => row.message === message.trim() &&
+      (row.status === "pending" || row.status === "ready"));
+    if (same) {
+      if (same.conversation?.ar !== ar) return blocked(ar);
+      await remember(same);
+      if (same.status === "ready") return await replayReview(ctx, await privateRow(ctx, same), message);
+      return { kind: "processing", text: ar ? "لسّا براجع سؤالك. جرّب نفس السؤال بعد شوي."
+        : "Still checking. Try the same question again in a moment." };
+    }
+    if (recent.length > 20) return blocked(ar);
+    const sealedKey = await readSealedProviderKey(ctx, "anthropic");
+    if (!sealedKey) return blocked(ar);
+    const { proposalId } = await requestExpenseProposalForStaff(ctx, { orgId, message }, userId);
+    await ctx.db.patch(proposalId, {
+      model: QUESTION_MODEL, requestId: args.requestId,
+      conversation: { state: "reading", fields: "", snapshot: "", ar },
+    });
+    await ctx.scheduler.runAfter(reviewWindow, internal.dealerAssistant.clearReview, { proposalId });
+    await ctx.scheduler.runAfter(EXPENSE_PROPOSAL_EXPIRY_MS, internal.aiAssistant.expireExpenseProposal, { proposalId });
+    const today = await dealershipToday(ctx, orgId, Date.now());
+    return { kind: "read", intent: "question", proposalId, job: { ok: true, message, today, sealedKey } };
+  }
   const { user, membership, role } = await requireTenantAuth(ctx, orgId, capabilities[intent].permissions);
   if (!activeEmployee(membership, role, user)) return blocked(ar);
   if (intent === "expense" && !/^(pending expense|unpaid expense|مصروف (معلق|غير مدفوع))\s/u.test(words(message))) {
