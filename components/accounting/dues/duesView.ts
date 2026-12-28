@@ -76,7 +76,8 @@ export function duesView(read: DuesRead<Totals>, said: Said): DuesView {
     owing,
     asking,
     ...owedSentence(said, owing),
-    turn: owing.late > 0 ? latePeople(said, owing) : onTime ? t(asking ? "DuesAgain" : "DuesCalm") : undefined,
+    // Every kept figure says that it is being read again, also a late one: it may have been paid since.
+    turn: asking ? t("DuesAgain") : owing.late > 0 ? latePeople(said, owing) : onTime ? t("DuesCalm") : undefined,
     calm: onTime && !asking,
     note: owing.complete ? undefined : t("DuesPartNote"),
   };

@@ -97,6 +97,12 @@ async function paid() {
   await within(window).findByRole("alert");
 }
 const CALM = () => totals({ late: 0, amount: 12_200, customers: 2, top: people().slice(2) });
+/** The total is asked for again and has not answered yet. */
+function askAgain() {
+  server.answers[TOTALS] = undefined;
+  for (const value of ["zzz", ""]) fireEvent.change(document.querySelector("main input[type=search]")!, { target: { value } });
+  expect(now()!.textContent).toContain(say("Reading it again now", "عم نقرأها من جديد"));
+}
 
 const STATES: Record<string, { set?: () => void; then?: () => unknown }> = {
   main: { then: () => open(FIRST) },
@@ -120,15 +126,9 @@ const STATES: Record<string, { set?: () => void; then?: () => unknown }> = {
   "row-loading": { set: () => (server.answers[DEBTS] = undefined), then: () => open(FIRST) },
   empty: { set: () => (server.answers[TOTALS] = totals({ amount: 0, late: 0, count: 0, customers: 0, top: [] })) },
   calm: { set: () => (server.answers[TOTALS] = CALM()) },
-  // The answer of `calm`, kept while a newer one is on its way.
-  again: {
-    set: () => (server.answers[TOTALS] = CALM()),
-    then: () => {
-      server.answers[TOTALS] = undefined;
-      for (const value of ["zzz", ""]) fireEvent.change(document.querySelector("main input[type=search]")!, { target: { value } });
-      expect(now()!.textContent).toContain(say("Reading it again now", "عم نقرأها من جديد"));
-    },
-  },
+  // The answers of `calm` and of `closed`, kept while a newer one is on its way.
+  again: { set: () => (server.answers[TOTALS] = CALM()), then: askAgain },
+  "again-late": { then: askAgain },
   view: { set: () => (server.permissions = LOOKS_ONLY), then: () => open(FIRST) },
   "no-customers": { set: () => (server.permissions = server.permissions.filter((permission) => permission !== "view:customers")) },
   many: { set: () => (server.answers[TOTALS] = totals({ amount: 312_450.75, late: 18_900, customers: 63, top: crowd() })) },

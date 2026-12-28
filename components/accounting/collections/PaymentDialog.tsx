@@ -92,13 +92,15 @@ function PaymentForm({ command, earlier, onEarlier, receivable, movedSince, onOp
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
   const recordPayment = useMutation(api.collections.recordPayment);
-  const waiting = earlier?.state === "waiting";
-  const [typed, setTyped] = useState<Typed>(() =>
-    earlier?.state === "waiting"
-      ? earlier.typed
-      : { amount: "", method: "CASH", bankAccountId: "", paymentDate: todayDateInput(), reference: "", notes: "" },
+  // What was sent, for as long as nothing was heard back. It is shown and sent again in place of what the fields hold.
+  const sent = earlier?.state === "waiting" ? earlier.typed : undefined;
+  const waiting = sent !== undefined;
+  const [draft, setTyped] = useState<Typed>(
+    () => sent ?? { amount: "", method: "CASH", bankAccountId: "", paymentDate: todayDateInput(), reference: "", notes: "" },
   );
   const [submitting, setSubmitting] = useState(false);
+  const locked = waiting || submitting;
+  const typed = sent ?? draft;
   const { amount, method, bankAccountId, paymentDate, reference, notes } = typed;
   const change = (part: Partial<Typed>) => setTyped((now) => ({ ...now, ...part }));
   const needsBank = method === "BANK_TRANSFER" || method === "CARD";
@@ -152,8 +154,8 @@ function PaymentForm({ command, earlier, onEarlier, receivable, movedSince, onOp
           <DialogDescription>{receivable?.customerName} · {receivable?.title}</DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
-          <Input type="number" min="0" step="0.01" disabled={waiting} value={amount} onChange={(event) => change({ amount: event.target.value })} placeholder={`${t("AmountDue" as any)} ${receivable?.outstandingAmount ?? ""}`} />
-          <Select value={method} disabled={waiting} onValueChange={(next) => change({ method: next })}>
+          <Input type="number" min="0" step="0.01" disabled={locked} value={amount} onChange={(event) => change({ amount: event.target.value })} placeholder={`${t("AmountDue" as any)} ${receivable?.outstandingAmount ?? ""}`} />
+          <Select value={method} disabled={locked} onValueChange={(next) => change({ method: next })}>
             <SelectTrigger aria-label={t("PaymentMethodLabel")}><SelectValue /></SelectTrigger>
             <SelectContent>
               {["CASH", "BANK_TRANSFER", "CARD"].map((value) => (
@@ -161,10 +163,10 @@ function PaymentForm({ command, earlier, onEarlier, receivable, movedSince, onOp
               ))}
             </SelectContent>
           </Select>
-          {needsBank && <ReceiptBankSelect value={bankAccountId} disabled={waiting} onChange={(next) => change({ bankAccountId: next })} bankOptions={bankOptions} />}
-          <Input type="date" disabled={waiting} value={paymentDate} onChange={(event) => change({ paymentDate: event.target.value })} />
-          <Input disabled={waiting} value={reference} onChange={(event) => change({ reference: event.target.value })} placeholder={t("Reference" as any)} />
-          <Textarea disabled={waiting} value={notes} onChange={(event) => change({ notes: event.target.value })} placeholder={t("NotesLabel" as any)} />
+          {needsBank && <ReceiptBankSelect value={bankAccountId} disabled={locked} onChange={(next) => change({ bankAccountId: next })} bankOptions={bankOptions} />}
+          <Input type="date" disabled={locked} value={paymentDate} onChange={(event) => change({ paymentDate: event.target.value })} />
+          <Input disabled={locked} value={reference} onChange={(event) => change({ reference: event.target.value })} placeholder={t("Reference" as any)} />
+          <Textarea disabled={locked} value={notes} onChange={(event) => change({ notes: event.target.value })} placeholder={t("NotesLabel" as any)} />
         </div>
         {earlier && <p role="alert" className="text-sm text-destructive">{t(waiting ? "DuesPaidUnheard" : "DuesPaidBefore")}</p>}
         <DialogFooter>

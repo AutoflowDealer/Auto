@@ -169,6 +169,53 @@ describe("a payment whose answer was lost", () => {
     expect(fields.every((field) => field.disabled)).toBe(true);
   });
 
+  /** Sends 120 and leaves it without an answer. `lost` is the moment the connection drops. */
+  async function onItsWay() {
+    let drop = () => {};
+    server.command.mockImplementationOnce(() => new Promise((_, reject) => {
+      drop = () => reject(new TypeError("Failed to fetch"));
+    }));
+    await openPart();
+    const window = await open();
+    fill(window, /^Amount/, "120");
+    press(window, "Record");
+    await waitFor(() => expect(server.sent).toHaveLength(1));
+    return { window, lost: () => (drop(), within(window).findByRole("alert")) };
+  }
+
+  test("cannot be changed while it is on its way", async () => {
+    const { window, lost } = await onItsWay();
+    const fields = [...window.querySelectorAll<HTMLInputElement>("input, textarea, [role=combobox]")];
+    expect(fields).toHaveLength(5);
+    expect(fields.map((field) => field.disabled)).toEqual([true, true, true, true, true]);
+    await lost();
+  });
+
+  test("is sent again as the first request, whatever reached its fields while that was on its way", async () => {
+    const { window, lost } = await onItsWay();
+    fill(window, /^Amount/, "130");
+    fill(window, /^Reference/, "R-8");
+    await lost();
+    expect(within(window).getByPlaceholderText<HTMLInputElement>(/^Amount/).value).toBe("120");
+    await send(window, AGAIN);
+    const [first, second] = argsOf("recordPayment");
+    expect(first).toMatchObject({ amount: 120 });
+    expect(second).toEqual(first);
+  });
+
+  test("still waits for its answer when the server is busy with the first one", async () => {
+    await openPart();
+    const window = await lost();
+    server.command.mockRejectedValueOnce(new ConvexError("This command is already being processed. Please retry shortly."));
+    await send(window, AGAIN);
+    expect(errors()).toEqual(["The first try is still being recorded. Wait a moment, then try again."]);
+    expect(words(within(window).getByRole("alert"))).toBe(UNHEARD);
+    await send(window, AGAIN);
+    const [first, second, third] = argsOf("recordPayment");
+    expect([second, third]).toEqual([first, first]);
+    await windowGone();
+  });
+
   test("is still the same payment after its window was closed, another debt was paid, and a day passed", async () => {
     await openPart();
     press(await lost(), "Cancel");
@@ -200,8 +247,9 @@ describe("a payment whose answer was lost", () => {
   test.each([
     // The server decides this one before it looks for the earlier payment.
     ["A collection cannot precede this receivable's posted opening date. Nothing has changed.", EARLIER],
-    // And this one only after it found none.
+    // And these two only after it found none.
     ["Payment amount cannot exceed the outstanding receivable amount.", null],
+    ["This receivable can no longer accept payments.", null],
   ])("and then was refused can be written again, under the same identity (%s)", async (refusal, alert) => {
     await openPart();
     const window = await lost();
@@ -251,6 +299,24 @@ describe("while a newer answer is on its way", () => {
     expect(words(document.querySelector("main"))).not.toMatch(claims);
     changed(() => (answered = true));
     expect(words(now())).toContain("Nobody is late");
+    expect(words(now())).not.toContain("Reading it again now");
+  });
+
+  test.each([
+    ["read in full", true, "1 customer is late"],
+    ["read in part", false, "1 or more customers are late"],
+  ])("a late amount that is kept says that it is being read again (%s)", async (_read, complete, chip) => {
+    whileAsking(TOTALS, () => totals({ late: 1_250, complete, top: [person("Omar Khalil", 3_100, 1_250), person("Aida Nassar", 9_800)] }));
+    const { changed } = await openPart();
+    expect(words(now())).toContain(chip);
+    expect(words(now())).not.toContain("Reading it again now");
+    changed(() => (answered = false));
+    // The figure stays, with the same words over it as when nothing is late.
+    expect(headline()).toContain("1,250 JOD");
+    expect(words(now())).toContain("Reading it again now");
+    expect(words(now())).not.toContain(chip);
+    changed(() => (answered = true));
+    expect(words(now())).toContain(chip);
     expect(words(now())).not.toContain("Reading it again now");
   });
 

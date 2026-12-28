@@ -18,7 +18,7 @@ order by person and does not say who is late.
 3. One person's debts come from `customerFacts.forCustomer`. If their sum differs from the row for a moment, each figure
    still shows what its own read said. The page does not correct one by the other.
 4. A payment, a cheque or a date request is always for the debt it was opened from. What was typed for one debt never
-   reaches another. After a lost answer the only payment the window sends for that debt is the same one, with the same
+   reaches another. Its fields are closed while it is sent. After a lost answer the only payment the window sends for that debt is the same one, with the same
    details and the same command identity, whatever the page shows as left: the server returns its first result. The identity
    is given up only after a success, so the server records at most one payment under it.
 5. Nobody sees a figure or gets an action that they do not have today.
@@ -28,7 +28,8 @@ order by person and does not say who is late.
    as long as it is open, so a row that moves or leaves the page does not end the check.
 7. A refusal says what the server refused, in the reader's language. Where the server sends a sentence without a code, the
    sentence is looked up in `debtRefusals.ts`; one that is not there is shown as before.
-8. While a newer answer is on its way, the kept one is shown, but never as "nobody", "none" or "not late".
+8. While a newer answer is on its way, the kept one is shown with words that say so, also when it names a late amount. It
+   is never shown as "nobody", "none" or "not late".
 9. Amounts are written with the ISO code of the currency. The stored symbol says nothing about the number of decimals.
 
 ## Who sees what
