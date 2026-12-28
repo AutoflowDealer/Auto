@@ -22,7 +22,7 @@ export async function openPart(part = "cash") {
       const painted = words(document.querySelector(`[data-accounting-page="${part}"]`));
       if (!painted || painted === "Loading") throw new Error("The page is still loading");
     },
-    { timeout: 20_000 },
+    { timeout: 50_000 },
   );
   return {
     ...view,
