@@ -180,6 +180,65 @@ describe("the currency of the cash that opens a box", () => {
       expect(server.sent).toEqual([]);
     });
   });
+  describe("when it changes after the amount was written", () => {
+    const AMOUNT = "The cash in it now";
+    const changedTo = (now: string, before: string) =>
+      `The dealership's currency was ${before} when you wrote the amount, and it is ${now} now. Nothing was sent.`;
+    const opened = (openingFloatMinor: number) => [{ name: "cashDrawer:open", args: { orgId: "org-a", openingFloatMinor } }];
+    const start = async (currency: unknown) => {
+      server.permissions = BOOKKEEPER;
+      server.answers[OWN_CURRENCY] = currency;
+      const view = await openPart("drawer");
+      return { dialog: await openWindow(top(), "Open the box"), now: (next: string) => view.changed(() => { server.answers[OWN_CURRENCY] = next; }) };
+    };
+    /** The first press sends nothing and says why. The second sends the amount once. */
+    const checkedThenSent = async (dialog: HTMLElement, now: string, before: string, minor: number) => {
+      press(dialog, "Open it");
+      await waitFor(() => expect(words(dialog)).toContain(changedTo(now, before)));
+      expect(server.sent).toEqual([]);
+      press(dialog, "Open it");
+      await windowGone();
+      expect(server.sent).toEqual(opened(minor));
+    };
+
+    test.each([["USD", "JOD", 12_340], ["JOD", "USD", 1_234]])("from %s to %s", async (before, now, minor) => {
+      const box = await start(before);
+      type(box.dialog, AMOUNT, "12.34");
+      box.now(now);
+      await checkedThenSent(box.dialog, now, before, minor);
+    });
+    test("between two keys", async () => {
+      const box = await start("USD");
+      type(box.dialog, AMOUNT, "12.3");
+      box.now("JOD");
+      type(box.dialog, AMOUNT, "12.34");
+      await checkedThenSent(box.dialog, "JOD", "USD", 12_340);
+    });
+    test("while the window was closed", async () => {
+      const box = await start("USD");
+      type(box.dialog, AMOUNT, "12.34");
+      press(box.dialog, "Go back");
+      box.now("JOD");
+      await checkedThenSent(await openWindow(top(), "Open the box"), "JOD", "USD", 12_340);
+    });
+    test("and the amount was written before any currency was read", async () => {
+      const box = await start(undefined);
+      type(box.dialog, AMOUNT, "12.34");
+      box.now("USD");
+      box.now("JOD");
+      await checkedThenSent(box.dialog, "JOD", "USD", 12_340);
+    });
+    test("an amount written anew is sent at once", async () => {
+      const box = await start("USD");
+      type(box.dialog, AMOUNT, "12.34");
+      box.now("JOD");
+      type(box.dialog, AMOUNT, "");
+      type(box.dialog, AMOUNT, "5");
+      press(box.dialog, "Open it");
+      await windowGone();
+      expect(server.sent).toEqual(opened(5_000));
+    });
+  });
   test("is the settings' for whoever can read them, whatever the newest box was in", async () => {
     server.permissions = ACCOUNTANT;
     server.answers[BOXES] = [countedBox({ status: "APPROVED", currency: "USD", openedAt: at(9) - DAY, closedAt: at(11) - DAY })];

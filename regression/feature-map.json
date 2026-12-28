@@ -350,7 +350,7 @@
         {
           "kind": "link",
           "from": "components/accounting/front/AccountingFront.tsx",
-          "note": "one door for each page, but the four reached from the dues page"
+          "note": "one door for each page, but those reached from the dues page and from the cash page"
         },
         {
           "kind": "link",
