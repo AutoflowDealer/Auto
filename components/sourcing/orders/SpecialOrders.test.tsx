@@ -229,9 +229,9 @@ describe("suppliers' accounts", () => {
     ["en", "PENDING", "Omar Autos is waiting for 9,250.500 JOD, on an account from before the system."],
     ["en", "PARTIALLY_PAID", "9,250.500 JOD is still owed to Omar Autos, on an account from before the system."],
     ["en", "DISPUTED", "The account with Omar Autos is under dispute. It is from before the system."],
-    ["ar", "PENDING", "Omar Autos ناطر 9,250.500 د.أ، عن حساب من قبل النظام."],
-    ["ar", "PARTIALLY_PAID", "باقي 9,250.500 د.أ لـOmar Autos، عن حساب من قبل النظام."],
-    ["ar", "DISPUTED", "في خلاف على حساب Omar Autos، والحساب من قبل النظام."],
+    ["ar", "PENDING", "Omar Autos ناطر 9,250.500 د.أ، عن حساب من قبل ما يبلّش النظام."],
+    ["ar", "PARTIALLY_PAID", "باقي 9,250.500 د.أ لـOmar Autos، عن حساب من قبل ما يبلّش النظام."],
+    ["ar", "DISPUTED", "في خلاف على حساب Omar Autos، والحساب من قبل ما يبلّش النظام."],
   ] as const)("the top calls a balance from before the system by what it is, and by no car: %s %s", (locale, status, sentence) => {
     server.locale = locale;
     accounts(oldBalance({ status }));
@@ -266,8 +266,8 @@ describe("suppliers' accounts", () => {
   test.each([
     ["en", [], "2 payments to suppliers are waiting. One of them is to Omar Autos: 9,250.500 JOD."],
     ["en", [account()], "3 payments to suppliers are waiting. One of them is to Omar Autos: 9,250.500 JOD."],
-    ["ar", [], "دفعتين للمورّدين ناطرين، منهم لـOmar Autos: 9,250.500 د.أ."],
-    ["ar", [account()], "3 دفعات للمورّدين ناطرين، منهم لـOmar Autos: 9,250.500 د.أ."],
+    ["ar", [], "دفعتين للمورّدين ناطرين، وحدة منهم لـOmar Autos: 9,250.500 د.أ."],
+    ["ar", [account()], "3 دفعات للمورّدين ناطرين، وحدة منهم لـOmar Autos: 9,250.500 د.أ."],
   ] as const)("of two balances from before the system none is called the longest: %s, with %o", (locale, others, sentence) => {
     server.locale = locale;
     accounts(oldBalance({ _id: "p2", sourcedFromName: "Rami Motors", vehicleDesc: "Rami's balance", createdAt: NOW }), ...others, oldBalance());

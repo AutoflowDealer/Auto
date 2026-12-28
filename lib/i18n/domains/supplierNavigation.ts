@@ -14,7 +14,7 @@ const messages = defineBilingualMessages({
   SuppliersRowSourceSALE: ["Sale", "البيعة"],
   SuppliersRowSourceAPPLICATION: ["Deal", "الصفقة"],
   SuppliersRowSourceEXPENSE: ["Expense", "المصروف"],
-  SuppliersRowSourceOPENING: ["From before the system", "من قبل النظام"],
+  SuppliersRowSourceOPENING: ["From before the system", "من قبل ما يبلّش النظام"],
   SuppliersRelationshipsTitle: ["Their cars", "سياراتهم"],
   SuppliersRelationshipsSourcedTitle: ["Cars they left with us to sell", "سيارات تركوها عنا للبيع"],
   SuppliersRelationshipsOwnedTitle: ["Cars we bought from them on credit", "سيارات اشتريناها منهم بالدين"],
