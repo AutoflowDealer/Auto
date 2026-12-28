@@ -146,14 +146,17 @@ describe("the dealership's own currency", () => {
     beforeEach(() => {
       server.permissions = without(NO_SETTINGS, "view:finance");
     });
+    /** The press was answered: by a refusal beside a field, or by a call. */
+    const answered = () => waitFor(() => expect(alerts().length + server.sent.length).toBeGreaterThan(0));
 
     test("a third decimal is refused, because the server could round it away, and nothing is sent", async () => {
       await record();
       fillAmount("1.234");
-      expect(line()).toBe(TWO);
       press(dialog(), "Record it");
-      await waitFor(() => expect(alerts()).toEqual([TWO]));
-      expect(server.sent).toEqual([]);
+      await answered();
+      expect(amounts()).toEqual([]);
+      expect(alerts()).toEqual([TWO]);
+      expect(line()).toBe(TWO);
     });
 
     test("two decimals are sent, no currency is named and nothing is quoted", async () => {
@@ -177,8 +180,9 @@ describe("the dealership's own currency", () => {
       fill("How much?", "1.235");
       fill("Tax included in it", "0.124");
       press(dialog(), "Save");
-      await waitFor(() => expect(alerts()).toEqual([TWO, TWO]));
-      expect(server.sent).toEqual([]);
+      await answered();
+      expect(amounts()).toEqual([]);
+      expect(alerts()).toEqual([TWO, TWO]);
       fill("How much?", "1.234");
       fill("Tax included in it", "0.123");
       press(dialog(), "Save");
