@@ -12,11 +12,13 @@ import { TopNav } from "@/components/layout/TopNav";
 import { MessengerProvider } from "@/components/messages/MessengerContext";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { OrgProvider } from "@/components/providers/OrgProvider";
+import { accountingFrontStandard } from "@/lib/i18n/standardArabic/accountingFront";
 import { installPointerStubs } from "../__fixtures__/manualJournalScreenKit";
 import { NOW, pageOf, server } from "../journal/__fixtures__/booksServer";
 import { asset, ASSETS, desk, event, HISTORY, old, openAsset, sold, usualEquipment } from "./__fixtures__/assetSamples";
 
-const state = vi.hoisted(() => ({ locale: "en" as "en" | "ar" }));
+/** `standard` is Arabic in its Standard Arabic wording. */
+const state = vi.hoisted(() => ({ locale: "en" as "en" | "ar", standard: false }));
 vi.mock("convex/react", async () => (await import("../journal/__fixtures__/booksServer")).convexReact());
 vi.mock("next/navigation", () => ({
   useParams: () => ({ orgId: "org-a" }),
@@ -78,7 +80,10 @@ const LOOKS: Record<string, Look> = {
 beforeAll(installPointerStubs);
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
-  vi.stubGlobal("localStorage", { getItem: (key: string) => (key === "autoflow-locale" ? state.locale : null), setItem: vi.fn() });
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => ({ "autoflow-locale": state.locale, "autoflow-arabic": state.standard ? "standard" : null })[key] ?? null,
+    setItem: vi.fn(),
+  });
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -107,7 +112,8 @@ async function drawInBars() {
       </OrgProvider>
     </LanguageProvider>,
   );
-  await waitFor(() => expect(document.querySelector("main h1")).toBeTruthy(), { timeout: 20_000 });
+  const title = state.standard ? accountingFrontStandard.Books_assets : "";
+  await waitFor(() => expect(document.querySelector("main h1")?.textContent).toContain(title), { timeout: 20_000 });
 }
 function capture(name: string) {
   const dir = process.env.BOOKS_VISUAL_FIXTURE_DIR;
@@ -116,16 +122,18 @@ function capture(name: string) {
   writeFileSync(resolve(dir, `${name}.html`), document.body.innerHTML);
 }
 
-const CASES = (["en", "ar"] as const).flatMap((locale) => Object.keys(LOOKS).map((name) => [locale, name] as const));
+const CASES = (["en", "ar", "standard-ar"] as const).flatMap((wording) => Object.keys(LOOKS).map((name) => [wording, name] as const));
 
-test.each(CASES)("%s %s is whole: every text exists, in its own language", async (locale, name) => {
+test.each(CASES)("%s %s is whole: every text exists, in its own language", async (wording, name) => {
+  const locale = wording === "en" ? "en" : "ar";
   state.locale = locale;
+  state.standard = wording === "standard-ar";
   usualEquipment();
   show(reception(), cameras(), lift());
   LOOKS[name].set?.();
   await drawInBars();
   await LOOKS[name].then?.();
-  capture(`assets-${name}-${locale}`);
+  capture(`assets-${name}-${wording}`);
   const said = document.querySelector("main")!.textContent!;
   // A missing text shows its key, and a place that was not filled shows its braces.
   expect(said).not.toMatch(/Own[A-Z]|Jour[A-Z]|Books_|BooksB|WorkRetry|[{}[\]]|undefined|NaN/);

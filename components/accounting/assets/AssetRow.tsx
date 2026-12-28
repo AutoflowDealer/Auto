@@ -5,6 +5,7 @@ import { ClosedRow } from "@/components/page-kit/ClosedRow";
 import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
 import type { Id } from "@/convex/_generated/dataModel";
 import { interpolate } from "@/lib/i18n/interpolate";
+import { cn } from "@/lib/utils";
 import { figures, wholeDay } from "../journal/bits";
 import { minorMoney } from "../page/minorMoney";
 import { Fact, facts, MinorAmount } from "../page/MoneyLine";
@@ -124,7 +125,8 @@ export function AssetRow({ orgId, asset, mayChange }: Readonly<{ orgId: Id<"orga
     <div data-asset-id={asset._id}>
       <ClosedRow line={<Line asset={asset} />}>
         {!bookOf(asset) && <p>{t(noBook)}</p>}
-        <dl className={facts}>
+        {/* An item has up to ten facts, so a phone shows them two by two. */}
+        <dl className={cn(facts, "gap-x-4 @min-[340px]:grid-cols-2 @min-[480px]:gap-x-8")}>
           <Fact name={t("OwnBoughtOn")}>{wholeDay(locale, asset.purchaseDate)}</Fact>
           <OldPrice asset={asset} />
           <Figures asset={asset} />
