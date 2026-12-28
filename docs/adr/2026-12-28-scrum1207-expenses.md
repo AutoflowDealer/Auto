@@ -1,0 +1,78 @@
+# SCRUM-1207: the expenses page
+
+Status: accepted, 2026-12-28. Screens only: no server function, schema or permission changes.
+Risk: HIGH, because the page records, pays, deletes and reverses expenses.
+
+## Problem
+
+`/expenses` is one wide table, oldest first, with every row equal. It does not say what still has to be paid, the newest
+expense is the last one, and the form asks fourteen questions at once in accounting words. A refusal of the server is
+shown in English to an Arabic reader.
+
+## Invariant
+
+1. The page shows the server's rows and adds up nothing. There is no total by month or by kind, because the server sends
+   none, and a sum on the client would be a second source for a money figure.
+2. An expense has the two states the server has: not paid yet, and paid. A deleted or reversed expense leaves the list, and
+   the page says so. There is no asked, approved or refused state to show.
+3. "Nothing is waiting", "no expenses" and a count without "at least" are said only when the list was read to its end.
+   Loading, read in part, failed and empty are four different sentences.
+4. Recording, editing, paying, deleting and reversing send the arguments they sent before. A second try after a lost answer
+   keeps its command identity and must carry the same details.
+5. A window about one expense compares it at the moment of pressing with the newest row the page holds. If it is gone or
+   changed, the page says so and sends nothing.
+
+## Who sees what
+
+| Permission | Has |
+|---|---|
+| `view:expenses` | the page and its rows. The server leaves car expenses out for a reader without `view:cost_price`; the page says that they are not in the list |
+| `create:expenses` | "Record an expense" |
+| `edit:expenses` | "Edit" and "Pay it" |
+| `delete:expenses` | "Delete" |
+| `delete:expenses` and `manage:finance` | reversing, offered as before: after the server answers that the expense is in the books |
+
+The server decides every action again. The page only leaves out buttons that cannot apply, also while a window is open.
+
+## Decisions
+
+- **Newest first, by month.** `expenses.list` answers in the order of recording, oldest first, 100 at a time. The page reads on
+  by itself up to 500 rows, so that the newest are on it, and shows a skeleton until then. Beyond 500 it says that newer ones
+  are not read yet and offers the rest. The old page did the same reading on whenever a search was typed.
+- **What waits comes first.** Unpaid expenses are above the list, the oldest first, each with "Pay it".
+- **Paying is the same `expenses.update` call as before**, opened with only the questions of a payment: which day, from where, which
+  bank. The day matters, because the server records the payment on the day of the expense.
+- **One question for "paid or not" and "how"**: cash box, transfer, cheque, card, or not paid yet. The two arguments it stands for are
+  sent as before.
+- **The form keeps its rules** (`expense.schema.ts`) and its place in the assistant. It now lives in the shared window, whose whole
+  cover scrolls, as Radix documents for long dialogs. Amounts are read as text in either digits, at the currency's scale.
+- **Refusals in plain words.** The server's sentences are looked up by their exact text; one that is not in the list is shown as before.
+
+## Left out, and why
+
+- Totals by month and kind, the receipt photo, who recorded an expense, and whether it is in the books: `expenses.list` sends none.
+- Sorting by the smallest amount, and the sort arrows on column heads: the order is one choice now.
+
+## Five ways this could be wrong
+
+| Way | Test that catches it |
+|---|---|
+| A list read in part is called calm, empty or a full count | "a list read in part says at least, and is never calm" |
+| A window acts on an expense that was paid or deleted meanwhile | "an expense that changed while its window was open is sent nothing, and that is said" |
+| Paying sends other arguments than the old form | "paying sends what the old form sent" |
+| A button appears for a reader the server refuses | "each button needs its own permission" |
+| A second try after a lost answer records twice | "after a lost answer the same details go under the same key, and other details are not sent" |
+
+## Left for the server
+
+Totals by kind and month, one per currency. A list that starts from the newest and can be filtered by state, kind and car. The
+receipt photo. Who recorded it. Whether it is in the books, so that "Delete" and "Undo" can be told apart before pressing
+(SCRUM-1166). Kept rows for deleted and reversed expenses. A code on each refusal instead of an English sentence.
+
+## Sources
+
+- Convex, "Paginated queries": `usePaginatedQuery` states (`CanLoadMore`, `Exhausted`) decide what may be called whole.
+- Convex, "Error handling: application errors" (docs.convex.dev/functions/error-handling/application-errors).
+- Stripe, "Idempotent requests" (docs.stripe.com/api/idempotent_requests): the same key goes with the same parameters.
+- React, "You might not need an effect" (react.dev/learn/you-might-not-need-an-effect): the window is mounted for one expense instead of being reset.
+- W3C WAI-ARIA APG, "Dialog (Modal) Pattern"; HTML Standard, `details` element, for rows that open.
