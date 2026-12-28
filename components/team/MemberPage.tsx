@@ -22,8 +22,9 @@ import { Allowed, LeadSwitch, OpenWork } from "./MemberParts";
 import { percent, RateDialog } from "./RateDialog";
 import { RoleDialog } from "./RoleDialog";
 import {
-  emailLine, hasLostRole, nameOf, offersFor, roleOf, whyEnded, type Me, type MemberWindow, type Offers, type Person, type Role, type SideRead,
-} from "./teamFacts";
+  emailLine, hasLostRole, nameOf, offersFor, roleOf, whyEnded, withRole,
+  type Me, type MemberWindow, type Offers, type Person, type Role, type SideRead,
+}from "./teamFacts";
 import { BackToTeam, Face, TeamBones, TeamFrame, useLastUse } from "./TeamParts";
 import { useCommissionMode, usePeople, useRoles } from "./useTeamReads";
 
@@ -58,9 +59,10 @@ function OnePerson({ orgId, me, linkValue }: Readonly<{ orgId: OrgId; me: Me; li
   // Kept for when they leave while this page, or a window on it, is open.
   const [held, setHeld] = useState(found);
   if (found && held !== found) setHeld(found);
-  const person = found ?? held;
-  if (!person) return whole ? <NotHere orgId={orgId} title={t("CrewUnknown")} note={t("CrewUnknownNote")} /> : <TeamBones rows={3} />;
+  const last = found ?? held;
+  if (!last) return whole ? <NotHere orgId={orgId} title={t("CrewUnknown")} note={t("CrewUnknownNote")} /> : <TeamBones rows={3} />;
 
+  const person = withRole(last, roles);
   const offers = offersFor(me, person);
   const why = opened && whyEnded(opened, offers);
   // Closed for good: it must not come back by itself when the action is offered again.
@@ -72,8 +74,9 @@ function OnePerson({ orgId, me, linkValue }: Readonly<{ orgId: OrgId; me: Me; li
     setEnded(null);
     setOpened(next);
   };
-  const window = { orgId, person, onClose: () => setOpened(null) };
   const gone = !found && whole;
+  // The page itself says that they left. A window that waits for its answer still tells it, then closes.
+  const window = { orgId, person, over: gone, onClose: () => setOpened(null) };
   return (
     <>
       {ended && !gone && (
@@ -165,7 +168,7 @@ function Profile({ orgId, me, person, roles, offers, open }: ProfileProps) {
       {me.permissions.includes(P.VIEW_TASKS) && <OpenWork orgId={orgId} person={person} />}
       {offers.manage && <LeadSwitch orgId={orgId} person={person} />}
       {person.isSystemOwnerRole ? !self && <p>{t("CrewIsOwner")}</p> : !lost && <Allowed role={role} />}
-      <Rows orgId={orgId} person={person} self={self} offers={offers} open={open} />
+      <Rows orgId={orgId} me={me} person={person} self={self} offers={offers} open={open} />
     </>
   );
 }
@@ -179,7 +182,7 @@ function Opens({ open, className, children }: Readonly<{ open: () => void; class
   );
 }
 
-function Rows({ orgId, person, self, offers, open }: Omit<ProfileProps, "me" | "roles"> & Readonly<{ self: boolean }>) {
+function Rows({ orgId, me, person, self, offers, open }: Omit<ProfileProps, "roles"> & Readonly<{ self: boolean }>) {
   const { t } = useLanguage();
   const lastUse = useLastUse(useNow())(person.lastSeenAt);
   return (
@@ -191,7 +194,7 @@ function Rows({ orgId, person, self, offers, open }: Omit<ProfileProps, "me" | "
       )}
       {(offers.manage || self) && (
         <ClosedRow title={t("CrewRate")} summary={person.commissionRate > 0 ? percent(person.commissionRate) : t("CrewRateNone")}>
-          <RateUse orgId={orgId} />
+          {me.permissions.includes(P.VIEW_COMMISSIONS) && <RateUse orgId={orgId} />}
           {offers.manage && <Opens open={() => open("rate")}>{t("CrewRateChange")}</Opens>}
         </ClosedRow>
       )}
@@ -208,7 +211,7 @@ function Rows({ orgId, person, self, offers, open }: Omit<ProfileProps, "me" | "
   );
 }
 
-/** Whether the dealership uses this rate at all: said only to someone the server tells. */
+/** Whether the dealership uses this rate at all. The server tells it only for `view:commissions`. */
 function RateUse({ orgId }: Readonly<{ orgId: OrgId }>) {
   const { t } = useLanguage();
   const mode = useCommissionMode(orgId);

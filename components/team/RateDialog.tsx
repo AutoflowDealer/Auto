@@ -15,10 +15,11 @@ import { ChangedElsewhere, useAgreed } from "./useAgreed";
 /** "12.5%", left to right in both languages (Unicode isolates). */
 export const percent = (rate: number) => `\u2066${rate}%\u2069`;
 
-export function RateDialog({ orgId, person, onClose }: Readonly<{
+export function RateDialog({ orgId, person, over, onClose }: Readonly<{
   orgId: Id<"organizations">;
   /** As it is now, not as it was when the dialog opened. */
   person: Person;
+  over: boolean;
   onClose: () => void;
 }>) {
   const { t } = useLanguage();
@@ -52,6 +53,7 @@ export function RateDialog({ orgId, person, onClose }: Readonly<{
       ok={t("CrewRateSave")}
       onSave={save}
       onClose={onClose}
+      over={over}
       sayRefusal={(error) => t(refusalKey(error))}
     >
       <TextField

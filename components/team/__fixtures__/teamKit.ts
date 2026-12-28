@@ -125,7 +125,7 @@ export const roles = {
 };
 export const person = (id: string, userName: string, of: { _id: string; name: string; isSystemOwnerRole: boolean }, more: object = {}) => ({
   _id: `m-${id}`, orgId: "org-a", userId: `u-${id}`, roleId: of._id, roleName: of.name, isSystemOwnerRole: of.isSystemOwnerRole,
-  userName, userEmail: `${id}@example.test`, commissionRate: 0, ...more,
+  userName, userEmail: `${id}@example.test`, commissionRate: 0, excludeFromLeadAutoAssignment: false, ...more,
 });
 export const rami = person("rami", "Rami Haddad", roles.principal);
 export const khaled = person("khaled", "Khaled Omar", roles.manager);
@@ -179,9 +179,9 @@ export const openRow = (title: string) => {
 };
 /** A change whose answer the test gives. */
 export function held() {
-  let give = (_: unknown) => {};
+  let give: (value: unknown) => void = () => undefined;
   const answer = new Promise<unknown>((resolve) => {
     give = resolve;
   });
-  return { answer: () => answer, give: () => act(async () => give(null)) };
+  return { answer: () => answer, give: (value: unknown = null) => act(async () => give(value)) };
 }

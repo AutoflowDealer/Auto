@@ -107,6 +107,8 @@ describe("the role", () => {
     choose("Manager");
     press(words.CrewRoleChange, dialog());
     await change(teamWith({ roleId: "r-manager", roleName: "MANAGER" }));
+    // Their own choice arrived before the answer: it is no reason to ask for a choice.
+    expect(pageText()).not.toContain(words.CrewRoleNeed);
     await change(teamWith({ roleId: "r-cashier", roleName: "Cashier" }));
     await answer.give();
     await isClosed();
@@ -259,6 +261,13 @@ describe("handing over ownership", () => {
     ]);
   });
 
+  test("an owner's role from before the server marked them is not a role to go on with", async () => {
+    // The server still takes it as an owner's, by its name and its permissions, and refuses it here.
+    server.rows["roles:list"] = [{ ...roles.principal, name: "OWNER", isSystemOwnerRole: undefined }, roles.manager, roles.sales];
+    await openHand();
+    expect(choices()).toEqual(["Manager", "Sales"]);
+  });
+
   test("a support session is told it cannot", async () => {
     server.answers["memberships:transferOwnership"] = refuses("Impersonation sessions cannot transfer ownership.");
     await openHand();
@@ -290,9 +299,40 @@ describe("an action that stops being offered while its window is open", () => {
     expect(server.sent).toEqual([]);
   });
 
+  test.each([
+    ["role", openRole, "Samer Nasser"],
+    ["rate", openRate, "Samer Nasser"],
+    ["removal", openRemove, "Samer Nasser"],
+    ["ownership", openHand, "Khaled Omar"],
+  ])("the %s window closes when someone else removes the person, and the page says they left", async (_, openIt, name) => {
+    await openIt();
+    const list = server.rows["memberships:list"];
+    await change({ "memberships:list": [rami] });
+    await isClosed();
+    // The title says why, and the keyboard is put there, so a screen reader reads it too.
+    const title = screen.getByRole("heading", { level: 1 });
+    expect(plain(title.textContent)).toBe(plain(fill(words.CrewLeft, { name })));
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    expect(server.sent).toEqual([]);
+    await change({ "memberships:list": list });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  test("one's own removal of someone takes them off the list first, and is still told as done", async () => {
+    const answer = held();
+    server.answers["memberships:remove"] = answer.answer;
+    await openRemove();
+    press(words.CrewRemoveOk, dialog());
+    await change({ "memberships:list": [rami] });
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+    await answer.give();
+    await isClosed();
+    expect(server.said.map(plain)).toEqual([plain(fill(words.CrewRemoved, { name: "Samer Nasser" }))]);
+  });
+
   test("a person whose role is deleted meanwhile cannot be given another one, and the page says that", async () => {
     await openRole();
-    await change(teamWith({ roleName: "UNKNOWN" }));
+    await change({ ...teamWith({ roleName: "UNKNOWN" }), "roles:list": Object.values(roles).filter((one) => one !== roles.sales) });
     await isClosed();
     expect(screen.getAllByRole("alert").map((one) => one.textContent)).toContain(words.CrewWhyRoleGone);
   });

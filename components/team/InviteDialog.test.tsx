@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import TeamPage from "@/app/(dashboard)/[orgId]/team/page";
 import {
-  as, change, dialog, isClosed, khaled, pageText, plain, press, refuses, seats, server, startAgain, words,
+  as, change, dialog, isClosed, khaled, pageText, plain, press, refuses, seats, server, SERVER_SAYS_NO, startAgain, words,
 } from "./__fixtures__/teamKit";
 
 vi.mock("convex/react", async () => (await import("./__fixtures__/teamKit")).convexReact);
@@ -19,6 +19,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 const field = (label: string) => dialog().getByLabelText<HTMLInputElement>(label);
@@ -50,7 +51,8 @@ test("pressing twice adds one person", async () => {
   });
   await isClosed();
   expect(added()).toEqual([one]);
-  expect(server.said.map(plain)).toEqual(["Lina Aziz is on the team now."]);
+  // By the address: a login that exists keeps its own name, and the look-up may not have answered yet.
+  expect(server.said.map(plain)).toEqual(["lina@example.test is on the team now."]);
 });
 
 test("what is missing is said beside each field, no role is chosen beforehand, and nothing is sent", async () => {
@@ -69,7 +71,8 @@ test.each([
   ["Could not create the account: This user is already a member of this organization.", words.CrewRefMember],
   ["raw: You have reached the user limit on your current plan (3).", words.CrewRefFull],
   ["An invitation is already pending for this email. Delete it first if you want to recreate.", words.CrewRefPending],
-  ["raw words of another service", words.CrewRefNo],
+  // The account is saved before its setup link is sent, so an unknown failure proves nothing.
+  ["raw words of another service", words.CrewNewUnsure],
 ])("a refusal stays, in our words, with everything typed: %s", async (said, ours) => {
   server.answers["memberships:createAccount"] = refuses(said);
   open();
@@ -80,6 +83,17 @@ test.each([
   expect(field(words.CrewNewEmail).value).toBe(" lina@example.test ");
   expect(dialog().getByRole<HTMLInputElement>("radio", { name: "Sales" }).checked).toBe(true);
   expect(pageText()).not.toMatch(/raw|Could not create/);
+});
+
+test("an answer that never came says the person may have been added, and a refusal by code does not", async () => {
+  server.answers["memberships:createAccount"] = async () => Promise.reject(new Error("raw: connection lost"));
+  open();
+  fillIn();
+  press(words.CrewNewOk, dialog());
+  await waitFor(() => expect(dialog().getByRole("alert").textContent).toBe(words.CrewNewUnsure));
+  server.answers["memberships:createAccount"] = refuses(SERVER_SAYS_NO);
+  press(words.CrewNewOk, dialog());
+  await waitFor(() => expect(dialog().getByRole("alert").textContent).toBe(words.CrewRefAllowed));
 });
 
 test("a full team is said before any field, with the way to a bigger plan for an owner", async () => {
@@ -143,6 +157,62 @@ test("an address that has a login fills the names, but not over a typed one, nor
   expect(field(words.CrewNewFirst).value).toBe("Leen");
   expect(field(words.CrewNewLast).value).toBe("Aziz");
   expect(pageText()).toContain(words.CrewNewKnown);
+});
+
+test("names filled in for one address go when the address changes, and typed ones stay", async () => {
+  vi.useFakeTimers();
+  server.answers["memberships:checkEmailExists"] = async ({ email }) =>
+    email === "lina@example.test" ? { exists: true, firstName: "Lina", lastName: "Aziz" } : { exists: false };
+  open();
+  choose("Sales");
+  const lookUp = async (email: string) => {
+    write(words.CrewNewEmail, email);
+    await act(async () => vi.advanceTimersByTime(700));
+  };
+  await lookUp("lina@example.test");
+  expect(field(words.CrewNewFirst).value).toBe("Lina");
+  write(words.CrewNewFirst, "Leen");
+  write(words.CrewNewEmail, "omar@example.test");
+  expect(field(words.CrewNewFirst).value).toBe("Leen");
+  expect(field(words.CrewNewLast).value).toBe("");
+  expect(pageText()).not.toContain(words.CrewNewKnown);
+  await act(async () => press(words.CrewNewOk, dialog()));
+  expect(pageText()).toContain(words.CrewNewLastNeed);
+  expect(added()).toEqual([]);
+});
+
+test("a filled-in name that was cleared stays empty", async () => {
+  vi.useFakeTimers();
+  server.answers["memberships:checkEmailExists"] = async () => ({ exists: true, firstName: "Lina", lastName: "Aziz" });
+  open();
+  write(words.CrewNewEmail, "lina@example.test");
+  await act(async () => vi.advanceTimersByTime(700));
+  write(words.CrewNewFirst, "");
+  expect(field(words.CrewNewFirst).value).toBe("");
+  expect(field(words.CrewNewLast).value).toBe("Aziz");
+});
+
+test.each([
+  ["slow", undefined],
+  ["failed", new Error("raw server words")],
+])("a %s answer about the seats stops nobody from being added", async (_, answer) => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  server.rows["subscriptions:getUsageStats"] = answer;
+  open();
+  fillIn();
+  press(words.CrewNewOk, dialog());
+  await isClosed();
+  expect(added()).toEqual([one]);
+});
+
+test("a full team that is learned after the window opened is said there, and the keyboard stays in it", async () => {
+  server.rows["subscriptions:getUsageStats"] = undefined;
+  open();
+  expect(field(words.CrewNewEmail)).toBeTruthy();
+  await change({ "subscriptions:getUsageStats": { vehicleCount: 1, maxVehicles: 50, memberCount: 3, maxUsers: 3 } });
+  expect(dialog().getByRole("heading").textContent).toBe(words.CrewNewFull);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
 });
 
 test("a login that exists keeps its own name, so the result names the address and not the typed name", async () => {

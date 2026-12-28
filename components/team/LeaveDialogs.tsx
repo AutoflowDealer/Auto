@@ -12,10 +12,10 @@ import { RolesUnread } from "./RoleDialog";
 import { answered, nameOf, roleLabel, rolesBelowOwner, type Person, type Role, type SideRead } from "./teamFacts";
 import { refusalKey } from "./teamRefusals";
 
-type Props = Readonly<{ orgId: Id<"organizations">; person: Person; onClose: () => void }>;
+type Props = Readonly<{ orgId: Id<"organizations">; person: Person; over: boolean; onClose: () => void }>;
 
 /** Each line is what convex/memberships.ts does: `createOrReuseMembershipOffboardingJob` and the job after it. */
-export function RemoveDialog({ orgId, person, self, onClose }: Props & Readonly<{ self: boolean }>) {
+export function RemoveDialog({ orgId, person, self, over, onClose }: Props & Readonly<{ self: boolean }>) {
   const { t } = useLanguage();
   const remove = useAction(api.memberships.remove);
   const name = nameOf(person, t);
@@ -29,6 +29,7 @@ export function RemoveDialog({ orgId, person, self, onClose }: Props & Readonly<
       ok={t("CrewRemoveOk")}
       onSave={save}
       onClose={onClose}
+      over={over}
       sayRefusal={(error) => t(refusalKey(error))}
     >
       <ul className="list-disc space-y-1.5 ps-5 sm:col-span-full">
@@ -42,7 +43,7 @@ export function RemoveDialog({ orgId, person, self, onClose }: Props & Readonly<
 }
 
 /** `transferOwnership`: this person becomes an owner and the caller takes another role, both or neither. */
-export function HandOverDialog({ orgId, person, roles, onClose }: Props & Readonly<{ roles: SideRead<Role[]> }>) {
+export function HandOverDialog({ orgId, person, roles, over, onClose }: Props & Readonly<{ roles: SideRead<Role[]> }>) {
   const { t } = useLanguage();
   const transfer = useMutation(api.memberships.transferOwnership);
   // Never chosen for the owner: it decides what they can still do a moment later.
@@ -53,7 +54,7 @@ export function HandOverDialog({ orgId, person, roles, onClose }: Props & Readon
   const chosen = choices?.find((role) => role._id === mine);
   const name = nameOf(person, t);
   async function save(): Promise<SaveAnswer> {
-    setTried(true);
+    setTried(!chosen);
     if (!chosen) return false;
     await transfer({ orgId, targetMembershipId: person._id, currentOwnerNewRoleId: chosen._id });
     return interpolate(t("CrewHandDone"), { name: inText(name), role: inText(roleLabel(chosen.name, t)) });
@@ -64,6 +65,7 @@ export function HandOverDialog({ orgId, person, roles, onClose }: Props & Readon
       ok={t("CrewHandOpen")}
       onSave={save}
       onClose={onClose}
+      over={over}
       sayRefusal={(error) => t(refusalKey(error))}
     >
       <ul className="list-disc space-y-1.5 ps-5 sm:col-span-full">

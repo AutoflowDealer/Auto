@@ -4,7 +4,9 @@ import { PERMISSIONS as P } from "@/lib/permissions";
 import { parseTypedAmount } from "@/lib/moneyDisplay";
 import { PERCENT_DECIMAL_PLACES } from "@/lib/financingEconomics";
 
-export type Person = FunctionReturnType<typeof api.memberships.list>["page"][number];
+export type ServerPerson = FunctionReturnType<typeof api.memberships.list>["page"][number];
+/** "unread": the list says "UNKNOWN", and the roles were not read, so nobody can say that it was deleted. */
+export type Person = ServerPerson & { roleState: "live" | "deleted" | "unread" };
 export type Role = FunctionReturnType<typeof api.roles.list>[number];
 export type Usage = FunctionReturnType<typeof api.subscriptions.getUsageStats>;
 export type Me = NonNullable<FunctionReturnType<typeof api.memberships.getMyMembership>>;
@@ -18,10 +20,20 @@ export const answered = <Answer extends object>(read: SideRead<Answer>): Answer 
 const READY_ROLES = new Set(["OWNER", "MANAGER", "SALES", "RECEPTION", "ACCOUNTANT", "SENIOR_ACCOUNTANT"]);
 export const roleLabel = (name: string, t: T) => (READY_ROLES.has(name) ? t(name) : name);
 
-/** What `memberships.list` says in place of the name of a role that was deleted. */
-const DELETED_ROLE = "UNKNOWN";
-export const hasLostRole = (person: Person) => person.roleName === DELETED_ROLE;
-export const roleOf = (person: Person, t: T) => (hasLostRole(person) ? t("CrewRoleDeleted") : roleLabel(person.roleName, t));
+/** What `memberships.list` says in place of the name of a deleted role. An owner may also give a role this name. */
+const UNNAMED_ROLE = "UNKNOWN";
+export const hasUnnamedRole = (person: ServerPerson) => person.roleName === UNNAMED_ROLE;
+export function withRole(person: ServerPerson, roles: SideRead<Role[]>): Person {
+  if (!hasUnnamedRole(person)) return { ...person, roleState: "live" };
+  const known = answered(roles);
+  if (!known) return { ...person, roleState: "unread" };
+  return { ...person, roleState: known.some((role) => role._id === person.roleId) ? "live" : "deleted" };
+}
+export const hasLostRole = (person: Person) => person.roleState === "deleted";
+export function roleOf(person: Person, t: T): string {
+  if (person.roleState === "live") return roleLabel(person.roleName, t);
+  return t(person.roleState === "deleted" ? "CrewRoleDeleted" : "CrewRoleUnread");
+}
 
 /** The address the server makes up for a login without one (convex/utils/tenancy.ts). */
 const MADE_UP_EMAIL = /^no-email-.*@autoflow\.local$/i;
@@ -54,8 +66,12 @@ const ABILITIES = [
 ] as const;
 type Ability = `CrewDo_${(typeof ABILITIES)[number][0]}`;
 
-const isOwnerRole = (role: Pick<Role, "isSystemOwnerRole">) => role.isSystemOwnerRole === true;
-const allows = (role: Role, permission: string) => isOwnerRole(role) || role.permissions.includes(permission);
+/**
+ * An owner's role, by the server's mark. An older one has no mark: the server knows it by its name and its permissions
+ * (`isSystemOwnerRole` in convex), and here the name is enough. At worst the page offers one role too few.
+ */
+export const isOwnerRole = (role: Pick<Role, "isSystemOwnerRole" | "name">) => role.isSystemOwnerRole ?? role.name === "OWNER";
+const allows = (role: Role, permission: string) => role.isSystemOwnerRole === true || role.permissions.includes(permission);
 
 export function abilitiesOf(role: Role): { can: Ability[]; cannot: Ability[] } {
   const can: Ability[] = [];

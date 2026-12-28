@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import MemberRoute from "@/app/(dashboard)/[orgId]/team/[membershipId]/page";
 import {
-  as, button, change, khaled, openRow, pageText, person, press, rami, refuses, role, roles, samer, server, SERVER_SAYS_NO, startAgain,
+  as, button, change, khaled, openRow, pageText, person, plain, press, rami, refuses, role, roles, samer, server, SERVER_SAYS_NO, startAgain,
   team, words,
 } from "./__fixtures__/teamKit";
 
@@ -72,6 +72,7 @@ describe("who is offered what, by the server's own rules", () => {
     cleanup();
     expect(await offered(samer)).toEqual([]);
     expect(pageText()).toContain("5%");
+    expect([...server.asked]).not.toContain("orgSettings:getCommissionMode");
   });
 
   test("a role called OWNER that the server does not mark is not an owner", async () => {
@@ -89,6 +90,28 @@ describe("who is offered what, by the server's own rules", () => {
     expect(pageText()).toContain(words.CrewWhyRoleGone);
     expect(pageText()).toContain("The role Huda had was deleted.");
     expect(pageText()).not.toContain("UNKNOWN");
+  });
+
+  test("a role that is really called UNKNOWN is not a deleted one", async () => {
+    const odd = role("r-odd", "UNKNOWN", ["view:leads"]);
+    const huda = person("huda", "Huda", odd);
+    server.rows["roles:list"] = [...Object.values(roles), odd];
+    team(rami, huda);
+    expect(await offered(huda)).toEqual(["message", "role", "rate", "leads", "remove", "handOver"]);
+    expect(pageText()).toContain("UNKNOWN");
+    expect(pageText()).not.toContain("was deleted");
+  });
+
+  test.each([
+    ["not read yet", undefined],
+    ["not readable", new Error("raw server words")],
+  ])("while the roles are %s, no role is called deleted", async (_, answer) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    server.rows["roles:list"] = answer;
+    team(rami, person("huda", "Huda", role("r-gone", "UNKNOWN", [])));
+    await open("m-huda");
+    expect(pageText()).toContain(words.CrewRoleUnread);
+    expect(pageText()).not.toMatch(/was deleted|UNKNOWN|raw server/);
   });
 });
 
@@ -184,8 +207,22 @@ describe("the two changes made on the page itself", () => {
     expect(server.sent).toEqual([
       ["memberships:setLeadAutoAssignmentExcluded", { orgId: "org-a", membershipId: "m-samer", excluded: true }],
     ]);
-    expect(lead.getAttribute("aria-checked")).toBe("true");
+    expect(lead.getAttribute("aria-checked")).toBe("false");
     expect(pageText()).not.toContain("raw server words");
+  });
+
+  test("the lead switch is the choice to leave someone out, and turning it off promises them no leads", async () => {
+    // A ready manager's role is one the server never gives leads to by itself.
+    team(rami, { ...khaled, excludeFromLeadAutoAssignment: true });
+    await open("m-khaled");
+    const lead = screen.getByRole("switch", { name: "Leave out of automatic leads" });
+    expect(lead.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(lead);
+    await waitFor(() => expect(server.said.map(plain)).toEqual(["Khaled Omar is no longer left out of automatic leads."]));
+    expect(server.sent).toEqual([
+      ["memberships:setLeadAutoAssignmentExcluded", { orgId: "org-a", membershipId: "m-khaled", excluded: false }],
+    ]);
+    expect(pageText()).toContain("their role still decides");
   });
 
   test("a message opens the chat with this person, once", async () => {

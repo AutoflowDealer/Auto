@@ -31,18 +31,18 @@ function useSideRead<Answer>(widget: string, result: Answer | Error | undefined)
   return result === undefined ? "loading" : result;
 }
 
-/** The roles that were not deleted, with what each one allows. Needs `view:users`, as the list does. */
-export function useRoles(orgId: OrgId): SideRead<Role[]> {
-  const queries = useMemo((): RequestForQueries => ({ read: { query: api.roles.list, args: { orgId } } }), [orgId]);
+/** The roles that were not deleted, with what each one allows. Needs `view:users`, as the list does. "loading" until `needed`. */
+export function useRoles(orgId: OrgId, needed = true): SideRead<Role[]> {
+  const queries = useMemo((): RequestForQueries => {
+    if (!needed) return {};
+    return { read: { query: api.roles.list, args: { orgId } } };
+  }, [orgId, needed]);
   return useSideRead<Role[]>("team-roles", useQueries(queries).read);
 }
 
-/** How many people the plan takes and how many count against it. Read only when `needed`: it counts every car too. */
-export function useSeats(orgId: OrgId, needed: boolean): SideRead<Usage> {
-  const queries = useMemo((): RequestForQueries => {
-    if (!needed) return {};
-    return { read: { query: api.subscriptions.getUsageStats, args: { orgId } } };
-  }, [orgId, needed]);
+/** How many people the plan takes and how many count against it. It reads every car too: only for an open window. */
+export function useSeats(orgId: OrgId): SideRead<Usage> {
+  const queries = useMemo((): RequestForQueries => ({ read: { query: api.subscriptions.getUsageStats, args: { orgId } } }), [orgId]);
   return useSideRead<Usage>("team-seats", useQueries(queries).read);
 }
 

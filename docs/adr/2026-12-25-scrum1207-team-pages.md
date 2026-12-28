@@ -12,13 +12,14 @@ over ownership although the server has one.
 ## Invariants
 
 1. The server decides. The page offers an action only when the server's rule, worked out from what it sent, allows it.
-2. An owner is who the server marks with `isSystemOwnerRole`. A role's name decides nothing.
+2. A person is an owner when the server marks them with `isSystemOwnerRole`. Their role's name decides nothing.
 3. Someone without `manage:users` sees no action, and no read starts that the server would refuse.
 4. A count, "you are the only one" and "not on the team" are said only once the whole list was read.
 5. A role or a rate that changed while its dialog was open is not overwritten without telling.
 6. One press sends one change. A refusal stays in the dialog, in our words, and what was typed stays.
 7. A rate is sent only when it reads as a number from 0 to 100.
-8. A dialog stands only while its action is offered. When that ends, it closes, the page says why, and it stays closed.
+8. A dialog stands only while its action is offered and its person is on the team. Then it closes, the page says why, and
+   it stays closed. One that waits for an answer closes once the answer has come.
 
 ## Who may do what
 
@@ -38,49 +39,47 @@ Where an action never applies the page says why in one line, not with a dead but
 
 - **No invitations are shown.** No public function lists, resends or cancels them. The page says to those who manage the
   team that invitations sent from the phone app are not listed. It never says that nobody is waiting.
-- **The main action creates an account**, as today: the person is on the team at once. The dialog says who gets an email
-  and that its link works once, for seven days. The server does not report delivery, so the page does not claim it.
-- **The seat limit** comes from `subscriptions.getUsageStats`, read beside the list; failing, it is left out. When the
-  team is full the dialog says so before any field. The server still decides.
-- **Rates are shown to whoever manages the team, and to the person themselves.**
-- **0 and "not set" are one value to the page**: "no commission is worked out from a rate".
-- **What someone changed meanwhile.** The server takes no expected value, so the page compares right before sending: a
-  press on a changed value only shows it, and a second press is needed. Nothing is awaited between comparing and
-  sending. A change that arrives while the answer is awaited is told afterwards. Two writes in the same moment can
-  still cross; only the server can close that.
-- **Handing over is the exception to invariant 8**: it ends its own offer by succeeding, so its dialog waits for the answer.
+- **The main action creates an account**: the person is on the team at once. The dialog says who gets an email. The server
+  does not report delivery, so the page does not claim it. A failure without a known reason may come after the account
+  was saved, so the page then says to look at the team first.
+- **The seat limit** comes from `subscriptions.getUsageStats`, which counts every car, so it is read only while the dialog
+  for adding is open. A slow or failed answer stops nobody: the server decides.
+- **Rates are shown to whoever manages the team, and to the person themselves.** 0 and "not set" are one value to the page.
+  It takes as many decimals as the commission settings, fewer than the server; a stored rate left alone goes back exactly.
+- **Leads:** the switch is the stored choice to leave someone out. Off promises no leads: the role still decides.
+- **A deleted role** is one the roles list has answered without. While that list is not read, the role is "not known yet".
+- **Choosing a role** leaves out one called OWNER that carries no mark: the server also knows older owner roles by their
+  permissions. At worst the page offers one role too few.
+- **What someone changed meanwhile.** The page compares right before sending: a press on a changed value only shows it, and
+  a second press is needed. A change that arrives while the answer is awaited is told afterwards.
+- **Handing over** ends its own offer by succeeding, so its dialog does not close for that.
 - **Removal** says: access ends at once; the login is deleted when this is their only dealership; it cannot be undone
-  here; their work keeps their name on it and is handed to nobody.
-- **Removing oneself** is offered to a manager, as the server allows. The dialog then says it is their own access.
+  here; their work keeps their name on it and is handed to nobody. A manager may remove themselves, as the server allows.
 - **Handing over ownership** asks which role the caller takes, with no answer chosen beforehand, and says that only an
   owner can give it back.
 - **"Last used"**, never "online": the stored time is when the web workspace was last opened or returned to.
-- **Open work** shows tasks only, for `view:tasks`. No reader counts a person's leads or deals.
 - **An unknown id and one of another dealership** read the same: not on this team.
 - **Roles and permissions** moves from a tab to `?tab=roles`, otherwise unchanged. Its redesign is a separate change.
 
 ## Five ways this could be wrong
 
-1. The page works out a rule differently from the server and offers a refused action. M "who is offered what, by the
-   server's own rules"; T "an owner is known by the server's mark, not by a role called OWNER"; I "a manager is offered no
-   role they could not give".
+1. The page offers a refused action. M "who is offered what, by the server's own rules"; I "a manager is offered no role
+   they could not give"; D "an owner's role from before the server marked them is not a role to go on with".
 2. A failed or unfinished list reads as a small team. T "a failed list says so and offers another try, and never that you
    are alone"; T "one person on an unfinished list is not alone, and the rest is asked for".
 3. Someone's change is overwritten unseen. D "a role changed meanwhile is told on the press, and only a second press
    replaces it"; D "a rate changed meanwhile is told on the press, and what was typed stays".
 4. One press sends twice, or a lost answer is called a refusal. D "pressing twice sends one change, and the window names
    the person and the role now"; I "pressing twice adds one person"; D "an answer that never came is not called refused".
-5. A window outlives the permission it was opened with, or comes back with it. D "the %s window closes, the page says why,
-   and it does not come back by itself"; I "the window closes when adding people is no longer allowed, and does not come
-   back by itself".
+5. A window outlives its permission or its person. D "the %s window closes, the page says why, and it does not come back
+   by itself"; D "the %s window closes when someone else removes the person, and the page says they left".
 
-## Left for the server
+## Known limits, and what is left for the server
 
-Reading, resending and cancelling invitations · handing over open work on removal · an expected value on
-`updateRole` and `updateCommissionRate` · a set/not-set rate · the joining date · counts of a person's open leads and
-deals · codes on the refusals.
+Comparing and saving are not one step: that needs an expected value on `updateRole` and `updateCommissionRate`. Removal is
+reported as done while the clean-up of the login can still be running. To find an open chat, the server looks through
+200 conversations of the dealership; past that it can start a second one. The server has no seat-only read, no reader for invitations, the joining date or a person's open leads and
+deals, no handover of work on removal, no set/not-set rate, and no codes on the refusals.
 
-## Sources
-
-React, "You might not need an effect" and `useRef`; Convex, "Paginated queries" (`Exhausted` is the end of the list) and
-"Error handling"; WAI-ARIA Authoring Practices, dialog and switch patterns.
+Sources: React, "You might not need an effect" and `useRef`; Convex, "Paginated queries" and "Error handling"; WAI-ARIA
+Authoring Practices, dialog and switch patterns.

@@ -17,14 +17,12 @@ const teamMessages = defineBilingualMessages({
   CrewPeople_other: ["{n} people", "{n} شخص"],
   CrewCount: ["Your team is [{people}].", "فريقك [{people}]."],
   CrewFull: ["The team is [full]: your plan takes {people}.", "الفريق [مليان]: باقتك بتسمح بـ {people}."],
-  CrewOver: ["Your plan takes {people}, and the team has [more than that].", "باقتك بتسمح بـ {people}، والفريق [أكثر من هيك]."],
   CrewFullOwner: ["Nobody new can be added until there is room, or a bigger plan.", "ما بتقدر تضيف حدا جديد لحد ما يفضى مكان أو تكبّر الباقة."],
   CrewFullAsk: [
     "Nobody new can be added until there is room. An owner can get a bigger plan.",
     "ما بتقدر تضيف حدا جديد لحد ما يفضى مكان. المالك بيقدر يكبّر الباقة.",
   ],
   CrewBigger: ["Get a bigger plan", "كبّر الباقة"],
-  CrewRoom: ["Your plan has room for {people} more.", "باقتك فيها مكان لـ {people} كمان."],
   CrewAlone: ["You are the [only one] here", "إنت [لحالك] هون"],
   CrewAloneNote: [
     "Add the people who work with you. Each one sees only what their role allows.",
@@ -63,7 +61,8 @@ const teamMessages = defineBilingualMessages({
   CrewNoEmail: ["No email recorded", "ما في إيميل مسجّل"],
   CrewNoName: ["No name", "بلا اسم"],
   CrewRoleDeleted: ["Role was deleted", "دوره انحذف"],
-  CrewNoLeads: ["Gets no leads automatically", "ما بيوصله مهتمين تلقائياً"],
+  CrewRoleUnread: ["Role not known yet", "الدور لسا مش معروف"],
+  CrewNoLeads: ["Left out of automatic leads", "مستثنى من توزيع المهتمين التلقائي"],
   CrewUsedNow: ["just now", "قبل شوي"],
   CrewUsed: ["Last used {when}", "آخر استخدام {when}"],
   CrewNeverUsed: ["No use recorded yet", "ما في استخدام مسجّل لسا"],
@@ -99,17 +98,17 @@ const teamMessages = defineBilingualMessages({
   CrewLate_few: ["{n} are late", "{n} متأخرات"],
   CrewLate_other: ["{n} are late", "{n} متأخرة"],
   CrewLateMore: ["At least {n} are late", "على الأقل {n} متأخرة"],
-  CrewLeads: ["New leads automatically", "مهتمين جداد تلقائياً"],
+  CrewLeads: ["Leave out of automatic leads", "استثنيه من توزيع المهتمين التلقائي"],
   CrewLeadsNote: [
-    "Off means new leads are not given to this person by themselves. Leads they already have stay with them, and you can still give them one yourself. Saved as you press.",
-    "إذا طفيتها، المهتم الجديد ما بيروح لإله لحاله. اللي معه بيضلوا معه، وبتقدر تعطيه مهتم بإيدك. التغيير بينحفظ لحاله.",
+    "While this is on, new leads are not given to this person automatically. While it is off, their role still decides. Leads they already have stay with them. Saved as you press.",
+    "طول ما هي شغّالة، المهتم الجديد ما بيروح لهالشخص لحاله. وإذا مطفية، القرار بيضل حسب دوره. اللي معه بيضلوا معه. التغيير بينحفظ لحاله.",
   ],
   CrewLeadsOff: [
     "Automatic distribution is off for the whole dealership now, so nobody gets leads this way.",
     "التوزيع التلقائي مطفي هلأ لكل المعرض، فما حدا بيوصله مهتمين هيك.",
   ],
-  CrewLeadsIn: ["{name} can get new leads automatically.", "{name} صار ممكن يوصله مهتمين تلقائياً."],
-  CrewLeadsOut: ["{name} gets no new leads automatically.", "{name} ما عاد يوصله مهتمين تلقائياً."],
+  CrewLeadsIn: ["{name} is no longer left out of automatic leads.", "{name} ما عاد مستثنى من توزيع المهتمين التلقائي."],
+  CrewLeadsOut: ["{name} is left out of automatic leads.", "{name} صار مستثنى من توزيع المهتمين التلقائي."],
   CrewCan: ["Allowed", "مسموح"],
   CrewCannot: ["Not allowed", "مش مسموح"],
   CrewCanReading: ["Reading what this role allows", "عم نقرأ شو هالدور بيسمح"],
@@ -254,6 +253,11 @@ const teamMessages = defineBilingualMessages({
   CrewNewFilled: [
     "The team became full while you were writing. It may not be saved until there is room.",
     "الفريق صار مليان وإنت بتكتب. يمكن ما ينحفظ لحد ما يفضى مكان.",
+  ],
+
+  CrewNewUnsure: [
+    "This person may have been added. Look at the team first. If they are not there, check the email and try again.",
+    "يمكن انضاف هالشخص. شوف الفريق أول. إذا مش موجود، راجع الإيميل وجرّب كمان مرة.",
   ],
 
   // Why the server did not save, in our words

@@ -70,7 +70,10 @@ function WorkCount({ data, said }: Readonly<{
   );
 }
 
-/** Whether new leads may be given to this person by themselves. Shows what is stored: a refused change leaves it. */
+/**
+ * The choice to leave this person out of automatic leads. Shows what is stored: a refused change leaves it.
+ * Off promises no leads: the server also asks for a role that takes them (convex/utils/leadAssignment.ts).
+ */
 export function LeadSwitch({ orgId, person }: Props) {
   const { t } = useLanguage();
   const setExcluded = useMutation(api.memberships.setLeadAutoAssignmentExcluded);
@@ -79,16 +82,15 @@ export function LeadSwitch({ orgId, person }: Props) {
   const [saving, setSaving] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const busy = useRef(false);
-  const gets = !person.excludeFromLeadAutoAssignment;
 
-  async function change(wanted: boolean) {
+  async function change(excluded: boolean) {
     if (busy.current) return;
     busy.current = true;
     setSaving(true);
     setRefused(null);
     try {
-      await setExcluded({ orgId, membershipId: person._id, excluded: !wanted });
-      toast.success(interpolate(t(wanted ? "CrewLeadsIn" : "CrewLeadsOut"), { name: inText(nameOf(person, t)) }));
+      await setExcluded({ orgId, membershipId: person._id, excluded });
+      toast.success(interpolate(t(excluded ? "CrewLeadsOut" : "CrewLeadsIn"), { name: inText(nameOf(person, t)) }));
     } catch (error) {
       setRefused(t(refusalKey(error)));
     } finally {
@@ -98,7 +100,13 @@ export function LeadSwitch({ orgId, person }: Props) {
   }
   return (
     <section className="space-y-1.5">
-      <Toggle label={t("CrewLeads")} note={t("CrewLeadsNote")} on={gets} busy={saving} onChange={change} />
+      <Toggle
+        label={t("CrewLeads")}
+        note={t("CrewLeadsNote")}
+        on={person.excludeFromLeadAutoAssignment}
+        busy={saving}
+        onChange={change}
+      />
       {settings && settings.generatedLeadAutoAssignmentEnabled !== true && (
         <p className="text-[0.9375rem] font-bold text-(--show-amber-text)">{t("CrewLeadsOff")}</p>
       )}

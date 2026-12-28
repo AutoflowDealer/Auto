@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import TeamPage from "@/app/(dashboard)/[orgId]/team/page";
 import {
-  as, button, change, fill, khaled, pageText, person, plain, press, rami, role, roles, samer, seats, server, startAgain, team, words,
+  as, button, change, fill, held, khaled, pageText, person, plain, press, rami, role, roles, samer, server, startAgain, team, words,
 } from "./__fixtures__/teamKit";
 
 vi.mock("convex/react", async () => (await import("./__fixtures__/teamKit")).convexReact);
@@ -109,33 +109,29 @@ describe("who is offered what", () => {
     await waitFor(() => expect(server.said).toEqual([fill(words.SyncRolePermissionsDone, { count: "1", roles: "SALES" })]));
     expect(server.sent).toEqual([["memberships:syncRolePermissionsToTemplate", { orgId: "org-a" }]]);
   });
+
+  test("pressing sync again while the first one is still running sends nothing more", async () => {
+    server.search = "tab=roles";
+    const answer = held();
+    server.answers["memberships:syncRolePermissionsToTemplate"] = answer.answer;
+    render(<TeamPage />);
+    press(words.SyncRolePermissions);
+    press(words.SyncRolePermissions);
+    expect(server.sent).toHaveLength(1);
+    await answer.give({ changes: [] });
+    press(words.SyncRolePermissions);
+    expect(server.sent).toHaveLength(2);
+  });
 });
 
 describe("the seats", () => {
-  test("a full team says so, and an owner gets the way to a bigger plan", () => {
-    seats(3, 3);
+  // The server counts every car to answer this, and answers again after each change.
+  test("they are read only while the window for adding someone is open", () => {
     render(<TeamPage />);
-    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("The team is full: your plan takes 3 people.");
-    expect(screen.getByRole("link", { name: words.CrewBigger }).getAttribute("href")).toBe("/org-a/settings/billing");
-    cleanup();
-    as(khaled);
-    render(<TeamPage />);
-    expect(pageText()).toContain(words.CrewFullAsk);
-    expect(screen.queryByRole("link", { name: words.CrewBigger })).toBeNull();
-  });
-
-  test("seats that could not be read are left out, and the team stands", () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    server.rows["subscriptions:getUsageStats"] = new Error("raw server words");
-    render(<TeamPage />);
-    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Your team is 3 people.");
-    expect(pageText()).not.toMatch(/room|full|raw server/);
-  });
-
-  test("a plan without a limit says nothing about room", () => {
-    seats(3, -1);
-    render(<TeamPage />);
-    expect(pageText()).not.toMatch(/room|full/);
+    expect(names()).toHaveLength(3);
+    expect([...server.asked]).not.toContain("subscriptions:getUsageStats");
+    press(words.CrewAdd);
+    expect([...server.asked]).toContain("subscriptions:getUsageStats");
   });
 });
 
@@ -148,6 +144,15 @@ describe("the list", () => {
     expect(row("Huda").textContent).toContain(words.CrewRoleDeleted);
     expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("1 person has a role that was deleted.");
     expect(pageText()).not.toContain("UNKNOWN");
+  });
+
+  test("a role that is really called UNKNOWN is not a deleted one", () => {
+    const odd = role("r-odd", "UNKNOWN", ["view:leads"]);
+    server.rows["roles:list"] = [...Object.values(roles), odd];
+    team(rami, person("huda", "Huda", odd));
+    render(<TeamPage />);
+    expect(row("Huda").textContent).toContain("UNKNOWN");
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Your team is 2 people.");
   });
 
   test("who gets no leads by themselves is marked, and nobody else", () => {

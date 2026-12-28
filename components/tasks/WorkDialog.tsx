@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
  * dialogs, so no part of the dialog has a scroller of its own. It opens outside
  * <PageFrame>, so it carries the page's colours itself.
  */
-export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose, returnTo }: Readonly<{
+export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose, returnTo, over = false }: Readonly<{
   title: string;
   /** The task it is about. */
   about?: ReactNode;
@@ -27,6 +27,8 @@ export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose
   onClose: () => void;
   /** Where the keyboard goes when closing takes what opened the dialog off the page. */
   returnTo?: RefObject<HTMLElement | null>;
+  /** What it is about is gone. It closes then, after an answer it still waits for. */
+  over?: boolean;
 }>) {
   const { t, isRtl } = useLanguage();
   const [saving, setSaving] = useState(false);
@@ -53,6 +55,9 @@ export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose
   useEffect(() => {
     if (refused) content.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
   }, [refused]);
+  useEffect(() => {
+    if (over && !saving) onClose();
+  }, [over, saving, onClose]);
 
   return (
     <DialogPrimitive.Root open onOpenChange={(open) => !open && !saving && onClose()}>

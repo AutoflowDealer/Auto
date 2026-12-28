@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { RefreshCw } from "lucide-react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
@@ -15,14 +15,17 @@ import { syncRolePermissionsMessage } from "./syncRolePermissionsMessage";
 import type { Role } from "./teamFacts";
 import { BackToTeam } from "./TeamParts";
 
-/** The roles and what each one allows, for an owner. Moved here from a tab of the old Team page, unchanged. */
+/** The roles and what each one allows, for an owner. Moved here from a tab of the old Team page. */
 export function RolesView({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { t } = useLanguage();
   const roles = useQuery(api.roles.list, { orgId });
   const syncRolePermissions = useMutation(api.memberships.syncRolePermissionsToTemplate);
   const [roleToEdit, setRoleToEdit] = useState<Role | null>(null);
 
+  const busy = useRef(false);
   async function sync() {
+    if (busy.current) return;
+    busy.current = true;
     try {
       // A backend older than this page returns a bare count (the frontend
       // deploys first); the sync has already written, so never fail here.
@@ -30,6 +33,8 @@ export function RolesView({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
       toast.success(syncRolePermissionsMessage(result, (key) => t(key)));
     } catch (error) {
       toast.error(getErrorMessage(error));
+    } finally {
+      busy.current = false;
     }
   }
   return (
