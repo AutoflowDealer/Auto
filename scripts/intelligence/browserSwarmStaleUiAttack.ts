@@ -128,9 +128,6 @@ function staleUiSpec(options: Required<StaleUiAttackOptions>) {
       const { client, orgId, nonce, signal, detail, page } = env;
       const org = orgId as Id<"organizations">;
 
-      // Listening starts before the first load, so the connection of every load is watched.
-      const observer = new ConvexSyncObserver(REVERSE_EXPENSE_UDF);
-      await untilAborted(signal, observer.attach(page, PAGE_LABEL));
       await untilAborted(signal, gotoExpenses(page, orgId));
 
       // The posting's denomination is the organization's own, never read from the journal being judged.
@@ -155,6 +152,10 @@ function staleUiSpec(options: Required<StaleUiAttackOptions>) {
       );
       detail.expenseId = expenseId;
       const posted = await readSettledLedger(env, options, expenseId, { until: isPosted });
+
+      // Listening starts right before the load that is judged: what an earlier load's connection heard proves nothing.
+      const observer = new ConvexSyncObserver(REVERSE_EXPENSE_UDF);
+      await untilAborted(signal, observer.attach(page, PAGE_LABEL));
 
       // The stale action: armed on the page, before the lifecycle moves.
       try {

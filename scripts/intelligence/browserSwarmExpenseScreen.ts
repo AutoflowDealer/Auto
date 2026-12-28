@@ -14,7 +14,7 @@ const POLL_MS = 200;
 const pause = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, POLL_MS));
 
 export async function gotoExpenses(page: Page, orgId: string, timeout = UI_STEP_TIMEOUT_MS, query = ""): Promise<void> {
-  await page.goto("/" + orgId + "/expenses" + query, { waitUntil: "domcontentloaded" });
+  await page.goto("/" + orgId + "/expenses" + query, { waitUntil: "domcontentloaded", timeout });
   await page
     .getByRole("button", { name: EXPENSE_SCREEN.open })
     .waitFor({ state: "visible", timeout });
@@ -125,10 +125,10 @@ export async function awaitUpdateOutcome(
 
 /**
  * Saves the losing tab's stale form again. The backend answers it, or the new screen sees that the expense changed,
- * sends nothing and says so. That sentence counts only when it comes after this save. Both are watched until
- * `timeoutMs` is over, the press included: a save the backend refused does not excuse a screen that then says nothing
- * was sent. `leftLater` is what the tab has sent so far; the caller counts again, and reads what the backend holds,
- * once the ledger has settled.
+ * sends nothing and says so. That sentence counts only when it comes after this save, and then it stays counted when it
+ * goes away again. Both are watched until `timeoutMs` is over, the press included, whichever comes first: a save the
+ * backend refused does not excuse a screen that then says nothing was sent, and the sentence does not excuse a save that
+ * leaves after it. `leftLater` is what the tab has sent so far; `recountNotSent` counts again once the ledger has settled.
  */
 export async function retryStaleSave(
   observer: ConvexSyncObserver,
@@ -147,15 +147,34 @@ export async function retryStaleSave(
   signal.throwIfAborted();
   const deadline = Date.now() + timeoutMs;
   await tab.dialog.getByRole("button", { name: EXPENSE_SCREEN.save }).click({ timeout: timeoutMs });
+  let saidNotSent = false;
   for (;;) {
     signal.throwIfAborted();
     const isLastLook = Date.now() >= deadline;
-    // Counted after the sentence is read, so a save that left all the same is held against it.
-    if (await withheld.isVisible()) {
-      return { outcome: "NOT_SENT", leftLater: sentCount(observer, tab.label, expenseId) - sentBefore };
-    }
+    if (await withheld.isVisible()) saidNotSent = true;
     if (isLastLook) break;
     await pause();
   }
+  // Counted after the watch, so a save that left all the same is held against the sentence.
+  if (saidNotSent) return { outcome: "NOT_SENT", leftLater: sentCount(observer, tab.label, expenseId) - sentBefore };
   return updateAnswered(observer, tab.label, expenseId, sentBefore) ?? { outcome: "UNKNOWN" };
+}
+
+/**
+ * Counts again, once the ledger has settled, what left the tab that said nothing was sent. A save that did is a breach.
+ * That none was seen says something only while the server was heard on the tab's newest connection.
+ */
+export function recountNotSent(
+  observer: ConvexSyncObserver,
+  pageLabel: string,
+  expenseId: string,
+  sentBefore: number,
+): StaleRetryOutcome {
+  const leftLater = sentCount(observer, pageLabel, expenseId) - sentBefore;
+  if (leftLater === 0 && !observer.heardFrom(pageLabel)) {
+    throw new BrowserSwarmOracleInconclusiveError(
+      "the losing tab said that nothing was sent, but the server was never heard on its newest connection, so that no save was seen proves nothing",
+    );
+  }
+  return { outcome: "NOT_SENT", leftLater };
 }

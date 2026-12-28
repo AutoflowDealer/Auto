@@ -58,8 +58,8 @@ interface Faults {
   listIsLate?: boolean;
   /** The screen after says that nothing was sent, and sends the late request all the same. */
   sendsAllTheSame?: boolean;
-  /** Nothing from the server was ever seen on the page's connection. */
-  connectionNeverHeard?: boolean;
+  /** Which of the page's connections never hears the server; the page opens one for every load. */
+  unheardOn?: "every load" | "the load by the expense's link" | "the connection after a drop";
   /** The screen after already says that nothing was sent when the expense is reversed elsewhere, before the late click. */
   saidBefore?: boolean;
 }
@@ -103,6 +103,8 @@ class World {
   reversedOnce = false;
   lateClicked = false;
   private toast: ToastKind | null = null;
+  /** What watches the connections that the page opens from then on. */
+  watcher: ((socket: WebSocketRoute) => void) | null = null;
 
   constructor(readonly faults: Faults) {}
 
@@ -172,6 +174,7 @@ class World {
     if (this.faults.lateClickThrows) throw new Error("Timeout 20000ms exceeded.");
     this.lateClicked = true;
     this.calls.push("ui:click Reverse & Delete");
+    if (this.faults.unheardOn === "the connection after a drop") this.connect(false);
     // The screen after looks for the expense in its list first, and sends nothing for one that is gone.
     const withholds = expenseScreenShown() === "after" && this.reversedOnce && !this.faults.listIsLate;
     if (!withholds || this.faults.sendsAllTheSame) this.sendReversal();
@@ -181,10 +184,18 @@ class World {
     if (this.faults.unclassifiedToast) this.toast = "unclassified";
   }
 
+  /** Every load opens a connection of its own. */
+  load(url: string): void {
+    this.calls.push(`ui:goto ${url}`);
+    const { unheardOn } = this.faults;
+    const isByLink = url.includes("?highlightId=");
+    this.connect(unheardOn !== "every load" && !(isByLink && unheardOn === "the load by the expense's link"));
+  }
+
   /** The page's connection: whatever it sends passes the observer on its way to the backend. */
-  connect(handler: (socket: WebSocketRoute) => void): void {
+  private connect(isHeard: boolean): void {
     const heard: { page?: (frame: string) => void; server?: (frame: string) => void } = {};
-    handler({
+    this.watcher?.({
       connectToServer: () => ({
         send: () => {
           try {
@@ -201,7 +212,7 @@ class World {
     } as unknown as WebSocketRoute);
     this.sendReversal = () =>
       heard.page?.(JSON.stringify({ type: "Mutation", requestId: 1, udfPath: "expenses:reverseExpense", args: [{ expenseId: "exp1" }] }));
-    if (!this.faults.connectionNeverHeard) heard.server?.(JSON.stringify({ type: "Transition" }));
+    if (isHeard) heard.server?.(JSON.stringify({ type: "Transition" }));
   }
 
   private sendReversal: () => void = () => {
@@ -224,8 +235,8 @@ class World {
 
 function fakePage(world: World): Page {
   return {
-    routeWebSocket: async (_matcher: unknown, handler: (socket: WebSocketRoute) => void) => world.connect(handler),
-    goto: async (url: string) => void world.calls.push(`ui:goto ${url}`),
+    routeWebSocket: async (_matcher: unknown, handler: (socket: WebSocketRoute) => void) => void (world.watcher = handler),
+    goto: async (url: string) => world.load(url),
     getByRole: (role: string, options?: { name?: string | RegExp }) => {
       if (role !== "dialog") return openButton(role, options, () => world.phase === "closed", () => undefined);
       return expenseReversalWindow({
@@ -376,9 +387,12 @@ describe("STALE_UI handler: the screen that looks for the expense before it send
     expect(h.world.calls).toContain("ui:expenses:reverseExpense");
   });
 
-  it("is INCONCLUSIVE when it says so and its connection was never heard", async () => {
-    await inconclusive({ connectionNeverHeard: true }, /its connection was never heard/);
-  });
+  it.each(["every load", "the load by the expense's link", "the connection after a drop"] as const)(
+    "is INCONCLUSIVE when it says so and the server was never heard on %s",
+    async (unheardOn) => {
+      await inconclusive({ unheardOn }, /its connection was never heard/);
+    },
+  );
 
   it("is INCONCLUSIVE, without the late click, when the sentence already stood there before it", async () => {
     const h = await inconclusive({ saidBefore: true, silentScreen: true }, /already stood on the screen before the late click/);

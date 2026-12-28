@@ -57,6 +57,7 @@ import {
   awaitUpdateOutcome,
   gotoExpenses,
   openEditDialog,
+  recountNotSent,
   retryStaleSave,
   sentCount,
   setPaidWithAmount,
@@ -186,12 +187,10 @@ interface RaceBarrier {
 }
 
 /**
- * Observes every Convex sync socket a page opens. It forwards every frame
- * unchanged, records the mutations that match `udfPattern` and their
- * responses, and — only when armed for one title — withholds that mutation's
- * response once and drops the connection, which is exactly a lost response:
- * the server committed, the client never heard, and the client reconnects and
- * retries. Nothing is forged or rewritten.
+ * Observes every Convex sync socket a page opens. It forwards every frame unchanged, records the mutations that match
+ * `udfPattern` and their responses, and — only when armed for one title — withholds that mutation's response once and
+ * drops the connection, which is exactly a lost response: the server committed, the client never heard, and the client
+ * reconnects and retries. Nothing is forged or rewritten.
  */
 export class ConvexSyncObserver {
   readonly mutations: ObservedMutation[] = [];
@@ -199,7 +198,8 @@ export class ConvexSyncObserver {
   readonly withheld: { title: string; requestId: number; pageLabel: string; connection: number }[] = [];
   /** Sync connections, numbered in the order the pages opened them (Codex DS-1). */
   private connections = 0;
-  /** Connections on which the server was heard after they opened, per page label. */
+  /** The newest connection of each page label, and those on which the server was heard after they opened. */
+  private readonly newestConnection = new Map<string, number>();
   private readonly answeredConnections = new Map<string, Set<number>>();
   private armedTitle: string | null = null;
   /** SCRUM-350: an outage that swallows one request and refuses reconnects for a while. */
@@ -277,9 +277,8 @@ export class ConvexSyncObserver {
   }
 
   /**
-   * True when, after the outage dropped the connection that carried `title`,
-   * the same page was back on a NEWER connection and the server was heard on
-   * it: the client had a positively observed chance to resend.
+   * True when, after the outage dropped the connection that carried `title`, the same page was back on a NEWER
+   * connection and the server was heard on it: the client had a positively observed chance to resend.
    */
   reconnectedAfterOutage(title: string): boolean {
     const fault = this.dropped.find((entry) => entry.title === title);
@@ -317,9 +316,9 @@ export class ConvexSyncObserver {
     return heard !== undefined && [...heard].some((connection) => connection > fault.connection);
   }
 
-  /** True once the server was heard on a connection of this page: only then does "no request was seen" say anything. */
+  /** True once the server was heard on this page's newest connection: only then does "no request was seen" say anything. */
   heardFrom(pageLabel: string): boolean {
-    return this.answeredConnections.has(pageLabel);
+    return this.answeredConnections.get(pageLabel)?.has(this.newestConnection.get(pageLabel) ?? 0) === true;
   }
 
   /** True once the client received a successful reply for an attempt of `title`. */
@@ -372,6 +371,7 @@ export class ConvexSyncObserver {
     const server = socket.connectToServer();
     this.connections += 1;
     const connection = this.connections;
+    this.newestConnection.set(pageLabel, connection);
     // Frames held behind the race barrier, in page order. While non-null,
     // every frame from this page queues so the socket order never changes.
     let queue: { message: SocketFrame; record?: ObservedMutation }[] | null = null;
@@ -1460,7 +1460,7 @@ async function runMultiTabRaceAttack(
     );
     // The screen said that nothing was sent; the settled ledger was read since, so a save that left late is counted.
     if (loser && staleRetry.outcome === "NOT_SENT") {
-      staleRetry = { outcome: "NOT_SENT", leftLater: sentCount(observer, loser.label, createdId) - sentBeforeRetry };
+      staleRetry = recountNotSent(observer, loser.label, createdId, sentBeforeRetry);
     }
     const authoritative = snapshot.expenses.find((row) => row.id === createdId);
     if (!authoritative) {

@@ -8,7 +8,15 @@ import {
   evaluateConcurrentEditRace,
   type StaleRetryOutcome,
 } from "./browserSwarmEconomicOracle";
-import { expenseRowButtons, retryStaleSave, setPaidWithAmount, UI_STEP_TIMEOUT_MS } from "./browserSwarmExpenseScreen";
+import {
+  expenseRowButtons,
+  gotoExpense,
+  gotoExpenses,
+  recountNotSent,
+  retryStaleSave,
+  setPaidWithAmount,
+  UI_STEP_TIMEOUT_MS,
+} from "./browserSwarmExpenseScreen";
 import {
   controlNamed,
   describeBothScreens,
@@ -46,6 +54,23 @@ describeBothScreens("the names the attacks look for", () => {
       expect(controlNamed(there, EXPENSE_SCREEN[control])).toBe(control);
     },
   );
+});
+
+describe("opening the list", () => {
+  it.each([
+    ["the list", (page: Page) => gotoExpenses(page, "org1"), "/org1/expenses"],
+    ["one expense by its link", (page: Page) => gotoExpense(page, "org1", "exp1"), "/org1/expenses?highlightId=exp1"],
+  ] as const)("%s: the load and the wait for the button have the step limit", async (_what, open, address) => {
+    const limits: Record<string, number | undefined> = {};
+    const page = {
+      goto: async (url: string, options?: { timeout?: number }) => void (limits[url] = options?.timeout),
+      getByRole: () => ({
+        waitFor: async (options?: { timeout?: number }) => void (limits.button = options?.timeout),
+      }),
+    } as unknown as Page;
+    await open(page);
+    expect(limits).toEqual({ [address]: UI_STEP_TIMEOUT_MS, button: UI_STEP_TIMEOUT_MS });
+  });
 });
 
 describeBothScreens("the buttons of an expense's row", () => {
@@ -99,7 +124,15 @@ describe("paying in the window of an expense", () => {
       };
       return self;
     };
-    const payment = (name: string) => (name === paidBy ? control(name) : nowhere(name));
+    /** A control that is not there: only the wait for it can end the step, and its limit is written down too. */
+    const absent = (name: string) => ({
+      ...nowhere(name),
+      waitFor: async (options?: { timeout?: number }) => {
+        limits[`${name} waitFor`] = options?.timeout;
+        return nowhere(name).waitFor();
+      },
+    });
+    const payment = (name: string) => (name === paidBy ? control(name) : absent(name));
     const dialog = {
       getByLabel: (label: string | RegExp) => (label === "Payment Status" ? payment(label) : control("amount")),
       getByText: (text: string) => payment(text),
@@ -127,8 +160,10 @@ describe("paying in the window of an expense", () => {
     });
   });
 
-  it("a window with neither control is a failed step", async () => {
-    await expect(editWindow(null).pay()).rejects.toThrow(/Timeout/);
+  it("a window with neither control fails at the wait for one, within the step limit, and nothing is pressed", async () => {
+    const { limits, pay } = editWindow(null);
+    await expect(pay()).rejects.toThrow(/Timeout/);
+    expect(limits).toEqual({ "amount fill": UI_STEP_TIMEOUT_MS, "Payment Status waitFor": UI_STEP_TIMEOUT_MS });
   });
 });
 
@@ -152,7 +187,9 @@ describe("a stale save made again on the losing tab", () => {
       responseFor: (_label: string, requestId: number) =>
         requestId === 1 ? undefined : { success: false, errorText: LOCKED, receivedSeq: 9 },
     } as unknown as ConvexSyncObserver;
-    const press = async () => {
+    const pressLimits: (number | undefined)[] = [];
+    const press = async (options?: { timeout?: number }) => {
+      pressLimits.push(options?.timeout);
       if (pressMs > 0) await new Promise((resolve) => setTimeout(resolve, pressMs));
       onSave({
         send: () => void sent.push({ pageLabel: "B", requestId: sent.length + 1, args, sentSeq: 8 }),
@@ -165,13 +202,25 @@ describe("a stale save made again on the losing tab", () => {
       getByText: (words: RegExp) => ({ first: () => ({ isVisible: async () => words.test(said) }) }),
     } as unknown as Page;
     const dialog = { getByRole: () => ({ click: press }) } as unknown as Locator;
-    return { sent, retry: () => retryStaleSave(observer, { page, dialog, label: "B" }, "exp1", 500, new AbortController().signal) };
+    const retry = () => retryStaleSave(observer, { page, dialog, label: "B" }, "exp1", 500, new AbortController().signal);
+    return { sent, pressLimits, retry };
   }
 
   it("a sentence that comes after the backend's refusal still counts, against the save that left", async () => {
     const tab = losingTab(({ say, send }) => {
       send();
       setTimeout(() => say(NOTHING_SENT), 300);
+    });
+    expect(await tab.retry()).toEqual({ outcome: "NOT_SENT", leftLater: 1 });
+  });
+
+  it("a save that leaves after the sentence counts against it, also when the sentence is gone by then", async () => {
+    const tab = losingTab(({ say, send }) => {
+      say(NOTHING_SENT);
+      setTimeout(() => {
+        say("");
+        send();
+      }, 250);
     });
     expect(await tab.retry()).toEqual({ outcome: "NOT_SENT", leftLater: 1 });
   });
@@ -186,6 +235,7 @@ describe("a stale save made again on the losing tab", () => {
       // 500 ms for both, and at most the one poll (200 ms) that was under way when they ended.
       expect((await ended).outcome).toBe("REFUSED");
       expect((await ended).took).toBeLessThanOrEqual(700);
+      expect(tab.pressLimits).toEqual([500]);
     } finally {
       vi.useRealTimers();
     }
@@ -224,6 +274,21 @@ describe("a stale save made again on the losing tab", () => {
     expect([EXPENSE_WITHHELD.changed.test(NOTHING_SENT), EXPENSE_WITHHELD.changed.test(gone)]).toEqual([true, false]);
     expect([EXPENSE_WITHHELD.gone.test(gone), EXPENSE_WITHHELD.gone.test(NOTHING_SENT)]).toEqual([true, false]);
   });
+});
+
+it.each([
+  ["nothing seen on a connection that was heard", 0, true, { outcome: "NOT_SENT", leftLater: 0 }],
+  ["a save seen, heard or not", 1, false, { outcome: "NOT_SENT", leftLater: 1 }],
+  ["nothing seen on a connection that was never heard", 0, false, null],
+] as const)("the count after the ledger settled: %s", (_what, left, isHeard, expected) => {
+  const save = { pageLabel: "B", args: { expenseId: "exp1" } };
+  const observer = {
+    mutations: left === 1 ? [save, save] : [save],
+    heardFrom: () => isHeard,
+  } as unknown as ConvexSyncObserver;
+  const recount = () => recountNotSent(observer, "B", "exp1", 1);
+  if (expected === null) expect(recount).toThrow(BrowserSwarmOracleInconclusiveError);
+  else expect(recount()).toEqual(expected);
 });
 
 describe("a stale retry that was not sent, in the verdict of the race", () => {

@@ -260,13 +260,15 @@ export class World {
    * Fake ordering assumption: both rows sit on one page of one ascending list (target created first), so
    * the sentinel being shown is what the handler takes as "the list has loaded"; the real list's load order
    * is documented at `readRowListing` and is not exercised here. The sentinel is the newest row, always drawn.
+   * Among many rows the expense's own link draws it only while it is not reversed, so a stale row has no room there
+   * until the list is narrowed.
    */
   rowListed(id: "exp1" | "exp2"): boolean {
     if (this.faults.rowMissing) return false;
     if (this.faults.listNeverLoads && this.reloads > 0) return false;
     if (id === "exp2") return true;
     if (this.faults.repeatUnreachable && this.reloads > 0 && !this.reversed) return false;
-    if (this.others() > 0 && !this.url.endsWith("?highlightId=exp1")) return false;
+    if (this.others() > 0 && (this.reversed || !this.url.endsWith("?highlightId=exp1"))) return false;
     return !this.reversed || this.faults.staleRow === true;
   }
 

@@ -62,6 +62,8 @@ interface Faults {
     | "sent, and said later"
     | "said before it"
     | "cannot check";
+  /** The losing tab's connection drops before its stale save; on the new one the server is heard, or never is. */
+  reconnects?: "heard" | "silent";
 }
 
 interface ExpenseRecord {
@@ -142,6 +144,7 @@ class FakeBackend {
 class FakeTab {
   private fromPage: ((frame: string) => void) | null = null;
   private fromServer: ((frame: string) => void) | null = null;
+  private watcher: ((socket: WebSocketRoute) => void) | null = null;
   private nextRequestId = 0;
   dialog: { id: string; title: string; amount: number; status: string } | null = null;
   /** The sentence the tab shows. */
@@ -154,6 +157,11 @@ class FakeTab {
   ) {}
 
   async routeWebSocket(_matcher: unknown, handler: (socket: WebSocketRoute) => void): Promise<void> {
+    this.watcher = handler;
+  }
+
+  /** Every load opens a connection, and so does a drop: from then on the tab sends on the new one. */
+  private connect(isHeard: boolean): void {
     const server = {
       send: (frame: string) => {
         const parsed = JSON.parse(frame) as { type: string; requestId: number; args: unknown[] };
@@ -184,13 +192,15 @@ class FakeTab {
       },
       send: (frame: string) => {
         const parsed = JSON.parse(frame) as { type: string; success?: boolean };
+        if (parsed.type !== "MutationResponse") return;
         // The edit dialog closes on a successful save and stays open on refusal.
-        if (parsed.type === "MutationResponse" && parsed.success) this.dialog = null;
+        if (parsed.success) this.dialog = null;
         else if (this.backend.faults.staleSave === "said before it") this.said = CHANGED;
       },
       close: async () => undefined,
     } as unknown as WebSocketRoute;
-    handler(route);
+    this.watcher?.(route);
+    if (isHeard) this.fromServer?.(JSON.stringify({ type: "Transition" }));
   }
 
   openRow(id: string): void {
@@ -201,6 +211,7 @@ class FakeTab {
 
   goto(url: string): void {
     this.url = url;
+    this.connect(true);
   }
 
   /** The list is long: a tab has an expense only once it was opened by that expense's own link. */
@@ -214,7 +225,8 @@ class FakeTab {
     // The screen after compares the expense with the list first, and this tab has it open as one that is not paid.
     const isStale = this.backend.expenses.some((row) => row._id === dialog.id && row.status === "PAID");
     if (!isStale || expenseScreenShown() !== "after") return this.send(dialog);
-    const { staleSave } = this.backend.faults;
+    const { staleSave, reconnects } = this.backend.faults;
+    if (reconnects) this.connect(reconnects === "heard");
     if (staleSave === "sent") return this.send(dialog);
     if (staleSave === "sent, and said later") {
       this.send(dialog);
@@ -416,6 +428,23 @@ describe("MULTI_TAB_RACE: the stale save on the screen that compares with the li
     "sent, and said later",
   ] as const)("the sentence is not believed: %s", async (staleSave) => {
     const { oracle } = await harness({ staleSave }).run();
+    expect(oracle.passed).toBe(false);
+    expect(oracle.summary).toMatch(/said that nothing was sent, but 1 save\(s\) left it after the stale retry/);
+  }, 30_000);
+
+  it("a tab whose connection dropped passes once the server was heard on the new one", async () => {
+    const { oracle } = await harness({ reconnects: "heard" }).run();
+    expect(oracle).toMatchObject({ passed: true, summary: expect.stringContaining("its stale retry was never sent") });
+  }, 30_000);
+
+  it("what an earlier connection heard does not show that nothing left on the newest one", async () => {
+    const error = await harness({ reconnects: "silent" }).run().catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(BrowserSwarmOracleInconclusiveError);
+    expect((error as Error).message).toMatch(/the server was never heard on its newest connection/);
+  }, 30_000);
+
+  it("a save that leaves on the newest connection is counted", async () => {
+    const { oracle } = await harness({ reconnects: "heard", staleSave: "said, and sent at once" }).run();
     expect(oracle.passed).toBe(false);
     expect(oracle.summary).toMatch(/said that nothing was sent, but 1 save\(s\) left it after the stale retry/);
   }, 30_000);
