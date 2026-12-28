@@ -440,6 +440,21 @@ describe("finding a cheque", () => {
     expect(heading("Came back from the bank")).toBe("Came back from the bank");
   });
 
+  test.each([
+    ["without the vowel marks", "محمد احمد", "marked"],
+    ["with vowel marks that the name does not have", "سَارَة", "bare"],
+    ["with a letter that was stretched", "ســاره", "bare"],
+    ["without the accent", "jose", "accent"],
+    ["with Arabic digits", "٠٠٠١٢٨", "bare"],
+  ])("however it is written: %s", async (_how, typed, found) => {
+    lists({ HELD: page([
+      cheque("marked", "مُحَمَّد أحمد"), cheque("bare", "سارة", { chequeNumber: "000128" }), cheque("accent", "José Haddad"),
+    ]) });
+    await open();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: typed } });
+    expect([...document.querySelectorAll("section [data-cheque]")].map((row) => row.getAttribute("data-cheque"))).toEqual([found]);
+  });
+
   test("by group", async () => {
     await open();
     press(screen.getByRole("group", { name: "Which cheques" }), "At the bank");

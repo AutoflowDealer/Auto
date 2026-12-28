@@ -39,7 +39,7 @@ export function dayText({ locale, today }: Said, key: number): string {
 const plain = (text: string) =>
   text
     .normalize("NFKD")
-    .replace(/[\u0300-\u036f\u0640\u064b-\u065f\u0670]/g, "")
+    .replace(/\p{M}|\u0640/gu, "")
     .replaceAll("ة", "ه")
     .replaceAll("ى", "ي")
     .replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x660))
