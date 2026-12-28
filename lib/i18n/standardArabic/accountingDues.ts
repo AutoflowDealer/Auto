@@ -10,7 +10,7 @@ export const accountingDuesStandard: Record<keyof typeof accountingDuesAr, strin
   // The sentence at the top
   DuesReading: "جارٍ احتساب ما لنا عند العملاء",
   DuesUnread: "تعذّر علينا معرفة كم لنا عند العملاء.",
-  DuesUnreadNote: "قد تُفتح الديون المسجّلة في آخر الصفحة.",
+  DuesUnreadNote: "قد يظل فتح الديون المسجّلة في آخر الصفحة ممكنًا.",
   DuesOwe: "لنا عند العملاء [{amount}].",
   DuesOweLeast: "لنا عند العملاء [{amount} على الأقل].",
   DuesOweLate: "لنا عند العملاء {amount}، منها [{late} متأخرة].",
@@ -71,7 +71,7 @@ export const accountingDuesStandard: Record<keyof typeof accountingDuesAr, strin
 
   // What can be done about one
   DuesDo_payment: "تسجيل دفعة",
-  DuesDo_cheque: "استلمنا شيكًا",
+  DuesDo_cheque: "تسجيل استلام شيك",
   DuesDo_date: "طلب موعد جديد",
   DuesDo_refund: "طلب ردّ المبلغ",
 
@@ -85,7 +85,7 @@ export const accountingDuesStandard: Record<keyof typeof accountingDuesAr, strin
   DuesRefusedAmount: "يجب أن يكون المبلغ أكبر من صفر.",
   DuesRefusedDate: "اختر تاريخًا صحيحًا. لم يُسجّل شيء.",
   DuesRefusedEarly: "لا يمكن أن يكون تاريخ الدفعة قبل يوم بداية هذا الدين. لم يُسجّل شيء.",
-  DuesRefusedOpening: "هذا الدين من قبل فتح الدفاتر، لذا يجب أن تراجعه المالية أولًا. لم يُسجّل شيء.",
+  DuesRefusedOpening: "هذا الدين سابق لفتح الدفاتر،لذا يجب أن تراجعه المالية أولًا. لم يُسجّل شيء.",
   DuesRefusedBusy: "ما زال تسجيل المحاولة الأولى جاريًا. انتظر لحظة ثم حاول مرة أخرى.",
   DuesRefusedBank: "هذا الحساب البنكي لم يعد مستخدمًا. اختر حسابًا آخر.",
   DuesRefusedTwice: "يوجد شيك مسجّل بالبنك نفسه والرقم نفسه.",
@@ -126,7 +126,7 @@ export const accountingDuesStandard: Record<keyof typeof accountingDuesAr, strin
   "Books_payment-links": "روابط الدفع",
   "Books_payment-links_hint": "روابط أُرسلت إلى العملاء للدفع عبر الإنترنت",
   "Books_collection-reports": "تقارير التحصيل",
-  "Books_collection-reports_hint": "ما دخل كل يوم، والشيكات القادمة، وعمر الديون",
+  "Books_collection-reports_hint": "المقبوضات في كل يوم، والشيكات القادمة، وعمر الديون",
   "Books_collection-requests": "طلبات بشأن الديون",
   "Books_collection-requests_hint": "مواعيد جديدة وطلبات إلغاء وردّ مبالغ تنتظر القرار",
 };
