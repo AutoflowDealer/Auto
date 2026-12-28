@@ -46,6 +46,27 @@ async function setup() {
   return { t, roleId, send, review, expenses, net, debt, d };
 }
 
+test("a stale confirmation never treats a different message as approval or cancels a receipt", async () => {
+  const { review, expenses, send, net } = await setup();
+  vi.setSystemTime(new Date("2026-12-27T20:59:00Z"));
+  const { confirm } = await review("paid twenty cleaning cash");
+  const receipt = await confirm();
+  expect(receipt.kind).toBe("done");
+  for (const when of ["20:59", "21:02"]) {
+    vi.setSystemTime(new Date("2026-12-27T" + when + ":00Z"));
+    for (const command of ["دفعت عُشْرَيْن تنظيف كاش", "دفعت عُشْرَهُ تنظيف كاش", "paid five fuel cash", "cancel"]) {
+      const result = await confirm(command);
+      expect(result.kind, command).toBe("blocked");
+      expect(result.text).toContain("القائمة الأصلية");
+      expect(result.text).not.toContain("JOD");
+    }
+    expect(await confirm("confirm all")).toEqual(receipt);
+    expect(await send("paid 20 cleaning cash")).toEqual(receipt);
+  }
+  expect(await expenses()).toHaveLength(1);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
 test("Arabic possessive fractions cannot reuse reviews or receipts across midnight", async () => {
   const { review, send, expenses, net } = await setup();
   vi.setSystemTime(new Date("2026-12-27T20:59:00Z"));

@@ -147,7 +147,16 @@ export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, a
   if (parts.length > 10 || /[\u202a-\u202e\u2066-\u2069]/u.test(message)) return failed(ar, parts.length);
   const { membership, role, user } = await requireTenantAuth(ctx, orgId);
   if (!activeEmployee(membership, role, user) || !(await isAiDraftEnabledForOrg(ctx, orgId))) throw Error("Unavailable");
-  if (row?.conversation?.state === "done") return await replay(ctx, row);
+  const confirms = ["confirm all","اعتمد الكل","تاكيد الكل","اعتمد الجميع"].includes(command ?? "");
+  if (row?.conversation?.state === "done") {
+    // A bound resend has no command. A stale confirmation window can submit
+    // unrelated text after a lost response. Never attribute the receipt to it.
+    const saved = await replay(ctx, row);
+    if (command === undefined || confirms) return saved;
+    return { kind: "blocked", text: ar
+      ? "انحفظت القائمة الأصلية. ما طبّقت الرسالة الجديدة ولا ألغيت القائمة. راجع السجل قبل أي طلب جديد."
+      : "The original list was saved. I didn’t apply the new message or cancel the list. Check the register before starting another request." };
+  }
   const canonical = parts.join(";");
   const recent = row ? [] : await ctx.db.query("aiAssistantProposals").withIndex("by_requester_batch",
     q => q.eq("orgId", orgId).eq("requestedBy", user._id).eq("model", BATCH_MODEL)
@@ -230,7 +239,7 @@ export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, a
   if (!row) return { steps, message: canonical, key, businessDay: today, required: [...permissions], userId: user._id };
   const turn = row.conversation;
   if (turn?.state !== "review" || turn.snapshot !== snapshot(steps)) return failed(ar, parts.length);
-  if (!["confirm all","اعتمد الكل","تاكيد الكل","اعتمد الجميع"].includes(command ?? ""))
+  if (!confirms)
     return { kind: "review", batch: true, text: summary(steps,ar), proposalId: row._id };
   // One parent transaction. No catch or partial success between native writers.
   for (const [i, step] of steps.entries()) {

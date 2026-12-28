@@ -214,7 +214,7 @@ export const confirm = mutation({
         }
         const batch = await batchPlan(ctx, args.orgId, row.message, ar, row, command);
         if (!batch || !("kind" in batch)) return unavailable();
-        if (batch.kind === "blocked") await ctx.db.patch(row._id, { conversation: { ...turn, state: "cancelled" } });
+        if (turn.state === "review" && batch.kind === "blocked") await ctx.db.patch(row._id, { conversation: { ...turn, state: "cancelled" } });
         return batch;
       }
       const intent = assistantIntent(row.message);
