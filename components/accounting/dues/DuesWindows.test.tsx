@@ -125,7 +125,7 @@ test("a payment whose answer was lost is sent again as the same command, and the
   const first = await openWindow(debtIn(row, "Instalment"), PAY);
   fill(first, /^Amount/, "120");
   await send(first, "Record");
-  await send(first, "Record");
+  await send(first, "Send the same payment again");
   press(first, "Cancel");
   await windowGone();
   const second = await openWindow(debtIn(row, "Second debt"), PAY);
@@ -217,15 +217,17 @@ test.each([["en", "payment"], ["en", "cheque"], ["ar", "payment"], ["ar", "chequ
 );
 
 const SENT_BEFORE = {
-  en: "A payment for this debt was sent before with other details, and it may already be recorded. Check the payments of this debt before you record another.",
-  ar: "انبعتت قبل هيك دفعة على هالدين بتفاصيل ثانية، وممكن تكون تسجّلت. راجع دفعات هالدين قبل ما تسجّل دفعة ثانية.",
+  en: "An earlier payment for this debt was sent, and it may already be recorded. Check the payments of this debt before you record another.",
+  ar: "انبعتت قبل هيك دفعة على هالدين، وممكن تكون تسجّلت. راجع دفعات هالدين قبل ما تسجّل دفعة ثانية.",
 };
-test.each(["en", "ar"] as const)("another amount after a lost answer goes under the same key, and its refusal says what to check (%s)", async (locale) => {
+test.each(["en", "ar"] as const)("another amount can only follow a refused second try, goes under the same key, and its refusal says what to check (%s)", async (locale) => {
   vi.stubGlobal("localStorage", { getItem: () => locale, setItem: vi.fn() });
   server.command.mockRejectedValueOnce(new TypeError("Failed to fetch"));
   await openPart();
   const lost = await tryIn(locale, "payment");
-  expect(within(lost).queryByRole("alert")).toBeNull();
+  // Refused before the server looked for the first one, so what became of that is still not known.
+  server.command.mockRejectedValueOnce(new ConvexError("A collection cannot precede this receivable's posted opening date. Nothing has changed."));
+  await send(lost, IN[locale].DuesSendAgain);
   press(lost, IN[locale].Cancel);
   await windowGone();
 
@@ -234,9 +236,9 @@ test.each(["en", "ar"] as const)("another amount after a lost answer goes under 
   const again = await tryIn(locale, "payment", "130");
   expect(words(within(again).getByRole("alert"))).toBe(SENT_BEFORE[locale]);
   expect(toast.error).not.toHaveBeenCalled();
-  const [first, second] = sent("recordPayment");
-  expect([first.amount, second.amount]).toEqual([120, 130]);
-  expect(second.idempotencyKey).toBe(first.idempotencyKey);
+  const [first, second, third] = sent("recordPayment");
+  expect([first.amount, second.amount, third.amount]).toEqual([120, 120, 130]);
+  expect(new Set([first, second, third].map(({ idempotencyKey }) => idempotencyKey)).size).toBe(1);
 });
 
 test("the payment window cannot be closed while the payment is being sent", async () => {
@@ -284,11 +286,12 @@ async function ready(line: HTMLElement, act: "payment" | "cheque" | "date") {
   return { window, button: { payment: "Record", cheque: "Register", date: "Submit" }[act] };
 }
 const SETTLED = "This debt was settled while the window was open, so nothing was sent.";
+const GONE = "This debt changed while the window was open, so nothing was sent. Close it and look at the debt again.";
 
 test.each(["payment", "cheque", "date"] as const)("a debt settled while its window was open is sent nothing, and that is said (%s)", async (act) => {
   const { changed } = await openPart();
   const { window, button } = await ready(debtIn(openRow("Omar Khalil"), "Instalment"), act);
-  changed(() => (server.answers[DEBTS] = () => debtsOf(OMAR.slice(1))));
+  changed(() => (server.answers[DEBTS] = () => debtsOf(OMAR.slice(1, 2))));
   press(window, button);
   press(window, button);
   expect(server.sent).toEqual([]);
@@ -310,6 +313,27 @@ test.each(["payment", "cheque", "date"] as const)("a debt that moved while its w
   expect(server.sent).toMatchObject([{ args: { receivableId: "debt-late" } }]);
 });
 
+test("a debt that left a person who still has an invoice is not said to be settled: the invoice may have taken it over", async () => {
+  const { changed } = await openPart();
+  const { window, button } = await ready(debtIn(openRow("Omar Khalil"), "Instalment"), "payment");
+  changed(() => (server.answers[DEBTS] = () => debtsOf(OMAR.slice(1))));
+  press(window, button);
+  expect(server.sent).toEqual([]);
+  expect(toast.error.mock.calls).toEqual([[GONE]]);
+});
+
+test("a recorded debt that moved is said with what is left to the last fils", async () => {
+  const { changed } = await openPart();
+  const { window, button } = await ready(debtIn(openRow("All recorded debts"), "Omar Khalil"), "payment");
+  changed(() => (server.answers[RECORDED] = { results: [recorded({ outstandingAmount: 130.854 })], status: "Exhausted" }));
+  press(window, button);
+  expect(server.sent).toEqual([]);
+  expect(toast.error.mock.calls.map(([said]) => said.replace(/[\u2066-\u2069]/g, "").replace(/\s+/g, " "))).toEqual([
+    "What is left on this debt is now 130.854 JOD. Nothing was sent yet. If it is still right, press again.",
+  ]);
+  expect(amountIn(window).placeholder).toMatch(/130\.854$/);
+});
+
 test.each([
   ["the others still owe", 1],
   ["nobody owes any more", 2],
@@ -319,7 +343,10 @@ test.each([
   const { changed } = await openPart();
   const { window, button } = await ready(debtIn(openRow("Omar Khalil"), "Instalment"), "payment");
   const left = people.slice(gone);
-  changed(() => (server.answers[TOTALS] = totals({ top: left, customers: left.length, count: left.length, amount: left.length * 9_800, late: 0 })));
+  changed(() => {
+    server.answers[TOTALS] = totals({ top: left, customers: left.length, count: left.length, amount: left.length * 9_800, late: 0 });
+    server.answers[DEBTS] = () => debtsOf([]);
+  });
   press(window, button);
   expect(server.sent).toEqual([]);
   expect(toast.error.mock.calls).toEqual([[SETTLED]]);
@@ -368,7 +395,7 @@ test("a recorded debt that left the list while its window was open is sent nothi
   changed(() => (server.answers[RECORDED] = { results: [], status: "Exhausted" }));
   press(window, button);
   expect(server.sent).toEqual([]);
-  expect(toast.error.mock.calls).toEqual([["This debt changed while the window was open, so nothing was sent. Close it and look at the debt again."]]);
+  expect(toast.error.mock.calls).toEqual([[GONE]]);
   press(window, "Cancel");
   await windowGone();
   changed(() => (server.answers[RECORDED] = { results: [recorded()], status: "Exhausted" }));

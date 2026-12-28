@@ -18,14 +18,19 @@ order by person and does not say who is late.
 3. One person's debts come from `customerFacts.forCustomer`. If their sum differs from the row for a moment, each figure
    still shows what its own read said. The page does not correct one by the other.
 4. A payment, a cheque or a date request is always for the debt it was opened from. What was typed for one debt never
-   reaches another. Trying the same payment again after a lost answer keeps its command identity; a payment for another
-   debt never uses it.
+   reaches another. Its fields are closed while it is sent. After a lost answer the only payment the window sends for that debt is the same one, with the same
+   details and the same command identity, whatever the page shows as left: the server returns its first result. The identity
+   is given up only after a success, so the server records at most one payment under it.
 5. Nobody sees a figure or gets an action that they do not have today.
 6. Pressing the button of a window looks at the debt again, as the lists of the page last heard it. A debt that was settled or
    left its list sends nothing. A debt with a new amount left says that amount once and sends on the next press. A list is
-   compared only with itself, and a partial answer that no longer names a debt proves nothing.
+   compared only with itself, and a partial answer that no longer names a debt proves nothing. The window reads its debt for
+   as long as it is open, so a row that moves or leaves the page does not end the check.
 7. A refusal says what the server refused, in the reader's language. Where the server sends a sentence without a code, the
    sentence is looked up in `debtRefusals.ts`; one that is not there is shown as before.
+8. While a newer answer is on its way, the kept one is shown with words that say so, also when it names a late amount. It
+   is never shown as "nobody", "none" or "not late".
+9. Amounts are written with the ISO code of the currency. The stored symbol says nothing about the number of decimals.
 
 ## Who sees what
 
@@ -60,7 +65,7 @@ people. The month calendar stays there as well.
 | Mistake | Test |
 |---|---|
 | A partial or failed total reads as the whole debt, or as nobody owing | `DuesPage.test.tsx`: "a total read in part says at least, in the sentence and on every row, and draws no split", and the tests after it |
-| A payment reaches another debt, or is recorded twice after a lost answer | `DuesWindows.test.tsx`: "the payment is sent with the debt it was opened from", "a payment whose answer was lost is sent again as the same command" |
+| A payment reaches another debt, or is recorded twice after a lost answer | `DuesWindows.test.tsx`: "the payment is sent with the debt it was opened from", "a payment whose answer was lost is sent again as the same command"; `DuesLive.test.tsx`: "is sent again as it was, whatever is left on the debt now" |
 | A settled debt is paid from a window that was left open | `DuesWindows.test.tsx`: "a debt settled while its window was open is sent nothing", and the tests after it |
 | Someone sees people or buttons their permissions do not give | `DuesPage.test.tsx`: "without view:customers only the recorded debts show, and no customer read is asked", "without manage:finance there is no button that records anything" |
 | The server changes a refusal, and its words here no longer match | `debtRefusals.test.ts`: every sentence must still be in the server's source |

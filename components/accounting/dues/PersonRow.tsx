@@ -7,15 +7,12 @@ import { atLeast, money, type Said } from "../page/said";
 import { customerHref, DebtActions, DebtLine, DebtList, PaidFromDeal } from "./DebtLine";
 import { whenDue, type OnAct, type Person } from "./duesView";
 import { useDebtsOf, type PersonDebts } from "./useDuesReads";
-import { NOTHING_LEFT, useReportMoved, type OnMoved } from "./useReportMoved";
 
 export type PersonShared = Readonly<{
   orgId: Id<"organizations">;
   said: Said;
   /** Absent for someone who may look but not record. */
   onAct?: OnAct;
-  /** Hears of every debt that moved, for the window that may be open for it. */
-  onMoved: OnMoved;
 }>;
 
 /** A stored name, or the word for one that is missing, apart from the direction of the text around it. */
@@ -23,7 +20,7 @@ export const personName = ({ t }: Said, { name }: Person) => `\u2068${name.trim(
 
 type Item = PersonDebts["items"][number];
 
-function Item({ item, person, orgId, said, onAct }: Omit<PersonShared, "onMoved"> & Readonly<{ item: Item; person: Person }>) {
+function Item({ item, person, orgId, said, onAct }: PersonShared & Readonly<{ item: Item; person: Person }>) {
   const { t } = said;
   const { installmentNumber: n, totalInstallments: total, receivableId } = item;
   const shown = {
@@ -53,16 +50,15 @@ function Item({ item, person, orgId, said, onAct }: Omit<PersonShared, "onMoved"
 }
 
 /** What this one person owes, from their own read. It never corrects the row above it, nor is it corrected by it. */
-function Debts({ person, onMoved, ...shared }: PersonShared & Readonly<{ person: Person }>) {
+function Debts({ person, ...shared }: PersonShared & Readonly<{ person: Person }>) {
   const { orgId, said } = shared;
   const { t } = said;
   const read = useDebtsOf(orgId, person.customerId, said.today);
   const owed = read.state === "ready" ? read.data.owed : undefined;
   // The figures of this read are in this read's own currency.
   const own = { ...said, currency: read.state === "ready" ? read.data.currency : said.currency };
-  const left = owed?.items.flatMap(({ receivableId, outstandingAmount: amount }) => (receivableId ? [[receivableId, { amount, words: money(own, amount) }] as const] : []));
-  useReportMoved(onMoved, left ? new Map(left) : null, owed?.complete ? NOTHING_LEFT : undefined);
-  if (read.state === "loading")
+  // An empty answer that is being replaced does not say that nothing is open.
+  if (read.state === "loading" || (read.state === "ready" && read.asking && owed?.items.length === 0))
     return (
       <div role="status" className="space-y-3 py-3">
         <span className="sr-only">{t("DuesPersonReading")}</span>

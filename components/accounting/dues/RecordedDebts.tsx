@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { usePaginatedQuery } from "convex/react";
 import { outlineButton, skeletonBar } from "@/components/page-kit/styles";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -9,9 +9,8 @@ import { cn } from "@/lib/utils";
 import { collectionLabel } from "../collections/collectionLabels";
 import { money } from "../page/said";
 import { customerHref, DebtActions, DebtLine, DebtList, PaidFromDeal } from "./DebtLine";
-import { whenDue, type DebtAct } from "./duesView";
+import { NOTHING_LEFT, whenDue, type DebtAct, type Left } from "./duesView";
 import type { PersonShared } from "./PersonRow";
-import { NOTHING_LEFT, useReportMoved } from "./useReportMoved";
 
 type Status = Doc<"receivables">["status"];
 const STATUSES = ["OPEN", "PARTIALLY_PAID", "OVERDUE", "RESCHEDULED", "PAID", "CANCELLED", "REFUNDED"] as const satisfies readonly Status[];
@@ -19,11 +18,14 @@ const STATUSES = ["OPEN", "PARTIALLY_PAID", "OVERDUE", "RESCHEDULED", "PAID", "C
 const SETTLED: ReadonlySet<Status> = new Set(["PAID", "CANCELLED", "REFUNDED"]);
 const AT_ONCE = 25;
 
+/** The debt of a window opened from this list, and who hears what is left on it. `null`: it left the list, and why is not known. */
+export type Watched = Readonly<{ id: string; onNow: (now: Left | null) => void }>;
+
 /**
  * Every debt that was recorded by hand or as an instalment, settled ones too. Invoices of sales are not among them,
  * so nothing here is added up. Its reads throw when they fail, so it stands inside a LoadBoundary.
  */
-export function RecordedDebts({ orgId, said, onAct, onMoved, seesCustomers }: PersonShared & Readonly<{ seesCustomers: boolean }>) {
+export function RecordedDebts({ orgId, said, onAct, seesCustomers, watched }: PersonShared & Readonly<{ seesCustomers: boolean; watched?: Watched }>) {
   const { t } = said;
   const [status, setStatus] = useState<Status | undefined>(undefined);
   const { results, status: reading, loadMore } = usePaginatedQuery(
@@ -31,11 +33,13 @@ export function RecordedDebts({ orgId, said, onAct, onMoved, seesCustomers }: Pe
     { orgId, status },
     { initialNumItems: AT_ONCE },
   );
-  const left = results.map((row) => {
+  useEffect(() => {
+    if (!watched || reading === "LoadingFirstPage") return;
+    const row = results.find(({ _id }) => _id === watched.id);
+    if (!row) return watched.onNow(null);
     const amount = row.outstandingAmount;
-    return [row._id, SETTLED.has(row.status) ? NOTHING_LEFT : { amount, words: money(said, amount) }] as const;
+    watched.onNow(SETTLED.has(row.status) ? NOTHING_LEFT : { amount, words: money(said, amount) });
   });
-  useReportMoved(onMoved, reading === "LoadingFirstPage" ? null : new Map(left), null, status);
   // SCRUM-760 ruling 11: the server refuses this refund during the pilot, so it is not offered, and the reason is said once.
   const refundOff = isLegacyCollectionRefundDisabled();
   return (

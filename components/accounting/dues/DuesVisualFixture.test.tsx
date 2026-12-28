@@ -17,7 +17,7 @@ import { commonAr, commonEn } from "@/lib/i18n/domains/common";
 import {
   DEBTS, debtsOf, december, invoice, item, LOOKS_ONLY, NOW, person, RECORDED, recorded, server, totals, TOTALS, usualDay,
 } from "./__fixtures__/duesServer";
-import { told } from "./__fixtures__/openDues";
+import { now, told } from "./__fixtures__/openDues";
 
 const state = vi.hoisted(() => ({ locale: "en" as "en" | "ar" }));
 vi.mock("convex/react", async () => (await import("./__fixtures__/duesServer")).convexReact());
@@ -90,6 +90,19 @@ async function pay() {
   fireEvent.change(window.querySelector('input[type="number"]')!, { target: { value: "120" } });
   return window;
 }
+/** The same window after its button was pressed and it had something to say about the payment. */
+async function paid() {
+  const window = await pay();
+  fireEvent.click(within(window).getAllByRole("button").find((button) => button.textContent === say(commonEn.Record, commonAr.Record))!);
+  await within(window).findByRole("alert");
+}
+const CALM = () => totals({ late: 0, amount: 12_200, customers: 2, top: people().slice(2) });
+/** The total is asked for again and has not answered yet. */
+function askAgain() {
+  server.answers[TOTALS] = undefined;
+  for (const value of ["zzz", ""]) fireEvent.change(document.querySelector("main input[type=search]")!, { target: { value } });
+  expect(now()!.textContent).toContain(say("Reading it again now", "عم نقرأها من جديد"));
+}
 
 const STATES: Record<string, { set?: () => void; then?: () => unknown }> = {
   main: { then: () => open(FIRST) },
@@ -112,7 +125,10 @@ const STATES: Record<string, { set?: () => void; then?: () => unknown }> = {
   loading: { set: () => (server.answers[TOTALS] = undefined) },
   "row-loading": { set: () => (server.answers[DEBTS] = undefined), then: () => open(FIRST) },
   empty: { set: () => (server.answers[TOTALS] = totals({ amount: 0, late: 0, count: 0, customers: 0, top: [] })) },
-  calm: { set: () => (server.answers[TOTALS] = totals({ late: 0, amount: 12_200, customers: 2, top: people().slice(2) })) },
+  calm: { set: () => (server.answers[TOTALS] = CALM()) },
+  // The answers of `calm` and of `closed`, kept while a newer one is on its way.
+  again: { set: () => (server.answers[TOTALS] = CALM()), then: askAgain },
+  "again-late": { then: askAgain },
   view: { set: () => (server.permissions = LOOKS_ONLY), then: () => open(FIRST) },
   "no-customers": { set: () => (server.permissions = server.permissions.filter((permission) => permission !== "view:customers")) },
   many: { set: () => (server.answers[TOTALS] = totals({ amount: 312_450.75, late: 18_900, customers: 63, top: crowd() })) },
@@ -121,12 +137,9 @@ const STATES: Record<string, { set?: () => void; then?: () => unknown }> = {
   payment: { then: pay },
   "payment-sent-before": {
     set: () => server.command.mockRejectedValue(new ConvexError("Idempotency key reused with different request content. Use a new key for a different operation.")),
-    then: async () => {
-      const window = await pay();
-      fireEvent.click(within(window).getAllByRole("button").find((button) => button.textContent === say(commonEn.Record, commonAr.Record))!);
-      await within(window).findByRole("alert");
-    },
+    then: paid,
   },
+  "payment-unheard": { set: () => server.command.mockRejectedValue(new TypeError("Failed to fetch")), then: paid },
   search: { then: () => fireEvent.change(document.querySelector("main input[type=search]")!, { target: { value: "zzz" } }) },
 };
 

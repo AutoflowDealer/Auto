@@ -18,7 +18,7 @@ import { DepositChequeDialog } from "../collections/DepositChequeDialog";
 import { ReplaceChequeDialog } from "../collections/ReplaceChequeDialog";
 import { ReturnChequeDialog } from "../collections/ReturnChequeDialog";
 import { BackToAccounting, quietAction } from "../page/parts";
-import type { Said } from "../page/said";
+import { currencyFor, type Said } from "../page/said";
 import { useOpenWindow } from "../page/useOpenWindow";
 import { useAsOf } from "../useAsOf";
 import { ChequeGroups } from "./ChequeGroups";
@@ -82,8 +82,7 @@ function Cheques({ orgId }: Readonly<{ orgId: OrgId }>) {
   const said: Said = {
     t,
     locale: locale === "ar" ? "ar" : "en",
-    // Null: this person may not read the settings, so the currency of a customer's cheque is not known to the page.
-    currency: settings ? settings.currency || "JOD" : "",
+    currency: currencyFor(settings, hasPermission(PERMISSIONS.VIEW_SETTINGS)),
     today: { asOf: useAsOf(), timeZone: resolveOrgTimeZone(settings?.timezone) },
   };
   const { lists, readers } = useChequeLists(orgId);

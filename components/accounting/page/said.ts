@@ -14,6 +14,15 @@ export const todayKey = ({ asOf, timeZone }: Today) => orgDayCalendarKeyRange(ti
 /** The reader's language, the currency of the figures ("" until it is known), and which day it is. */
 export type Said = Wording & Readonly<{ currency: string; today: Today }>;
 
+/**
+ * The code the server counts in, never the symbol: the number of decimals follows from the code. A dealership without
+ * stored settings counts in JOD (`getOrgCurrency`). Whoever may not read the settings gets the amount without one.
+ */
+export function currencyFor(settings: Readonly<{ currency?: string }> | null | undefined, mayReadSettings: boolean): string {
+  const unset = settings === null && mayReadSettings;
+  return settings || unset ? settings?.currency || "JOD" : "";
+}
+
 /** A figure as it reads inside a sentence of either direction. */
 export const money = ({ currency, locale }: Said, amount: number) =>
   `\u2068${currency ? formatMoneyDisplay(amount, currency, locale) : formatMoneyAmount(amount, "", 3)}\u2069`;

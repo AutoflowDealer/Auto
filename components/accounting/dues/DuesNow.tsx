@@ -11,7 +11,7 @@ import type { Owing } from "./useDuesReads";
  * How much of the whole is late. Only for a whole that was read in full: a part of one has no known share. The two
  * figures are in the sentence over it, so the words beside the colours carry none.
  */
-function Split({ owing: { amount, late }, said: { t } }: Readonly<{ owing: Owing; said: Said }>) {
+function Split({ owing: { amount, late }, asking, said: { t } }: Readonly<{ owing: Owing; asking: boolean; said: Said }>) {
   if (late <= 0 || late >= amount) return null;
   return (
     <div data-split className="max-w-[720px]">
@@ -26,7 +26,7 @@ function Split({ owing: { amount, late }, said: { t } }: Readonly<{ owing: Owing
         </span>
         <span className="inline-flex items-center gap-2">
           <span aria-hidden className="size-2.5 rounded-full bg-(--show-past)" />
-          {t("DuesBarNext")}
+          {t(asking ? "DuesShow_unknown" : "DuesBarNext")}
         </span>
       </p>
     </div>
@@ -51,7 +51,7 @@ export function DuesNow({ view, said, onStart }: Readonly<{ view: DuesView; said
   const first = view.state === "owed" ? view.owing.top.find(({ late }) => late > 0) : undefined;
   return (
     <StatusPanel id="dues-status" turn={view.turn} calm={view.calm} sentence={view.sentence} values={view.values}>
-      {view.state === "owed" && view.owing.complete && <Split owing={view.owing} said={said} />}
+      {view.state === "owed" && view.owing.complete && <Split owing={view.owing} asking={view.asking} said={said} />}
       {view.note && (
         <p className={cn("max-w-[68ch]", view.state === "owed" ? "font-bold text-(--show-amber-text)" : "text-lg")}>{view.note}</p>
       )}

@@ -14,27 +14,29 @@ import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { PERMISSIONS } from "@/lib/permissions";
-import { accountingHref, DUES_PARTS } from "../accountingParts";
+import { accountingHref, DUES_PARTS, mayOpenRequests } from "../accountingParts";
 import { ChequeDialog } from "../collections/ChequeDialog";
 import { InstallmentCalendar } from "../collections/InstallmentCalendar";
 import { KeyedApprovalRequestDialog } from "../collections/ApprovalRequestDialog";
 import { PaymentDialog } from "../collections/PaymentDialog";
 import { ReceivableDialog } from "../collections/ReceivableDialog";
 import { BackToAccounting, openRow, quietAction } from "../page/parts";
-import type { Said, Today } from "../page/said";
+import { currencyFor, money, type Said, type Today } from "../page/said";
 import { useOpenWindow } from "../page/useOpenWindow";
 import { useAsOf } from "../useAsOf";
 import { DuesNow } from "./DuesNow";
-import { duesView, type Debt, type DebtAct, type Person } from "./duesView";
+import { duesView, type Debt, type DebtAct, type Left, type OnAct, type Person } from "./duesView";
 import { People, type Choice } from "./People";
 import type { PersonShared } from "./PersonRow";
-import { RecordedDebts } from "./RecordedDebts";
+import { RecordedDebts, type Watched } from "./RecordedDebts";
 import { useDuesTotals } from "./useDuesReads";
-import { NOTHING_LEFT, useReportMoved, type Left } from "./useReportMoved";
+import { WatchDebt } from "./WatchDebt";
 
 type OrgId = Id<"organizations">;
+/** The two lists. They may state one debt differently, so a window is only compared with the list it was opened from. */
+type List = "person" | "recorded";
 /** The open window, and the debt as it was when the window opened. */
-type Opened = Readonly<{ act: DebtAct; debt: Debt } | { act: "new" }>;
+type Opened = Readonly<{ act: DebtAct; debt: Debt; from: List } | { act: "new" }>;
 
 /** The page's windows. They stand apart from the lists, so an answer that changes a list does not take one away. */
 function DuesWindows({ opened, movedSince, onClose }: Readonly<{
@@ -72,15 +74,6 @@ function Owed({ onOpenAll, ...shared }: PersonShared & Readonly<{ onOpenAll: () 
   const withCurrency = read.state === "ready" ? { ...said, currency: read.data.currency } : said;
   const view = duesView(read, withCurrency);
   const [choice, setChoice] = useState<Choice>({ show: "all", typed: "" });
-  // Someone whose last debt was settled leaves the page with their row, so it is said here that they owe nothing.
-  const { owing } = read.state === "ready" ? read.data : {};
-  const everyone = owing?.complete && owing.customers <= owing.top.length;
-  useReportMoved(
-    // Another amount may be about any of their debts. Nothing is about every one.
-    (customerId, now) => now?.amount === 0 && shared.onMoved(customerId, now),
-    owing ? new Map(owing.top.map(({ customerId, amount }) => [customerId, { amount, words: "" }])) : null,
-    everyone ? NOTHING_LEFT : undefined,
-  );
 
   function start(person: Person) {
     // The row must be on the page before it can be opened: a filter or a search may be hiding it.
@@ -91,13 +84,13 @@ function Owed({ onOpenAll, ...shared }: PersonShared & Readonly<{ onOpenAll: () 
     <>
       <DuesNow view={view} said={withCurrency} onStart={start} />
       {view.state === "owed" && (
-        <People {...shared} said={withCurrency} owing={view.owing} choice={choice} onChoice={setChoice} onOpenAll={onOpenAll} />
+        <People {...shared} said={withCurrency} owing={view.owing} asking={view.asking} choice={choice} onChoice={setChoice} onOpenAll={onOpenAll} />
       )}
     </>
   );
 }
 
-function Recorded(shared: PersonShared & Readonly<{ seesCustomers: boolean }>) {
+function Recorded(shared: PersonShared & Readonly<{ seesCustomers: boolean; watched?: Watched }>) {
   const { t } = shared.said;
   return (
     <LoadBoundary failed={t("DuesListFailed")}>
@@ -133,19 +126,23 @@ function MorePages({ orgId, seesRequests, said: { t } }: Readonly<{ orgId: OrgId
 
 function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
   const { t, locale } = useLanguage();
-  const { hasPermission } = usePermissions();
+  const { hasPermission, permissions } = usePermissions();
   const settings = useOrgSettings();
   const records = hasPermission(PERMISSIONS.MANAGE_FINANCE);
   const seesCustomers = hasPermission(PERMISSIONS.VIEW_CUSTOMERS);
   const today: Today = { asOf: useAsOf(), timeZone: resolveOrgTimeZone(settings?.timezone) };
-  const said: Said = { t, locale: locale === "ar" ? "ar" : "en", currency: settings?.currencySymbol ?? "", today };
+  const currency = currencyFor(settings, hasPermission(PERMISSIONS.VIEW_SETTINGS));
+  const said: Said = { t, locale: locale === "ar" ? "ar" : "en", currency, today };
   const window = useOpenWindow<Opened>();
 
-  /** Debts that moved since the window opened, and customers who owe nothing any more, as the lists heard it. */
-  const moved = useRef(new Map<string, Left | null>());
+  /** What is left now on the debt of the open window. `undefined`: not heard yet. `null`: it is not there any more. */
+  const present = useRef<Left | null | undefined>(undefined);
+  const onNow = (now: Left | null) => {
+    present.current = now;
+  };
 
   function open(next: Opened) {
-    moved.current.clear();
+    present.current = undefined;
     window.open(next);
   }
   /**
@@ -156,18 +153,20 @@ function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
     const asked = window.current();
     if (!asked || asked.act === "new" || asked.act === "refund") return null;
     const { debt } = asked;
-    const now = moved.current.has(debt.customerId) ? NOTHING_LEFT : moved.current.get(debt._id);
+    const now = present.current;
     if (now === undefined || now?.amount === debt.outstandingAmount) return null;
     if (now === null) return t("DuesMovedGone");
     if (now.amount <= 0) return t("DuesMovedSettled");
     window.replace({ ...asked, debt: { ...debt, outstandingAmount: now.amount } });
     return interpolate(t("DuesMovedAmount"), { amount: now.words });
   }
-  const shared: PersonShared = {
+  const actFrom = (from: List): OnAct | undefined => (records ? (act, debt) => open({ act, debt, from }) : undefined);
+  const watching = window.opened && window.opened.act !== "new" ? window.opened : null;
+  const recorded = {
     orgId,
     said,
-    onAct: records ? (act, debt) => open({ act, debt }) : undefined,
-    onMoved: (id, now) => moved.current.set(id, now),
+    onAct: actFrom("recorded"),
+    watched: watching?.from === "recorded" ? { id: watching.debt._id, onNow } : undefined,
   };
 
   return (
@@ -198,14 +197,14 @@ function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
       {/* Around what was read, without the title: the role audit must not accept the title as the page. */}
       <div data-accounting-page="dues" className="space-y-7">
         {seesCustomers ? (
-          <Owed {...shared} onOpenAll={() => openRow(document.getElementById("dues-recorded"))} />
+          <Owed orgId={orgId} said={said} onAct={actFrom("person")} onOpenAll={() => openRow(document.getElementById("dues-recorded"))} />
         ) : (
           <section aria-labelledby="dues-recorded-title">
             <h2 id="dues-recorded-title" className="text-[1.1875rem] font-extrabold leading-snug">
               {t("DuesAll")}
             </h2>
             <p className="mb-4 max-w-[68ch] text-muted-foreground">{t("DuesNoCustomers")}</p>
-            <Recorded {...shared} seesCustomers={false} />
+            <Recorded {...recorded} seesCustomers={false} />
             {!records && <p className="mt-3 text-[0.9375rem] text-muted-foreground">{t("BooksLookOnly")}</p>}
           </section>
         )}
@@ -214,18 +213,19 @@ function Dues({ orgId }: Readonly<{ orgId: OrgId }>) {
             <div id="dues-recorded">
               <ClosedRow title={t("DuesAll")} summary={t("DuesAllHint")}>
                 <p className="text-[0.9375rem] text-muted-foreground">{t("DuesAllNote")}</p>
-                <Recorded {...shared} seesCustomers />
+                <Recorded {...recorded} seesCustomers />
               </ClosedRow>
             </div>
           )}
           <ClosedRow title={t("DuesMonth")} summary={t("DuesMonthHint")}>
             <LoadBoundary failed={t("DuesMonthFailed")}>
-              <InstallmentCalendar />
+              <InstallmentCalendar money={(amount) => money(said, amount)} />
             </LoadBoundary>
           </ClosedRow>
         </ClosedRows>
-        <MorePages orgId={orgId} seesRequests={records || hasPermission(PERMISSIONS.APPROVE_REQUESTS)} said={said} />
+        <MorePages orgId={orgId} seesRequests={mayOpenRequests(permissions)} said={said} />
       </div>
+      {watching?.from === "person" && <WatchDebt key={watching.debt._id} orgId={orgId} debt={watching.debt} said={said} onNow={onNow} />}
       {records && <DuesWindows opened={window.opened} movedSince={movedSince} onClose={window.close} />}
     </PageFrame>
   );

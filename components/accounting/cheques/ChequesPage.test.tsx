@@ -11,7 +11,7 @@ import {
 } from "./__fixtures__/chequesServer";
 import { actsOn, type ChequeRow } from "./chequesView";
 
-vi.mock("convex/react", async () => (await import("./__fixtures__/chequesServer")).convexReact());
+vi.mock("convex/react", async () => (await import("../dues/__fixtures__/duesServer")).convexReact());
 vi.mock("next/navigation", () => ({
   useParams: () => ({ orgId: "org-a" }),
   usePathname: () => "/org-a/accounting/cheques",
@@ -242,6 +242,13 @@ describe("amounts", () => {
     only(TODAY);
     await open();
     expect(headline()).toBe("You have 1 cheque. Its day has come: 600.");
+  });
+
+  test("a dealership that stored no settings counts in dinars", async () => {
+    server.settings = null;
+    only(TODAY);
+    await open();
+    expect(headline()).toBe("You have 1 cheque. Its day has come: 600 JOD.");
   });
 });
 

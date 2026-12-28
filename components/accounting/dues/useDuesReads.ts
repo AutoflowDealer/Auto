@@ -13,12 +13,15 @@ export type Totals = FunctionReturnType<typeof api.customerFacts.totals>;
 export type Owing = NonNullable<Totals["owing"]>;
 export type PersonDebts = NonNullable<FunctionReturnType<typeof api.customerFacts.forCustomer>["owed"]>;
 
-/** A read's answer, or what stands in for it. `gone`: the customer was removed, and still owes. */
+/**
+ * A read's answer, or what stands in for it. `gone`: the customer was removed, and still owes. `asking`: a newer answer
+ * is on its way, so what this one does not hold cannot be called "none" yet.
+ */
 export type DuesRead<T> =
   | { state: "loading" }
   | { state: "gone" }
   | { state: "failed"; retry: () => void }
-  | { state: "ready"; data: T };
+  | { state: "ready"; data: T; asking: boolean };
 
 /** Convex keeps a failure while anything subscribes, so a read is asked again by letting go of it for one turn. */
 const LET_GO_MS = 50;
@@ -56,7 +59,7 @@ function useRead<T>(name: string, answer: T | Error | undefined, today: Today, r
   }, [name, failure]);
   if (shown === undefined) return { state: "loading" };
   if (shown instanceof Error) return isGone(shown) ? { state: "gone" } : { state: "failed", retry };
-  return { state: "ready", data: shown };
+  return { state: "ready", data: shown, asking: answer === undefined };
 }
 
 /**

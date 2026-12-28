@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { AccountingPart } from "@/components/accounting/AccountingPart";
-import { isAccountingPart } from "@/components/accounting/accountingParts";
+import { isAccountingPart, REQUESTS_NEED } from "@/components/accounting/accountingParts";
 import { RoleGuard } from "@/components/auth/RoleGuard";
 
 export const metadata: Metadata = {
@@ -18,7 +18,7 @@ export default async function AccountingPartPage({
   return (
     <RoleGuard permissions={["view:finance"]}>
       {/* The people who had this tab on the old Collections screen. */}
-      {part === "collection-requests" ? <RoleGuard anyPermissions={["approve:requests", "manage:finance"]}>{page}</RoleGuard> : page}
+      {part === "collection-requests" ? <RoleGuard anyPermissions={[...REQUESTS_NEED]}>{page}</RoleGuard> : page}
     </RoleGuard>
   );
 }

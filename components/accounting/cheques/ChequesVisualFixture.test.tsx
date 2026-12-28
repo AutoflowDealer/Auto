@@ -21,7 +21,7 @@ import {
 import type { ChequeRow } from "./chequesView";
 
 const state = vi.hoisted(() => ({ locale: "en" as "en" | "ar" }));
-vi.mock("convex/react", async () => (await import("./__fixtures__/chequesServer")).convexReact());
+vi.mock("convex/react", async () => (await import("../dues/__fixtures__/duesServer")).convexReact());
 vi.mock("next/navigation", () => ({
   useParams: () => ({ orgId: "org-a" }),
   usePathname: () => "/org-a/accounting/cheques",
