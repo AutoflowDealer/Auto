@@ -100,8 +100,15 @@ vi.mock("convex/react", async () => {
   };
 });
 
+/** The original, its reversal and the old entry, each found by its own id: the page shows the newest day first. */
 function rows() {
-  return screen.getAllByTestId("journal-entry-row");
+  const shown = screen.getAllByTestId("journal-entry-row");
+  expect(shown).toHaveLength(mockEntries.length);
+  return [originalEntry, reversalEntry, legacyEntry].map(({ _id }) => shown.find((row) => row.dataset.entryId === _id)!);
+}
+
+function statuses() {
+  return rows().map((row) => row.querySelector("[data-testid='journal-entry-status']")?.textContent);
 }
 
 /** Where an entry came from and its status are read once it is opened. */
@@ -162,8 +169,7 @@ describe("SCRUM-1013 General Ledger journal in Arabic", () => {
   test("statuses are Arabic", async () => {
     render(<JournalPage />);
     await openAll();
-    const statuses = screen.getAllByTestId("journal-entry-status").map((badge) => badge.textContent);
-    expect(statuses).toEqual(["معكوس", "مُرحّل", "مُرحّل"]);
+    expect(statuses()).toEqual(["معكوس", "مُرحّل", "مُرحّل"]);
     expect(document.body.textContent).not.toMatch(/\bPOSTED\b|\bREVERSED\b/);
   });
 
@@ -217,6 +223,6 @@ describe("SCRUM-1013 General Ledger journal in English", () => {
     expect(reversal.textContent).toContain("Reversal: Transfer between accounts");
     expect(reversal.textContent).toContain("Reverses");
     expect(screen.getAllByTestId("journal-entry-source")[0].textContent).toBe("Treasury transfer");
-    expect(screen.getAllByTestId("journal-entry-status").map((badge) => badge.textContent)).toEqual(["Reversed", "Posted", "Posted"]);
+    expect(statuses()).toEqual(["Reversed", "Posted", "Posted"]);
   });
 });
