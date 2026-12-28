@@ -10,13 +10,25 @@ export const SHOWN = "316.854";
 export const TWICE = "633.708";
 export type Locale = "en" | "ar";
 
-const AMOUNT = /(\d[\d,]*(?:\.\d+)?)[\s|]*(?:JOD|د\.أ)|JOD[\s|]*(\d[\d,]*(?:\.\d+)?)/g;
+/** A currency, a figure, or any other sign. Spaces and the ends of texts count for nothing. */
+const PIECE = /JOD|د\.أ|\d[\d.,]*|[^\s|]/g;
+const isFigure = (piece = "") => /^\d/.test(piece);
 /** The figures that carry a currency, before or after it. Texts that only stand beside each other are kept apart. */
 export function amountsIn(root: Element): string[] {
   const texts: string[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) texts.push(walker.currentNode.textContent!.replace(/[\u200e\u200f\u2066-\u2069]/g, ""));
-  return [...texts.join("|").matchAll(AMOUNT)].map((found) => found[1] ?? found[2]!);
+  const pieces = texts.join("|").match(PIECE) ?? [];
+  const amounts: string[] = [];
+  for (let place = 0; place + 1 < pieces.length; place++) {
+    const [first, second] = [pieces[place]!, pieces[place + 1]!];
+    const before = isFigure(first) && ["JOD", "د.أ"].includes(second);
+    if (!before && !(first === "JOD" && isFigure(second))) continue;
+    amounts.push((before ? first : second).replace(/[.,]$/, ""));
+    // A currency belongs to one figure only.
+    place++;
+  }
+  return amounts;
 }
 
 function openRows() {
