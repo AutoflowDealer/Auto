@@ -115,7 +115,7 @@ describe("the car it was for", () => {
     expect(within(dialog()).getByRole("button", { name: "Remove 2023 Toyota Camry" })).toBeTruthy();
     // What was known about it stays too: it is a supplier's car, so who bears the cost can still be answered.
     pick("The supplier");
-    expect(words(dialog())).toContain("The car's supplier owes it back to us.");
+    expect(words(dialog())).toContain("Once it is paid, the car's supplier owes it back to us.");
     press(dialog(), one.ok);
     await windowGone();
     expect(sent()).toEqual([[one.command, one.way === "editing" ? null : undefined, "car-9", "SUPPLIER"]]);

@@ -22,7 +22,8 @@ shown in English to an Arabic reader.
    it and book it rounded (`convex/utils/expenses/paidExpensePosting.ts:160`). The other takes an expense paid from a bank
    back to not paid: the old form sent it without its bank, and the server refuses it, as it did before
    (`convex/utils/expenses/expenseUpdatePlan.ts:93`). The server's test of that refusal goes with SCRUM-1296.
-   A second try after a lost answer keeps its command identity and must carry the same details.
+   After a lost answer, a second try of Record, Edit or Pay is sent only with the same details. Only Record has a command identity,
+   and keeps it for that try. Delete and Undo are calls of their own, without one.
 5. A window about one expense compares it at the moment of pressing with the newest row the page holds. If it is gone or
    changed, the page says so and sends nothing.
 
@@ -36,7 +37,8 @@ shown in English to an Arabic reader.
 | `delete:expenses` | "Delete" |
 | `delete:expenses` and `manage:finance` | reversing, offered as before: after the server answers that the expense went to the books |
 
-The server decides every action again. The page only leaves out buttons that cannot apply, also while a window is open.
+The buttons follow the permissions, and a window closes when the one it was opened with is withdrawn. One exception: a window that
+already offers Undo can keep showing it until it closes. The server decides every action again in any case.
 
 ## Decisions
 
@@ -53,13 +55,15 @@ The server decides every action again. The page only leaves out buttons that can
 - **A typed amount is not guessed at.** It is read as text in either digits, at the currency's scale. Commas that set thousands apart
   are read, as in 1,250.500. One comma before three digits and no decimal mark, 12,345, is 12.345 to one person and 12345 to
   another where the currency has three decimals: the window asks to write it clearly and sends nothing.
-- **A stored amount is shown whole.** The server keeps any number of decimals, so an amount with more of them than its currency has
-  is shown with all of them, in the list and in every window. The old list did so up to three.
+- **A stored amount is shown with its own decimals.** The server keeps any number of them, so an amount with more than its currency has
+  is shown with all of them up to 20 (`MOST_DECIMALS` in `components/expenses/expenseForm.ts`), in the list and in every window. The
+  old list did so up to three.
 - **Such an amount is not paid until it is corrected.** The books take a payment at the currency's scale
   (`convex/utils/expenses/paidExpensePosting.ts`), so 1.234 USD would be booked as 1.23. When the amount or its tax is finer than the
   currency, paying it and changing it to paid send nothing: the whole form opens at that field and says to correct it there first.
   The old form sent it. Tests: "is not paid until it is corrected, and the payment window opens where that is done" and "an edit does
   not change it to paid while its amount is that fine" (and its tax). An edit that leaves it not paid, or already paid, is sent as before.
+  The exception is a currency that cannot be read (below): then only more than three decimals stop it, and only when it is to be paid.
 - **The currency is the dealership's own, never one that stands in.** The page and its windows take it from the settings, or, for a
   reader without `view:settings`, from `getManualJournalOrgCurrency`, which needs `view:finance` (`useExpenseMoney.ts`). Until one of
   them is read, and when the second fails, amounts are shown without a currency and as stored, and Record, Edit and Pay say so, quote

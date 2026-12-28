@@ -12,7 +12,7 @@ export const expensesPageStandard: Record<keyof typeof expensesPageAr, string> =
   SpendWaiting_two: "[مصروفان] لم يُدفعا بعد",
   SpendWaiting_few: "[{n} مصروفات] لم تُدفع بعد",
   SpendWaiting_other: "[{n} مصروف] لم يُدفع بعد",
-  SpendWaitingLeast: "[{n} على الأقل] لم تُدفع بعد",
+  SpendWaitingLeast: "[{n} على الأقل من المصروفات] لم تُدفع بعد",
   SpendWaitingUnread: "لا يوجد مصروف بانتظار الدفع في ما قرأناه حتى الآن",
   SpendCalm: "كل المصروفات المسجّلة مدفوعة.",
   SpendCalmSome: "كل ما في هذه القائمة مدفوع.",
@@ -106,7 +106,7 @@ export const expensesPageStandard: Record<keyof typeof expensesPageAr, string> =
   SpendRecordOk: "تسجيل",
   SpendEditTitle: "تعديل المصروف",
   SpendEditPaidNote:
-    "بعد إرسال المصروف إلى الدفاتر، لا يتغيّر المبلغ ولا الجهة التي دُفع منها. إذا كان فيهما خطأ، فاحذفه وسجّله من جديد.",
+    "بعد إرسال المصروف إلى الدفاتر، لا يتغيّر المبلغ ولا الجهة التي دُفع منها. إذا كان فيهما خطأ، يجب إلغاء المصروف وتسجيله من جديد.",
   SpendSave: "حفظ",
   SpendPayTitle: "دفع هذا المصروف",
   SpendPayOk: "تسجيل الدفعة",
@@ -118,10 +118,10 @@ export const expensesPageStandard: Record<keyof typeof expensesPageAr, string> =
   SpendPayDayHint: "تُسجّل الدفعة في هذا اليوم.",
   SpendWhichKind: "ما النوع؟",
   SpendWhichCar: "لأي سيارة؟",
-  SpendWhichCarHint: "الماركة أو الطراز أو رقم الشاصي",
+  SpendWhichCarHint: "الماركة أو الطراز أو رقم الهيكل",
   SpendWhereFrom: "من أين دُفع؟",
   SpendToWhom: "إلى من دُفع؟",
-  SpendToWhomHint: "مثلًا: كراج الأمان",
+  SpendToWhomHint: "مثلًا: ورشة إصلاح السيارات",
   SpendWhichBank: "أي بنك؟",
   SpendChooseBank: "اختر البنك",
   SpendReadingBanks: "جارٍ قراءة البنوك…",
@@ -164,7 +164,7 @@ export const expensesPageStandard: Record<keyof typeof expensesPageAr, string> =
   SpendWill_CARD: "يخرج {amount} من البنك.",
   SpendWill_CHEQUE: "يصدر شيك بمبلغ {amount}، ويُحتسب خارجًا من البنك من الآن.",
   SpendWill_UNPAID: "يُسجّل {amount} على أنه لم يُدفع بعد. لا يخرج شيء الآن.",
-  SpendWillSupplier: "على مورّد السيارة أن يردّه إلينا.",
+  SpendWillSupplier: "بعد دفعه، على مورّد السيارة أن يردّه إلينا.",
   SpendCurrencyReading: "ما زلنا نقرأ عملة المعرض. لا يمكن إرسال شيء قبل ذلك.",
   SpendCurrencyFailed: "تعذّرت علينا قراءة عملة المعرض، لذا لا يمكن إرسال شيء الآن. حدّث الصفحة وحاول مرة أخرى.",
   SpendCurrencyOff: "صلاحياتك لا تتيح رؤية عملة المعرض، لذا يظهر المبلغ هنا بدونها.",
@@ -172,7 +172,7 @@ export const expensesPageStandard: Record<keyof typeof expensesPageAr, string> =
 
   // What is missing, beside its field
   SpendNeedWhat: "اكتب ما المصروف.",
-  SpendNeedShorter: "اجعله أقل من 100 حرف.",
+  SpendNeedShorter: "اكتب 100 حرف على الأكثر.",
   SpendNeedAmount: "اكتب مبلغًا أكبر من صفر.",
   SpendNeedFewerDigits: "خانات هذا المبلغ العشرية أكثر مما تسمح به العملة.",
   SpendNeedClear: "يمكن قراءة هذا الرقم بطريقتين. اكتبه بدون فاصلة، أو ضع نقطة قبل الكسور.",
@@ -185,7 +185,7 @@ export const expensesPageStandard: Record<keyof typeof expensesPageAr, string> =
   SpendNeedTaxLess: "لا يمكن أن تكون الضريبة أكبر من المبلغ.",
   SpendNeedMonths: "اكتب عدد الأشهر، من 1 إلى 600.",
   SpendNeedLaterStart: "لا يمكن أن يبدأ قبل شهر المصروف.",
-  SpendNeedShorterNote: "اجعل الملاحظة أقل من 1,000 حرف.",
+  SpendNeedShorterNote: "اكتب في الملاحظة 1,000 حرف على الأكثر.",
   SpendNeedReason: "اكتب السبب.",
 
   // Deleting, and undoing one that went to the books
@@ -219,7 +219,7 @@ export const expensesPageStandard: Record<keyof typeof expensesPageAr, string> =
   SpendRefusedBusy: "محاولات كثيرة. انتظر دقيقة ثم حاول مرة أخرى.",
   SpendRefusedCar: "لم تعد هذه السيارة في قائمة المعرض.",
   SpendRefusedLocked:
-    "سبق إرساله إلى الدفاتر، لذا لا يمكن تغيير المبلغ أو اليوم أو النوع أو السيارة أو الجهة التي دُفع منها. احذفه وسجّله من جديد.",
+    "سبق إرساله إلى الدفاتر، لذا لا يمكن تغيير المبلغ أو اليوم أو النوع أو السيارة أو الجهة التي دُفع منها. لتصحيحها، يجب إلغاء المصروف وتسجيله من جديد.",
   SpendRefusedFromBank: "دُفع هذا المصروف من بنك، لذا لا يمكن إعادته هنا إلى «لم يُدفع بعد». لم يتغيّر شيء.",
   SpendRefusedSalary: "تُسجّل الرواتب من صفحة الرواتب، حتى لا تُحتسب مرتين.",
   SpendRefusedBearer: "لا يمكن تغيير من يتحمّل المصروف بعد دفعه.",

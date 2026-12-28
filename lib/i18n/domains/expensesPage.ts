@@ -126,8 +126,8 @@ const expensesPageMessages = defineBilingualMessages({
   SpendRecordOk: ["Record it", "سجّله"],
   SpendEditTitle: ["Edit the expense", "عدّل المصروف"],
   SpendEditPaidNote: [
-    "Once it is sent to the books, the amount and where it was paid from stay as they are. If they are wrong, delete it and record it again.",
-    "بعد ما ينبعت عالحسابات، المبلغ ومن وين اندفع ما بيتغيّروا. إذا فيهم غلط، احذفه وسجّله من جديد.",
+    "Once it is sent to the books, the amount and where it was paid from stay as they are. If they are wrong, it has to be undone and recorded again.",
+    "بعد ما ينبعت عالحسابات، المبلغ ومن وين اندفع ما بيتغيّروا. إذا فيهم غلط، لازم ينلغى المصروف ويتسجّل من جديد.",
   ],
   SpendSave: ["Save", "احفظ"],
   SpendPayTitle: ["Pay this expense", "ادفع هالمصروف"],
@@ -199,7 +199,7 @@ const expensesPageMessages = defineBilingualMessages({
   SpendWill_CARD: ["{amount} leaves the bank.", "{amount} بتطلع من البنك."],
   SpendWill_CHEQUE: ["A cheque for {amount} goes out, and it counts as out of the bank now.", "بيطلع شيك بـ {amount}، وبينحسب من هلأ إنه طلع من البنك."],
   SpendWill_UNPAID: ["{amount} is written down as not paid yet. Nothing leaves now.", "{amount} بتنكتب إنها لسا ما اندفعت. ما بيطلع شي هلأ."],
-  SpendWillSupplier: ["The car's supplier owes it back to us.", "مورّد السيارة لازم يرجّعها إلنا."],
+  SpendWillSupplier: ["Once it is paid, the car's supplier owes it back to us.", "بعد ما تندفع، مورّد السيارة لازم يرجّعها إلنا."],
   // Said in its place while the dealership's currency is not known. Nothing is sent then, except by a role that never sees it.
   SpendCurrencyReading: [
     "We are still reading the dealership's currency. Nothing can be sent before that.",
@@ -221,7 +221,7 @@ const expensesPageMessages = defineBilingualMessages({
 
   // What is missing, beside its field
   SpendNeedWhat: ["Write what it was for.", "اكتب شو المصروف."],
-  SpendNeedShorter: ["Keep it under 100 letters.", "خلّيه أقل من 100 حرف."],
+  SpendNeedShorter: ["Write at most 100 letters.", "اكتب 100 حرف بالكثير."],
   SpendNeedAmount: ["Write an amount above zero.", "اكتب مبلغ أكثر من صفر."],
   SpendNeedFewerDigits: ["This is finer than the currency allows.", "المبلغ فيه كسور أكثر من اللازم."],
   SpendNeedClear: [
@@ -240,7 +240,7 @@ const expensesPageMessages = defineBilingualMessages({
   SpendNeedTaxLess: ["The tax cannot be more than the amount.", "الضريبة ما بتصير أكثر من المبلغ."],
   SpendNeedMonths: ["Write how many months, from 1 to 600.", "اكتب كم شهر، من 1 لـ 600."],
   SpendNeedLaterStart: ["It cannot start before the month of the expense.", "ما بيصير يبدأ قبل شهر المصروف."],
-  SpendNeedShorterNote: ["Keep the note under 1,000 letters.", "خلّي الملاحظة أقل من 1,000 حرف."],
+  SpendNeedShorterNote: ["Write at most 1,000 letters in the note.", "اكتب بالملاحظة 1,000 حرف بالكثير."],
   SpendNeedReason: ["Write why.", "اكتب ليش."],
 
   // Deleting, and undoing one that went to the books: it is written there, or still waits to be. The server does not say which.
@@ -288,8 +288,8 @@ const expensesPageMessages = defineBilingualMessages({
   SpendRefusedBusy: ["Too many tries. Wait a minute and try again.", "محاولات كثيرة. استنّى دقيقة وجرّب كمان مرة."],
   SpendRefusedCar: ["This car is not in the showroom's list any more.", "هالسيارة ما عادت بقائمة المعرض."],
   SpendRefusedLocked: [
-    "It was already sent to the books, so the amount, the day, the kind, the car and where it was paid from cannot change. Delete it and record it again.",
-    "انبعت عالحسابات، فالمبلغ واليوم والنوع والسيارة ومن وين اندفع ما بيتغيّروا. احذفه وسجّله من جديد.",
+    "It was already sent to the books, so the amount, the day, the kind, the car and where it was paid from cannot change. To correct them, it has to be undone and recorded again.",
+    "انبعت عالحسابات، فالمبلغ واليوم والنوع والسيارة ومن وين اندفع ما بيتغيّروا. لتصحيحهم، لازم ينلغى المصروف ويتسجّل من جديد.",
   ],
   SpendRefusedFromBank: [
     "It was paid from a bank, so it cannot go back to not paid here. Nothing was changed.",

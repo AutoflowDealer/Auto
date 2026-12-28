@@ -213,7 +213,7 @@ describe("recording", () => {
     fill("Tax included in it", "5");
     await chooseCar("camry", "2023 Toyota Camry");
     pick("The supplier");
-    expect(words(dialog())).toContain("70.000 JOD leaves the cash box. The car's supplier owes it back to us.");
+    expect(words(dialog())).toContain("70.000 JOD leaves the cash box. Once it is paid, the car's supplier owes it back to us.");
     expect(words(dialog())).toContain("Car Supplier");
     press(dialog(), "Record it");
     await windowGone();
@@ -546,7 +546,7 @@ describe("a list that could not be read", () => {
     pick("The supplier");
     page.changed(() => (server.answers[CARS] = new Error("read failed")));
     expect(words(within(dialog()).getByRole("alert"))).toContain("We could not read the cars");
-    expect(words(dialog())).toContain("The car's supplier owes it back to us.");
+    expect(words(dialog())).toContain("Once it is paid, the car's supplier owes it back to us.");
     press(dialog(), "Record it");
     await windowGone();
     expect(sent("expenses:create")).toMatchObject([{ vehicleId: "car-9", costBearer: "SUPPLIER" }]);
