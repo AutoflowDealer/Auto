@@ -90,6 +90,8 @@ describe.each(["en", "ar"] as const)("%s", (locale) => {
       "bankReconciliation:listStatementLines": [line],
     });
     await openPart("match");
+    // The table of this older panel is its own; the page is there before it is.
+    await within(page()).findByRole("table", {}, { timeout: 50_000 });
     const list = () => amountsIn(page().querySelector("table")!);
     const waiting = list();
     fireEvent.click(within(page()).getByRole("button", { name: dictionaries[locale].MatchedLines }));
