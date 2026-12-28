@@ -217,7 +217,7 @@ export const upsert = mutation({
       // `cashDrawerSessions` (SCRUM-1298), at any status: a session stores its
       // opening amount, movements and count in minor units of the currency of
       // its day and posts nothing until its count is approved.
-      const [ledger, pending, txns, comp, advances, expenseRow, obDraft, journal, dealFee, dealCustody, financeApp, financeCompany, pendingDepositRequest, anyQuote, drawerSession] = await Promise.all([
+      const firstOfEach = await Promise.all([
         ctx.db.query("accountingEvents").withIndex("by_org", (q) => q.eq("orgId", args.orgId)).first(),
         ctx.db.query("pendingAccountingEvents").withIndex("by_org_status", (q) => q.eq("orgId", args.orgId)).first(),
         ctx.db.query("transactions").withIndex("by_org", (q) => q.eq("orgId", args.orgId)).first(),
@@ -240,11 +240,7 @@ export const upsert = mutation({
         ctx.db.query("quotes").withIndex("by_org", (q) => q.eq("orgId", args.orgId)).first(),
         ctx.db.query("cashDrawerSessions").withIndex("by_org", (q) => q.eq("orgId", args.orgId)).first(),
       ]);
-      if (
-        ledger || pending || txns || comp || advances || expenseRow || obDraft || journal ||
-        dealFee || dealCustody || financeApp || financeCompany || pendingDepositRequest || anyQuote ||
-        drawerSession
-      ) {
+      if (firstOfEach.some((record) => record !== null)) {
         throw new ConvexError(
           "The organization currency cannot be changed after financial records exist — stored amounts are not converted and would be misread. Contact support for a currency migration."
         );

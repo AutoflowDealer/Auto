@@ -15,7 +15,7 @@ const MODULE_GLOB = import.meta.glob("./**/*.ts");
 const ALL_TABLES = Object.keys(schema.tables);
 const LOCKED = /The organization currency cannot be changed after financial records exist/;
 
-type Harness = ReturnType<typeof convexTestWithComponents>;
+type Harness = ReturnType<typeof convexTestWithComponents<typeof schema>>;
 
 /** One dealership with its settings, an owner and a second person who may approve, and no financial record of any kind. */
 async function freshDealer(t: Harness, tag: string, currency: string) {
