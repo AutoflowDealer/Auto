@@ -20,7 +20,7 @@ import {
   account, ACCOUNTS, APPROVER, at, BOOKS, book, BOXES, countedBox, liquidity, MAIN, MONEY, move, MOVES, NOW, offer, OFFERS, OPENING, SECOND,
   server, session, SETTINGS, transfer, TRANSFERS, usualDay,
 } from "./__fixtures__/cashServer";
-import { EXACT, everyAmount, expectExact } from "./__fixtures__/everyAmount";
+import { amountsIn, EXACT, everyAmount, expectExact } from "./__fixtures__/everyAmount";
 import { openPart } from "./__fixtures__/openCash";
 
 beforeAll(() => {
