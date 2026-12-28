@@ -110,6 +110,19 @@ test.each([
   expect(counted(say("en", dictionaries.en), "LotDays", days)).toBe(english);
 });
 
+test.each([
+  ["QuoAge", "أُعدّ منذ 20 يومًا", "انعمل من 20 يوم"],
+  ["QuoAsked", "طُلب منذ 20 يومًا", "انطلب من 20 يوم"],
+  ["QuoSaved", "آخر حفظ منذ 20 يومًا", "آخر حفظ من 20 يوم"],
+  ["BooksWaiting", "20 طلبًا ينتظر قرارك", "20 طلب ناطر قرارك"],
+  ["BooksTodoCheques", "20 شيكًا موعده خلال أسبوع", "20 شيك موعده خلال أسبوع"],
+  ["BillPeople", "20 شخصًا", "20 شخص"],
+  ["SetSocReadySum", "20 ردًا، بالتناوب", "20 ردود، بالدور"],
+])("%s counts 20 with the accusative in standard Arabic only", (family, standard, jordanian) => {
+  expect(counted(say("ar", { ...present, ...standardArabic }), family, 20)).toBe(standard);
+  expect(counted(say("ar", present), family, 20)).toBe(jordanian);
+});
+
 test("every colloquial text of the present dictionaries has a standard one", () => {
   const missing = Object.entries(present).filter(([key, text]) => colloquialWords(text).length && !(key in standardArabic));
   expect(missing.map(([key, text]) => `${key}: ${text}`)).toEqual([]);

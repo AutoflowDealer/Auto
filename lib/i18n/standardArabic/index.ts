@@ -146,6 +146,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   QuoAsked_many: "طُلب منذ {n} يومًا",
   QuoSaved_many: "آخر حفظ منذ {n} يومًا",
   SetSocOwn_many: "{n} نصًا كتبتها أنت",
+  SetSocReadySum_many: "{n} ردًا، بالتناوب",
   ShowDays_many: "{n} يومًا",
   TellNeeds_many: "{n} إشعارًا ينتظرك",
 };
