@@ -5,7 +5,7 @@ import { action } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { internalMutation, mutation } from "./functions";
 import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
-import { beginReview, replayReview, privateRow, present, expired, reviewWindow, receipts, blocked, unavailable, type Start, type Reply, batchPlan, BATCH_MODEL, assistantIntent, cancelsReview, words, type AssistantIntent, capabilities, extract, parseFields, validCorrection, type Field, prepare } from "./domains/ai";
+import { beginReview, QUESTION_MODEL, interpretQuestion, replayReview, privateRow, present, expired, reviewWindow, receipts, blocked, unavailable, type Start, type Reply, batchPlan, BATCH_MODEL, assistantIntent, cancelsReview, words, type AssistantIntent, capabilities, extract, parseFields, validCorrection, type Field, prepare } from "./domains/ai";
 
 const replyValidator = v.union(
   v.object({
@@ -96,7 +96,7 @@ export const readExtraction = internalMutation({
   returns: replyValidator,
   handler: async (ctx, args): Promise<Reply> => {
     const row = await privateRow(ctx, await requireOwnedRow(ctx, args.orgId, "aiAssistantProposals", args.proposalId));
-    if (row.status !== "ready" || row.replayOf || assistantIntent(row.message) !== "expense") return unavailable();
+    if (row.status !== "ready" || row.replayOf || (row.model !== QUESTION_MODEL && assistantIntent(row.message) !== "expense")) return unavailable();
     return await replayReview(ctx, row, row.message);
   },
 });
@@ -109,7 +109,8 @@ export const send = action({
       const start: Start | Reply = await ctx.runMutation(internal.dealerAssistant.begin, args);
       if (start.kind !== "read") return start;
       reading = true;
-      const result = await extract(start.job, start.intent).catch((e: unknown) => {
+      const readingJob = start.intent === "question" ? interpretQuestion(start.job) : extract(start.job, start.intent);
+      const result = await readingJob.catch((e: unknown) => {
         console.error("Assistant extraction failed", e instanceof Error ? e.name : "unknown");
         return null;
       });
