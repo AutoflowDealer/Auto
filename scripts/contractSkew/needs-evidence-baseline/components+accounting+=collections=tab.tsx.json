@@ -5,22 +5,7 @@
     {
       "surface": "web",
       "file": "components/accounting/CollectionsTab.tsx",
-      "callSiteId": "components/accounting/CollectionsTab.tsx:101:5",
-      "functionId": "collections:listReceivables",
-      "contractPath": "status",
-      "kind": "TYPE_UNKNOWN",
-      "cause": "backend accepts only [OPEN, PARTIALLY_PAID, PAID, OVERDUE, RESCHEDULED, CANCELLED, REFUNDED]; the client type is wider than an enumeration, so the value is NOT verified",
-      "fingerprint": "7c84c303200b8e10",
-      "multiplicity": 1,
-      "rationale": "This receivable filter intentionally maps ALL to omission and otherwise asserts the selected status; prior inspected choices match the optional native literal set. Adding explicit tracking resolves its missing metadata hold, while runtime enum membership remains UNKNOWN.",
-      "issue": "SCRUM-711",
-      "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 52a0971ad. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"d335201fd78be362aedd2275bee275db9be8d0ea\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
-    },
-    {
-      "surface": "web",
-      "file": "components/accounting/CollectionsTab.tsx",
-      "callSiteId": "components/accounting/CollectionsTab.tsx:111:5",
+      "callSiteId": "components/accounting/CollectionsTab.tsx:86:5",
       "functionId": "collections:listCheques",
       "contractPath": "status",
       "kind": "TYPE_UNKNOWN",
@@ -30,12 +15,12 @@
       "rationale": "This cheque filter maps ALL to undefined and otherwise sends the selected status assertion; the prior inspected options match HELD/DEPOSITED/CLEARED/RETURNED/REPLACED/CANCELLED. The proposed issue/date resolve tracking, not the detector's enum proof gap.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 52a0971ad. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"d335201fd78be362aedd2275bee275db9be8d0ea\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 424eda48c. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"6ade8d0c93c742b660699d4950d839555efa9d48\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/CollectionsTab.tsx",
-      "callSiteId": "components/accounting/CollectionsTab.tsx:128:5",
+      "callSiteId": "components/accounting/CollectionsTab.tsx:103:5",
       "functionId": "collections:dailyCollectionList",
       "contractPath": "businessDate",
       "kind": "TYPE_UNKNOWN",
@@ -45,12 +30,12 @@
       "rationale": "Daily collection query converts reportDate only with active organization, otherwise skips. Native requires number. This field debt does not certify calendar validity, report completeness or business-day correctness.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 52a0971ad. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"d335201fd78be362aedd2275bee275db9be8d0ea\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 424eda48c. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"6ade8d0c93c742b660699d4950d839555efa9d48\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/CollectionsTab.tsx",
-      "callSiteId": "components/accounting/CollectionsTab.tsx:132:5",
+      "callSiteId": "components/accounting/CollectionsTab.tsx:107:5",
       "functionId": "collections:upcomingChequeReport",
       "contractPath": "endDate",
       "kind": "TYPE_UNKNOWN",
@@ -60,12 +45,12 @@
       "rationale": "KNOWN DEFECT SCRUM-1210, not a contract skew: Cheque report endDate is dateInputToMs(chequeEnd); the helper delegates to numeric UTC conversion and native endDate requires number. Retain the unresolved call proof; invalid dates can be NaN, so no finiteness/business-date clearance.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 52a0971ad. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"d335201fd78be362aedd2275bee275db9be8d0ea\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 424eda48c. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"6ade8d0c93c742b660699d4950d839555efa9d48\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/CollectionsTab.tsx",
-      "callSiteId": "components/accounting/CollectionsTab.tsx:132:5",
+      "callSiteId": "components/accounting/CollectionsTab.tsx:107:5",
       "functionId": "collections:upcomingChequeReport",
       "contractPath": "startDate",
       "kind": "TYPE_UNKNOWN",
@@ -75,12 +60,12 @@
       "rationale": "KNOWN DEFECT SCRUM-1210, not a contract skew: Cheque report startDate uses the same numeric date helper with chequeStart, against required native number. This is bounded static producer proof debt, not proof of an ordered or valid reporting interval.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 52a0971ad. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"d335201fd78be362aedd2275bee275db9be8d0ea\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 424eda48c. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"6ade8d0c93c742b660699d4950d839555efa9d48\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/CollectionsTab.tsx",
-      "callSiteId": "components/accounting/CollectionsTab.tsx:155:13",
+      "callSiteId": "components/accounting/CollectionsTab.tsx:130:13",
       "functionId": "collections:depositCheque",
       "contractPath": "orgId",
       "kind": "TYPE_UNKNOWN",
@@ -90,12 +75,12 @@
       "rationale": "The prior component-level activeOrgId return prevents the cited render-path null case from being demonstrated at depositCheque. Its native field still requires organizations ID. Adding issue/date resolves the stated metadata hold while nullable/namespace proof remains UNKNOWN.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 52a0971ad. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"d335201fd78be362aedd2275bee275db9be8d0ea\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 424eda48c. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"6ade8d0c93c742b660699d4950d839555efa9d48\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/CollectionsTab.tsx",
-      "callSiteId": "components/accounting/CollectionsTab.tsx:169:13",
+      "callSiteId": "components/accounting/CollectionsTab.tsx:144:13",
       "functionId": "collections:respondToApproval",
       "contractPath": "idempotencyKey",
       "kind": "TYPE_UNKNOWN",
@@ -105,12 +90,12 @@
       "rationale": "Approval response mints commandId.for(intent) with a row/status intent; inspected hook returns an existing or minted string. Native idempotencyKey is required string; acknowledge unresolved call proof only, not replay correctness.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 52a0971ad. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"d335201fd78be362aedd2275bee275db9be8d0ea\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 424eda48c. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"6ade8d0c93c742b660699d4950d839555efa9d48\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/CollectionsTab.tsx",
-      "callSiteId": "components/accounting/CollectionsTab.tsx:169:13",
+      "callSiteId": "components/accounting/CollectionsTab.tsx:144:13",
       "functionId": "collections:respondToApproval",
       "contractPath": "orgId",
       "kind": "TYPE_UNKNOWN",
@@ -120,12 +105,12 @@
       "rationale": "The approval response's activeOrgId! is under the previously inspected component guard; no actual null transmission was established. The exact native required organizations-ID receipt is bound. Proposed tracking closes the administrative hold only, preserving the detector finding.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 52a0971ad. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"d335201fd78be362aedd2275bee275db9be8d0ea\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 424eda48c. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"6ade8d0c93c742b660699d4950d839555efa9d48\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/CollectionsTab.tsx",
-      "callSiteId": "components/accounting/CollectionsTab.tsx:184:13",
+      "callSiteId": "components/accounting/CollectionsTab.tsx:159:13",
       "functionId": "collections:reviewCashierReconciliation",
       "contractPath": "orgId",
       "kind": "TYPE_UNKNOWN",
@@ -135,7 +120,7 @@
       "rationale": "Cashier reconciliation review uses activeOrgId! under the prior component guard, with no reproduced null argument. Native requires organizations ID and the source hash is unchanged. Explicit issue and expiry resolve the previous administrative block, not ID validity.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 52a0971ad. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"d335201fd78be362aedd2275bee275db9be8d0ea\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 drawer page 2026-12-28 (Claude Code implementer session; not an independent review seat, not live-spec evidence): the cash drawer tab left this file for a page of its own; this call and the lines that build its arguments are unchanged and moved lines only. Earlier review history is in this shard at commit 424eda48c. evidence-blobs [[\"components/accounting/CollectionsTab.tsx\",\"6ade8d0c93c742b660699d4950d839555efa9d48\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     }
   ]
 }

@@ -1,4 +1,4 @@
-import { ACCOUNTING_GROUPS } from "@/components/accounting/accountingParts";
+import { ACCOUNTING_GROUPS, DUES_PARTS, mayOpenRequests } from "@/components/accounting/accountingParts";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 import { isNavItemVisible, mainNavigation, navLabelKey, settingsEntry, settingsNavigation } from "@/lib/navigation";
 
@@ -61,9 +61,10 @@ export function assistantNavigation(orgId: string, permissions: readonly string[
     );
   if (has("view:finance")) {
     pages.push({ href: "/suppliers/balances", en: "Supplier balances", ar: "أرصدة الموردين", aliases: [] });
-    for (const part of Object.values(ACCOUNTING_GROUPS).flat()) {
+    for (const part of [...Object.values(ACCOUNTING_GROUPS).flat(), ...DUES_PARTS]) {
       // Both pending approval queues on this page require manage:finance.
       if (part === "manual" && !has("manage:finance")) continue;
+      if (part === "collection-requests" && !mayOpenRequests(permissions)) continue;
       pages.push(localized("/accounting/" + part, "Books_" + part, part.replaceAll("-", " ")));
     }
   }
@@ -81,7 +82,7 @@ export function assistantNavigation(orgId: string, permissions: readonly string[
     const relative = clean.slice(orgId.length + 1);
     if (/^\/ads\/campaigns\/[\w-]+\/leads$/u.test(relative)) return has("view:ads_performance") && has("view:leads");
     if (/^\/(?:sales\/[\w-]+\/(?:deal|print)|applications\/[\w-]+\/deal)$/u.test(relative)) return has("view:sales");
-    const record = /^\/(vehicles|customers|leads|suppliers)\/[\w-]+$/u.exec(relative);
+    const record = /^\/(vehicles|customers|leads|suppliers|team)\/[\w-]+$/u.exec(relative);
     return !!record && allowed.has("/" + orgId + "/" + record[1]);
   }
   return { pages, allowsPath };

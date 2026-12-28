@@ -95,13 +95,13 @@ SCRUM-896, owner ruling c24372), so a hunt against a deployment that has not bee
 | Sales workspace | A,S,E | C/C/U/U | C/C/U/U | C/C/U/U | C/C/U/U | C/C/U/U | C/C/U/U |
 | Accounting Overview | A,E | C/C/U/U | C/C/U/U | C/C/U/U | C/C/U/U | C/C/U/U | C/C/U/U |
 | Receivables: claims | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
-| Collections: receivables | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
+| Money owed to us (dues) | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Collections: cheques | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Collections: payment links | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Cash count (drawer) | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Collections: payments | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Collections: reports | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
-| Collections: approvals or authority-based absence | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
+| Collections: approvals or authority-based refusal | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Cash and bank | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Bank matching | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Journal: register | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
@@ -147,7 +147,7 @@ counts each of the seven cases under the project that must have run it, so a
 missing, skipped, duplicated or wrong-project case is not `complete`.
 The Accounting traversal scopes every inner-tab lookup to the panel opened by the
 previous step (the section's own panel first) and asserts that the requested
-section mounted, because the section navigation also has a `receivables` trigger.
+section mounted, because the pages of the old Collections screen share one strip of tabs.
 
 The role audit covers every role's UI access/refusal cells. Financial progression
 uses only authorized actors and keeps separation of duties; a receptionist is

@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/select";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { toast } from "@/components/ui/sonner";
-import { collectionActionErrorMessage } from "./collectionActionErrorMessage";
+import { debtActionErrorMessage } from "./collectionActionErrorMessage";
 import { collectionLabel } from "./collectionLabels";
 import { todayInput } from "./collectionShared";
 
@@ -185,7 +185,7 @@ export function ReceivableDialog({ open, onOpenChange }: { open: boolean; onOpen
       setNotes("");
       setCreditSystemKey("");
     } catch (error) {
-      toast.error(collectionActionErrorMessage(error, locale, t));
+      toast.error(debtActionErrorMessage(error, locale, t));
     } finally {
       setSubmitting(false);
     }
