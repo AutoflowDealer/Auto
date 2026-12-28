@@ -10,20 +10,24 @@ import {
 } from "./ManualJournalReversalAction";
 import { en } from "./__fixtures__/manualJournalScreenKit";
 
-/** The button and the window it opens, held the way the journal holds them. `now` is the entry as last read. */
+/** The button and the window it opens, held the way the journal holds them. `now` is the entry as the window reads it. */
 function ManualJournalReversalAction({ entry, now = entry }: Readonly<{ entry: ReversibleJournalEntry | null; now?: ReversibleJournalEntry | null }>) {
   const [asked, setAsked] = useState<ReversibleJournalEntry | null>(null);
+  const ask = (about: ReversibleJournalEntry) => {
+    state.now = now;
+    setAsked(about);
+  };
   return (
     <>
-      <Action entry={entry} onAsk={setAsked} />
-      {asked && <ManualReversalWindow entry={asked} latest={() => now ?? undefined} onClose={() => setAsked(null)} />}
+      <Action entry={entry} onAsk={ask} />
+      {asked && <ManualReversalWindow entry={asked} onClose={() => setAsked(null)} />}
     </>
   );
 }
 
-const state: { mutations: Map<string, ReturnType<typeof vi.fn>>; canManageFinance: boolean; failWith: Error | null } = {
-  mutations: new Map(), canManageFinance: true, failWith: null,
-};
+const state: {
+  mutations: Map<string, ReturnType<typeof vi.fn>>; canManageFinance: boolean; failWith: Error | null; now: ReversibleJournalEntry | null;
+} = { mutations: new Map(), canManageFinance: true, failWith: null, now: null };
 
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org_123" }) }));
 vi.mock("@/components/providers/LanguageProvider", () => ({
@@ -36,6 +40,8 @@ vi.mock("@/components/ui/sonner", () => ({ toast: { error: vi.fn(), success: vi.
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
+    useQuery: (reference: never) =>
+      getFunctionName(reference) === "accountingLedger:getJournalEntry" && state.now ? { entry: state.now } : null,
     useMutation: (reference: never) => {
       const name = getFunctionName(reference);
       if (!state.mutations.has(name)) {

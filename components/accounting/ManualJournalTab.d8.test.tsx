@@ -245,7 +245,8 @@ describe("D8 reversals awaiting approval", () => {
     unmount();
     state.reversals = [];
     render(<ManualJournalTab />);
-    expect(screen.getByText(en.NoPendingManualJournalReversals)).toBeTruthy();
+    // The server looks at the newest 500 only, so the empty text claims no more than that.
+    expect(screen.getByText("None is waiting among the newest 500 requests.")).toBeTruthy();
   });
 
   test("another person's request can be approved and dismissed through the existing doors", async () => {

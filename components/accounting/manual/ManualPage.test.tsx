@@ -1,7 +1,9 @@
 /** The manual entries through their real address (SCRUM-1207): whose turn it is, and what a decision sends. */
-import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { ar, decide, en } from "../__fixtures__/manualJournalScreenKit";
+import {
+  ACCOUNTS as CHART, ar, decide, en, installPointerStubs, pickOption, setAmount, setDate, setMemo, setSideCredit, submitCreate,
+} from "../__fixtures__/manualJournalScreenKit";
 import { ACCOUNTS, draft, DRAFTS, ME, reversal, REVERSALS, server, usualDay } from "../journal/__fixtures__/booksServer";
 import { openPart, page, press, pressNamed, theWindow, type, windowGone, words } from "../journal/__fixtures__/openBooks";
 
@@ -33,6 +35,8 @@ const drafts = () => screen.queryAllByTestId("manual-journal-draft-card");
 const requests = () => screen.queryAllByTestId("manual-journal-reversal-card");
 const button = (testId: string) => screen.getByTestId<HTMLButtonElement>(testId);
 const mine = { createdBy: "me", creatorName: "Sample" };
+/** The server looks at the newest 500 requests and does not say when it left some out. */
+const olderMayWait = "We look at the newest 500 requests to reverse an entry. An older one may still be waiting.";
 
 describe("the sentence at the top", () => {
   test("says how many need this person, and that the books have not changed", async () => {
@@ -66,23 +70,35 @@ describe("the sentence at the top", () => {
     expect(top()).toContain("At least 101 entries are waiting for a decision.");
   });
 
-  test("none is said only once both lists were read", async () => {
+  test("that it found none is said only once both lists were read, and older ones may still wait", async () => {
     server.answers[DRAFTS] = [];
     server.answers[REVERSALS] = undefined;
     const { changed } = await openPart("manual");
-    expect(words(page())).not.toContain(en.ManNone);
+    expect(top()).toBe("");
     changed(() => Object.assign(server.answers, { [DRAFTS]: undefined, [REVERSALS]: [] }));
-    expect(words(page())).not.toContain(en.ManNone);
+    expect(top()).toBe("");
     changed(() => { server.answers[DRAFTS] = []; });
-    expect(words(page())).toContain(en.ManNone);
+    expect(top()).toContain("We found no entry waiting for a decision.");
+    expect(top()).toContain(olderMayWait);
     expect(words(page())).toContain(en.ManNoDrafts);
+    expect(words(page())).toContain("None is waiting among the newest 500 requests.");
+    expect(words(page())).not.toMatch(/No entries are waiting|No one has asked/);
   });
 
-  test("while it is not known who is looking, it claims no turn and nobody can approve", async () => {
+  test("a few requests are what was found, not proof that no older one waits", async () => {
+    server.answers[DRAFTS] = [];
+    server.answers[REVERSALS] = [reversal(), reversal({ requestId: "req_2" })];
+    await openPart("manual");
+    expect(top()).toContain("2 entries need your decision.");
+    expect(top()).toContain(olderMayWait);
+  });
+
+  test("while it is not known who is looking, it claims no turn and nobody can decide", async () => {
     server.answers[ME] = undefined;
     await openPart("manual");
     expect(top()).toContain(en.ManSomeonesTurn);
     expect(button("approve-draft-btn").disabled).toBe(true);
+    expect(button("reject-draft-btn").disabled).toBe(true);
     expect(button("approve-reversal-btn").disabled).toBe(true);
   });
 });
@@ -94,7 +110,7 @@ describe("a list that could not be read", () => {
     const alerts = screen.getAllByRole("alert").map(words).join(" ");
     expect(alerts).toContain(en.ManUnread);
     expect(alerts).toContain(en.ManDraftsUnread);
-    expect(words(page())).not.toContain(en.ManNone);
+    expect(top()).toBe("");
     expect(words(page())).not.toContain(en.ManNoDrafts);
     expect(requests()).toHaveLength(1);
   });
@@ -105,7 +121,8 @@ describe("a list that could not be read", () => {
     const alerts = screen.getAllByRole("alert").map(words).join(" ");
     expect(alerts).toContain(en.ManUnread);
     expect(alerts).toContain(en.ManReversalsUnread);
-    expect(words(page())).not.toContain(en.NoPendingManualJournalReversals);
+    expect(top()).toBe("");
+    expect(words(page())).not.toContain("None is waiting");
     expect(drafts()).toHaveLength(1);
   });
 });
@@ -185,6 +202,52 @@ describe("a decision", () => {
     expect(server.sent).toEqual([]);
   });
 
+  test.each([
+    ["approve-draft-btn", DRAFTS],
+    ["reject-draft-btn", DRAFTS],
+    ["approve-reversal-btn", REVERSALS],
+    ["dismiss-reversal-btn", REVERSALS],
+  ])("what can no longer be read is not decided on an old copy, and what was typed stays (%s)", async (asked, list) => {
+    const { changed } = await openPart("manual");
+    press(asked);
+    if (asked === "reject-draft-btn") type("refuse-why", "Wrong account");
+    const was = server.answers[list];
+    changed(() => { server.answers[list] = new Error("synthetic"); });
+    decide();
+    expect(server.sent).toEqual([]);
+    expect(button("decide-btn").disabled).toBe(true);
+    expect(words(within(theWindow()!).getByRole("alert"))).toContain(en.JourUnchecked);
+
+    // While it is read again there is no good read either.
+    server.answers[list] = undefined;
+    pressNamed(en.WorkRetry, theWindow()!);
+    decide();
+    expect(server.sent).toEqual([]);
+
+    changed(() => { server.answers[list] = was; });
+    decide();
+    await windowGone();
+    expect(server.sent).toHaveLength(1);
+    if (asked === "reject-draft-btn") expect(server.sent[0].args.rejectionReason).toBe("Wrong account");
+  });
+
+  test.each(["approve-draft-btn", "reject-draft-btn", "approve-reversal-btn", "dismiss-reversal-btn"])(
+    "a held Enter or a double click on %s decides nothing: the window opens at its title",
+    async (asked) => {
+      await openPart("manual");
+      press(asked);
+      await waitFor(() => expect(theWindow()!.contains(document.activeElement)).toBe(true));
+      expect(document.activeElement).toBe(within(theWindow()!).getByRole("heading"));
+      // The second click of a double click lands on the window that the first one opened.
+      if (asked === "reject-draft-btn") type("refuse-why", "Wrong account");
+      fireEvent.click(button("decide-btn"), { detail: 2 });
+      expect(server.sent).toEqual([]);
+      fireEvent.click(button("decide-btn"), { detail: 1 });
+      await windowGone();
+      expect(server.sent).toHaveLength(1);
+    },
+  );
+
   test("what the server refuses is said in the window, and what was typed stays", async () => {
     server.command.mockRejectedValue(new Error("synthetic"));
     const { changed } = await openPart("manual");
@@ -224,6 +287,66 @@ describe("writing an entry", () => {
     expect(words(theWindow())).toContain(en.ManWriteUnread);
     pressNamed(en.Close);
     await windowGone();
+  });
+
+  const written = async () => {
+    installPointerStubs();
+    const view = await openPart("manual");
+    press("new-manual-journal-btn");
+    setMemo("Rent put in the right month");
+    setDate("2026-12-20");
+    await pickOption("journal-line-account-0", /Cash on hand/);
+    await pickOption("journal-line-account-1", /Vehicle sales/);
+    await setSideCredit(1);
+    setAmount(0, "316.854");
+    setAmount(1, "316.854");
+    return view;
+  };
+  const args = {
+    orgId: "org-a", memo: "Rent put in the right month", accountingDate: Date.UTC(2026, 11, 20), expectedCurrency: "JOD",
+    lines: [{ accountId: "acc_cash", debitMinor: 316_854, creditMinor: 0 }, { accountId: "acc_sales", debitMinor: 0, creditMinor: 316_854 }],
+    idempotencyKey: expect.any(String),
+  };
+
+  test("a try whose answer was lost is sent again with the same key", async () => {
+    server.command.mockRejectedValueOnce(new Error("synthetic"));
+    await written();
+    await submitCreate();
+    await waitFor(() => expect(within(theWindow()!).getByRole("alert").textContent).toBeTruthy());
+    await submitCreate();
+    await windowGone();
+    expect(server.sent).toHaveLength(2);
+    expect(server.sent[1]).toEqual({ name: "financialAudit:createManualJournal", args });
+    expect(server.sent[1].args.idempotencyKey).toBe(server.sent[0].args.idempotencyKey);
+  });
+
+  test("while the accounts cannot be read nothing can be sent, and then everything typed is there with the same key", async () => {
+    server.command.mockRejectedValueOnce(new Error("synthetic"));
+    const { changed } = await written();
+    await submitCreate();
+    await waitFor(() => expect(within(theWindow()!).getByRole("alert").textContent).toBeTruthy());
+
+    changed(() => { server.answers[ACCOUNTS] = new Error("synthetic"); });
+    expect(words(theWindow())).toContain(en.ManWriteUnread);
+    expect(screen.queryByTestId("submit-manual-journal-btn")).toBeNull();
+
+    server.answers[ACCOUNTS] = CHART;
+    pressNamed(en.WorkRetry, theWindow()!);
+    await submitCreate();
+    await windowGone();
+    expect(server.sent).toHaveLength(2);
+    expect(server.sent[1]).toEqual({ name: "financialAudit:createManualJournal", args });
+    expect(server.sent[1].args.idempotencyKey).toBe(server.sent[0].args.idempotencyKey);
+  });
+
+  test("amounts typed in one currency are not sent in another that came with the accounts", async () => {
+    const { changed } = await written();
+    changed(() => { server.answers[ACCOUNTS] = new Error("synthetic"); });
+    server.answers[ACCOUNTS] = CHART.map((account) => ({ ...account, currencyRestriction: "USD" }));
+    pressNamed(en.WorkRetry, theWindow()!);
+    expect(words(screen.getByTestId("manual-journal-currency-drift"))).toMatch(/JOD.*USD/);
+    expect(button("submit-manual-journal-btn").disabled).toBe(true);
+    expect(server.sent).toEqual([]);
   });
 });
 

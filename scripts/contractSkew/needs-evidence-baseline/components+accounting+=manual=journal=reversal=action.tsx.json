@@ -5,7 +5,7 @@
     {
       "surface": "web",
       "file": "components/accounting/ManualJournalReversalAction.tsx",
-      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:96:9",
+      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:107:9",
       "functionId": "manualJournalReversal:requestManualJournalReversal",
       "contractPath": "idempotencyKey",
       "kind": "TYPE_UNKNOWN",
@@ -15,12 +15,12 @@
       "rationale": "New with the reversal-request dialog: idempotencyKey is a UUID string for required v.string().",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and now sends crypto.randomUUID() kept in a map of strings under what is being sent (useSameKey, components/accounting/journal/BooksWindow.tsx), so a second try of the same content repeats its key: always a string, for required v.string(). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"88fe7de7ead1fbb39c2d67e9f66c917483ca526d\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
+      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and now sends crypto.randomUUID() kept in a map of strings under what is being sent (useSameKey, components/accounting/journal/BooksWindow.tsx), so a second try of the same content repeats its key: always a string, for required v.string(). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"a7a35ff999613ea69241ce765c0335d94329b005\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/ManualJournalReversalAction.tsx",
-      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:96:9",
+      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:107:9",
       "functionId": "manualJournalReversal:requestManualJournalReversal",
       "contractPath": "journalEntryId",
       "kind": "TYPE_UNKNOWN",
@@ -30,12 +30,12 @@
       "rationale": "New: the id is that of the journal row shown in the lines dialog, read from the server; only the prop type widens it to string.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and still sends the _id of the entry that the server returned for the opened row, now from components/accounting/journal/EntryLines.tsx, for v.id(\"journalEntries\"). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"88fe7de7ead1fbb39c2d67e9f66c917483ca526d\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
+      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and still sends the _id of the entry that the server returned for the opened row, now from components/accounting/journal/EntryLines.tsx, for v.id(\"journalEntries\"). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"a7a35ff999613ea69241ce765c0335d94329b005\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/ManualJournalReversalAction.tsx",
-      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:96:9",
+      "callSiteId": "components/accounting/ManualJournalReversalAction.tsx:107:9",
       "functionId": "manualJournalReversal:requestManualJournalReversal",
       "contractPath": "reversalDate",
       "kind": "TYPE_UNKNOWN",
@@ -45,7 +45,7 @@
       "rationale": "New: reversalDate is a UTC ms number from a required date field, matching required v.number().",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and still sends dateInputToUtcMs(date), worked out just before the call, and an empty date still returns before it, for v.number(). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"88fe7de7ead1fbb39c2d67e9f66c917483ca526d\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
+      "renewal": "SCRUM-1207 journal and manual entries pages 2026-12-28 (Claude Code implementer session; not an independent review seat): the call was read against the server's validator, and still sends dateInputToUtcMs(date), worked out just before the call, and an empty date still returns before it, for v.number(). Fingerprint, cause and multiplicity equal those the comparator gives for this call against the spec of the production release of a0884c0a8. Earlier review history is in this shard at commit c404c95ce. evidence-blobs [[\"components/accounting/ManualJournalReversalAction.tsx\",\"a7a35ff999613ea69241ce765c0335d94329b005\"],[\"convex/manualJournalReversal.ts\",\"449d68c5f08296e2adf9afb1202af3b296404edd\"]]"
     }
   ]
 }

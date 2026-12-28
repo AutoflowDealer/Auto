@@ -3,7 +3,7 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { en } from "../__fixtures__/manualJournalScreenKit";
 import {
-  askedFor, ENTRIES, ENTRY, entry, manualEntry, MOVES, move, opened, pageOf, PERIODS, server, SETTINGS, twoSides, usualDay,
+  askedFor, december, ENTRIES, ENTRY, entry, manualEntry, MOVES, move, opened, ORG_CURRENCY, pageOf, PERIODS, server, twoSides, usualDay,
 } from "./__fixtures__/booksServer";
 import { openEntry, openPart, page, press, pressNamed, theWindow, type, windowGone, words } from "./__fixtures__/openBooks";
 
@@ -62,6 +62,27 @@ describe("the entries", () => {
     changed(() => { server.answers[ENTRIES] = pageOf([], "Exhausted"); });
     expect(words(page())).toContain(en.JourNoEntries);
     expect(words(page())).toContain(en.JourNoneYet);
+  });
+
+  test("each day stands once, the newest first, though a period's entries come in the order they were written", async () => {
+    const written = (id: string, day: number) => entry({ _id: id, journalNumber: id, accountingDate: december(day) });
+    const first = [written("first", 20), written("dated ahead", 21), written("last", 20)];
+    const days = () =>
+      [...page().querySelectorAll("section")].map((day) => [
+        words(day.querySelector("h2")!),
+        ...within(day).getAllByTestId("journal-entry-row").map((row) => /first|dated ahead|last|later|newest/.exec(words(row))?.[0]),
+      ]);
+    server.answers[ENTRIES] = pageOf(first, "CanLoadMore");
+    const { changed } = await openPart("journal");
+    expect(days()).toEqual([["21 December 2026", "dated ahead"], ["20 December 2026", "first", "last"]]);
+
+    // More of the list can belong to a day that is already on the page, or to a newer one.
+    changed(() => { server.answers[ENTRIES] = pageOf([...first, written("later", 20), written("newest", 22)]); });
+    expect(days()).toEqual([
+      ["22 December 2026", "newest"], ["21 December 2026", "dated ahead"], ["20 December 2026", "first", "last", "later"],
+    ]);
+    // React says so when two days carry one key.
+    expect(vi.mocked(console.error).mock.calls.flat().join(" ")).not.toContain("same key");
   });
 
   test("a list that has more behind it is neither counted nor called whole", async () => {
@@ -129,19 +150,25 @@ describe("what came in and went out", () => {
     expect(server.loadMore).toHaveBeenCalledExactlyOnceWith(100);
   });
 
-  test("someone who may not read the settings gets the number without a guessed currency", async () => {
-    server.permissions = server.permissions.filter((one) => one !== "view:settings");
+  test("an accountant, who may not read the settings, gets the currency the books post in", async () => {
+    expect(server.permissions).not.toContain("view:settings");
+    server.answers[ORG_CURRENCY] = "USD";
     await openPart("journal");
     openMoves();
-    expect(moveRows()[0]).toMatch(/\+316\.854$/);
-    expect(words(page())).not.toMatch(/USD|JOD/);
+    expect(askedFor(ORG_CURRENCY)[0]).toEqual({ orgId: "org-a" });
+    expect(moveRows()[1]).toMatch(/-45 USD$/);
+    expect(words(page())).not.toContain("JOD");
   });
 
-  test("while the currency is being read, no amount is shown", async () => {
-    server.answers[SETTINGS] = undefined;
-    await openPart("journal");
+  test("while the currency is being read, no amount is shown, and once it failed the list says so", async () => {
+    server.answers[ORG_CURRENCY] = undefined;
+    const { changed } = await openPart("journal");
     openMoves();
     expect(moveRows()).toHaveLength(2);
+    expect(words(page())).not.toContain("316");
+
+    changed(() => { server.answers[ORG_CURRENCY] = new Error("synthetic"); });
+    expect(words(screen.getByRole("alert"))).toContain(en.JourMovesUnread);
     expect(words(page())).not.toContain("316");
   });
 
@@ -226,6 +253,21 @@ describe("asking to reverse a manual entry", () => {
     submit();
     expect(words(theWindow())).toContain(en.JourAskMoved);
     expect(server.sent).toEqual([]);
+  });
+
+  test("an entry that can no longer be read is sent nothing, and once it is read again what was typed is sent", async () => {
+    const { changed } = await openAsk();
+    const was = server.answers[ENTRY];
+    changed(() => { server.answers[ENTRY] = new Error("synthetic"); });
+    submit();
+    expect(server.sent).toEqual([]);
+    expect(words(within(theWindow()!).getByRole("alert"))).toContain(en.JourUnchecked);
+
+    server.answers[ENTRY] = was;
+    pressNamed(en.WorkRetry, theWindow()!);
+    submit();
+    await windowGone();
+    expect(server.sent.map(({ args }) => args.reason)).toEqual(["Wrong month"]);
   });
 
   test("the window closes when the permission is taken away", async () => {

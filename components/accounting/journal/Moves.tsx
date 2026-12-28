@@ -1,14 +1,13 @@
 "use client";
-import { usePaginatedQuery } from "convex/react";
+import { usePaginatedQuery, useQuery } from "convex/react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import type { Wording } from "@/components/dashboard/showroom/wording";
 import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
 import { skeletonBar } from "@/components/page-kit/styles";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { dateInputEndToUtcMs, dateInputToUtcMs } from "@/lib/dateInput";
-import { formatMoneyAmount, formatMoneyDisplay } from "@/lib/moneyDisplay";
+import { formatMoneyDisplay } from "@/lib/moneyDisplay";
 import { reportDatesProblem } from "@/lib/reportRange";
 import { cn } from "@/lib/utils";
 import { ReportDatesAlert } from "../ReportDatesAlert";
@@ -77,7 +76,8 @@ function MoveList({ orgId, startDate, endDate }: Readonly<{
   endDate: number | undefined;
 }>) {
   const { t, locale } = useLanguage();
-  const settings = useOrgSettings();
+  // The currency the books post in, for whoever may see this list. The settings need a permission an accountant lacks.
+  const currency = useQuery(api.manualJournalCurrency.getManualJournalOrgCurrency, { orgId });
   const { results, status, loadMore } = usePaginatedQuery(
     api.transactions.list,
     { orgId, startDate, endDate },
@@ -87,7 +87,6 @@ function MoveList({ orgId, startDate, endDate }: Readonly<{
   if (status === "Exhausted" && results.length === 0) {
     return <NothingHere title={t("JourNoMoves")}>{t(startDate === undefined ? "JourNoneYet" : "JourNoneInDates")}</NothingHere>;
   }
-  const currency = settings === undefined ? undefined : settings?.currency || null;
   return (
     <div className="space-y-6">
       <ByDay rows={results} at={(move) => move.date}>
@@ -107,8 +106,8 @@ function wordsFor(move: LedgerTransaction, locale: Wording["locale"]): string {
 
 function Move({ move, currency, said: { t, locale } }: Readonly<{
   move: LedgerTransaction;
-  /** The dealership's own. Undefined while it is being read, null for someone who may not read it. */
-  currency: string | null | undefined;
+  /** The dealership's own. Undefined while it is being read. */
+  currency: string | undefined;
   said: Wording;
 }>) {
   const kind = translatedKey(t, `TransactionCategory_${move.category}`, move.category.replaceAll("_", " "));
@@ -126,8 +125,7 @@ function Move({ move, currency, said: { t, locale } }: Readonly<{
         ) : (
           <bdi dir="ltr">
             {move.type === "IN" ? "+" : "-"}
-            {/* The number as it is recorded, when its currency cannot be read: no currency has more than three places. */}
-            {currency ? formatMoneyDisplay(move.amount, currency, locale) : formatMoneyAmount(move.amount, "", 3)}
+            {formatMoneyDisplay(move.amount, currency, locale)}
           </bdi>
         )}
       </p>

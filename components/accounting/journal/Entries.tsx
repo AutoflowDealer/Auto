@@ -23,11 +23,7 @@ import { PeriodName } from "./period";
 export type EntryFilter = Readonly<{ periodId: Id<"accountingPeriods"> | ""; accountId: Id<"chartOfAccounts"> | "" }>;
 
 type Row = UsePaginatedQueryReturnType<typeof api.accountingLedger.listJournalEntries>["results"][number];
-type Reversal = Readonly<{
-  onAsk: (entry: ReversibleJournalEntry) => void;
-  /** An opened entry reports what the server last said about it. */
-  onSeen: (entry: ReversibleJournalEntry) => void;
-}>;
+type Reversal = Readonly<{ onAsk: (entry: ReversibleJournalEntry) => void }>;
 
 /** The journal entries of a period and an account, the newest day first. */
 export function Entries({ orgId, filter, onFilter, ...reversal }: Readonly<{

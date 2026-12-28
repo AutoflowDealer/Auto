@@ -97,7 +97,7 @@ const openLines = async (id: string) => {
 const secondList = () => fireEvent.click(document.querySelectorAll('main [role="group"] button')[1]);
 const failed = () => new Error("synthetic");
 
-type Look = Readonly<{ set?: () => void; then?: () => void | Promise<void> }>;
+type Look = Readonly<{ set?: () => void; then?: () => unknown }>;
 const JOURNAL: Record<string, Look> = {
   main: {},
   opened: { then: () => openLines("je-sale") },

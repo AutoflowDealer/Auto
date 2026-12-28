@@ -19,6 +19,11 @@ export type Names = Pick<ReturnType<typeof useManualJournalLookups>, "accounts" 
 
 /** The server returns no more requests than this at once (convex/manualJournalReversal.ts, PENDING_RETURN_LIMIT). */
 export const REVERSALS_AT_ONCE = 100;
+/**
+ * It finds them among this many of the newest requests, decided ones too (PENDING_SCAN_LIMIT there), and does not say
+ * when there were more. So a short answer, or an empty one, is not proof that nothing older waits.
+ */
+export const REVERSALS_LOOKED_AT = 500;
 
 /** Why nobody can approve this entry, or null. The server refuses both cases as well. */
 export function cannotApprove(draft: Draft): "ManCannotNoDate" | "ManualJournalDraftCurrencyNotRecorded" | null {

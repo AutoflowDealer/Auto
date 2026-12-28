@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { outlineButton } from "@/components/page-kit/styles";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { quietAction } from "./journal/bits";
@@ -41,9 +41,13 @@ export function useEnteredCurrency(input: {
   lines: ReadonlyArray<DriftLine | undefined>;
   /** displayedJournalCurrency(resolution): the one currency the form shows beside the amounts, or null. */
   displayed: string | null;
+  /** The recorded currency, held by the window: the form goes while its accounts cannot be read, the amounts do not. */
+  kept: string | null;
+  onKept: (entered: string | null) => void;
 }) {
-  const { lines, displayed } = input;
-  const [entered, setEntered] = useState<string | null>(null);
+  const { lines, displayed, kept, onKept } = input;
+  const [entered, setEntered] = useState(kept);
+  useEffect(() => onKept(entered), [entered, onKept]);
   const anyAmountTyped = lines.some((l) => String(l?.amount ?? "").trim() !== "");
   if (!anyAmountTyped && entered !== null) setEntered(null);
   else if (anyAmountTyped && entered === null && displayed !== null) setEntered(displayed);

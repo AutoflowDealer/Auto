@@ -51,6 +51,12 @@ const accountingJournalMessages = defineBilingualMessages({
     "القيد تغيّر والشباك مفتوح، فما انبعت إشي. سكّر الشباك وشوفه من جديد.",
   ],
 
+  // Every window that sends
+  JourUnchecked: [
+    "We could not check whether this changed, so it cannot be sent now.",
+    "ما قدرنا نتأكد إذا تغيّر إشي، فما بتقدر تبعثه هلأ.",
+  ],
+
   // The manual entries: the sentence at the top
   ManReading: ["Checking what is waiting", "عم نشوف شو ناطر"],
   ManUnread: ["We could not check what is waiting for a decision.", "ما قدرنا نشوف شو ناطر قرار."],
@@ -78,7 +84,11 @@ const accountingJournalMessages = defineBilingualMessages({
     "Nothing changes in the books until they are approved.",
     "ما بيتغيّر إشي بالدفاتر قبل الموافقة.",
   ],
-  ManNone: ["No entries are waiting for a decision.", "ما في قيود ناطرة قرار."],
+  ManFoundNone: ["We found no entry waiting for a decision.", "ما لقينا قيد ناطر قرار."],
+  ManOlder: [
+    "We look at the newest {n} requests to reverse an entry. An older one may still be waiting.",
+    "بنشوف آخر {n} طلب إرجاع. ممكن يكون في طلب أقدم لسا ناطر.",
+  ],
   ManNotYours: ["Manual entries are written and approved by accountants", "القيود اليدوية بيكتبها ويوافق عليها المحاسبين"],
   ManNotYoursNote: [
     "If an amount is recorded wrongly, tell the accountant and they will correct it.",

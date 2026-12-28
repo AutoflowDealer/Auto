@@ -1,6 +1,6 @@
 "use client";
 import { useState, type ReactNode } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { mainButton, outlineButton } from "@/components/page-kit/styles";
 import { toast } from "@/components/ui/sonner";
@@ -10,6 +10,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { BooksWindow, useSend } from "../journal/BooksWindow";
 import { field, Labelled, Refusal, wholeDay } from "../journal/bits";
+import { ReadNow, useReport, type Now } from "../journal/ReadNow";
 import { cannotApprove, draftContent, DraftLines, reversalContent, type Draft, type Names, type Reversal } from "./entry";
 
 /** What a person is about to decide, as it was when the window opened. */
@@ -17,18 +18,29 @@ export type Deciding =
   | Readonly<{ decision: "approve" | "refuse"; draft: Draft; names: Names }>
   | Readonly<{ decision: "reverse" | "leave"; request: Reversal }>;
 
-type WindowOver<Subject, Row> = Readonly<Subject & {
-  orgId: Id<"organizations">;
-  /** The same thing as the server last sent it. Undefined once it no longer waits. */
-  latest: () => Row | undefined;
-  onClose: () => void;
-}>;
-type OverDraft = WindowOver<{ draft: Draft; names: Names }, Draft>;
-type OverRequest = WindowOver<{ request: Reversal }, Reversal>;
+type WindowOver<Subject> = Readonly<Subject & { orgId: Id<"organizations">; onClose: () => void }>;
+type OverDraft = WindowOver<{ draft: Draft; names: Names }>;
+type OverRequest = WindowOver<{ request: Reversal }>;
+
+/** The same entry as it waits now. */
+function DraftNow({ orgId, id, onRead }: Readonly<{ orgId: Id<"organizations">; id: Draft["_id"]; onRead: (now: Now<Draft>) => void }>) {
+  const drafts = useQuery(api.financialAudit.listPendingManualJournals, { orgId });
+  useReport(drafts && (drafts.find((draft) => draft._id === id) ?? null), onRead);
+  return null;
+}
+
+/** The same request as it waits now. */
+function RequestNow({ orgId, id, onRead }: Readonly<{ orgId: Id<"organizations">; id: Reversal["requestId"]; onRead: (now: Now<Reversal>) => void }>) {
+  const requests = useQuery(api.manualJournalReversal.listPendingManualJournalReversals, { orgId });
+  useReport(requests && (requests.find((request) => request.requestId === id) ?? null), onRead);
+  return null;
+}
 
 /** The window's two buttons, and over them why nothing was sent or what the server refused. */
-function Actions({ label, busy, refusal, onSend, onClose }: Readonly<{
+function Actions({ label, ready, busy, refusal, onSend, onClose }: Readonly<{
   label: string;
+  /** There is a good read of what is decided. */
+  ready: boolean;
   busy: boolean;
   refusal: string | null;
   onSend: () => void;
@@ -39,7 +51,14 @@ function Actions({ label, busy, refusal, onSend, onClose }: Readonly<{
     <>
       <Refusal>{refusal}</Refusal>
       <div className="flex flex-wrap gap-2.5">
-        <button type="button" data-testid="decide-btn" disabled={busy} onClick={onSend} className={cn(mainButton, "disabled:opacity-60")}>
+        <button
+          type="button"
+          data-testid="decide-btn"
+          disabled={busy || !ready}
+          // The second press of a double click began on the button that opened this window.
+          onClick={({ detail }) => detail < 2 && onSend()}
+          className={cn(mainButton, "disabled:opacity-60")}
+        >
           {label}
         </button>
         <button type="button" disabled={busy} onClick={onClose} className={cn(outlineButton, "disabled:opacity-60")}>
@@ -57,12 +76,12 @@ const Memo = ({ children }: Readonly<{ children: ReactNode }>) => (
 
 const apart = (number: string) => ({ number: `\u2066${number}\u2069` });
 
-export function ApproveDraft({ orgId, draft, names, latest, onClose }: OverDraft) {
+export function ApproveDraft({ orgId, draft, names, onClose }: OverDraft) {
   const { t, locale } = useLanguage();
   const approve = useMutation(api.financialAudit.approveManualJournal);
   const { busy, refusal, setRefusal, send } = useSend();
+  const [now, setNow] = useState<Now<Draft>>();
   function submit() {
-    const now = latest();
     if (!now || cannotApprove(now) || draftContent(now) !== draftContent(draft)) return setRefusal(t("ManMoved"));
     void send(
       () => approve({ orgId, draftId: draft._id }),
@@ -82,22 +101,23 @@ export function ApproveDraft({ orgId, draft, names, latest, onClose }: OverDraft
     >
       <Memo>{draft.memo}</Memo>
       <DraftLines draft={draft} names={names} />
-      <Actions label={t("ManApprove")} busy={busy} refusal={refusal} onSend={submit} onClose={onClose} />
+      <ReadNow><DraftNow orgId={orgId} id={draft._id} onRead={setNow} /></ReadNow>
+      <Actions label={t("ManApprove")} ready={now !== undefined} busy={busy} refusal={refusal} onSend={submit} onClose={onClose} />
     </BooksWindow>
   );
 }
 
-export function RefuseDraft({ orgId, draft, names, latest, onClose }: OverDraft) {
+export function RefuseDraft({ orgId, draft, names, onClose }: OverDraft) {
   const { t } = useLanguage();
   const reject = useMutation(api.financialAudit.rejectManualJournal);
   const { busy, refusal, setRefusal, send } = useSend();
+  const [now, setNow] = useState<Now<Draft>>();
   const [reason, setReason] = useState("");
   const [asked, setAsked] = useState(false);
   const missing = !reason.trim();
   function submit() {
     setAsked(true);
     if (missing) return;
-    const now = latest();
     if (!now || draftContent(now) !== draftContent(draft)) return setRefusal(t("ManMoved"));
     void send(
       () => reject({ orgId, draftId: draft._id, rejectionReason: reason }),
@@ -124,17 +144,18 @@ export function RefuseDraft({ orgId, draft, names, latest, onClose }: OverDraft)
           />
         )}
       </Labelled>
-      <Actions label={t("ManRefuse")} busy={busy} refusal={refusal} onSend={submit} onClose={onClose} />
+      <ReadNow><DraftNow orgId={orgId} id={draft._id} onRead={setNow} /></ReadNow>
+      <Actions label={t("ManRefuse")} ready={now !== undefined} busy={busy} refusal={refusal} onSend={submit} onClose={onClose} />
     </BooksWindow>
   );
 }
 
-export function ApproveReversal({ orgId, request, latest, onClose }: OverRequest) {
+export function ApproveReversal({ orgId, request, onClose }: OverRequest) {
   const { t, locale } = useLanguage();
   const approve = useMutation(api.manualJournalReversal.approveManualJournalReversal);
   const { busy, refusal, setRefusal, send } = useSend();
+  const [now, setNow] = useState<Now<Reversal>>();
   function submit() {
-    const now = latest();
     if (!now || reversalContent(now) !== reversalContent(request)) return setRefusal(t("ManMoved"));
     void send(
       () => approve({ orgId, requestId: request.requestId }),
@@ -152,17 +173,19 @@ export function ApproveReversal({ orgId, request, latest, onClose }: OverRequest
       onClose={onClose}
     >
       <Memo>{request.journalMemo}</Memo>
-      <Actions label={t("ManReverse")} busy={busy} refusal={refusal} onSend={submit} onClose={onClose} />
+      <ReadNow><RequestNow orgId={orgId} id={request.requestId} onRead={setNow} /></ReadNow>
+      <Actions label={t("ManReverse")} ready={now !== undefined} busy={busy} refusal={refusal} onSend={submit} onClose={onClose} />
     </BooksWindow>
   );
 }
 
-export function LeaveEntry({ orgId, request, latest, onClose }: OverRequest) {
+export function LeaveEntry({ orgId, request, onClose }: OverRequest) {
   const { t } = useLanguage();
   const dismiss = useMutation(api.manualJournalReversal.dismissManualJournalReversal);
   const { busy, refusal, setRefusal, send } = useSend();
+  const [now, setNow] = useState<Now<Reversal>>();
   function submit() {
-    if (!latest()) return setRefusal(t("ManMoved"));
+    if (!now) return setRefusal(t("ManMoved"));
     void send(
       () => dismiss({ orgId, requestId: request.requestId }),
       () => {
@@ -179,7 +202,8 @@ export function LeaveEntry({ orgId, request, latest, onClose }: OverRequest) {
       onClose={onClose}
     >
       <Memo>{request.journalMemo}</Memo>
-      <Actions label={t("ManLeaveIt")} busy={busy} refusal={refusal} onSend={submit} onClose={onClose} />
+      <ReadNow><RequestNow orgId={orgId} id={request.requestId} onRead={setNow} /></ReadNow>
+      <Actions label={t("ManLeaveIt")} ready={now !== undefined} busy={busy} refusal={refusal} onSend={submit} onClose={onClose} />
     </BooksWindow>
   );
 }

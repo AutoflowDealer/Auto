@@ -1,15 +1,15 @@
 "use client";
-import { useEffect } from "react";
 import { useQuery } from "convex/react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { withValues } from "@/components/page-kit/StatusPanel";
 import { mainButton, outlineButton, panel } from "@/components/page-kit/styles";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
+import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { Fact, wholeDay } from "../journal/bits";
 import { Reading } from "../journal/Reading";
-import type { Reversal } from "./entry";
+import { REVERSALS_LOOKED_AT, type Reversal } from "./entry";
 
 export type AskReversal = (decision: "reverse" | "leave", request: Reversal) => void;
 
@@ -17,23 +17,21 @@ export type AskReversal = (decision: "reverse" | "leave", request: Reversal) => 
  * The requests to reverse a posted entry (SCRUM-1057 D4/D8). Whoever asked cannot approve it; anyone who may be here can
  * leave the entry as it is.
  */
-export function Reversals({ orgId, onSeen, onAsk }: Readonly<{
-  orgId: Id<"organizations">;
-  /** What the server last said, for a window that is about to send. */
-  onSeen: (requests: Reversal[]) => void;
-  onAsk: AskReversal;
-}>) {
+export function Reversals({ orgId, onAsk }: Readonly<{ orgId: Id<"organizations">; onAsk: AskReversal }>) {
   const { t } = useLanguage();
   const me = useQuery(api.users.getMe);
   const requests = useQuery(api.manualJournalReversal.listPendingManualJournalReversals, { orgId });
-  useEffect(() => {
-    if (requests) onSeen(requests);
-  }, [requests, onSeen]);
 
   if (requests === undefined) {
     return <div data-testid="manual-journal-reversals-loading"><Reading label={t("Loading")} /></div>;
   }
-  if (requests.length === 0) return <p className="px-1 text-muted-foreground">{t("NoPendingManualJournalReversals")}</p>;
+  if (requests.length === 0) {
+    return (
+      <p className="px-1 text-muted-foreground">
+        {interpolate(t("NoPendingManualJournalReversals"), { n: REVERSALS_LOOKED_AT })}
+      </p>
+    );
+  }
   const first = me && requests.find((request) => request.requestedBy !== me._id);
   return (
     <div className="space-y-4">

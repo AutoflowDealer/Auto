@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
@@ -38,8 +38,6 @@ function Journal({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
 
   // The window is held here too: a reload of an entry must not throw away what was typed.
   const [asked, setAsked] = useState<ReversibleJournalEntry | null>(null);
-  const freshest = useRef(new Map<string, ReversibleJournalEntry>());
-  const seen = useCallback((entry: ReversibleJournalEntry) => void freshest.current.set(entry._id, entry), []);
 
   return (
     <PageFrame className="space-y-5">
@@ -73,19 +71,14 @@ function Journal({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
             <CostAccessNote className={cn(panel, "px-[18px] py-4")}>{t("JourNoCost")}</CostAccessNote>
           )}
           {readsEntries && list === "entries" ? (
-            <Entries orgId={orgId} filter={filter} onFilter={setFilter} onAsk={setAsked} onSeen={seen} />
+            <Entries orgId={orgId} filter={filter} onFilter={setFilter} onAsk={setAsked} />
           ) : (
             <Moves orgId={orgId} dates={dates} onDates={setDates} carPurchasesHidden={!readsEntries} />
           )}
         </div>
       )}
       {asked && !isLoading && readsEntries && canManageFinance && (
-        <ManualReversalWindow
-          key={asked._id}
-          entry={asked}
-          latest={() => freshest.current.get(asked._id)}
-          onClose={() => setAsked(null)}
-        />
+        <ManualReversalWindow key={asked._id} entry={asked} onClose={() => setAsked(null)} />
       )}
     </PageFrame>
   );

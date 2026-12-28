@@ -1,5 +1,4 @@
 "use client";
-import { useEffect } from "react";
 import { useQuery } from "convex/react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { api } from "@/convex/_generated/api";
@@ -25,19 +24,14 @@ const lineTestIds = { row: "journal-line-row", debit: "line-debit", credit: "lin
  * The inside of an opened entry: what it did to each account, as the server holds it. Nothing is added up here,
  * because the server sends no total to show.
  */
-export function EntryLines({ orgId, entryId, onAsk, onSeen }: Readonly<{
+export function EntryLines({ orgId, entryId, onAsk }: Readonly<{
   orgId: Id<"organizations">;
   entryId: Id<"journalEntries">;
   onAsk: (entry: ReversibleJournalEntry) => void;
-  onSeen: (entry: ReversibleJournalEntry) => void;
 }>) {
   const { t, locale } = useLanguage();
   const read = useQuery(api.accountingLedger.getJournalEntry, { orgId, journalEntryId: entryId });
   const accounts = useQuery(api.chartOfAccounts.list, { orgId });
-  const entry = read?.entry;
-  useEffect(() => {
-    if (entry) onSeen(entry);
-  }, [entry, onSeen]);
 
   if (read === undefined || accounts === undefined) return <Reading label={t("Loading")} />;
   if (read === null) return <p className="font-bold">{t("JourEntryGone")}</p>;

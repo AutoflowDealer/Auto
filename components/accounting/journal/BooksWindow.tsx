@@ -21,6 +21,7 @@ export function BooksWindow({ title, note, wide, busy, onClose, children }: Read
 }>) {
   const { t } = useLanguage();
   const focus = useReturnFocus();
+  const heading = useRef<HTMLHeadingElement>(null);
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent
@@ -31,10 +32,22 @@ export function BooksWindow({ title, note, wide, busy, onClose, children }: Read
           "@container grid-cols-1 gap-5 rounded-[22px] bg-(--show-page) p-5 text-base font-medium leading-[1.6] tabular-nums [overflow-wrap:anywhere] sm:rounded-[22px] sm:p-7",
           wide ? "max-w-4xl" : "max-w-lg",
         )}
-        {...focus}
+        onCloseAutoFocus={focus.onCloseAutoFocus}
+        onOpenAutoFocus={(event) => {
+          focus.onOpenAutoFocus();
+          // A held Enter must not press a button nobody has read yet, so the reader starts at the title.
+          event.preventDefault();
+          heading.current?.focus();
+        }}
       >
         <div className="pe-9">
-          <DialogTitle className="text-balance text-[1.375rem] font-extrabold leading-snug tracking-normal">{title}</DialogTitle>
+          <DialogTitle
+            ref={heading}
+            tabIndex={-1}
+            className="text-balance text-[1.375rem] font-extrabold leading-snug tracking-normal outline-none"
+          >
+            {title}
+          </DialogTitle>
           <DialogDescription className="mt-1.5 text-base">{note}</DialogDescription>
         </div>
         {children}

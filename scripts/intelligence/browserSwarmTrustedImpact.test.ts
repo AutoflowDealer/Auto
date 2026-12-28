@@ -330,7 +330,7 @@ describe("trusted browser swarm impact: modular money and fee-void swarm modules
   it.each([
     "convex/financialAudit.ts",
     "convex/accountingPeriods.ts",
-    "components/accounting/manual/ManualPage.tsx",
+    "components/accounting/ManualJournalTab.tsx",
     "components/accounting/setup/AccountingPeriodsTable.tsx",
   ])("%s schedules the ACC-3 accounting-date mission", (changedFile) => {
     const { impact, missions } = accountingDateMissions(changedFile);

@@ -1,5 +1,4 @@
 "use client";
-import { useEffect } from "react";
 import { useQuery } from "convex/react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { withValues } from "@/components/page-kit/StatusPanel";
@@ -16,19 +15,11 @@ import { cannotApprove, DraftLines, type Draft, type Names } from "./entry";
 export type AskDraft = (decision: "approve" | "refuse", draft: Draft, names: Names) => void;
 
 /** The entries that wait for a second person. */
-export function Drafts({ orgId, onSeen, onAsk }: Readonly<{
-  orgId: Id<"organizations">;
-  /** What the server last said, for a window that is about to send. */
-  onSeen: (drafts: Draft[]) => void;
-  onAsk: AskDraft;
-}>) {
+export function Drafts({ orgId, onAsk }: Readonly<{ orgId: Id<"organizations">; onAsk: AskDraft }>) {
   const { t } = useLanguage();
   const me = useQuery(api.users.getMe);
   const names = useManualJournalLookups(orgId);
   const drafts = useQuery(api.financialAudit.listPendingManualJournals, { orgId });
-  useEffect(() => {
-    if (drafts) onSeen(drafts);
-  }, [drafts, onSeen]);
 
   if (drafts === undefined) return <Reading label={t("Loading")} />;
   if (drafts.length === 0) return <p className="px-1 text-muted-foreground">{t("ManNoDrafts")}</p>;
@@ -93,7 +84,7 @@ function DraftCard({ draft, names, me, main, onAsk }: Readonly<{
         <button
           type="button"
           data-testid="reject-draft-btn"
-          disabled={own}
+          disabled={own || me === undefined}
           onClick={() => onAsk("refuse", draft, names)}
           className={cn(outlineButton, "disabled:opacity-50")}
         >

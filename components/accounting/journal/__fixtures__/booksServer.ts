@@ -57,7 +57,7 @@ export const reversal = (more: Args = {}) => pendingReversal({ accountingDate: d
 export const pageOf = (results: unknown[], status: Status = "Exhausted") => ({ results, status, loadMore: server.loadMore });
 
 const roleOf = (name: string) => [...DEFAULT_ROLE_TEMPLATES.find((role) => role.name === name)!.permissions] as string[];
-export const ACCOUNTANT = [...roleOf("ACCOUNTANT"), "view:settings"];
+export const ACCOUNTANT = roleOf("ACCOUNTANT");
 
 export const server = {
   permissions: ACCOUNTANT,

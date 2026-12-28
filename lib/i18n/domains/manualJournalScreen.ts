@@ -77,7 +77,7 @@ const messages = defineBilingualMessages({
   ManualJournalBankOnDraft: ["Bank", "البنك"],
 
   PendingManualJournalReversals: ["Entries to reverse", "قيود مطلوب إرجاعها"],
-  NoPendingManualJournalReversals: ["No one has asked to reverse an entry.", "ما حدا طالب إرجاع قيد."],
+  NoPendingManualJournalReversals: ["None is waiting among the newest {n} requests.", "ما في طلب ناطر بين آخر {n} طلب."],
   ManualJournalReversalDate: ["The reversal's date", "تاريخ الإرجاع"],
   ManualJournalReversalDateHint: [
     "The entry's own date or later, in a month that is still open.",

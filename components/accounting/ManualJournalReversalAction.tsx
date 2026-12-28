@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useOrg } from "@/components/providers/OrgProvider";
@@ -14,6 +14,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { BooksWindow, useSameKey, useSend } from "./journal/BooksWindow";
 import { Labelled, Refusal, field, quietAction } from "./journal/bits";
+import { ReadNow, useReport, type Now } from "./journal/ReadNow";
 
 const REASON_MAX = 500;
 
@@ -26,9 +27,21 @@ export interface ReversibleJournalEntry {
   journalNumber: string;
 }
 
+type EntryState = Pick<ReversibleJournalEntry, "category" | "status">;
+
 /** A posted manual journal, which is the only kind a person may ask to reverse here. */
-export const isPostedManual = (entry: Pick<ReversibleJournalEntry, "category" | "status">) =>
-  entry.category === "MANUAL" && entry.status === "POSTED";
+export const isPostedManual = (entry: EntryState) => entry.category === "MANUAL" && entry.status === "POSTED";
+
+/** The same entry as it is now. */
+function EntryNow({ orgId, id, onRead }: Readonly<{
+  orgId: Id<"organizations">;
+  id: Id<"journalEntries">;
+  onRead: (now: Now<EntryState>) => void;
+}>) {
+  const read = useQuery(api.accountingLedger.getJournalEntry, { orgId, journalEntryId: id });
+  useReport(read && read.entry, onRead);
+  return null;
+}
 
 /**
  * "Request reversal" for a posted manual journal, shown where its entry is opened in the journal (SCRUM-1057 D4/D8).
@@ -63,11 +76,9 @@ export function ManualJournalReversalAction({ entry, onAsk }: Readonly<{
  * entries' page. The server proves everything (journal is a posted manual journal, period, statement match, one request
  * at a time).
  */
-export function ManualReversalWindow({ entry, latest, onClose }: Readonly<{
+export function ManualReversalWindow({ entry, onClose }: Readonly<{
   /** The entry as it was when the window opened. */
   entry: ReversibleJournalEntry;
-  /** The entry as the server last sent it. */
-  latest: () => Pick<ReversibleJournalEntry, "category" | "status"> | undefined;
   onClose: () => void;
 }>) {
   const { activeOrgId } = useOrg();
@@ -75,6 +86,7 @@ export function ManualReversalWindow({ entry, latest, onClose }: Readonly<{
   const requestReversal = useMutation(api.manualJournalReversal.requestManualJournalReversal);
   const { busy, refusal, setRefusal, send } = useSend();
   const keyFor = useSameKey();
+  const [now, setNow] = useState<Now<EntryState>>();
 
   const [date, setDate] = useState("");
   const [reason, setReason] = useState("");
@@ -88,8 +100,7 @@ export function ManualReversalWindow({ entry, latest, onClose }: Readonly<{
     if (!text || text.length > REASON_MAX) next.reason = t("ManualJournalReversalReasonRequired");
     setErrors(next);
     if (next.date || next.reason) return;
-    const now = latest() ?? entry;
-    if (!isPostedManual(now)) return setRefusal(t("JourAskMoved"));
+    if (!now || !isPostedManual(now)) return setRefusal(t("JourAskMoved"));
     const reversalDate = dateInputToUtcMs(date);
     void send(
       () =>
@@ -140,9 +151,12 @@ export function ManualReversalWindow({ entry, latest, onClose }: Readonly<{
           />
         )}
       </Labelled>
+      {activeOrgId && (
+        <ReadNow><EntryNow orgId={activeOrgId} id={entry._id as Id<"journalEntries">} onRead={setNow} /></ReadNow>
+      )}
       <Refusal>{refusal}</Refusal>
       <div className="flex flex-wrap gap-2.5">
-        <button type="button" data-testid="submit-reversal-request-btn" disabled={busy} className={cn(mainButton, "disabled:opacity-60")} onClick={submit}>
+        <button type="button" data-testid="submit-reversal-request-btn" disabled={busy || now === undefined} className={cn(mainButton, "disabled:opacity-60")} onClick={submit}>
           {t("ManualJournalSubmitReversalRequest")}
         </button>
         <button type="button" disabled={busy} className={outlineButton} onClick={onClose}>

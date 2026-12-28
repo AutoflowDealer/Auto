@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
@@ -15,7 +15,6 @@ import { Reading } from "../journal/Reading";
 import { ManualJournalCreateDialog } from "../ManualJournalCreateDialog";
 import { ApproveDraft, ApproveReversal, LeaveEntry, RefuseDraft, type Deciding } from "./Decide";
 import { Drafts } from "./Drafts";
-import type { Draft, Reversal } from "./entry";
 import { Reversals } from "./Reversals";
 import { Waiting } from "./Waiting";
 
@@ -65,10 +64,6 @@ function Lists({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { t } = useLanguage();
   // The window is held here, over the lists that may reload: that must not throw away what was typed in it.
   const [deciding, setDeciding] = useState<Deciding | null>(null);
-  const drafts = useRef<Draft[]>([]);
-  const requests = useRef<Reversal[]>([]);
-  const seenDrafts = useCallback((read: Draft[]) => void (drafts.current = read), []);
-  const seenRequests = useCallback((read: Reversal[]) => void (requests.current = read), []);
   return (
     // Marked around what was read: the role audit must not accept the title as the page.
     <div data-accounting-page="manual" className="space-y-9">
@@ -78,42 +73,30 @@ function Lists({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
       <section aria-labelledby="manual-drafts" className="space-y-3">
         <h2 id="manual-drafts" className={heading}>{t("ManDrafts")}</h2>
         <LoadBoundary failed={t("ManDraftsUnread")}>
-          <Drafts orgId={orgId} onSeen={seenDrafts} onAsk={(decision, draft, names) => setDeciding({ decision, draft, names })} />
+          <Drafts orgId={orgId} onAsk={(decision, draft, names) => setDeciding({ decision, draft, names })} />
         </LoadBoundary>
       </section>
       <section aria-labelledby="manual-reversals" data-testid="manual-journal-reversals-section" className="space-y-3">
         <h2 id="manual-reversals" className={heading}>{t("PendingManualJournalReversals")}</h2>
         <LoadBoundary failed={t("ManReversalsUnread")}>
-          <Reversals orgId={orgId} onSeen={seenRequests} onAsk={(decision, request) => setDeciding({ decision, request })} />
+          <Reversals orgId={orgId} onAsk={(decision, request) => setDeciding({ decision, request })} />
         </LoadBoundary>
       </section>
       <Link prefetch={false} href={accountingHref(orgId, "journal")} className={quietAction}>{t("ManJournalLink")}</Link>
-      {deciding && (
-        <DecisionWindow
-          orgId={orgId}
-          deciding={deciding}
-          draftNow={(id) => drafts.current.find((draft) => draft._id === id)}
-          requestNow={(id) => requests.current.find((request) => request.requestId === id)}
-          onClose={() => setDeciding(null)}
-        />
-      )}
+      {deciding && <DecisionWindow orgId={orgId} deciding={deciding} onClose={() => setDeciding(null)} />}
     </div>
   );
 }
 
-function DecisionWindow({ orgId, deciding, draftNow, requestNow, onClose }: Readonly<{
+function DecisionWindow({ orgId, deciding, onClose }: Readonly<{
   orgId: Id<"organizations">;
   deciding: Deciding;
-  draftNow: (id: Draft["_id"]) => Draft | undefined;
-  requestNow: (id: Reversal["requestId"]) => Reversal | undefined;
   onClose: () => void;
 }>) {
-  if (deciding.decision === "approve" || deciding.decision === "refuse") {
-    const { draft, names } = deciding;
+  if ("draft" in deciding) {
     const Decide = deciding.decision === "approve" ? ApproveDraft : RefuseDraft;
-    return <Decide orgId={orgId} draft={draft} names={names} latest={() => draftNow(draft._id)} onClose={onClose} />;
+    return <Decide orgId={orgId} draft={deciding.draft} names={deciding.names} onClose={onClose} />;
   }
-  const { request } = deciding;
   const Decide = deciding.decision === "reverse" ? ApproveReversal : LeaveEntry;
-  return <Decide orgId={orgId} request={request} latest={() => requestNow(request.requestId)} onClose={onClose} />;
+  return <Decide orgId={orgId} request={deciding.request} onClose={onClose} />;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation } from "convex/react";
@@ -35,13 +35,40 @@ function emptyLine() {
 export function ManualJournalCreateDialog({ orgId, onClose }: Readonly<{ orgId: Id<"organizations">; onClose: () => void }>) {
   const { t } = useLanguage();
   const sending = useSend();
+  const typed = useTypedEntry();
   return (
     <BooksWindow wide title={t("ManWrite")} note={t("ManWriteNote")} busy={sending.busy} onClose={onClose}>
       <LoadBoundary failed={t("ManWriteUnread")}>
-        <EntryForm orgId={orgId} sending={sending} onClose={onClose} />
+        <EntryForm orgId={orgId} sending={sending} typed={typed} onClose={onClose} />
       </LoadBoundary>
     </BooksWindow>
   );
+}
+
+/**
+ * What the person has typed, the currency it was typed in and the key it is sent with. The window holds them, over the
+ * reads of the accounts and the banks: when one of those fails, the form goes until it is read again, and these stay.
+ */
+function useTypedEntry() {
+  const { t } = useLanguage();
+  const schema = useMemo(
+    () =>
+      createManualJournalSchema({
+        accountRequired: t("ManualJournalAccountRequired"),
+        amountPositive: t("ManualJournalAmountPositive"),
+        memoRequired: t("ManualJournalMemoRequired"),
+        dateRequired: t("ManualJournalDateRequired"),
+        minLines: t("ManWriteTwoLines"),
+      }),
+    [t]
+  );
+  const form = useForm<ManualJournalFormValues, unknown, ManualJournalFormValues>({
+    resolver: zodResolver(schema) as never,
+    // No pre-filled accounting date (D8): the user chooses the date the entry belongs to.
+    defaultValues: { memo: "", accountingDate: "", lines: [emptyLine(), emptyLine()] },
+  });
+  const [currency, keepCurrency] = useState<string | null>(null);
+  return { form, sameKey: useSameKey(), currency, keepCurrency };
 }
 
 /**
@@ -54,28 +81,17 @@ export function ManualJournalCreateDialog({ orgId, onClose }: Readonly<{ orgId: 
  *    refuse is refused here first (manualJournalCurrency.ts, pinned to the server by a parity test).
  * Arrow-key and typeahead behaviour of the pickers is the shared SearchableSelect combobox (WAI-ARIA combobox + listbox).
  */
-function EntryForm({ orgId, sending, onClose }: Readonly<{
+function EntryForm({ orgId, sending, typed, onClose }: Readonly<{
   orgId: Id<"organizations">;
   sending: ReturnType<typeof useSend>;
+  typed: ReturnType<typeof useTypedEntry>;
   onClose: () => void;
 }>) {
   const { t, locale } = useLanguage();
   const lookups = useManualJournalLookups(orgId);
   const createDraft = useMutation(api.financialAudit.createManualJournal);
-  const sameKey = useSameKey();
+  const { form, sameKey } = typed;
   const { busy, refusal, setRefusal, send } = sending;
-
-  const schema = useMemo(
-    () =>
-      createManualJournalSchema({
-        accountRequired: t("ManualJournalAccountRequired"),
-        amountPositive: t("ManualJournalAmountPositive"),
-        memoRequired: t("ManualJournalMemoRequired"),
-        dateRequired: t("ManualJournalDateRequired"),
-        minLines: t("ManWriteTwoLines"),
-      }),
-    [t]
-  );
 
   const accountsById = new Map(lookups.accounts.map((a) => [a._id as string, a]));
   const banksById = new Map(lookups.banks.map((b) => [b._id as string, b]));
@@ -93,11 +109,6 @@ function EntryForm({ orgId, sending, onClose }: Readonly<{
       .map((b) => ({ value: b._id as string, label: b.name, subLabel: [b.bankName, b.currency].filter(Boolean).join(" · ") })),
   };
 
-  const form = useForm<ManualJournalFormValues, unknown, ManualJournalFormValues>({
-    resolver: zodResolver(schema) as never,
-    // No pre-filled accounting date (D8): the user chooses the date the entry belongs to.
-    defaultValues: { memo: "", accountingDate: "", lines: [emptyLine(), emptyLine()] },
-  });
   const { fields, append, remove } = useFieldArray({ control: form.control, name: "lines" });
   const watchLines = form.watch("lines") ?? [];
 
@@ -114,7 +125,7 @@ function EntryForm({ orgId, sending, onClose }: Readonly<{
   });
   // The amounts keep the currency they were entered in (manualJournalCurrencyDrift.tsx).
   const journalCurrency = displayedJournalCurrency(resolution);
-  const drift = useEnteredCurrency({ lines: watchLines, displayed: journalCurrency });
+  const drift = useEnteredCurrency({ lines: watchLines, displayed: journalCurrency, kept: typed.currency, onKept: typed.keepCurrency });
   const scale = resolution.ok ? resolution.scale : 0;
   const errorKey = journalCurrencyErrorKey(resolution, lookups.orgCurrencyLoading || lookups.permissionsLoading);
 

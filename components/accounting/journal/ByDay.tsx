@@ -9,7 +9,10 @@ import { wholeDay } from "./bits";
 
 const DAY_MS = 86_400_000;
 
-/** Rows under the day they belong to. The books keep their days in UTC, and the rows come sorted by it. */
+/**
+ * Rows under the day they belong to, each day once, the newest first. The books keep their days in UTC.
+ * The entries of a period come in the order they were written, so a backdated one can stand far from its own day.
+ */
 export function ByDay<Row>({ rows, at, children }: Readonly<{
   rows: readonly Row[];
   at: (row: Row) => number;
@@ -17,16 +20,14 @@ export function ByDay<Row>({ rows, at, children }: Readonly<{
   children: (row: Row) => ReactElement;
 }>) {
   const { locale } = useLanguage();
-  const days: { day: number; rows: Row[] }[] = [];
+  const days = new Map<number, Row[]>();
   for (const row of rows) {
     const day = Math.floor(at(row) / DAY_MS);
-    const last = days.at(-1);
-    if (last?.day === day) last.rows.push(row);
-    else days.push({ day, rows: [row] });
+    days.set(day, [...(days.get(day) ?? []), row]);
   }
   return (
     <>
-      {days.map(({ day, rows: ofDay }) => (
+      {[...days].sort(([one], [other]) => other - one).map(([day, ofDay]) => (
         <section key={day}>
           <h2 className="mb-1.5 px-1 font-bold text-muted-foreground">{wholeDay(locale, day * DAY_MS)}</h2>
           <ClosedRows>{ofDay.map((row) => children(row))}</ClosedRows>
