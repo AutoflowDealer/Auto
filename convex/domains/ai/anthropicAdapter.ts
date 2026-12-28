@@ -192,3 +192,8 @@ export async function testAnthropicConnection(args: { apiKey: string }): Promise
 export async function extractAssistantFields(request: DraftProviderRequest, schema: Record<string, unknown>) {
   return await callStructured(request, schema, { ...DRAFT_CALL, maxRetries: 0, maxTokens: 2048 });
 }
+
+/** Same single, low-effort Claude call as the other short classifiers. */
+export async function classifyAssistantQuestion(request: DraftProviderRequest, schema: Record<string, unknown>) {
+  return await callStructured(request, schema, LEAD_READING_CALL);
+}
