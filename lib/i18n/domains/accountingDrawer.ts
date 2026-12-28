@@ -21,6 +21,9 @@ const accountingDrawerMessages = defineBilingualMessages({
   BoxOpenIt: ["Open the [cash box] for today.", "افتح [الصندوق] لليوم."],
   BoxOpenItNote: ["Count what is in it now, then write the amount.", "عدّ اللي فيه هلأ، وبعدها اكتب المبلغ."],
   BoxNotOpen: ["The cash box [is not open] yet.", "الصندوق [لسا ما انفتح]."],
+  BoxNoneOpen: ["No cash box [is open].", "ما في صندوق [مفتوح]."],
+  BoxNoneListed: ["Every box in [the latest {n}] is approved.", "كل الصناديق [بآخر {n}] انوافق عليها."],
+  BoxNoneListedNote: ["An older one may still be open.", "ممكن يكون في أقدم منها لسا مفتوح."],
   BoxCountIt: ["Count [the cash in the box].", "عدّ [الكاش اللي بالصندوق]."],
   BoxCountItNote: [
     "Count first. Then we tell you what it should be. Someone else approves the count.",
@@ -44,8 +47,8 @@ const accountingDrawerMessages = defineBilingualMessages({
   BoxDoneRight: ["The cash [was correct].", "الكاش [طلع مزبوط]."],
   BoxDoneShort: ["The box was [{amount} short], and it was approved.", "الصندوق [نقص {amount}]، والفرق انوافق عليه."],
   BoxDoneOver: ["The box was [{amount} over], and it was approved.", "الصندوق [زاد {amount}]، والفرق انوافق عليه."],
-  BoxCountedOn: ["Counted on {day}.", "انعدّ يوم {day}."],
-  BoxOpenedOn: ["Opened on {day}.", "انفتح يوم {day}."],
+  BoxCountedOn: ["Counted on {when}.", "انعدّ يوم {when}."],
+  BoxOpenedOn: ["Opened on {when}.", "انفتح يوم {when}."],
   BoxWhen: ["{day} at {time}", "{day} الساعة {time}"],
   BoxAt: ["At {time}", "الساعة {time}"],
 
@@ -76,7 +79,6 @@ const accountingDrawerMessages = defineBilingualMessages({
   BoxOpenedAt: ["Opened", "انفتح"],
 
   // The movements
-  BoxMoves: ["Cash in and out", "الكاش اللي دخل وطلع"],
   BoxMovesReading: ["Reading the movements", "عم نقرأ الحركات"],
   BoxMovesUnread: ["We could not read the movements.", "ما قدرنا نقرأ الحركات."],
   BoxMovesNone: ["No cash went in or out.", "ما دخل ولا طلع كاش."],
@@ -94,8 +96,8 @@ const accountingDrawerMessages = defineBilingualMessages({
   BoxStateClosed: ["Waiting for approval", "ناطر الموافقة"],
   BoxStateApproved: ["Approved", "انوافق عليه"],
   BoxBranch: ["A branch box", "صندوق فرع"],
-  BoxEarlier: ["Earlier days", "الأيام اللي قبل"],
-  BoxEarlierNone: ["No box has been counted and approved yet.", "ما في صندوق انعدّ وانوافق عليه لسا."],
+  BoxEarlier: ["Earlier counts", "مرات العدّ اللي قبل"],
+  BoxEarlierNone: ["No earlier count has been approved.", "ما في عدّ قبله انوافق عليه."],
   BoxEarlierLast: ["Only the latest {n} boxes are listed.", "مبيّن آخر {n} صندوق بس."],
   BoxSeeMoves: ["What went in and out", "شو دخل وشو طلع"],
 
@@ -106,6 +108,10 @@ const accountingDrawerMessages = defineBilingualMessages({
   BoxOpenTitle: ["How much is in the box now?", "كم في الصندوق هلأ؟"],
   BoxOpenAmount: ["The cash in it now", "الكاش اللي فيه هلأ"],
   BoxOpenHint: ["Count it before you open it. If it is empty, write zero.", "عدّه قبل ما تفتحه. إذا فاضي، اكتب صفر."],
+  BoxNoCurrency: [
+    "We cannot read the dealership's currency from your account, so the first box cannot be opened from it. Someone who can see the settings can open it.",
+    "حسابك ما بيقدر يقرأ عملة المعرض، فما بينفتح منه أول صندوق. خلّي حدا بيشوف الإعدادات يفتحه.",
+  ],
   BoxOpenReview: ["The box opens with {amount}.", "الصندوق بينفتح على {amount}."],
   BoxOpenDo: ["Open it", "افتحه"],
   BoxStartTitle: ["Start counting the box?", "تبلّش عدّ الصندوق؟"],

@@ -1,8 +1,13 @@
 /** What the page of the cash box count says, worked out from what was read. Nothing here asks or draws. */
 import type { Minor } from "../page/minorMoney";
-import { todayKey, type Said, type Today } from "../page/said";
+import { dayText, todayKey, type Said, type Today } from "../page/said";
 import { interpolate } from "@/lib/i18n/interpolate";
 import type { Movement, Session } from "./useDrawerReads";
+
+/** The server sends the latest boxes only, up to this many. */
+export const MOST_LISTED = 200;
+/** Whether every box was sent. When not, an older one may still be unfinished. */
+export const isWholeList = (sessions: readonly unknown[]) => sessions.length < MOST_LISTED;
 
 /** The box in use has no branch: this page opens no other kind. */
 const inUse = ({ status }: Session) => status === "OPEN" || status === "COUNTING";
@@ -17,9 +22,9 @@ export function followed(sessions: readonly Session[]): Session | null {
 /** Whether a box can be opened: the server keeps one in use for each branch, and this page's box has no branch. */
 export const canOpen = (sessions: readonly Session[]) => !sessions.some((session) => inUse(session) && !session.branchId);
 
-/** The box counted and approved today, when nothing is left to finish. */
-export function finishedToday(sessions: readonly Session[], today: Today): Session | null {
-  if (sessions.some(({ status }) => status !== "APPROVED")) return null;
+/** The box counted and approved today, when nothing is left to finish. `today` is null when it is not known which day it is. */
+export function finishedToday(sessions: readonly Session[], today: Today | null): Session | null {
+  if (!today || !isWholeList(sessions) || sessions.some(({ status }) => status !== "APPROVED")) return null;
   const day = todayKey(today);
   return sessions.find(({ closedAt }) => closedAt !== undefined && todayKey({ ...today, asOf: closedAt }) === day) ?? null;
 }
@@ -34,9 +39,13 @@ export function stepOf(session: Session | null, finished: boolean): Step | null 
 
 /** The day of a moment in the dealership's time zone, as calendar days are kept. */
 export const dayOf = ({ today }: Said, at: number) => todayKey({ ...today, asOf: at });
-/** A moment, said as a day and an hour. */
+/** The hour of a moment there. */
 export const hour = ({ locale, today }: Said, at: number) =>
   `\u2068${new Intl.DateTimeFormat(locale === "ar" ? "ar-JO-u-nu-latn" : "en-GB", { hour: "numeric", minute: "2-digit", hour12: locale === "ar", timeZone: today.timeZone }).format(at)}\u2069`;
+
+/** A moment as its day and its hour, which holds whichever day it is now. */
+export const moment = (said: Said, at: number) =>
+  interpolate(said.t("BoxWhen"), { day: dayText(said, dayOf(said, at)), time: hour(said, at) });
 
 const ADDS: ReadonlySet<Movement["type"]> = new Set(["SALE", "HANDOVER"]);
 export const goesIn = ({ type }: Movement) => ADDS.has(type);

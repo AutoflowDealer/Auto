@@ -13,7 +13,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import {
-  ACCOUNTANT, APPROVER, askedFor, at, BOXES, countedBox, LOOKS_ONLY, move, MOVES, NOW, server, session, usualDay,
+  ACCOUNTANT, APPROVER, at, BOXES, countedBox, LOOKS_ONLY, NOW, server, session, usualDay,
 } from "../cash/__fixtures__/cashServer";
 import { headline, openPart, openRow, page, panel, words } from "../cash/__fixtures__/openCash";
 
@@ -53,16 +53,13 @@ describe("the box in use", () => {
 
   test("open: it is counted, and what it should hold is not said before the count", async () => {
     server.answers[BOXES] = [session()];
-    server.answers[MOVES] = [move("HANDOVER", 300_000), move("SALE", 348_000), move("PAYOUT", 29_000, { notes: "Coffee" })];
     await openPart("drawer");
     expect(headline("drawer-status")).toBe("Count the cash in the box.");
     expect(step()).toBe("CountNow");
     expect(filled()).toEqual(["Start counting"]);
     expect(buttons(top())).toEqual(["Start counting", "Add or take cash"]);
-    expect(figures()).toMatch(/^Opened with ?200 JOD ?At 9:00 ?Came in ?648 JOD ?Went out ?29 JOD$/);
+    expect(figures()).toMatch(/^Opened with ?200 JOD ?At 9:00$/);
     expect(words(page())).not.toMatch(/Expected|819/);
-    expect(words(page())).toMatch(/Cash paid out ?24 December at 10:00 · Coffee/);
-    expect(askedFor(MOVES)[0]).toEqual({ orgId: "org-a", sessionId: "box-1" });
   });
 
   test("being counted: the amount is written, and no cash moves", async () => {
@@ -79,7 +76,7 @@ describe("the box in use", () => {
       countedBox({ _id: "old", openedAt: at(9) - DAY, closedAt: at(11) - DAY } as never),
     ];
     await openPart("drawer");
-    expect(words(top())).toContain("Opened on 24 December.");
+    expect(words(top())).toContain("Opened on 24 December at 9:00.");
     expect(figures()).toContain("At 9:00");
     const others = screen.getByRole("region", { name: "Other boxes not finished" });
     expect(words(others)).toMatch(/24 December ?A branch box.*23 December.*Waiting for approval/);
@@ -125,7 +122,7 @@ describe("a counted box", () => {
     server.permissions = APPROVER;
     server.answers[BOXES] = [countedBox(), countedBox({ _id: "old", closedAt: at(11) - 3 * DAY, openedAt: at(9) - 3 * DAY } as never)];
     await openPart("drawer");
-    expect(words(top())).toContain("Counted on 21 December.");
+    expect(words(top())).toContain("Counted on 21 December at 11:00.");
     expect(buttons(openRow("24 December"))).toEqual(["Approve the difference"]);
   });
 });
@@ -162,15 +159,6 @@ describe("what could not be read", () => {
     await openPart("drawer");
     expect(headline("drawer-status")).toBe("We could not check the cash box.");
     expect(buttons()).toEqual(["Try again"]);
-  });
-  test("movements that failed are not zero", async () => {
-    server.answers[BOXES] = [session()];
-    server.answers[MOVES] = new Error("down");
-    const view = await openPart("drawer");
-    expect(figures()).toMatch(/Came in ?Could not check ?Went out ?Could not check/);
-    expect(words(page())).toContain("We could not read the movements.");
-    view.changed(() => { server.answers[MOVES] = undefined; });
-    expect(words(page())).not.toMatch(/\b0(\.0+)? JOD|No cash went/);
   });
 });
 

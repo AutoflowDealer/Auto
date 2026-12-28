@@ -46,6 +46,16 @@ The server decides every action again. The page only leaves out buttons that can
 - **`HANDOVER` adds cash to the drawer** on the server. The window says "cash handed in", and its summary says it adds.
 - **One step, not two**: as soon as the amount is valid, the window says in one sentence what will be recorded, above
   the one button that records it. A second screen would repeat the same sentence.
+- **The box and the banks are read at one time.** `listBookBalances` reads at the server's present time, so `liquidity`
+  is asked without a time of the page's own. With two times, cash paid into the bank would stand in both places.
+- **A bank keeps its row and its controls when its balance does not come.** The rows come from the balances and from
+  the bank records together, and a balance that is missing is said in words.
+- **The server sends the latest 200 boxes.** When 200 came, an older one may still be open. The page then says neither
+  "done for today" nor that no box is open.
+- **Movements are asked for after a press**, as before, because the server sends all of a box's movements at once.
+- **`view:settings` is not part of the accountant's role**, and the server then answers `null` for the settings. The page
+  does not take that for a known time zone or currency: it says no "today", takes the currency of a new box from the
+  newest box, and with no box either it sends nothing and says why. A new bank's currency is then left to be typed.
 - **Matching gets an address of its own**, `/accounting/match`, reached from the cash page. In this change it holds the
   screen that was there. Its redesign is the next change, so that each stays small enough to review.
 
@@ -72,6 +82,9 @@ The list of every old control is kept with the change: bank screen and drawer. I
 4. The person who counted is offered the approval: `DrawerPage.test.tsx`, "whoever counted is told someone else approves".
 5. A window acts on a state that has moved: `DrawerWindows.test.tsx`, "a drawer counted by someone else meanwhile is
    sent nothing"; `CashWindows.test.tsx`, "a transfer undone meanwhile is sent nothing".
+
+The reads that the first review found wrong (two times, missing rows, a capped list, an unknown zone or currency) are in
+`CashPageReads.test.tsx` and `DrawerPageReads.test.tsx`.
 
 ## Sources
 

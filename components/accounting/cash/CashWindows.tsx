@@ -10,13 +10,13 @@ import { toast } from "@/components/ui/sonner";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useCommandIdentity, type CommandIdentity } from "@/hooks/useCommandIdentity";
-import { useCurrency } from "@/hooks/useCurrency";
 import { dateInputToUtcMs, economicDateInputToMs, economicTodayDateInput, msToDateInput, todayDateInput } from "@/lib/dateInput";
 import { getLocalizedErrorMessage } from "@/lib/errors";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { DateField, Refusal } from "../page/DateField";
 import { minorMoney } from "../page/minorMoney";
 import { dayText, type Said } from "../page/said";
+import { useDealership } from "../page/useDealership";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
 import { offerMoney } from "./Openings";
 import type { BankName } from "./Places";
@@ -66,10 +66,11 @@ function statementMinor(typed: string, currency: string): number | null {
 
 function AddBank({ orgId, said: { t }, form, onForm, onClose }: Omit<Shared, "reads"> & Readonly<{ form: Bank; onForm: (form: Bank) => void }>) {
   const create = useMutation(api.bankAccounts.create);
-  const { code } = useCurrency();
+  // Empty for someone who cannot read the settings: the currency is then theirs to write, never guessed.
+  const own = useDealership().currency ?? "";
   const [tried, setTried] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  const currency = (form.currency ?? code).trim().toUpperCase();
+  const currency = (form.currency ?? own).trim().toUpperCase();
   const minor = statementMinor(form.balance, currency);
   const day = dateInputToUtcMs(form.day);
   const goodCurrency = /^[A-Z]{3}$/.test(currency);
@@ -116,7 +117,7 @@ function AddBank({ orgId, said: { t }, form, onForm, onClose }: Omit<Shared, "re
       <TextField
         label={t("CashPageCurrency")}
         error={tried && !goodCurrency ? t("CashPageNeedCurrency") : undefined}
-        value={form.currency ?? code}
+        value={form.currency ?? own}
         onChange={(typed) => change({ currency: typed.toUpperCase().slice(0, 3) })}
       />
       <DateField

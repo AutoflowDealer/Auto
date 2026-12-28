@@ -1,8 +1,10 @@
 /** What the page of cash and banks says, worked out from what was read. Nothing here asks or draws. */
 import { interpolate } from "@/lib/i18n/interpolate";
 import { formatExactMinorAmount } from "@/lib/moneyDisplay";
+import type { Id } from "@/convex/_generated/dataModel";
+import { isWholeList } from "../drawer/drawerView";
 import { listed, minorMoney, type Minor } from "../page/minorMoney";
-import { todayKey, type Said } from "../page/said";
+import { todayKey, type Said, type Today } from "../page/said";
 import type { Account, BookBalance, CashReads } from "./useCashReads";
 
 /** One place money is in. `amount` is null when its balance could not be checked, "hidden" when the server keeps it. */
@@ -10,15 +12,14 @@ export type Place = Readonly<{
   key: string;
   name: string;
   amount: Minor | null | "hidden";
-  /** The box has none. A bank keeps its balance's own words, and its record when that was read. */
-  bank?: Readonly<{ book: BookBalance; account: Account | undefined }>;
+  /** The box has none. A bank keeps its balance's own words, or null when none came, and its record when that was read. */
+  bank?: Readonly<{ id: Id<"bankAccounts">; book: BookBalance | null; account: Account | undefined }>;
 }>;
 
 export type Total = Readonly<{ key: string; small: string; amount: Minor }>;
 export type CashView =
   | { state: "loading" }
-  | { state: "failed" }
-  | { state: "empty"; places: readonly Place[] }
+  | { state: "failed" | "empty"; places: readonly Place[] }
   | Readonly<{
       state: "ready";
       /** A dictionary key and what fills it. */
@@ -53,18 +54,25 @@ function boxPlaces({ t }: Said, money: CashReads["money"]): Place[] {
   }));
 }
 
+/** Each bank with its balance, and each one whose record was read but whose balance did not come. */
 function bankPlaces({ t }: Said, { books, accounts }: CashReads): Place[] {
-  if (books.state !== "ready") return [{ key: "banks", name: t("CashPageBanks"), amount: null }];
-  const records = new Map(accounts.state === "ready" ? accounts.data.map((account) => [account._id, account]) : []);
-  return books.data.map((book) => ({
-    key: book.bankAccountId ?? "banks",
-    // The server names no bank when it could not read them at all.
+  const records = accounts.state === "ready" ? accounts.data : [];
+  // The server names no bank when it could not read them at all.
+  const rows = books.state === "ready" ? books.data.flatMap((book) => (book.bankAccountId ? [{ book, id: book.bankAccountId }] : [])) : [];
+  const places = rows.map(({ book, id }): Place => ({
+    key: id,
     name: book.name ?? t("CashPageBanks"),
     amount: book.balanceMinor === null || book.currency === null || !hasScale(book.currency)
       ? null
       : { minor: book.balanceMinor, currency: book.currency },
-    ...(book.bankAccountId ? { bank: { book, account: records.get(book.bankAccountId) } } : {}),
+    bank: { id, book, account: records.find(({ _id }) => _id === id) },
   }));
+  const without = records
+    .filter(({ _id }) => !rows.some(({ id }) => id === _id))
+    .map((account): Place => ({ key: account._id, name: account.name, amount: null, bank: { id: account._id, book: null, account } }));
+  const all = [...places, ...without];
+  const unnamed = books.state !== "ready" || books.data.length > rows.length;
+  return unnamed && without.length === 0 ? [...all, { key: "banks", name: t("CashPageBanks"), amount: null }] : all;
 }
 
 /** Whole minor units of one currency, added only to that currency. */
@@ -105,13 +113,16 @@ function whereMost(money: Liquidity, { currency, minor }: Minor): string {
 export function cashView(reads: CashReads, said: Said): CashView {
   const { books, money } = reads;
   if (books.state === "loading" || money.state === "loading") return { state: "loading" };
-  const places = [...boxPlaces(said, money), ...bankPlaces(said, reads)];
-  if (books.state === "ready" && books.data.length === 0) return { state: "empty", places };
-  if (!places.some(({ amount }) => isKnown(amount))) return { state: "failed" };
+  const banks = bankPlaces(said, reads);
+  const places = [...boxPlaces(said, money), ...banks];
+  if (banks.length === 0) return { state: "empty", places };
+  if (!places.some(({ amount }) => isKnown(amount))) return { state: "failed", places };
 
   const text = (amounts: readonly Minor[]) => listed(said.locale, amounts.map((amount) => minorMoney(said, amount)));
   const hidden = places.some(({ amount }) => amount === "hidden");
-  const without = [...new Set(places.filter(({ amount }) => amount === null).map(({ name }) => `\u2068${name}\u2069`))];
+  // Banks whose balances did not come at all are named together.
+  const nameOf = ({ name, bank }: Place) => (bank && !bank.book ? said.t("CashPageBanks") : name);
+  const without = [...new Set(places.filter(({ amount }) => amount === null).map((place) => `\u2068${nameOf(place)}\u2069`))];
   const names = listed(said.locale, without);
   const several = places.length > 1;
   const rowsOf = (amounts: readonly Minor[], small: string): Total[] =>
@@ -151,13 +162,17 @@ export function cashView(reads: CashReads, said: Said): CashView {
   };
 }
 
-/** What the count of the box says today, or null while it is not known which day it is or what was counted. */
-export function boxState({ boxes }: CashReads, today: Said["today"]): string | null {
+/** What the count of the box says, or null when nothing can be said. `today` is null when it is not known which day it is. */
+export function boxState({ boxes }: CashReads, today: Today | null): string | null {
   if (boxes.state === "loading" || boxes.state === "off") return null;
   if (boxes.state === "failed") return "CashPageUnsure";
-  if (boxes.data.some(({ status }) => status === "CLOSED")) return "CashPageBoxWaiting";
-  if (boxes.data.some(({ status }) => status === "COUNTING")) return "BoxStateCounting";
-  const day = todayKey(today);
-  const counted = boxes.data.some(({ closedAt }) => closedAt !== undefined && todayKey({ ...today, asOf: closedAt }) === day);
-  return counted ? "CashPageBoxToday" : "CashPageBoxNotToday";
+  const stands = (state: string) => boxes.data.some(({ status }) => status === state);
+  if (stands("CLOSED")) return "CashPageBoxWaiting";
+  if (stands("COUNTING")) return "BoxStateCounting";
+  if (today) {
+    const day = todayKey(today);
+    if (boxes.data.some(({ closedAt }) => closedAt !== undefined && todayKey({ ...today, asOf: closedAt }) === day)) return "CashPageBoxToday";
+    if (isWholeList(boxes.data)) return "CashPageBoxNotToday";
+  }
+  return stands("OPEN") ? "BoxStateOpen" : null;
 }

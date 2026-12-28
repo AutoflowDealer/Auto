@@ -8,12 +8,12 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import type { Id } from "@/convex/_generated/dataModel";
 import { usePermissions } from "@/hooks/use-permissions";
-import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { resolveOrgTimeZone } from "@/lib/orgBusinessDay";
 import { PERMISSIONS } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { BackToAccounting } from "../page/parts";
 import type { Said } from "../page/said";
+import { useDealership } from "../page/useDealership";
 import { useOpenWindow } from "../page/useOpenWindow";
 import { useAsOf } from "../useAsOf";
 import { CashNow } from "./CashNow";
@@ -47,13 +47,13 @@ function balancesOf({ books, money }: CashReads): TransferBalances {
 function Cash({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { t, locale } = useLanguage();
   const { hasPermission } = usePermissions();
-  const settings = useOrgSettings();
+  const dealership = useDealership();
   const manages = hasPermission(PERMISSIONS.MANAGE_FINANCE);
   const said: Said = {
     t,
     locale: locale === "ar" ? "ar" : "en",
-    currency: settings ? settings.currency || "JOD" : "",
-    today: { asOf: useAsOf(), timeZone: resolveOrgTimeZone(settings?.timezone) },
+    currency: dealership.currency ?? "",
+    today: { asOf: useAsOf(), timeZone: dealership.timeZone ?? resolveOrgTimeZone(undefined) },
   };
   const [pages, setPages] = useState<readonly string[]>([]);
   const { reads, askAgain } = useCashReads(orgId, { managesFinance: manages, cursor: pages.at(-1) });
@@ -84,7 +84,7 @@ function Cash({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
       {/* Around what was read, without the title: the role audit must not accept the title as the page. */}
       <div data-accounting-page="cash" className="space-y-7">
         <LateOpenings offers={offers} said={said} onRecord={(offer) => open({ kind: "late", offer })} onRetry={() => askAgain(["offers"])} />
-        <CashNow view={view} said={said} adds={manages} onRetry={() => askAgain(["books", "money"])}>
+        <CashNow view={view} said={said} adds={manages} onRetry={() => askAgain(["books", "money", "accounts"])}>
           {starts && (
             <button type="button" aria-haspopup="dialog" onClick={() => open({ kind: "add" })} className={main}>
               {t("CashPageAdd")}
@@ -102,12 +102,12 @@ function Cash({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
           )}
         </CashNow>
         {view.state === "loading" && <PlacesReading />}
-        {(view.state === "ready" || view.state === "empty") && (
+        {view.state !== "loading" && (
           <Places
             places={view.places}
             totals={view.state === "ready" ? view.totals : []}
-            // Which day it is comes with the settings: until they answer, no count can be said to be today's.
-            box={settings === undefined ? null : boxState(reads, said.today)}
+            // Which day it is comes with the time zone: without it, no count can be said to be today's.
+            box={dealership.reading ? null : boxState(reads, dealership.timeZone ? said.today : null)}
             orgId={orgId}
             said={said}
             accounts={accounts}
