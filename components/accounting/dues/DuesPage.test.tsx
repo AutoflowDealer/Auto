@@ -182,6 +182,16 @@ describe("the people", () => {
     expect(names()).toHaveLength(4);
   });
 
+  test.each([
+    ["احمد", "أحمد"], ["مـــحمّد", "محمد"], ["مُحَمَّد", "محمد"], ["محمد", "مُحَمَّد"], ["فاطمه", "فاطمة"], ["منى", "مني"],
+    ["jose", "José"], ["ZOE", "Zoe\u0308"], ["Müller", "Muller"],
+  ])("a name is found however its letters are written: %s finds %s", async (typed, name) => {
+    server.answers[TOTALS] = totals({ top: [...PEOPLE.slice(0, 3), person(name, 2_400)] });
+    await openPart();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: typed } });
+    expect(names()).toEqual([name]);
+  });
+
   test("more people than were read is said, with the way to the rest", async () => {
     server.answers[TOTALS] = totals({ customers: 63 });
     await openPart();
