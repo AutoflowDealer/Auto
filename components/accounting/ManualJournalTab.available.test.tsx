@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { dictionaries } from "@/lib/i18n/dictionaries";
-import { ManualJournalTab } from "./ManualJournalTab";
+import { ManualPage as ManualJournalTab } from "./manual/ManualPage";
 
 const state: { drafts: Array<Record<string, unknown>> } = { drafts: [] };
 

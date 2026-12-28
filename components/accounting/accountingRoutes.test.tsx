@@ -45,7 +45,7 @@ vi.mock("./CollectionsTab", () => ({ CollectionsTab: ({ tab }: { tab?: string })
 vi.mock("./ClaimsTab", () => ({ ClaimsTab: () => <p>claims</p> }));
 vi.mock("./BankAccountsTab", () => ({ BankAccountsTab: () => <p>banks</p> }));
 vi.mock("./journal/JournalPage", () => ({ JournalPage: () => <p>the journal page</p> }));
-vi.mock("./ManualJournalTab", () => ({ ManualJournalTab: () => <p>manual</p> }));
+vi.mock("./manual/ManualPage", () => ({ ManualPage: () => <p>the manual page</p> }));
 vi.mock("./AccountingSetupTab", () => ({ AccountingSetupTab: ({ view }: { view?: string }) => <p>setup {view}</p> }));
 vi.mock("./FinancialReportsTab", () => ({ FinancialReportsTab: () => <p>reports</p> }));
 vi.mock("./FixedAssetsTab", () => ({ FixedAssetsTab: () => <p>assets</p> }));
@@ -59,7 +59,6 @@ const PARTS = [
   ["drawer", "collections cashDrawer"],
   ["finance-dues", "claims"],
   ["cash", "banks"],
-  ["manual", "manual"],
   ["close", "setup close"],
   ["setup", "setup settings"],
   ["statements", "reports"],
@@ -68,7 +67,7 @@ const PARTS = [
   ["partners", "partners"],
 ] as const;
 /** Redesigned pages. Each has a frame, a way back, a title and the mark of its own: its own test checks them. */
-const OWN_PAGES = ["journal"] as const;
+const OWN_PAGES = ["journal", "manual"] as const;
 const ADDRESSES = [...OWN_PAGES, ...PARTS.map(([part]) => part)];
 
 const frontPage = (section?: string | string[]) =>

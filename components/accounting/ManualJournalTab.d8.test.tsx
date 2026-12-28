@@ -7,9 +7,9 @@
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { ManualJournalTab } from "./ManualJournalTab";
+import { ManualPage as ManualJournalTab } from "./manual/ManualPage";
 import {
-  ACCOUNTS, BANKS, ar, en, installPointerStubs, openCreateDialog, pendingDraft, pendingReversal,
+  ACCOUNTS, BANKS, ar, decide, en, installPointerStubs, openCreateDialog, pendingDraft, pendingReversal,
   pickOption, setAmount, setDate, setMemo, setSideCredit, submitCreate,
 } from "./__fixtures__/manualJournalScreenKit";
 
@@ -258,8 +258,13 @@ describe("D8 reversals awaiting approval", () => {
     const approve = screen.getByTestId("approve-reversal-btn") as HTMLButtonElement;
     expect(approve.disabled).toBe(false);
     fireEvent.click(approve);
+    expect(calls("manualJournalReversal:approveManualJournalReversal")).toHaveLength(0);
+    decide();
     await waitFor(() => expect(mutation("manualJournalReversal:approveManualJournalReversal")).toHaveBeenCalledWith({ orgId: "org_123", requestId: "req_1" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     fireEvent.click(screen.getByTestId("dismiss-reversal-btn"));
+    expect(calls("manualJournalReversal:dismissManualJournalReversal")).toHaveLength(0);
+    decide();
     await waitFor(() => expect(mutation("manualJournalReversal:dismissManualJournalReversal")).toHaveBeenCalledWith({ orgId: "org_123", requestId: "req_1" }));
   });
 

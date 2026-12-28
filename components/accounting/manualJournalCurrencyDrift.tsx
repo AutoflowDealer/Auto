@@ -1,8 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Button } from "@/components/ui/button";
+import { outlineButton } from "@/components/page-kit/styles";
 import { interpolate } from "@/lib/i18n/interpolate";
+import { quietAction } from "./journal/bits";
+
+const notice = "space-y-2 rounded-[18px] border-2 border-(--show-accent-text) p-4 font-semibold";
 
 interface DriftLine {
   amount?: unknown;
@@ -66,28 +69,26 @@ export function CurrencyDriftNotice(props: {
       <div
         role="alert"
         data-testid="manual-journal-currency-undetermined"
-        className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300"
+        className={notice}
       >
         <p>{interpolate(t("ManualJournalCurrencyUndetermined"), { currency: drift.entered })}</p>
-        <Button type="button" size="sm" variant="ghost" data-testid="manual-journal-currency-drift-clear" onClick={onClear}>
+        <button type="button" data-testid="manual-journal-currency-drift-clear" onClick={onClear} className={quietAction}>
           {t("ManualJournalCurrencyDriftClear")}
-        </Button>
+        </button>
       </div>
     );
   }
   return (
-    <div
-      role="alert"
-      data-testid="manual-journal-currency-drift"
-      className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300"
-    >
+    <div role="alert" data-testid="manual-journal-currency-drift" className={notice}>
       <p>{interpolate(t("ManualJournalCurrencyDrifted"), { from: drift.entered, to: displayed })}</p>
-      <Button type="button" size="sm" variant="outline" data-testid="manual-journal-currency-drift-confirm" onClick={drift.confirm}>
-        {interpolate(t("ManualJournalCurrencyDriftConfirm"), { currency: displayed })}
-      </Button>
-      <Button type="button" size="sm" variant="ghost" data-testid="manual-journal-currency-drift-clear" onClick={onClear}>
-        {t("ManualJournalCurrencyDriftClear")}
-      </Button>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <button type="button" data-testid="manual-journal-currency-drift-confirm" onClick={drift.confirm} className={outlineButton}>
+          {interpolate(t("ManualJournalCurrencyDriftConfirm"), { currency: displayed })}
+        </button>
+        <button type="button" data-testid="manual-journal-currency-drift-clear" onClick={onClear} className={quietAction}>
+          {t("ManualJournalCurrencyDriftClear")}
+        </button>
+      </div>
     </div>
   );
 }
