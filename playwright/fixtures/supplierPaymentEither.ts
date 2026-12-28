@@ -28,8 +28,9 @@ export async function paySupplierOpeningBalance(page: Page, language: Language, 
     .filter({ hasText: supplierName })
     .filter({ hasText: FROM_BEFORE[language] });
 
-  await expect(row.or(line)).toBeVisible();
-  // Asked only after the wait above: one of the two is on the page by now.
+  // An action's time limit, as for a direct press on the button: a slow page is not a failure. With neither, the error
+  // names both. Asked only after this wait: one of the two is on the page by then.
+  await row.or(line).waitFor({ state: "visible" });
   if (await line.isVisible()) {
     await line.locator("summary").click();
     await line.getByRole("button", { name: PAY[language], exact: true }).click();
