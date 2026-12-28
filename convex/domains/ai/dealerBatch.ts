@@ -9,7 +9,7 @@ import { resolveDealNumber } from "../../utils/dealNumber";
 import { activeEmployee, words } from "./assistantScope";
 import { dealershipToday } from "./expenseProposalRequest";
 import { isAiDraftEnabledForOrg } from "./settings";
-import { billDescription, clauses, isSpokenExpense, parseItem, spokenExpense, type Item } from "./dealerBatchInput";
+import { allowedInSpokenList, billDescription, clauses, parseItem, spokenExpense, type Item } from "./dealerBatchInput";
 
 type Org = Id<"organizations">;
 type Step = { line: string; facts: unknown; execute?: (key: string) => Promise<unknown> };
@@ -171,13 +171,13 @@ export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, a
   const today = await dealershipToday(ctx, orgId, row?.requestedAt ?? Date.now());
   const items: Item[] = [];
   const seen = new Set<string>();
-  // Preserve the original request for replay. Only expand words for cash or
-  // unpaid expense lists: named targets can contain another apparent operation.
+  // Preserve the original request for replay. Only explicit expense clauses
+  // expand. Check each other target for ambiguity before matching the list.
   const inputs = parts.map(spokenExpense);
   const spoken = inputs.some((part, index) => part !== parts[index]);
   for (const [i, part] of inputs.entries()) {
     const item = parseItem(part, currency, today);
-    if (!item || (spoken && !isSpokenExpense(part, item)))
+    if (!item || (spoken && !allowedInSpokenList(part, item)))
       return failed(ar, parts.length, i+1);
     // Without distinct bill references, a change in payment state or bank
     // alone cannot establish that two expenses are different purchases.

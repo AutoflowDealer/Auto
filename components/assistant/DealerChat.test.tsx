@@ -51,6 +51,17 @@ test("opens with a local greeting and keeps the page available beside the chat",
   expect(api.send).not.toHaveBeenCalled();
 });
 
+test("an Arabic greeting and quick replies never supply a financial amount", async () => {
+  vi.stubGlobal("localStorage", { getItem: () => "ar", setItem: vi.fn() });
+  mounted.rerender(<LanguageProvider key="arabic"><DealerChat orgId={"org1" as Id<"organizations">}
+    permissions={["create:expenses"]} voice={false} owner={false} onExpenseForm={api.openExpense} /></LanguageProvider>);
+  expect(screen.getByRole("log").textContent).toContain("المعرض");
+  expect(screen.getByRole("log").textContent).not.toMatch(/\p{Nd}/u);
+  type("مرحبا");
+  expect(screen.getByRole("log").textContent).not.toMatch(/\p{Nd}/u);
+  expect(api.send).not.toHaveBeenCalled();
+});
+
 test("a delayed reply does not take focus back from the dashboard", async () => {
   let finish!: () => void;
   api.send.mockImplementationOnce(() => new Promise(resolve => {

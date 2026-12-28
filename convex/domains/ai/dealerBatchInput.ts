@@ -65,7 +65,11 @@ function explicitExpensePrefix(part: string) {
   return action?.[1] ? action[0] : unpaid.exec(part)?.[0];
 }
 
-export function isSpokenExpense(part: string, item: Item): boolean {
+export function allowedInSpokenList(part: string, item: Item): boolean {
+  // No word conversion for deal numbers or receipts. Permit the existing
+  // numeric forms only where the target cannot absorb a second operation.
+  if (item.type === "info") return true;
+  if (item.type === "receipt") return item.method === "CASH" && /^\p{L}+(?: \d+)?$/u.test(item.title);
   if (!explicitExpensePrefix(part)) return false;
   return item.type === "pending" || (item.type === "paid" && item.method === "CASH");
 }

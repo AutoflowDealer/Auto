@@ -197,6 +197,24 @@ test("three reviewed items, one explicit confirmation, exact retry and repeat su
   expect((await expenses()).map(e => e.amount).sort((a,b) => a-b)).toEqual([10,20,35]);
   expect(net.anthropic).toHaveLength(0);
 });
+test("a spoken expense and a numeric cash receipt share one exact review and one result", async () => {
+  const { review, send, expenses, debt, t, net } = await setup();
+  const id = await debt();
+  const numeric = "paid 5 fuel cash then receive 25 for Installment 7 cash";
+  const { reply, confirm } = await review("paid five fuel cash then receive 25 for Installment 7 cash");
+  expect(reply.text).toContain("Installment 7");
+  expect(await send(numeric)).toEqual(reply);
+  expect(await expenses()).toHaveLength(0);
+  expect((await t.run(ctx => ctx.db.get(id)))?.outstandingAmount).toBe(100);
+  const receipt = await confirm();
+  expect(receipt.kind).toBe("done");
+  expect(await send(numeric)).toEqual(receipt);
+  expect(await confirm()).toEqual(receipt);
+  expect(await expenses()).toMatchObject([{ amount:5, status:"PAID" }]);
+  expect((await t.run(ctx => ctx.db.get(id)))?.outstandingAmount).toBe(75);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
 test("mixed cash movement posts one payment and one paid expense", async () => {
   const { review, expenses, debt, t, net } = await setup();
   const id = await debt();
@@ -259,14 +277,18 @@ test("a real numbered deal can be read beside an expense without selling it", as
   await open.confirm("confirm");
   const deal = await t.run(ctx => ctx.db.query("financeApplications").first());
   if (!deal?.dealNumber) throw Error("No deal number");
-  const { reply, confirm } = await review("معلومات بخصوص صفقة " + deal.dealNumber + " ثم مصروف معلق ٢٥ صيانة");
+  const query = "معلومات بخصوص صفقة " + deal.dealNumber;
+  const { reply, confirm } = await review(query + " ثم مصروف معلق ٢٥ صيانة");
+  const spoken = await review(query + " ثم مصروف معلق ٢٥ صيانة ثم دفعت خمسة بنزين كاش");
+  expect(spoken.reply.text).toContain("Cust Omer");
+  expect((await spoken.confirm("cancel")).kind).toBe("cancelled");
   expect(reply.text).toContain("Cust Omer");
   expect(reply.text).toContain("PENDING_DOCS");
   expect((await confirm()).kind).toBe("done");
   expect(await expenses()).toHaveLength(1);
   expect(await t.run(ctx => ctx.db.query("sales").take(1))).toHaveLength(0);
   expect(net.anthropic).toHaveLength(0);
-});
+}, 30000);
 
 test("repeating the original or equivalent wording returns the stored original receipt", async () => {
   const { send, review, expenses } = await setup();

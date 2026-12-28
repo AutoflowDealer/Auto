@@ -407,7 +407,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
   function greet(message: string) {
     if (!/^(?:hi|hello|hey|مرحبا|اهلا|هلا|السلام عليكم)[!.؟]?$/u.test(words(message))) return false;
     const intro = l("Hi! What would you like to do in AutoFlow? Try one of these.", "أهلاً! شو بدّك تعمل بأوتوفلو؟ جرّب واحد من هالطلبات.");
-    append(false, [intro, ...examples.filter(example => !/\d|١/u.test(example)).slice(0, 2)].join("\n"));
+    append(false, [intro, ...examples.filter(example => !/\p{Nd}/u.test(example)).slice(0, 2)].join("\n"));
     return true;
   }
   return { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, movePanel, surface, closePanel, busy, note, current, box, l, allowed, examples, recorder, listening, engine, recording, locked, record, submit };

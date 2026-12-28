@@ -84,14 +84,15 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
     (pending?.batch ? ["confirm all", "اعتمد الكل", "تأكيد الكل", "اعتمد الجميع"] : screen ? ["confirm", "اعتمد"] : ["confirm", "اعتمد", "تأكيد", "تاكيد"]).includes(text.trim().toLowerCase());
   const pressed = approving && (!text.trim() || confirming);
   const suggested = examples
-    .filter((ex) => !/[01١?؟]/u.test(ex) && ex !== l("Pages", "الصفحات") && ex !== l("Screen", "الشاشة"))
+    .filter((ex) => !/[\p{Nd}?؟]/u.test(ex) && ex !== l("Pages", "الصفحات") && ex !== l("Screen", "الشاشة"))
     .slice(0, 3);
+  const replyBackground = screen ? "bg-(--show-page)" : "bg-(--show-panel)";
   const line = (entry: (typeof entries)[number]) => (
     <div
       key={entry.id}
       className={cn(
         "w-fit max-w-full whitespace-pre-wrap rounded-2xl px-3 py-2 text-[0.9375rem] [overflow-wrap:anywhere]",
-        entry.user ? "ms-auto rounded-ee-sm bg-(--show-button) text-white" : cn("me-auto rounded-es-sm", screen ? "bg-(--show-page)" : "bg-(--show-panel)"),
+        entry.user ? "ms-auto rounded-ee-sm bg-(--show-button) text-white" : cn("me-auto rounded-es-sm", replyBackground),
       )}
     >
       <span className="sr-only">{entry.user ? l("You", "إنت") : t("ExpenseAssistantOpen")} </span>
@@ -260,7 +261,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
             {l("When you send, Claude may process your text for AutoFlow.", "عند الإرسال، قد يعالج Claude نصّ طلبك لأوتوفلو.")}
           </p>
         )}
-        <p role="status" className="text-xs text-muted-foreground empty:hidden">
+        <output className="block text-xs text-muted-foreground empty:hidden">
           {recording
             ? listening
               ? l("Listening on this device…", "عم بسمعك على هالجهاز…")
@@ -273,7 +274,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
                     ? l("Review every item. Confirm all together or cancel the list.", "راجع كل بند. أكّد القائمة كاملة أو ألغِها.")
                     : l("Check the details. Cancel to start over.", "راجع التفاصيل. لإعادة الطلب، اختار إلغاء.")
                   : voiceHint())}
-        </p>
+        </output>
       </div>
     </>
   );
