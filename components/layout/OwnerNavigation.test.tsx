@@ -1,13 +1,14 @@
 import { act, render, screen, fireEvent, cleanup, waitFor } from "@testing-library/react";
 import { beforeEach, afterEach, describe, expect, test, vi } from "vitest";
 import TeamPage from "@/app/(dashboard)/[orgId]/team/page";
+import { MemberPage } from "@/components/team/MemberPage";
 import { BranchesClient } from "@/app/(dashboard)/[orgId]/settings/branches/client";
 import { Sidebar } from "./Sidebar";
 import { TopNav } from "./TopNav";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { MessengerProvider } from "@/components/messages/MessengerContext";
-const state = vi.hoisted(() => ({ reads: {} as Record<string, unknown>, membership: {} as unknown, orgs: [{ _id: "org-a", name: "Dealer" }], members: [] as Array<{
+const state = vi.hoisted(() => ({ search: "", reads: {} as Record<string, unknown>, membership: {} as unknown, orgs: [{ _id: "org-a", name: "Dealer" }], members: [] as Array<{
   _id: string; userId: string; userName: string; userEmail: string; roleName: string; isSystemOwnerRole: boolean;
 }> }));
 vi.mock("convex/react", async () => {
@@ -37,8 +38,9 @@ vi.mock("convex/react", async () => {
 vi.mock("@clerk/nextjs", () => ({ UserButton: () => null }));
 vi.mock("@sentry/nextjs", () => ({ captureException: vi.fn() }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ orgId: "org-a" }),
-  usePathname: () => "/org-a/accounting", useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
-beforeEach(() => { state.members = []; state.orgs = [{ _id: "org-a", name: "Dealer" }]; vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} }); });
+  usePathname: () => "/org-a/accounting", useSearchParams: () => new URLSearchParams(state.search),
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
+beforeEach(() => { state.members = []; state.search = ""; state.orgs = [{ _id: "org-a", name: "Dealer" }]; vi.stubGlobal("localStorage", { getItem: () => "en", setItem: () => {} }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 test.each([
   ["reports only", ["view:reports"], "/reports"],
@@ -144,19 +146,26 @@ test.each([
   ["Delegated manager", false, ["view:users", "manage:users"], true, false],
 ] as const)("Team controls use resolved permissions and qualified ownership: %s", (roleName, isSystemOwnerRole, permissions, manageUsers, ownerControls) => {
   state.membership = { roleName, isSystemOwnerRole, permissions: [...permissions] };
-  render(<OrgProvider><LanguageProvider><TeamPage /></LanguageProvider></OrgProvider>);
-  expect(screen.queryByRole("button", { name: "Add Member" }) !== null).toBe(manageUsers);
+  const page = <OrgProvider><LanguageProvider><TeamPage /></LanguageProvider></OrgProvider>;
+  render(page);
+  expect(screen.queryByRole("button", { name: "Add someone new" }) !== null).toBe(manageUsers);
+  expect(screen.queryByRole("link", { name: "Roles and permissions" }) !== null).toBe(ownerControls);
+  cleanup();
+  // The roles have their own address, so the controls there are checked at that address.
+  state.search = "tab=roles";
+  render(page);
   expect(screen.queryByRole("button", { name: "Sync Role Permissions" }) !== null).toBe(ownerControls);
-  expect(screen.queryByRole("tab", { name: "Roles & Permissions" }) !== null).toBe(ownerControls);
 });
 
 test.each([["OWNER", false], ["Dealer principal", true]] as const)("Team self-change/removal follows qualified member authority: %s", (roleName, qualified) => {
   state.membership = { roleName, userId: "self-user", isSystemOwnerRole: qualified, permissions: ["view:users", "manage:users"] };
   state.members = [{ _id: "self-membership", userId: "self-user", userName: "Self", userEmail: "self@example.test",
     roleName, isSystemOwnerRole: qualified }];
-  render(<OrgProvider><LanguageProvider><TeamPage /></LanguageProvider></OrgProvider>);
-  expect((screen.getByRole("button", { name: /change role/i }) as HTMLButtonElement).disabled).toBe(qualified);
-  expect((screen.getByRole("button", { name: /remove/i }) as HTMLButtonElement).disabled).toBe(qualified);
+  render(<OrgProvider><LanguageProvider><MemberPage linkValue="self-membership" /></LanguageProvider></OrgProvider>);
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("Self");
+  // The server lets nobody change his own role (SCRUM-674), and an owner not leave.
+  expect(screen.queryByRole("button", { name: /change the role/i, hidden: true })).toBeNull();
+  expect(screen.queryByRole("button", { name: /remove/i, hidden: true }) === null).toBe(qualified);
 });
 
 test("branch manager choices include qualified custom owners and exclude unqualified OWNER labels", () => {

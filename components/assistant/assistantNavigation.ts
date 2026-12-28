@@ -82,7 +82,7 @@ export function assistantNavigation(orgId: string, permissions: readonly string[
     const relative = clean.slice(orgId.length + 1);
     if (/^\/ads\/campaigns\/[\w-]+\/leads$/u.test(relative)) return has("view:ads_performance") && has("view:leads");
     if (/^\/(?:sales\/[\w-]+\/(?:deal|print)|applications\/[\w-]+\/deal)$/u.test(relative)) return has("view:sales");
-    const record = /^\/(vehicles|customers|leads|suppliers)\/[\w-]+$/u.exec(relative);
+    const record = /^\/(vehicles|customers|leads|suppliers|team)\/[\w-]+$/u.exec(relative);
     return !!record && allowed.has("/" + orgId + "/" + record[1]);
   }
   return { pages, allowsPath };
