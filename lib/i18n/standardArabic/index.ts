@@ -52,6 +52,7 @@ import { socialInboxStandard } from "./socialInbox";
 import { socialSmartReplyStandard } from "./socialSmartReply";
 import { supportInboxStandard } from "./supportInbox";
 import { tasksStandard } from "./tasks";
+import { teamStandard } from "./team";
 import { teamChatStandard } from "./teamChat";
 import { vehicleDetailStandard } from "./vehicleDetails";
 import { vehicleLotStandard } from "./vehicleLot";
@@ -92,6 +93,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...settingsNetworkStandard,
   ...settingsWebsiteStandard,
   ...settingsSocialStandard,
+  ...teamStandard,
   ...expensesStandard,
   ...socialInboxStandard,
   ...socialSmartReplyStandard,
@@ -135,6 +137,8 @@ export const standardArabic: Readonly<Record<string, string>> = {
   BooksWaiting_many: "{n} طلبًا ينتظر قرارك",
   CarDepositsHere_many: "{n} عربونًا لدينا",
   CarExpenseCount_many: "{n} مصروفًا",
+  CrewPeople_many: "{n} شخصًا",
+  CrewRoleGone_many: "حُذف دور [{n} شخصًا].",
   DuesLateDays_many: "متأخرة {n} يومًا",
   DuesLatePeople_many: "{n} عميلًا متأخرًا",
   LotDays_many:"{n} يومًا",
