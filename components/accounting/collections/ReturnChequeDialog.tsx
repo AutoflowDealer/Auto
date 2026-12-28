@@ -21,10 +21,16 @@ import {
 import { toast } from "@/components/ui/sonner";
 import { isConvexError } from "@/lib/errors";
 import { ReceiptBankSelect, useReceiptBankOptions } from "../ReceiptBankSelect";
+import type { Track } from "../cheques/useUnanswered";
 import { reviewedChequeRow, toastChequeActionError } from "./collectionActionErrorMessage";
 import type { ChequeRow } from "./collectionShared";
 
-export function ReturnChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow | null; onOpenChange: (open: boolean) => void }) {
+export function ReturnChequeDialog({ cheque, track, onOpenChange }: Readonly<{
+  cheque: ChequeRow | null;
+  /** The window can be left while it saves: whoever opens it keeps the cheque from being sent again. */
+  track: Track;
+  onOpenChange: (open: boolean) => void;
+}>) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
   const returnCheque = useMutation(api.collections.returnCheque);
@@ -49,19 +55,19 @@ export function ReturnChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow
     try {
       if (cheque.status === "CLEARED") {
         idempotencyKeyRef.current ??= `return-cleared-cheque:${crypto.randomUUID()}`;
-        await returnClearedCheque({
+        await track(returnClearedCheque({
           orgId: activeOrgId,
           chequeId: cheque._id,
           returnReason: reason || undefined,
           bankFeeMinor: bankFeeMinor ? Number(bankFeeMinor) : undefined,
           bankFeeBankAccountId: feeNeedsBank ? bankFeeBankAccountId as Id<"bankAccounts"> : undefined,
           idempotencyKey: idempotencyKeyRef.current,
-        });
+        }));
         idempotencyKeyRef.current = null;
         setUncertainReturn(false);
         setAttemptedFeeBankName("");
       } else {
-        await returnCheque({ orgId: activeOrgId, chequeId: cheque._id, returnReason: reason || undefined, ...reviewedChequeRow(cheque) });
+        await track(returnCheque({ orgId: activeOrgId, chequeId: cheque._id, returnReason: reason || undefined, ...reviewedChequeRow(cheque) }));
       }
       toast.success(t("CollectionToastChequeReturned" as any));
       onOpenChange(false);

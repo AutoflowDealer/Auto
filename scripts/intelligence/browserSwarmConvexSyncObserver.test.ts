@@ -20,7 +20,13 @@ interface FakeTab {
   toServer: Frame[];
   /** Frames the page has received, in order. */
   toPage: Frame[];
+  /** One side closes its end of the connection. */
+  closes(side: "page" | "server", code?: number, reason?: string): void;
+  /** What each side was told when the other one closed. */
+  toldToClose: { side: "page" | "server"; code?: number; reason?: string }[];
 }
+
+type CloseHandler = (code?: number, reason?: string) => void;
 
 const UPDATE = /^expenses(\.js)?:update$/;
 
@@ -29,12 +35,15 @@ async function attachFakeTab(observer: ConvexSyncObserver, label: string): Promi
   const toPage: Frame[] = [];
   let fromPage: ((frame: Frame) => void) | undefined;
   let fromServer: ((frame: Frame) => void) | undefined;
+  const closeHandlers: { page?: CloseHandler; server?: CloseHandler } = {};
+  const toldToClose: FakeTab["toldToClose"] = [];
   const server = {
     send: (frame: Frame) => toServer.push(frame),
     onMessage: (handler: (frame: Frame) => void) => {
       fromServer = handler;
     },
-    close: async () => undefined,
+    onClose: (handler: CloseHandler) => void (closeHandlers.server = handler),
+    close: async (options?: { code?: number; reason?: string }) => void toldToClose.push({ side: "server", ...options }),
   };
   const route = {
     connectToServer: () => server,
@@ -42,7 +51,8 @@ async function attachFakeTab(observer: ConvexSyncObserver, label: string): Promi
       fromPage = handler;
     },
     send: (frame: Frame) => toPage.push(frame),
-    close: async () => undefined,
+    onClose: (handler: CloseHandler) => void (closeHandlers.page = handler),
+    close: async (options?: { code?: number; reason?: string }) => void toldToClose.push({ side: "page", ...options }),
   } as unknown as WebSocketRoute;
   const page = {
     routeWebSocket: async (
@@ -56,6 +66,8 @@ async function attachFakeTab(observer: ConvexSyncObserver, label: string): Promi
     serverReplies: (frame) => fromServer?.(frame),
     toServer,
     toPage,
+    closes: (side, code, reason) => closeHandlers[side]?.(code, reason),
+    toldToClose,
   };
 }
 
@@ -151,6 +163,55 @@ describe("SCRUM-826 Convex sync observer race barrier", () => {
     observer.armRaceBarrier("race-5", ["tab-a", "tab-b"]);
     a.pageSends(updateFrame(1, "race-5", 50));
     expect(observer.mutationsFor("race-5")[0].sentSeq).toBeNull();
+  });
+});
+
+describe("which connection of a page the server was heard on (SCRUM-1207)", () => {
+  const HELLO = '{"type":"Transition"}';
+
+  it.each(["page", "server"] as const)("a connection that the %s closed no longer counts, until a new one has heard the server", async (side) => {
+    const observer = new ConvexSyncObserver(UPDATE);
+    const first = await attachFakeTab(observer, "tab-1");
+    expect(observer.heardFrom("tab-1")).toBe(false);
+    first.serverReplies(HELLO);
+    expect(observer.heardFrom("tab-1")).toBe(true);
+
+    first.closes(side, 1006, "");
+    expect(observer.heardFrom("tab-1")).toBe(false);
+
+    const second = await attachFakeTab(observer, "tab-1");
+    expect(observer.heardFrom("tab-1")).toBe(false);
+    second.serverReplies(HELLO);
+    expect(observer.heardFrom("tab-1")).toBe(true);
+  });
+
+  it("the late close of an older connection takes nothing from the newer one", async () => {
+    const observer = new ConvexSyncObserver(UPDATE);
+    const older = await attachFakeTab(observer, "tab-1");
+    const newer = await attachFakeTab(observer, "tab-1");
+    newer.serverReplies(HELLO);
+    older.closes("page", 1001, "");
+    expect(observer.heardFrom("tab-1")).toBe(true);
+  });
+
+  it("the close of one tab's connection says nothing about another tab's", async () => {
+    const observer = new ConvexSyncObserver(UPDATE);
+    const a = await attachFakeTab(observer, "tab-a");
+    const b = await attachFakeTab(observer, "tab-b");
+    a.serverReplies(HELLO);
+    b.serverReplies(HELLO);
+    a.closes("server", 1011, "gone");
+    expect([observer.heardFrom("tab-a"), observer.heardFrom("tab-b")]).toEqual([false, true]);
+  });
+
+  it.each([
+    ["page", "server", 1000, "done"],
+    ["server", "page", 1011, "restarting"],
+    ["page", "server", undefined, undefined],
+  ] as const)("a close by the %s reaches the %s with its code and reason (%s, %s)", async (side, other, code, reason) => {
+    const tab = await attachFakeTab(new ConvexSyncObserver(UPDATE), "tab-1");
+    tab.closes(side, code, reason);
+    expect(tab.toldToClose).toEqual([{ side: other, code, reason }]);
   });
 });
 

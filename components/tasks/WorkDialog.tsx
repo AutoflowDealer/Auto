@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
  * dialogs, so no part of the dialog has a scroller of its own. It opens outside
  * <PageFrame>, so it carries the page's colours itself.
  */
-export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose, returnTo, over = false }: Readonly<{
+export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose, returnTo, onOpenFocus, over = false }: Readonly<{
   title: string;
   /** The task it is about. */
   about?: ReactNode;
@@ -27,6 +27,8 @@ export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose
   onClose: () => void;
   /** Where the keyboard goes when closing takes what opened the dialog off the page. */
   returnTo?: RefObject<HTMLElement | null>;
+  /** Where the keyboard starts, for a dialog that does not start at its first control. */
+  onOpenFocus?: (event: Event) => void;
   /** What it is about is gone. It closes then, after an answer it still waits for. */
   over?: boolean;
 }>) {
@@ -68,6 +70,10 @@ export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose
             dir={isRtl ? "rtl" : "ltr"}
             {...(described ? {} : { "aria-describedby": undefined })}
             {...returnFocus}
+            onOpenAutoFocus={(event) => {
+              returnFocus.onOpenAutoFocus();
+              onOpenFocus?.(event);
+            }}
             className={cn(
               pageColours,
               "relative w-full max-w-xl rounded-[18px] bg-(--show-page) p-5 text-base font-medium leading-[1.6] [overflow-wrap:anywhere] sm:rounded-[22px] sm:p-7",
@@ -99,7 +105,13 @@ export function WorkDialog({ title, about, note, children, ok, onSubmit, onClose
                   {children}
                 </fieldset>
                 <div className="mt-6 flex flex-wrap gap-2.5">
-                  <button type="submit" disabled={saving} className={cn(mainButton, "disabled:opacity-70 max-sm:flex-1")}>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    // The second half of a double click would answer a step that has only just come into view.
+                    onClick={(event) => event.detail > 1 && event.preventDefault()}
+                    className={cn(mainButton, "disabled:opacity-70 max-sm:flex-1")}
+                  >
                     {saving ? t("WorkSaving") : ok}
                   </button>
                   <button type="button" disabled={saving} onClick={onClose} className={outlineButton}>

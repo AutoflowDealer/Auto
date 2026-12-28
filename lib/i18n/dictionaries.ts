@@ -18,6 +18,7 @@ import { settingsNetworkEn, settingsNetworkAr } from "./domains/settingsNetwork"
 import { settingsWebsiteEn, settingsWebsiteAr } from "./domains/settingsWebsite";
 import { settingsSocialEn, settingsSocialAr } from "./domains/settingsSocial";
 import { expensesEn, expensesAr } from "./domains/expenses";
+import { expensesPageEn, expensesPageAr } from "./domains/expensesPage";
 import { reportsEn, reportsAr } from "./domains/reports";
 import { chatEn, chatAr } from "./domains/chat";
 import { socialInboxEn, socialInboxAr } from "./domains/socialInbox";
@@ -28,12 +29,15 @@ import { marketplaceEn, marketplaceAr } from "./domains/marketplace";
 import { payrollEn, payrollAr } from "./domains/payroll";
 import { supportInboxEn, supportInboxAr } from "./domains/supportInbox";
 import { suppliersEn, suppliersAr } from "./domains/suppliers";
+import { supplierPagesEn, supplierPagesAr } from "./domains/supplierPages";
 import { chartOfAccountsEn, chartOfAccountsAr } from "./domains/chartOfAccounts";
 import { accountingFrontEn, accountingFrontAr } from "./domains/accountingFront";
 import { accountingDuesEn, accountingDuesAr } from "./domains/accountingDues";
+import { accountingChequesEn, accountingChequesAr } from "./domains/accountingCheques";
 import { accountingCashEn, accountingCashAr } from "./domains/accountingCash";
 import { accountingDrawerEn, accountingDrawerAr } from "./domains/accountingDrawer";
 import { accountingMatchEn, accountingMatchAr } from "./domains/accountingMatch";
+import { accountingJournalEn, accountingJournalAr } from "./domains/accountingJournal";
 import { aiAdminEn, aiAdminAr } from "./domains/aiAdmin";
 import { expenseAssistantEn, expenseAssistantAr } from "./domains/expenseAssistant";
 import { treasuryEn, treasuryAr } from "./domains/treasury";
@@ -43,6 +47,7 @@ import { prepaidReclassificationEn, prepaidReclassificationAr } from "./domains/
 import { prepaidReclassificationErrorsEn, prepaidReclassificationErrorsAr } from "./domains/prepaidReclassificationErrors";
 import { openingExpensePrepaidErrorsEn, openingExpensePrepaidErrorsAr } from "./domains/openingExpensePrepaidErrors";
 import { manualJournalCurrencyErrorsEn, manualJournalCurrencyErrorsAr } from "./domains/manualJournalCurrencyErrors";
+import { cashDrawerCurrencyErrorsEn, cashDrawerCurrencyErrorsAr } from "./domains/cashDrawerCurrencyErrors";
 import { openingExpensePrepaidEn, openingExpensePrepaidAr } from "./domains/openingExpensePrepaid";
 import { preSystemRecognitionErrorsEn, preSystemRecognitionErrorsAr } from "./domains/preSystemRecognitionErrors";
 import { preSystemRecognitionEn, preSystemRecognitionAr } from "./domains/preSystemRecognition";
@@ -68,6 +73,7 @@ import { socialDeskEn, socialDeskAr } from "./domains/socialDesk";
 import { customerPageEn, customerPageAr } from "./domains/customerPage";
 import { teamEn, teamAr } from "./domains/team";
 import { marketDeskEn, marketDeskAr } from "./domains/marketDesk";
+import { sourcingDeskEn, sourcingDeskAr } from "./domains/sourcingDesk";
 
 export type Locale = "en" | "ar";
 
@@ -93,6 +99,7 @@ const en = {
   ...settingsSocialEn,
   ...teamEn,
   ...expensesEn,
+  ...expensesPageEn,
   ...reportsEn,
   ...chatEn,
   ...socialInboxEn,
@@ -103,12 +110,15 @@ const en = {
   ...payrollEn,
   ...supportInboxEn,
   ...suppliersEn,
+  ...supplierPagesEn,
   ...chartOfAccountsEn,
   ...accountingFrontEn,
   ...accountingDuesEn,
+  ...accountingChequesEn,
   ...accountingCashEn,
   ...accountingDrawerEn,
   ...accountingMatchEn,
+  ...accountingJournalEn,
   ...aiAdminEn,
   ...expenseAssistantEn,
   ...treasuryEn,
@@ -120,6 +130,7 @@ const en = {
   ...preSystemRecognitionEn,
   ...openingExpensePrepaidErrorsEn,
   ...manualJournalCurrencyErrorsEn,
+  ...cashDrawerCurrencyErrorsEn,
   ...openingExpensePrepaidEn,
   ...postCutoverCorrectionErrorsEn,
   ...scrum1082ErrorsEn,
@@ -142,6 +153,7 @@ const en = {
   ...socialDeskEn,
   ...customerPageEn,
   ...marketDeskEn,
+  ...sourcingDeskEn,
 };
 
 /**
@@ -186,6 +198,7 @@ const ar: Record<keyof typeof en, string> = {
   ...settingsSocialAr,
   ...teamAr,
   ...expensesAr,
+  ...expensesPageAr,
   ...reportsAr,
   ...chatAr,
   ...socialInboxAr,
@@ -196,12 +209,15 @@ const ar: Record<keyof typeof en, string> = {
   ...payrollAr,
   ...supportInboxAr,
   ...suppliersAr,
+  ...supplierPagesAr,
   ...chartOfAccountsAr,
   ...accountingFrontAr,
   ...accountingDuesAr,
+  ...accountingChequesAr,
   ...accountingCashAr,
   ...accountingDrawerAr,
   ...accountingMatchAr,
+  ...accountingJournalAr,
   ...aiAdminAr,
   ...expenseAssistantAr,
   ...treasuryAr,
@@ -213,6 +229,7 @@ const ar: Record<keyof typeof en, string> = {
   ...preSystemRecognitionAr,
   ...openingExpensePrepaidErrorsAr,
   ...manualJournalCurrencyErrorsAr,
+  ...cashDrawerCurrencyErrorsAr,
   ...openingExpensePrepaidAr,
   ...postCutoverCorrectionErrorsAr,
   ...scrum1082ErrorsAr,
@@ -235,6 +252,7 @@ const ar: Record<keyof typeof en, string> = {
   ...socialDeskAr,
   ...customerPageAr,
   ...marketDeskAr,
+  ...sourcingDeskAr,
 };
 
 export const dictionaries = {

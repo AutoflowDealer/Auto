@@ -31,10 +31,8 @@ import {
   ConvexSyncObserver,
   CREATE_EXPENSE_UDF,
   SETTLE_INTERVAL_MS,
-  UI_STEP_TIMEOUT_MS,
   exitPhase,
   fillNewExpense,
-  gotoExpenses,
   openFreshDialog,
   settleIntent,
   untilAborted,
@@ -42,6 +40,8 @@ import {
   type MissionBrowserRuntime,
   type PhaseExit,
 } from "./browserSwarmEconomicAttacks";
+import { UI_STEP_TIMEOUT_MS, gotoExpenses } from "./browserSwarmExpenseScreen";
+import { EXPENSE_SCREEN } from "../../playwright/fixtures/expenseEither";
 
 export interface NetworkRecoveryTimeouts {
   uiStepMs: number;
@@ -110,7 +110,7 @@ function networkRecoverySpec(timeouts: NetworkRecoveryTimeouts) {
         arm();
         await untilAborted(
           signal,
-          opening.dialog.getByRole("button", { name: "Record Expense", exact: true }).click({ timeout: timeouts.uiStepMs }),
+          opening.dialog.getByRole("button", { name: EXPENSE_SCREEN.submit }).click({ timeout: timeouts.uiStepMs }),
         );
         const exit = await exitPhase(observer, opening.dialog, intent.title, waitMs, timeouts.uiStepMs, signal);
         exits.set(intent.title, exit);

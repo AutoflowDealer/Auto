@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { ManualJournalTab } from "./ManualJournalTab";
+import { ManualPage as ManualJournalTab } from "./manual/ManualPage";
 import {
   ACCOUNTS, BANKS, ar, en, installPointerStubs, openCreateDialog, pendingDraft, pendingReversal,
   pickOption, setAmount, setDate, setMemo, setSideCredit, submitCreate,

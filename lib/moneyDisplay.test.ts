@@ -169,7 +169,9 @@ test("cockpit source keeps direct toLocaleString calls limited to non-money figu
 /**
  * SCRUM-685/675: the quote/sale dialogs, the consigned settlement preview and the
  * expense form once hard-coded "JOD" / a fixed locale / a "$" label next to a
- * number. They now take the org's currency from useMoneyDisplay.
+ * number. They now take the org's currency from useMoneyDisplay. The expense window
+ * takes it from its own hook, which waits for the real currency where useMoneyDisplay
+ * answers JOD in the meantime (SCRUM-1207).
  */
 describe("dialog money display is currency-derived", () => {
   const root = join(__dirname, "..");
@@ -190,8 +192,9 @@ describe("dialog money display is currency-derived", () => {
       expect(offenders).toEqual([]);
     });
   }
-  test("each file uses useMoneyDisplay", () => {
-    const missing = files.filter((f) => !readFileSync(join(root, f), "utf8").includes("useMoneyDisplay"));
+  test("each file takes the currency from its hook", () => {
+    const hookOf = (f: string) => (f.startsWith("components/expenses/") ? "useExpenseMoney(orgId)" : "useMoneyDisplay");
+    const missing = files.filter((f) => !readFileSync(join(root, f), "utf8").includes(hookOf(f)));
     expect(missing).toEqual([]);
   });
 });

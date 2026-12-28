@@ -18,29 +18,27 @@ function Loading() {
 // Next.js does not split a client component imported by a server one (its lazy loading guide). The options are
 // written out in each call: the build reads them there and refuses a variable.
 const Dues = dynamic(() => import("./dues/DuesPage").then((file) => file.DuesPage), { loading: Loading });
+const Cheques = dynamic(() => import("./cheques/ChequesPage").then((file) => file.ChequesPage), { loading: Loading });
 const Collections = dynamic(() => import("./CollectionsTab").then((file) => file.CollectionsTab), { loading: Loading });
 const Claims = dynamic(() => import("./ClaimsTab").then((file) => file.ClaimsTab), { loading: Loading });
 const Cash = dynamic(() => import("./cash/CashPage").then((file) => file.CashPage), { loading: Loading });
 const Drawer = dynamic(() => import("./drawer/DrawerPage").then((file) => file.DrawerPage), { loading: Loading });
 const Match = dynamic(() => import("./match/MatchPage").then((file) => file.MatchPage), { loading: Loading });
-const Ledger = dynamic(() => import("./GeneralLedgerTab").then((file) => file.GeneralLedgerTab), { loading: Loading });
-const ManualJournal = dynamic(() => import("./ManualJournalTab").then((file) => file.ManualJournalTab), { loading: Loading });
+const Journal = dynamic(() => import("./journal/JournalPage").then((file) => file.JournalPage), { loading: Loading });
+const Manual = dynamic(() => import("./manual/ManualPage").then((file) => file.ManualPage), { loading: Loading });
 const Setup = dynamic(() => import("./AccountingSetupTab").then((file) => file.AccountingSetupTab), { loading: Loading });
 const Reports = dynamic(() => import("./FinancialReportsTab").then((file) => file.FinancialReportsTab), { loading: Loading });
 const FixedAssets = dynamic(() => import("./FixedAssetsTab").then((file) => file.FixedAssetsTab), { loading: Loading });
 const Prepaid = dynamic(() => import("./PrepaidExpensesTab").then((file) => file.PrepaidExpensesTab), { loading: Loading });
 const Partners = dynamic(() => import("./PartnerEquityTab").then((file) => file.PartnerEquityTab), { loading: Loading });
 
-/** The dues and the three pages about cash and banks are not here: each has a frame, a way back and a title of its own. */
-const SCREENS: Record<Exclude<Part, "dues" | "cash" | "drawer" | "match">, () => ReactNode> = {
-  cheques: () => <Collections tab="cheques" />,
+/** The redesigned pages are not here: each has a frame, a way back and a title of its own. */
+const SCREENS: Record<Exclude<Part, "dues" | "cheques" | "cash" | "drawer" | "match" | "journal" | "manual">, () => ReactNode> = {
   payments: () => <Collections tab="payments" />,
   "payment-links": () => <Collections tab="paymentLinks" />,
   "collection-reports": () => <Collections tab="reports" />,
   "collection-requests": () => <Collections tab="approvals" />,
   "finance-dues": () => <Claims />,
-  journal: () => <Ledger />,
-  manual: () => <ManualJournal />,
   close: () => <Setup view="close" />,
   setup: () => <Setup view="settings" />,
   statements: () => <Reports />,
@@ -55,9 +53,12 @@ export function AccountingPart({ part }: Readonly<{ part: Part }>) {
   const { activeOrgId } = useOrg();
   if (!activeOrgId) return null;
   if (part === "dues") return <Dues />;
+  if (part === "cheques") return <Cheques />;
   if (part === "cash") return <Cash />;
   if (part === "drawer") return <Drawer />;
   if (part === "match") return <Match />;
+  if (part === "journal") return <Journal />;
+  if (part === "manual") return <Manual />;
   const fromDues = isDuesPart(part);
   return (
     // Setup is as wide as it was: a few cards spread over a wide screen are hard to read across.

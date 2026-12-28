@@ -96,7 +96,7 @@ SCRUM-896, owner ruling c24372), so a hunt against a deployment that has not bee
 | Accounting Overview | A,E | C/C/U/U | C/C/U/U | C/C/U/U | C/C/U/U | C/C/U/U | C/C/U/U |
 | Receivables: claims | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Money owed to us (dues) | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
-| Collections: cheques | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
+| Cheques | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Collections: payment links | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Cash count (drawer) | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Collections: payments | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |

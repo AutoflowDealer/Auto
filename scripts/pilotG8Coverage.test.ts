@@ -26,7 +26,7 @@ test("G8 explorer declares twelve pilot starts and consumes the plan", () => {
 
 test("G8 Accounting traversal reaches the register, collections and each report beyond the front page", () => {
   expect(PILOT_ACCOUNTING_VIEWS.map(v => `${v.part}/${v.tabs.join("/")}`)).toEqual([
-    "/", "finance-dues/", "dues/", "cheques/cheques", "payment-links/paymentLinks", "drawer/", "payments/payments",
+    "/", "finance-dues/", "dues/", "cheques/", "payment-links/paymentLinks", "drawer/", "payments/payments",
     "collection-reports/reports", "collection-requests/approvals", "cash/", "match/", "journal/", "manual/", "close/",
     "statements/trialBalance", "statements/incomeStatement", "statements/balanceSheet", "statements/vatReturn",
     "assets/", "prepaid/", "partners/", "setup/",

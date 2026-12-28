@@ -1,31 +1,30 @@
 import { test, expect } from "@playwright/test";
+import { EXPENSE_SCREEN } from "../fixtures/expenseEither";
 import { gotoOrgRoute, testDataSuffix } from "../utils";
 
 test.describe("expenses", () => {
   test("can record a new operational expense", async ({ page }) => {
     await gotoOrgRoute(page, "expenses");
     await page
-      .getByRole("button", { name: "Record Expense", exact: true })
+      .getByRole("button", { name: EXPENSE_SCREEN.open })
       .click();
 
     const dialog = page.getByRole("dialog");
     await expect(
-      dialog.getByRole("heading", { name: "Record Expense" }),
+      dialog.getByRole("heading", { name: EXPENSE_SCREEN.open }),
     ).toBeVisible();
 
-    // Date/category/status/payment-method all have valid defaults
-    // (today / OTHER / PAID / CASH) — only title and amount are required.
+    // The day, the kind and where the money came from all have valid defaults
+    // (today / other / the cash box): only the name and the amount are asked for.
     const title = `Playwright test expense ${testDataSuffix()}`;
-    await dialog.getByLabel("Title / Description").fill(title);
-    // The label carries the org currency ("Amount (JOD)"), so match the prefix.
-    await dialog.getByLabel(/^Amount \(/).fill("42");
+    await dialog.getByLabel(EXPENSE_SCREEN.what).fill(title);
+    // The label carries the org currency ("(JOD)"), so match the prefix.
+    await dialog.getByLabel(EXPENSE_SCREEN.amount).fill("42");
 
     await dialog
-      .getByRole("button", { name: "Record Expense", exact: true })
+      .getByRole("button", { name: EXPENSE_SCREEN.submit })
       .click();
 
-    await expect(
-      page.getByText("Expense recorded successfully!"),
-    ).toBeVisible();
+    await expect(page.getByText(EXPENSE_SCREEN.recorded)).toBeVisible();
   });
 });

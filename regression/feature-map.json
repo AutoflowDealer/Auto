@@ -355,7 +355,7 @@
         {
           "kind": "link",
           "from": "components/accounting/dues/DuesPage.tsx",
-          "note": "payments, payment links, collection reports and requests about debts"
+          "note": "payments, payment links, collection reports, requests about debts and the cheques"
         },
         {
           "kind": "link",
@@ -890,7 +890,10 @@
         "components/expenses/**",
         "components/suppliers/SupplierSelect.tsx",
         "components/suppliers/useSupplierCreateFlow.ts",
+        "components/tasks/TaskFields.tsx",
+        "components/tasks/WorkDialog.tsx",
         "convex/expenses.ts",
+        "convex/manualJournalCurrency.ts",
         "convex/memberships.ts",
         "convex/orgSettings.ts",
         "convex/organizations.ts",
@@ -941,6 +944,16 @@
           "covers": "interaction",
           "file": "playwright/tests/expenses.spec.ts",
           "testName": "can record a new operational expense"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/expenses/page/ExpenseWindows.test.tsx",
+          "testName": "an expense in the books is reversed with a reason"
+        },
+        {
+          "covers": "access",
+          "file": "components/expenses/page/ExpensesPage.test.tsx",
+          "testName": "each button needs its own permission"
         },
         {
           "covers": "interaction",
@@ -1174,6 +1187,8 @@
         "components/suppliers/**",
         "convex/memberships.ts",
         "convex/organizations.ts",
+        "convex/subscriptions.ts",
+        "convex/supplierBalances.ts",
         "convex/suppliers.ts"
       ],
       "entryPoints": [
@@ -1181,11 +1196,6 @@
           "kind": "nav",
           "from": "lib/navigation.ts",
           "note": "NavSuppliers"
-        },
-        {
-          "kind": "link",
-          "from": "components/suppliers/management/SupplierBalancesScreen.tsx",
-          "note": "back"
         },
         {
           "kind": "link",
@@ -1208,18 +1218,28 @@
           "RECEPTION"
         ]
       },
-      "primaryTask": "Find or add a supplier",
+      "primaryTask": "See whom we owe, find or add a supplier",
       "languages": [
         "en",
         "ar"
       ],
-      "money": false,
+      "money": true,
       "readyMarker": null,
       "proof": [
         {
           "covers": "render",
           "file": "playwright/tests/audit-role-access.spec.ts",
           "testName": "protected role routes render actual authority across audited pages"
+        },
+        {
+          "covers": "render",
+          "file": "components/suppliers/management/SupplierList.test.tsx",
+          "testName": "names the supplier who has waited longest, how late we are, and opens their account"
+        },
+        {
+          "covers": "access",
+          "file": "components/suppliers/management/SupplierList.test.tsx",
+          "testName": "without the cost permission no balance is asked for"
         },
         {
           "covers": "interaction",
@@ -1239,25 +1259,23 @@
       "pageFile": "app/(dashboard)/[orgId]/suppliers/balances/page.tsx",
       "sources": [
         "app/(dashboard)/[orgId]/suppliers/balances/page.tsx",
-        "components/suppliers/management/SupplierBalancesScreen.tsx",
-        "components/suppliers/management/SupplierStatementMoney.tsx",
-        "components/suppliers/management/shared.tsx",
-        "components/suppliers/useSupplierCreateFlow.ts",
+        "components/suppliers/**",
         "convex/memberships.ts",
         "convex/organizations.ts",
         "convex/subscriptions.ts",
-        "convex/supplierBalances.ts"
+        "convex/supplierBalances.ts",
+        "convex/suppliers.ts"
       ],
       "entryPoints": [
         {
           "kind": "link",
-          "from": "components/suppliers/management/SupplierListScreen.tsx",
-          "note": ""
+          "from": "components/assistant/assistantNavigation.ts",
+          "note": "the assistant's list of pages"
         },
         {
           "kind": "notification",
           "from": "convex/supplierDueAlerts.ts",
-          "note": ""
+          "note": "an amount due or late, on either side; opens the list on what we owe"
         }
       ],
       "access": {
@@ -1297,6 +1315,75 @@
           "covers": "interaction",
           "testName": null,
           "gap": "no browser scenario opens this screen, and the role matrix does not list its route"
+        }
+      ]
+    },
+    {
+      "id": "supplier",
+      "route": "/[orgId]/suppliers/[supplierId]",
+      "pageFile": "app/(dashboard)/[orgId]/suppliers/[supplierId]/page.tsx",
+      "sources": [
+        "app/(dashboard)/[orgId]/suppliers/[supplierId]/page.tsx",
+        "app/(dashboard)/[orgId]/suppliers/[supplierId]/client.tsx",
+        "components/suppliers/**",
+        "components/tasks/WorkDialog.tsx",
+        "convex/memberships.ts",
+        "convex/organizations.ts",
+        "convex/sourcingPayables.ts",
+        "convex/subscriptions.ts",
+        "convex/supplierRelationships.ts",
+        "convex/supplierStatement.ts",
+        "convex/suppliers.ts"
+      ],
+      "entryPoints": [
+        {
+          "kind": "link",
+          "from": "components/suppliers/management/SupplierListRow.tsx",
+          "note": "a supplier in the list"
+        }
+      ],
+      "access": {
+        "all": [
+          "view:finance"
+        ],
+        "allowed": [
+          "OWNER",
+          "ACCOUNTANT",
+          "SENIOR_ACCOUNTANT"
+        ],
+        "denied": [
+          "MANAGER",
+          "SALES",
+          "RECEPTION"
+        ]
+      },
+      "primaryTask": "See and pay what we owe one supplier",
+      "languages": [
+        "en",
+        "ar"
+      ],
+      "money": true,
+      "readyMarker": null,
+      "proof": [
+        {
+          "covers": "render",
+          "file": "components/suppliers/management/SupplierPage.test.tsx",
+          "testName": "a late amount leads, with its days and one button to pay it"
+        },
+        {
+          "covers": "access",
+          "file": "components/suppliers/management/SupplierPage.test.tsx",
+          "testName": "without manage finance there is nothing to pay with"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/suppliers/management/SupplierPay.test.tsx",
+          "testName": "sends what the Sourcing window sends, with the amount the reader saw"
+        },
+        {
+          "covers": "interaction",
+          "testName": null,
+          "gap": "no browser scenario pays a supplier from this page"
         }
       ]
     },
@@ -2102,6 +2189,7 @@
         "app/(dashboard)/[orgId]/sourcing/client.tsx",
         "components/sourcing/**",
         "convex/memberships.ts",
+        "convex/orgSettings.ts",
         "convex/organizations.ts",
         "convex/sourcingPayables.ts",
         "convex/supplierCostRecoveries.ts",
@@ -2166,6 +2254,16 @@
           "covers": "interaction",
           "file": "playwright/tests/supplier-identity.spec.ts",
           "testName": "supplier identity survives opening, consignment and payable payment in ar"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/sourcing/orders/OrderWindows.test.tsx",
+          "testName": "a payment sends exactly what it sent before"
+        },
+        {
+          "covers": "interaction",
+          "file": "components/sourcing/orders/OrderWindows.test.tsx",
+          "testName": "a receipt starts with no method, is read over, then sent"
         },
         {
           "covers": "interaction",
@@ -2406,7 +2504,6 @@
     "app/(dashboard)/[orgId]/settings/pipeline/page.tsx",
     "app/(dashboard)/[orgId]/settings/valuation-companies/page.tsx",
     "app/(dashboard)/[orgId]/settings/website/page.tsx",
-    "app/(dashboard)/[orgId]/suppliers/[supplierId]/page.tsx",
     "app/(dashboard)/[orgId]/team/page.tsx",
     "app/(dashboard)/dashboard/page.tsx",
     "app/accept-invite/page.tsx",

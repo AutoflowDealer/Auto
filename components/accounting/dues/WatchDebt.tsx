@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import type { Id } from "@/convex/_generated/dataModel";
-import { money, NOTHING_LEFT, type Debt, type Left, type Said } from "./duesView";
+import { money, type Said } from "../page/said";
+import { NOTHING_LEFT, type Debt, type Left } from "./duesView";
 import { useDebtsOf } from "./useDuesReads";
 
 /**

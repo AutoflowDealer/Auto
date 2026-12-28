@@ -1,8 +1,9 @@
 "use client";
 
 import type { Control } from "react-hook-form";
-import { Input } from "@/components/ui/input";
-import { FormControl, FormField, FormItem, FormMessage } from "@/components/ui/form";
+import { FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
+import { cn } from "@/lib/utils";
+import { field as fieldLook } from "./journal/bits";
 import type { ManualJournalFormValues } from "./manualJournal.schema";
 
 /**
@@ -23,22 +24,27 @@ export function ManualJournalAmountField(props: {
       control={control}
       name={`lines.${index}.amount`}
       render={({ field }) => (
-        <FormItem>
+        <FormItem className="min-w-0 space-y-1.5">
+          <FormLabel className="block text-base font-bold leading-normal">{label}</FormLabel>
           <FormControl>
-            <Input
+            <input
               data-testid={`journal-line-amount-${index}`}
-              aria-label={label}
               type="text"
               inputMode="decimal"
               autoComplete="off"
               dir="ltr"
               disabled={locked}
-              aria-invalid={!!message}
+              className={cn(fieldLook, "disabled:opacity-60")}
               {...field}
+              aria-invalid={!!message}
             />
           </FormControl>
           {message && (
-            <p role="alert" data-testid={`journal-line-amount-error-${index}`} className="text-xs font-medium text-destructive">
+            <p
+              role="alert"
+              data-testid={`journal-line-amount-error-${index}`}
+              className="text-[0.9375rem] font-bold text-(--show-accent-text)"
+            >
               {message}
             </p>
           )}
