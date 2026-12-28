@@ -185,9 +185,10 @@ export async function beginReview(ctx: MutationCtx, args: {
     const recent = await ctx.db.query("aiAssistantProposals").withIndex("by_requester_batch",
       q => q.eq("orgId", orgId).eq("requestedBy", userId).eq("model", QUESTION_MODEL)
         .gt("requestedAt", Date.now() - reviewWindow)).order("desc").take(21);
-    const same = recent.find(row => row.message === message.trim() && row.conversation?.ar === ar &&
+    const same = recent.find(row => row.message === message.trim() &&
       (row.status === "pending" || row.status === "ready"));
     if (same) {
+      if (same.conversation?.ar !== ar) return blocked(ar);
       await remember(same);
       if (same.status === "ready") return await replayReview(ctx, await privateRow(ctx, same), message);
       return { kind: "processing", text: ar ? "لسّا براجع سؤالك. جرّب نفس السؤال بعد شوي."

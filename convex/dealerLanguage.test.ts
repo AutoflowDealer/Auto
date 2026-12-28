@@ -235,3 +235,32 @@ test.each([["What are my tasks?", "tasks"], ["What are our customers?", "custome
   expect((await ask(input)).kind).toBe("done");
   expect(net.anthropic).toHaveLength(1);
 });
+
+test.each(["Show me what tasks are", "Which tasks are?", "What tasks are?"])(
+  "incomplete or definitional task request spends nothing on initial send or replay: %s", async input => {
+    const { t, net, caller, orgId } = await setup({ operation: "tasks" });
+    const args = { message: input, requestId, orgId, ar: false };
+    expect((await caller.action(api.dealerAssistant.send, args)).kind).toBe("blocked");
+    expect((await caller.action(api.dealerAssistant.send, args)).kind).toBe("blocked");
+    expect(net.anthropic).toHaveLength(0);
+    expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  });
+
+test.each(["pending", "ready"])("language switch on remount cannot rebill a %s question", async state => {
+  const { t, caller, orgId, net } = await setup({ operation: "tasksToday" });
+  const args = { orgId, message, requestId, ar: true };
+  const start = await caller.mutation(internal.dealerAssistant.begin, args);
+  if (start.kind !== "read") throw Error("missing reservation");
+  if (state === "ready") await t.mutation(internal.dealerAssistant.finish, {
+    orgId, proposalId: start.proposalId,
+    result: { fields: "tasksToday", model: "fixture", inputTokens: 20, outputTokens: 6 },
+  });
+  const changed = { ...args, requestId: "00000000-0000-4000-8000-000000000002", ar: false };
+  expect((await caller.action(api.dealerAssistant.send, changed)).kind).toBe("blocked");
+  expect((await caller.action(api.dealerAssistant.send, { ...changed, requestId: undefined })).kind).toBe("blocked");
+  expect(net.anthropic).toHaveLength(0);
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").take(2))).toHaveLength(1);
+  vi.setSystemTime(Date.now() + 601000);
+  expect((await caller.action(api.dealerAssistant.send, changed)).kind).toBe("done");
+  expect(net.anthropic).toHaveLength(1);
+});
