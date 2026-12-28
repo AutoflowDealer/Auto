@@ -114,6 +114,39 @@ test.each(["the notice", "the menu"])("when it cannot be loaded that is said, an
   logged.mockRestore();
 });
 
+/** The notice, once it is the only one and not `old`. */
+const newNotice = (old?: HTMLElement) =>
+  waitFor(() => {
+    const notices = screen.getAllByText(dictionaries.ar.LanguageFailed);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).not.toBe(old);
+    return notices[0];
+  });
+
+test("when trying again fails at once, that is said again", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  load.mockRejectedValue(new Error("offline"));
+  await pick(await show(), STANDARD);
+  const first = await newNotice();
+  await act(async () => void fireEvent.click(screen.getByRole("button", { name: dictionaries.ar.LanguageRetry })));
+  expect(load).toHaveBeenCalledTimes(2);
+  await newNotice(first);
+  logged.mockRestore();
+});
+
+// The bar and the notices appear together, after the workspace has loaded.
+test("a failure from before the bar appeared is said when it does", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  load.mockRejectedValue(new Error("offline"));
+  saved.set("autoflow-arabic", "standard");
+  const page = (bar: boolean) => <LanguageProvider>{bar && <><LanguageSwitcher /><Toaster /></>}</LanguageProvider>;
+  const { rerender } = render(page(false));
+  await waitFor(() => expect(logged).toHaveBeenCalled());
+  rerender(page(true));
+  await newNotice();
+  logged.mockRestore();
+});
+
 test("the arrow keys move through the choices and Escape closes without choosing", async () => {
   const button = await show();
   const menu = await open(button);
