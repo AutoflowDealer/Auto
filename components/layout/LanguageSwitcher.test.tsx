@@ -189,6 +189,18 @@ test("a press on the button while the menu still fades out opens it again", asyn
   // A press anywhere else still closes it.
   await act(async () => void fireEvent.pointerDown(document.body, { button: 0, ctrlKey: false }));
   expect(button.getAttribute("aria-expanded")).toBe("false");
+  // In a browser that press takes the focus out of the menu too. Opened again
+  // from there, the menu has the focus, and the keyboard works in it at once.
+  act(() => (document.activeElement as HTMLElement).blur());
+  expect(document.activeElement).toBe(document.body);
+  await act(async () => void fireEvent.pointerDown(button, { button: 0, ctrlKey: false }));
+  const menu = screen.getByRole("menu");
+  expect(document.activeElement).toBe(menu);
+  fireEvent.keyDown(menu, { key: "ArrowDown" });
+  expect(document.activeElement?.textContent).toBe(JORDANIAN);
+  await act(async () => void fireEvent.keyDown(document.activeElement!, { key: "Enter" }));
+  expect(button.textContent).toBe("AR");
+  expect(button.getAttribute("aria-expanded")).toBe("false");
 });
 
 test("the arrow keys move through the choices and Escape closes without choosing", async () => {

@@ -27,6 +27,7 @@ export function LanguageSwitcher() {
   const loading = standardArabic === "loading";
   const failed = standardArabic === "failed";
   const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const standardNote = (loading && t("LanguageLoading")) || (failed && t("LanguageFailed"));
 
   useEffect(() => {
@@ -69,6 +70,7 @@ export function LanguageSwitcher() {
       </DropdownMenuTrigger>
       <span role="status" className="sr-only">{loading && t("LanguageLoading")}</span>
       <DropdownMenuContent
+        ref={menu}
         className="warm-shell w-52 rounded-xl"
         align="end"
         side="bottom"
@@ -76,8 +78,11 @@ export function LanguageSwitcher() {
         collisionPadding={8}
         // While the menu fades out, a press on the button opens it again. To the
         // fading menu that press is also one outside it, which would close it.
+        // The menu takes the focus itself only when it is mounted, so not then.
         onPointerDownOutside={(event) => {
-          if (event.target instanceof Node && button.current?.contains(event.target)) event.preventDefault();
+          if (!(event.target instanceof Node && button.current?.contains(event.target))) return;
+          event.preventDefault();
+          menu.current?.focus({ preventScroll: true });
         }}
       >
         <DropdownMenuRadioGroup value={current.id} onValueChange={choose} aria-label={t("SwitchLanguage")}>
