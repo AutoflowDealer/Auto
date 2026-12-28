@@ -2,7 +2,7 @@
  * A synthetic dealership that spends money, and its server. Test-only. It loads no component: a test replaces
  * convex/react with it, and a component would ask for convex/react while that is being made.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import { DEFAULT_ROLE_TEMPLATES } from "@/convex/utils/permissions";
@@ -57,11 +57,13 @@ export type Args = Record<string, unknown>;
 export const LIST = "expenses:list";
 export const BANKS = "expenses:listPaymentBankOptions";
 export const CARS = "vehicles:listAll";
+export const TEAM = "memberships:list";
 /** What a dealership has stored that never changed its settings (convex/orgSettings.ts). The symbol is not a currency code. */
-const SETTINGS = { currency: "JOD", currencySymbol: "د.أ", timezone: "Asia/Amman" };
+export const SETTINGS = { currency: "JOD", currencySymbol: "د.أ", timezone: "Asia/Amman" };
 
 export const server = {
   permissions: SENIOR,
+  settings: SETTINGS,
   /** The address after its question mark. */
   search: "",
   /** The pages of expenses, an Error the read fails with, or undefined while the first page is read. */
@@ -82,6 +84,19 @@ function orThrow(value: unknown) {
   if (value instanceof Error) throw value;
   return value;
 }
+
+const readers = new Set<() => void>();
+let answered = 0;
+/** Tells whoever reads that the server's answers changed, as convex/react does it: the reader itself, not its parent. */
+export function announce() {
+  answered += 1;
+  for (const hear of readers) hear();
+}
+const listen = (hear: () => void) => {
+  readers.add(hear);
+  return () => readers.delete(hear);
+};
+const useAnswers = () => useSyncExternalStore(listen, () => answered);
 
 /** Page after page, with "LoadingMore" in between, as convex/react does it. Null when another list is asked for. */
 function useExpenseList(args: Args | null, first: number) {
@@ -132,21 +147,27 @@ export async function convexReact() {
   const read = (ref: never) => {
     const name = getFunctionName(ref);
     if (name === "memberships:getMyMembership") return { userId: "me", isSystemOwnerRole: false, permissions: server.permissions };
-    if (name === "orgSettings:get") return server.permissions.includes("view:settings") ? SETTINGS : null;
+    if (name === "orgSettings:get") return server.permissions.includes("view:settings") ? server.settings : null;
     return name in server.answers ? server.answers[name] : (shell[name] ?? null);
   };
   return {
     useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
     useConvex: () => ({ query: vi.fn() }),
-    useQuery: (ref: never, args: Args | "skip") => (args === "skip" ? undefined : orThrow(read(ref))),
+    useQuery: (ref: never, args: Args | "skip") => {
+      useAnswers();
+      return args === "skip" ? undefined : orThrow(read(ref));
+    },
     usePaginatedQuery: (ref: never, args: Args | "skip", { initialNumItems }: { initialNumItems: number }) => {
+      useAnswers();
       const name = getFunctionName(ref);
       const expenses = useExpenseList(name === LIST && args !== "skip" ? args : null, initialNumItems);
-      return expenses ?? server.answers[name] ?? NOTHING;
+      return expenses ?? orThrow(server.answers[name]) ?? NOTHING;
     },
     // A failure is handed back here, not thrown.
-    useQueries: (asked: Record<string, { query: never }>) =>
-      Object.fromEntries(Object.entries(asked).map(([key, { query }]) => [key, read(query)])),
+    useQueries: (asked: Record<string, { query: never }>) => {
+      useAnswers();
+      return Object.fromEntries(Object.entries(asked).map(([key, { query }]) => [key, read(query)]));
+    },
     useMutation: (ref: never) => (args: Args) => {
       server.sent.push({ name: getFunctionName(ref), args });
       return server.command(getFunctionName(ref));
@@ -160,6 +181,7 @@ export const SOURCED = { _id: "car-9", year: 2023, make: "Toyota", model: "Camry
 /** A usual day: five expenses, two of them not paid, one page. */
 export function usualDay() {
   server.permissions = SENIOR;
+  server.settings = SETTINGS;
   server.search = "";
   server.pages = [ROWS];
   server.stuckAt = null;

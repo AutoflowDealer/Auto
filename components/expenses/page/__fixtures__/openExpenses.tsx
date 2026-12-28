@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import ExpensesAddress from "@/app/(dashboard)/[orgId]/expenses/page";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { OrgProvider } from "@/components/providers/OrgProvider";
+import { announce } from "./expensesServer";
 
 export function openPage() {
   const whole = () => (
@@ -21,6 +22,7 @@ export function openPage() {
     changed: (change: () => void) =>
       act(() => {
         change();
+        announce();
         view.rerender(whole());
       }),
   };
@@ -60,5 +62,15 @@ export const windowGone = () =>
   waitFor(() => {
     if (screen.queryByRole("dialog")) throw new Error("The window is still open");
   });
+export const dialog = () => screen.getByRole("dialog");
+/** A field of the open window by its question. An optional one says so after it. */
+export const field = (question: string) =>
+  within(dialog()).getByLabelText<HTMLInputElement>((_, element) => {
+    const label = element instanceof HTMLElement && "labels" in element ? (element as HTMLInputElement).labels?.[0] : null;
+    const said = words(label ?? null);
+    return said === question || said === `${question} (optional)`;
+  });
+export const fill = (question: string, value: string) => fireEvent.change(field(question), { target: { value } });
+export const pick = (answer: string) => fireEvent.click(within(dialog()).getByRole("radio", { name: answer }));
 /** Waits until the list was read as far as it is read by itself. */
 export const settled = () => screen.findByRole("heading", { name: "All expenses" });

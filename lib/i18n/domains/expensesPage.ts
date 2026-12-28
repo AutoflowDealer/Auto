@@ -126,8 +126,8 @@ const expensesPageMessages = defineBilingualMessages({
   SpendRecordOk: ["Record it", "سجّله"],
   SpendEditTitle: ["Edit the expense", "عدّل المصروف"],
   SpendEditPaidNote: [
-    "Once it is in the books, the amount and where it was paid from stay as they are. If they are wrong, delete it and record it again.",
-    "بعد ما يدخل بالحسابات، المبلغ ومن وين اندفع ما بيتغيّروا. إذا فيهم غلط، احذفه وسجّله من جديد.",
+    "Once it is sent to the books, the amount and where it was paid from stay as they are. If they are wrong, delete it and record it again.",
+    "بعد ما ينبعت عالحسابات، المبلغ ومن وين اندفع ما بيتغيّروا. إذا فيهم غلط، احذفه وسجّله من جديد.",
   ],
   SpendSave: ["Save", "احفظ"],
   SpendPayTitle: ["Pay this expense", "ادفع هالمصروف"],
@@ -162,13 +162,16 @@ const expensesPageMessages = defineBilingualMessages({
   SpendFromWhen: ["Starting when?", "من أي يوم؟"],
   SpendFromWhenHint: ["Left empty, it starts in the month of the expense.", "إذا تركته فاضي، بيبدأ من شهر المصروف."],
 
+  SpendNotRead_cars: ["We could not read the cars, so none can be chosen now.", "ما قدرنا نقرأ السيارات، فما بتقدر تختار سيارة هلأ."],
+  SpendNotRead_team: ["We could not read the team, so who paid cannot be chosen now.", "ما قدرنا نقرأ الفريق، فما بتقدر تختار مين دفع هلأ."],
+  SpendNotRead_banks: ["We could not read the banks, so none can be chosen now.", "ما قدرنا نقرأ البنوك، فما بتقدر تختار بنك هلأ."],
   SpendBanksTooMany: [
     "There are too many open banks to choose from. Close the ones you do not use, then try again.",
     "في بنوك مفتوحة أكثر من اللازم. سكّر اللي ما بتستعملهم، وجرّب كمان مرة.",
   ],
   SpendBanksNone: ["There is no bank to pay from yet. Add one on the accounts page first.", "لسا ما في بنك تدفع منه. ضيف واحد من صفحة الحسابات أول."],
   SpendBankNotWritten: ["The bank was not written down.", "البنك مش مكتوب."],
-  SpendBankNotListed: ["A bank that is no longer in use.", "بنك ما عاد مستعمل."],
+  SpendBankNotListed: ["A bank that is not in the list of banks to pay from.", "بنك مش موجود بقائمة البنوك اللي بتدفع منها."],
   SpendBankUnknown: ["We could not read which bank.", "ما قدرنا نعرف أي بنك."],
   SpendRetryBank: ["Trying again with the same bank:", "عم نجرّب كمان مرة بنفس البنك:"],
   SpendRetrySame: [
@@ -202,6 +205,10 @@ const expensesPageMessages = defineBilingualMessages({
   SpendNeedShorter: ["Keep it under 100 letters.", "خلّيه أقل من 100 حرف."],
   SpendNeedAmount: ["Write an amount above zero.", "اكتب مبلغ أكثر من صفر."],
   SpendNeedFewerDigits: ["This is finer than the currency allows.", "المبلغ فيه كسور أكثر من اللازم."],
+  SpendNeedClear: [
+    "This can be read as two different amounts. Write it without the comma, or with a point before the decimals.",
+    "هالرقم بينقرأ بطريقتين. اكتبه بدون فاصلة، أو حط نقطة قبل الكسور.",
+  ],
   SpendNeedDay: ["Choose the day.", "اختار اليوم."],
   SpendNeedKind: ["Choose the kind.", "اختار النوع."],
   SpendNeedFrom: ["Say where it was paid from.", "احكيلنا من وين اندفع."],
@@ -213,28 +220,28 @@ const expensesPageMessages = defineBilingualMessages({
   SpendNeedShorterNote: ["Keep the note under 1,000 letters.", "خلّي الملاحظة أقل من 1,000 حرف."],
   SpendNeedReason: ["Write why.", "اكتب ليش."],
 
-  // Deleting, and undoing one that is in the books
+  // Deleting, and undoing one that went to the books: it is written there, or still waits to be. The server does not say which.
   SpendDeleteTitle: ["Delete this expense?", "تحذف هالمصروف؟"],
   SpendDeleteUnpaid: ["It is not paid, so no money is affected. It cannot be brought back.", "لسا ما اندفع، فما بيتأثر أي مبلغ. بعد الحذف ما بيرجع."],
   SpendDeletePaid: [
-    "It is paid. If it is already in the books, we ask you why and undo it there.",
-    "هالمصروف مدفوع. إذا صار بالحسابات، بنسألك ليش وبنلغيه من هناك.",
+    "It is paid. If it was already sent to the books, we ask you why and undo it there.",
+    "هالمصروف مدفوع. إذا انبعت عالحسابات، بنسألك ليش وبنلغيه من هناك.",
   ],
   SpendDeleteOk: ["Delete it", "احذفه"],
   SpendUndoTitle: ["Undo this expense?", "تلغي هالمصروف؟"],
   SpendUndoNote: [
-    "It is in the books, so it was not deleted. Undoing it puts the amount back there, both entries stay written, and it leaves this list.",
-    "هالمصروف صار بالحسابات، فما انحذف. الإلغاء بيرجّع المبلغ هناك، والحركتين بيضلوا مكتوبين، وبيطلع من هالقائمة.",
+    "It was already sent to the books, so it was not deleted. Undoing it cancels it there as well, and it leaves this list.",
+    "هالمصروف انبعت عالحسابات، فما انحذف. الإلغاء بيلغيه هناك كمان، وبيطلع من هالقائمة.",
   ],
   SpendUndoWhy: ["Why?", "ليش؟"],
   SpendUndoOk: ["Undo it", "الغيه"],
   SpendUndoAsk: [
-    "It is in the books, so it was not deleted. Someone who manages the accounts can undo it.",
-    "هالمصروف صار بالحسابات، فما انحذف. اللي بيدير الحسابات بيقدر يلغيه.",
+    "It was already sent to the books, so it was not deleted. Someone who manages the accounts can undo it.",
+    "هالمصروف انبعت عالحسابات، فما انحذف. اللي بيدير الحسابات بيقدر يلغيه.",
   ],
   SpendUndoSupplier: [
-    "It is in the books, and the car's supplier owes it to us. Undoing this kind is not open yet. Nothing has changed.",
-    "هالمصروف صار بالحسابات، ومورّد السيارة لازم يرجّعه إلنا. إلغاء هالنوع لسا مش مفتوح. ما تغيّر شي.",
+    "It was already sent to the books, and the car's supplier bears it. Undoing this kind is not open yet. Nothing has changed.",
+    "هالمصروف انبعت عالحسابات، ومورّد السيارة هو اللي بيتحمّله. إلغاء هالنوع لسا مش مفتوح. ما تغيّر شي.",
   ],
 
   // Afterwards
@@ -258,8 +265,8 @@ const expensesPageMessages = defineBilingualMessages({
   SpendRefusedBusy: ["Too many tries. Wait a minute and try again.", "محاولات كثيرة. استنّى دقيقة وجرّب كمان مرة."],
   SpendRefusedCar: ["This car is not in the showroom's list any more.", "هالسيارة ما عادت بقائمة المعرض."],
   SpendRefusedLocked: [
-    "It is in the books, so the amount, the day, the kind, the car and where it was paid from cannot change. Delete it and record it again.",
-    "صار بالحسابات، فالمبلغ واليوم والنوع والسيارة ومن وين اندفع ما بيتغيّروا. احذفه وسجّله من جديد.",
+    "It was already sent to the books, so the amount, the day, the kind, the car and where it was paid from cannot change. Delete it and record it again.",
+    "انبعت عالحسابات، فالمبلغ واليوم والنوع والسيارة ومن وين اندفع ما بيتغيّروا. احذفه وسجّله من جديد.",
   ],
   SpendRefusedSalary: ["Salaries are recorded on the salaries page, so they are not counted twice.", "الرواتب بتتسجّل من صفحة الرواتب، حتى ما تنحسب مرتين."],
   SpendRefusedBearer: ["Who bears a paid expense cannot change.", "مين بيتحمّل المصروف ما بيتغيّر بعد الدفع."],

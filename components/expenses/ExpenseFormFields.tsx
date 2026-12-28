@@ -1,15 +1,13 @@
 "use client";
 import { useMemo, useState } from "react";
-import type { FunctionReturnType } from "convex/server";
 import { ClosedRow, ClosedRows } from "@/components/page-kit/ClosedRow";
 import { SupplierSelect } from "@/components/suppliers/SupplierSelect";
 import { ChoiceField, Field, FindField, SelectField, TextField, control, type Match } from "@/components/tasks/TaskFields";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import type { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { ExpenseDraft, ExpenseMistakes } from "./expenseForm";
+import type { Cars, Offered } from "./ExpenseLists";
 
-export type Cars = FunctionReturnType<typeof api.vehicles.listAll>;
 type Car = Cars[number];
 type Change = (part: Partial<ExpenseDraft>) => void;
 
@@ -44,8 +42,7 @@ const matchOf = (car: Car): Match => ({ id: car._id, name: nameOf(car), detail: 
 
 /** The car it was for, looked for among the ones for sale. Without one it is for the showroom. */
 export function CarField({ cars, chosen, onChoose }: Readonly<{
-  /** Undefined while the list is read. */
-  cars: Cars | undefined;
+  cars: Offered<Cars>;
   chosen: Match | null;
   onChoose: (car: Match | null) => void;
 }>) {
@@ -60,6 +57,8 @@ export function CarField({ cars, chosen, onChoose }: Readonly<{
       })
       .map(matchOf);
   }, [cars, asked]);
+  // There is nothing to look in, and the window already says so.
+  if (cars === null && !chosen) return null;
   return (
     <FindField
       label={t("SpendWhichCar")}

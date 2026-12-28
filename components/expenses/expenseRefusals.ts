@@ -1,9 +1,9 @@
 import { getErrorMessage, getLocalizedErrorMessage } from "@/lib/errors";
 import type { expensesPageEn } from "@/lib/i18n/domains/expensesPage";
 
-/** The server's answer to deleting an expense that is in the books: it can only be undone. */
+/** The server's answer to deleting an expense that is written in the books or waits to be: it can only be undone. */
 export const IN_THE_BOOKS = "Posted expenses cannot be deleted. Use a reversal workflow instead.";
-/** And the other way round: nothing is in the books, so there is nothing to undo. */
+/** And the other way round: nothing went to the books, so there is nothing to undo. */
 export const NOT_IN_THE_BOOKS = "This expense hasn't been posted to accounting — delete it directly instead.";
 
 /**

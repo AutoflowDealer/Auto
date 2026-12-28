@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { ExpenseDialog } from "@/components/expenses/ExpenseDialog";
+import { amountScale } from "@/components/expenses/expenseForm";
 import { LoadBoundary } from "@/components/page-kit/LoadBoundary";
 import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
 import { mainButton, panel, skeletonBar } from "@/components/page-kit/styles";
@@ -98,13 +99,20 @@ function Read({ orgId, seesCars, records, heldRef, ...shared }: RowShared & Read
   }, [heldRef, rows, whole]);
 
   if (!settled) return <Loading label={t("SpendReading")} />;
-  if (whole && rows.length === 0) return <Empty seesCars={seesCars} records={records} t={t} />;
+  const notFound = wanted && whole && !rows.some(({ _id }) => _id === wanted) && (
+    <p role="status" className="font-bold text-(--show-amber-text)">{t("SpendNotFound")}</p>
+  );
+  if (whole && rows.length === 0)
+    return (
+      <>
+        {notFound}
+        <Empty seesCars={seesCars} records={records} t={t} />
+      </>
+    );
   return (
     <>
       {!whole && <Partly reading={reading} onReadMore={readMore} t={t} />}
-      {wanted && whole && !rows.some(({ _id }) => _id === wanted) && (
-        <p role="status" className="font-bold text-(--show-amber-text)">{t("SpendNotFound")}</p>
-      )}
+      {notFound}
       <ExpenseWaiting rows={rows} whole={whole} seesCars={seesCars} onShowAll={() => showUnpaid(setChoice)} {...shared} />
       <ExpenseList
         rows={rows}
@@ -124,8 +132,13 @@ function Read({ orgId, seesCars, records, heldRef, ...shared }: RowShared & Read
 function Expenses({ orgId }: Readonly<{ orgId: OrgId }>) {
   const { t, locale } = useLanguage();
   const { hasPermission, isLoading } = usePermissions();
-  const { format } = useMoneyDisplay();
-  const said: Said = { t, locale: locale === "ar" ? "ar" : "en", money: format, year: new Date(useNow()).getUTCFullYear() };
+  const { code, format } = useMoneyDisplay();
+  const said: Said = {
+    t,
+    locale: locale === "ar" ? "ar" : "en",
+    money: (amount) => format(amount, code, amountScale(amount, code)),
+    year: new Date(useNow()).getUTCFullYear(),
+  };
   const records = hasPermission(PERMISSIONS.CREATE_EXPENSES);
   const seesCars = hasPermission(PERMISSIONS.VIEW_COST_PRICE);
   const may = {

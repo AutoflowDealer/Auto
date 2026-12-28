@@ -30,7 +30,7 @@ shown in English to an Arabic reader.
 | `create:expenses` | "Record an expense" |
 | `edit:expenses` | "Edit" and "Pay it" |
 | `delete:expenses` | "Delete" |
-| `delete:expenses` and `manage:finance` | reversing, offered as before: after the server answers that the expense is in the books |
+| `delete:expenses` and `manage:finance` | reversing, offered as before: after the server answers that the expense went to the books |
 
 The server decides every action again. The page only leaves out buttons that cannot apply, also while a window is open.
 
@@ -45,7 +45,18 @@ The server decides every action again. The page only leaves out buttons that can
 - **One question for "paid or not" and "how"**: cash box, transfer, cheque, card, or not paid yet. The two arguments it stands for are
   sent as before.
 - **The form keeps its rules** (`expense.schema.ts`) and its place in the assistant. It now lives in the shared window, whose whole
-  cover scrolls, as Radix documents for long dialogs. Amounts are read as text in either digits, at the currency's scale.
+  cover scrolls, as Radix documents for long dialogs.
+- **A typed amount is not guessed at.** It is read as text in either digits, at the currency's scale. Commas that set thousands apart
+  are read, as in 1,250.500. One comma before three digits and no decimal mark, 12,345, is 12.345 to one person and 12345 to
+  another where the currency has three decimals: the window asks to write it clearly and sends nothing.
+- **A stored amount is shown whole.** The server keeps any number of decimals, so an amount with more of them than its currency has
+  is shown with all of them, in the list and in every window. The old list did so up to three.
+- **"It was already sent to the books".** The server gives one refusal for an expense that is written in the books and for one that
+  still waits to be. Undoing the first writes an opposite entry, undoing the second cancels the waiting one. The window
+  cannot know which it is, so its words are true of both and promise nothing about entries.
+- **A list a window needs can fail alone.** Cars, people and banks are read each inside a boundary of its own. A failed one is named
+  in the window, which keeps what was typed, and the page behind it stays. A bank that is not among the banks to pay from is
+  called just that, because the list does not say why.
 - **Refusals in plain words.** The server's sentences are looked up by their exact text; one that is not in the list is shown as before.
 
 ## Left out, and why

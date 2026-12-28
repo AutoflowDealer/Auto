@@ -1,4 +1,4 @@
-import { NON_PREPAID_EXPENSE_CATEGORIES } from "@autoflow/shared";
+import { isNonPrepaidExpenseCategory } from "@autoflow/shared";
 import type { Doc } from "@/convex/_generated/dataModel";
 import { parseMajorToMinor } from "@/lib/financeFeeTemplateForm";
 import type { expensesPageEn } from "@/lib/i18n/domains/expensesPage";
@@ -97,13 +97,18 @@ export function openingDraft(
   };
 }
 
-/** Thousands set apart, as 1,250.500 is written on paper. One comma that could be a decimal mark is not guessed at. */
-const GROUPED = /^[\d٠-٩۰-۹]{1,3}(?:[,٬][\d٠-٩۰-۹]{3})+(?:[.٫][\d٠-٩۰-۹]*)?$/;
+/** Thousands set apart, as the app itself writes 1,250.500. Any other comma is no number. */
+const GROUPED = /^[1-9١-٩۱-۹][\d٠-٩۰-۹]{0,2}(?:[,٬][\d٠-٩۰-۹]{3})+(?:[.٫][\d٠-٩۰-۹]*)?$/;
+/** One comma before three digits, and no decimal mark. With three decimals, 12,345 can be 12.345 as well as 12345. */
+const EITHER_WAY = /^[\d٠-٩۰-۹]{1,3}[,٬][\d٠-٩۰-۹]{3}$/;
 
+type NumberProblem = "EMPTY" | "WRONG" | "TOO_PRECISE" | "UNCLEAR";
 /** The number in `text`, at `scale` decimals. Text nobody changed gives back the stored number as it is. */
-function readNumber(text: string, scale: number, stored?: number): { value: number } | { problem: "EMPTY" | "WRONG" | "TOO_PRECISE" } {
+function readNumber(text: string, scale: number, stored?: number): { value: number } | { problem: NumberProblem } {
   if (stored !== undefined && text === String(stored)) return { value: stored };
   const plain = text.trim();
+  // Neither reading is guessed at: the other one would be a thousand times off.
+  if (scale === 3 && EITHER_WAY.test(plain)) return { problem: "UNCLEAR" };
   const read = parseMajorToMinor(GROUPED.test(plain) ? plain.replace(/[,٬]/g, "") : plain, scale);
   if (read.ok) return { value: read.minor / 10 ** scale };
   return { problem: read.problem === "EMPTY" || read.problem === "TOO_PRECISE" ? read.problem : "WRONG" };
@@ -115,6 +120,26 @@ export function amountSoFar(draft: ExpenseDraft, currency: string, stored?: numb
   return "value" in read && read.value > 0 ? read.value : null;
 }
 
+/**
+ * How many decimals an amount is shown with: those of its currency, or as many as it was stored with when they are more.
+ * The server keeps any number of them, so 1.234 USD must not be shown as 1.23.
+ */
+export function amountScale(amount: number, currency: string): number {
+  const [digits, exponent = "0"] = String(amount).split("e");
+  const stored = (digits.split(".")[1]?.length ?? 0) - Number(exponent);
+  return Math.min(Math.max(moneyDisplayScale(currency), stored), MOST_DECIMALS);
+}
+/** The most that every browser's `Intl.NumberFormat` takes. */
+const MOST_DECIMALS = 20;
+
+/** An amount with every decimal, 1,250.000, so that what was typed can be compared with what was read. */
+export function amountInFull(amount: number, currency: string): string {
+  const scale = amountScale(amount, currency);
+  return amount.toLocaleString("en-US", { numberingSystem: "latn", minimumFractionDigits: scale, maximumFractionDigits: scale });
+}
+
+/** What is said the same way about every number. Anything else is said by the field itself. */
+const NUMBER_WORDS: Partial<Record<NumberProblem, Word>> = { TOO_PRECISE: "SpendNeedFewerDigits", UNCLEAR: "SpendNeedClear" };
 const MAX_TITLE = 100;
 const MAX_NOTES = 1000;
 const MAX_MONTHS = 600;
@@ -134,16 +159,16 @@ export function readDraft(
   else if (draft.title.length > MAX_TITLE) mistakes.title = "SpendNeedShorter";
 
   const amount = readNumber(draft.amount, scale, stored?.amount);
-  if ("problem" in amount) mistakes.amount = amount.problem === "TOO_PRECISE" ? "SpendNeedFewerDigits" : "SpendNeedAmount";
+  if ("problem" in amount) mistakes.amount = NUMBER_WORDS[amount.problem] ?? "SpendNeedAmount";
   else if (amount.value <= 0) mistakes.amount = "SpendNeedAmount";
 
   // What the supplier bears carries no tax and is not spread over months.
   const tax = supplierBears || !draft.tax.trim() ? { value: 0 } : readNumber(draft.tax, scale, stored?.taxAmount);
-  if ("problem" in tax) mistakes.tax = tax.problem === "TOO_PRECISE" ? "SpendNeedFewerDigits" : "SpendNeedTax";
+  if ("problem" in tax) mistakes.tax = NUMBER_WORDS[tax.problem] ?? "SpendNeedTax";
   else if ("value" in amount && tax.value > amount.value) mistakes.tax = "SpendNeedTaxLess";
 
   if (!draft.date || Number.isNaN(Date.parse(draft.date))) mistakes.date = "SpendNeedDay";
-  if (!(NON_PREPAID_EXPENSE_CATEGORIES as readonly string[]).includes(draft.category)) mistakes.category = "SpendNeedKind";
+  if (!isNonPrepaidExpenseCategory(draft.category)) mistakes.category = "SpendNeedKind";
   if (draft.source === null) mistakes.source = "SpendNeedFrom";
   if ((draft.notes ?? "").length > MAX_NOTES) mistakes.notes = "SpendNeedShorterNote";
 

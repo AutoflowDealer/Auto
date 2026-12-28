@@ -1,13 +1,11 @@
 "use client";
-import type { FunctionReturnType } from "convex/server";
 import { ChoiceField, SelectField } from "@/components/tasks/TaskFields";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import type { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
 import { moneyDisplayLabel } from "@/lib/moneyDisplay";
 import { WAYS, type ExpenseDraft, type Source } from "./expenseForm";
+import type { Banks, Offered } from "./ExpenseLists";
 
-export type Banks = FunctionReturnType<typeof api.expenses.listPaymentBankOptions>;
 export type OfferedBank = Readonly<{ id: string; name: string; currency: string }>;
 /** A bank by its name and its currency, as amounts name that currency. */
 function useBankName() {
@@ -22,8 +20,7 @@ export function ExpensePaymentFields({ draft, change, sourceError, bankError, ba
   change: (part: Partial<ExpenseDraft>) => void;
   sourceError?: string;
   bankError?: string;
-  /** Undefined while the list is read. */
-  banks: Banks | undefined;
+  banks: Offered<Banks>;
   /** The bank of a payment whose answer was lost. It is sent again even when it is no longer offered. */
   retried: OfferedBank | null;
   /** The window only records a payment, so "not yet" is not an answer. */
@@ -51,7 +48,7 @@ export function ExpensePaymentFields({ draft, change, sourceError, bankError, ba
             value={offered?._id ?? ""}
             onChange={(bankAccountId) => change({ bankAccountId })}
             options={[
-              ["", t(banks ? "SpendChooseBank" : "SpendReadingBanks")],
+              ["", t(banks === undefined ? "SpendReadingBanks" : "SpendChooseBank")],
               ...(banks?.truncated ? [] : (banks?.banks ?? [])).map((bank) => [bank._id, nameOf(bank)] as const),
             ]}
             error={bankError}
@@ -75,12 +72,12 @@ const Warning = ({ children }: Readonly<{ children: string }>) => (
   </p>
 );
 
-/** Where a paid expense was paid from is text. That it was paid at all can still be taken back while nothing is in the books. */
+/** Where a paid expense was paid from is text. That it was paid at all can still be taken back while nothing was sent to the books. */
 export function PaidFromText({ expense, draft, change, banks }: Readonly<{
   expense: Doc<"expenses">;
   draft: ExpenseDraft;
   change: (part: Partial<ExpenseDraft>) => void;
-  banks: Banks | undefined;
+  banks: Offered<Banks>;
 }>) {
   const { t } = useLanguage();
   const nameOf = useBankName();
@@ -89,9 +86,9 @@ export function PaidFromText({ expense, draft, change, banks }: Readonly<{
   let from = "";
   if (bank) from = nameOf(bank);
   else if (!expense.bankAccountId) from = t("SpendBankNotWritten");
-  else if (!banks) from = t("SpendReadingBanks");
-  // A list that was cut short cannot say that a bank is gone.
-  else from = t(banks.truncated ? "SpendBankUnknown" : "SpendBankNotListed");
+  else if (banks === undefined) from = t("SpendReadingBanks");
+  // The list holds only banks to pay from now. Not being in it says no more than that, and only when it was read whole.
+  else from = t(!banks || banks.truncated ? "SpendBankUnknown" : "SpendBankNotListed");
   return (
     <>
       <div className="min-w-0">

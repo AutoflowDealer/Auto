@@ -1,7 +1,7 @@
 "use client";
 import { useRef, useState, type ReactNode } from "react";
-import { useMutation, usePaginatedQuery, useQuery } from "convex/react";
-import { NON_PREPAID_EXPENSE_CATEGORIES } from "@autoflow/shared";
+import { useMutation } from "convex/react";
+import { NON_PREPAID_EXPENSE_CATEGORIES, isNonPrepaidExpenseCategory } from "@autoflow/shared";
 import { NoteField, SelectField, TextField, type Match } from "@/components/tasks/TaskFields";
 import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { useLanguage } from "@/components/providers/LanguageProvider";
@@ -15,10 +15,13 @@ import { isConvexError } from "@/lib/errors";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { ExpenseAssistantNotice, focusAssistantNotice } from "./ExpenseAssistantNotice";
 import { BearerField, CarField, DayField, MoreDetails, PayeeFields } from "./ExpenseFormFields";
+import { ExpenseLists, type Banks, type Cars, type Offered, type Team } from "./ExpenseLists";
 import { ExpensePaymentFields, PaidFromText, type OfferedBank } from "./ExpensePaymentFields";
 import type { ExpenseDialogProps, ExpenseFormValues } from "./expense.schema";
 import {
   MORE_FIELDS,
+  amountInFull,
+  amountScale,
   amountSoFar,
   carName,
   isoDay,
@@ -60,8 +63,9 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
   const commandId = useCommandIdentity();
   const createExpense = useMutation(api.expenses.create);
   const updateExpense = useMutation(api.expenses.update);
-  const availableVehicles = useQuery(api.vehicles.listAll, { orgId, status: "AVAILABLE" });
-  const { results: memberships } = usePaginatedQuery(api.memberships.list, { orgId }, { initialNumItems: 100 });
+  const [availableVehicles, setVehicles] = useState<Offered<Cars>>();
+  const [memberships, setMemberships] = useState<Offered<Team>>();
+  const [bankOptions, setBankOptions] = useState<Offered<Banks>>();
 
   const [draft, setDraft] = useState<ExpenseDraft>(() => openingDraft(expense, assistantProposal, paying));
   const [mistakes, setMistakes] = useState<ExpenseMistakes>({});
@@ -75,7 +79,6 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
 
   const paid = Boolean(expense) && wasPaid(expense ?? {});
   const needsBank = draft.source !== null && draft.source !== "UNPAID" && draft.source !== "CASH";
-  const bankOptions = useQuery(api.expenses.listPaymentBankOptions, needsBank ? { orgId } : "skip");
   const offeredBank = bankOptions?.banks.find((bank) => bank._id === draft.bankAccountId);
 
   const selectedVehicle = availableVehicles?.find((car) => car._id === draft.vehicleId);
@@ -130,7 +133,10 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
       toast.error(t(moved));
       return false;
     }
+    return send(values, bankPayment, unchangedPaidExpense);
+  }
 
+  async function send(values: ExpenseFormValues, bankPayment: boolean, unchangedPaidExpense: boolean): Promise<boolean> {
     busy.current = true;
     try {
       const parsedDate = new Date(values.date).getTime();
@@ -138,12 +144,10 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
       const parsedPayerId = values.payerId === "none" ? undefined : (values.payerId as Id<"users">);
       const payeeSupplierId = supplierBears && values.vendorSupplierId ? (values.vendorSupplierId as Id<"suppliers">) : undefined;
       // null tells the server to clear a stored day; undefined leaves it alone.
-      let parsedStartDate: number | null | undefined;
-      if (values.isPrepaid) parsedStartDate = values.amortizationStartDate ? new Date(values.amortizationStartDate).getTime() : null;
+      const parsedStartDate = values.isPrepaid ? timeOrCleared(values.amortizationStartDate) : undefined;
 
       if (expense) {
-        let bankAccountId: Id<"bankAccounts"> | null | undefined = bankPayment ? (values.bankAccountId as Id<"bankAccounts">) : null;
-        if (unchangedPaidExpense) bankAccountId = undefined;
+        const bankOrCleared = bankPayment ? (values.bankAccountId as Id<"bankAccounts">) : null;
         await updateExpense({
           orgId,
           expenseId: expense._id,
@@ -159,7 +163,7 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
           vendorSupplierId: payeeSupplierId,
           payerId: parsedPayerId ?? null,
           paymentMethod: values.status === "PAID" && !unchangedPaidExpense ? values.paymentMethod : undefined,
-          bankAccountId,
+          bankAccountId: unchangedPaidExpense ? undefined : bankOrCleared,
           notes: values.notes,
           isPrepaid: values.isPrepaid ?? false,
           amortizationMonths: values.isPrepaid ? values.amortizationMonths : undefined,
@@ -234,7 +238,7 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
         paying={paying}
       />
     );
-  const people = peopleOf(memberships, expense);
+  const people = peopleOf(memberships ?? [], expense);
   const day = (
     <DayField
       label={t("SpendWhichDay")}
@@ -251,7 +255,7 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
     <WorkDialog
       title={t(title)}
       ok={t(ok)}
-      about={paying && expense && <About title={expense.title} amount={money.format(expense.amount)} car={chosenCar?.name} />}
+      about={paying && expense && <About title={expense.title} amount={money.format(expense.amount, money.code, amountScale(expense.amount, money.code))} car={chosenCar?.name} />}
       note={
         !expense && assistantProposal ? (
           <>
@@ -266,6 +270,15 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
       onClose={() => onOpenChange(false)}
       onOpenFocus={!expense && assistantProposal ? focusAssistantNotice : focusFirstField}
     >
+      <ExpenseLists
+        orgId={orgId}
+        // The short window has no question about a car. It only looks up the one the expense has.
+        needsCars={!short || Boolean(expense?.vehicleId)}
+        needsBank={needsBank}
+        onCars={setVehicles}
+        onTeam={setMemberships}
+        onBanks={setBankOptions}
+      />
       {short ? (
         <>
           {paidFrom}
@@ -300,10 +313,10 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
           {paidFrom}
           <SelectField
             label={t("SpendWhichKind")}
-            value={isOffered(draft.category) ? draft.category : ""}
+            value={isNonPrepaidExpenseCategory(draft.category) ? draft.category : ""}
             onChange={(category) => change({ category })}
             options={[
-              ...(isOffered(draft.category) ? [] : [["", t("SpendNeedKind")] as const]),
+              ...(isNonPrepaidExpenseCategory(draft.category) ? [] : [["", t("SpendNeedKind")] as const]),
               ...NON_PREPAID_EXPENSE_CATEGORIES.map((kind) => [kind, t(`SpendKind_${kind}`)] as const),
             ]}
             error={says("category")}
@@ -343,7 +356,7 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
       )}
       {!paid && amount !== null && draft.source !== null && (
         <p role="status" className="rounded-[14px] bg-(--show-panel) px-4 py-3 font-semibold sm:col-span-full">
-          {interpolate(t(`SpendWill_${draft.source}`), { amount: money.format(amount) })}
+          {interpolate(t(`SpendWill_${draft.source}`), { amount: `${amountInFull(amount, money.code)} ${money.label}` })}
           {supplierBears && ` ${t("SpendWillSupplier")}`}
         </p>
       )}
@@ -351,7 +364,7 @@ function ExpenseWindow({ orgId, onOpenChange, expense, assistantProposal, paying
   );
 }
 
-const isOffered = (category: string) => (NON_PREPAID_EXPENSE_CATEGORIES as readonly string[]).includes(category);
+const timeOrCleared = (day: string | undefined) => (day ? new Date(day).getTime() : null);
 const hasMore = (draft: ExpenseDraft) => Number(draft.tax) > 0 || (draft.payerId ?? "none") !== "none" || draft.several;
 
 function carOf(expense: ExpenseDialogProps["expense"], unnamed: string): Match | null {

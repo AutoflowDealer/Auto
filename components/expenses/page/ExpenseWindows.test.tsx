@@ -6,9 +6,11 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import { ConvexError } from "convex/values";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import {
-  ACCOUNTANT, BANKS, BRAKES, day, NOW, POWER, RENT, ROWS, SENIOR, server, usualDay, without, type Args,
+  ACCOUNTANT, BANKS, BRAKES, CARS, day, NOW, POWER, RENT, ROWS, SENIOR, server, TEAM, usualDay, without, type Args,
 } from "./__fixtures__/expensesServer";
-import { button, main, openPage, openRow, openWindow, press, settled, unfold, waiting, windowGone, words } from "./__fixtures__/openExpenses";
+import {
+  button, dialog, field, fill, main, openPage, openRow, openWindow, pick, press, settled, unfold, waiting, windowGone, words,
+} from "./__fixtures__/openExpenses";
 
 const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/components/ui/sonner", () => ({ toast }));
@@ -22,16 +24,6 @@ vi.mock("next/navigation", () => ({
 }));
 
 const IN_THE_BOOKS = new ConvexError("Posted expenses cannot be deleted. Use a reversal workflow instead.");
-const dialog = () => screen.getByRole("dialog");
-/** A field by its question. An optional one says so after it. */
-const field = (question: string) =>
-  within(dialog()).getByLabelText<HTMLInputElement>((_, element) => {
-    const label = element instanceof HTMLElement && "labels" in element ? (element as HTMLInputElement).labels?.[0] : null;
-    const said = words(label ?? null);
-    return said === question || said === `${question} (optional)`;
-  });
-const fill = (question: string, value: string) => fireEvent.change(field(question), { target: { value } });
-const pick = (answer: string) => fireEvent.click(within(dialog()).getByRole("radio", { name: answer }));
 const moreDetails = () => unfold(within(dialog()).getByText("More details").closest("details")!);
 /** Types part of a car's name, and takes the car once it is offered. */
 const chooseCar = async (typed: string, name: string) => {
@@ -151,7 +143,7 @@ describe("recording", () => {
     fill("What was it for?", "Water");
     fill("How much? (JOD)", "12");
     pick("Not paid yet");
-    expect(words(dialog())).toContain("12 JOD is written down as not paid yet. Nothing leaves now.");
+    expect(words(dialog())).toContain("12.000 JOD is written down as not paid yet. Nothing leaves now.");
     press(dialog(), "Record it");
     await windowGone();
     expect(sent("expenses:create")).toEqual([{ ...PLAIN, title: "Water", amount: 12, date: day(12, 24), status: "PENDING", paymentMethod: undefined }]);
@@ -191,7 +183,7 @@ describe("recording", () => {
   test("months are asked for when a cost covers several, and sent", async () => {
     await record();
     fill("What was it for?", "Insurance");
-    fill("How much? (JOD)", "1,200");
+    fill("How much? (JOD)", "1,200.000");
     moreDetails();
     fireEvent.click(within(dialog()).getByRole("checkbox"));
     await tried("Record it");
@@ -221,7 +213,7 @@ describe("recording", () => {
     fill("Tax included in it", "5");
     await chooseCar("camry", "2023 Toyota Camry");
     pick("The supplier");
-    expect(words(dialog())).toContain("70 JOD leaves the cash box. The car's supplier owes it back to us.");
+    expect(words(dialog())).toContain("70.000 JOD leaves the cash box. The car's supplier owes it back to us.");
     expect(words(dialog())).toContain("Car Supplier");
     press(dialog(), "Record it");
     await windowGone();
@@ -239,8 +231,11 @@ describe("recording", () => {
       ["-5", "Write an amount above zero."],
       ["abc", "Write an amount above zero."],
       ["1.2345", "This is finer than the currency allows."],
+      // A comma that sets no three digits apart is no number.
+      ["1,25", "Write an amount above zero."],
     ] as const) {
       fill("How much? (JOD)", typed);
+      expect(words(dialog()), typed).not.toContain("leaves the cash box");
       press(dialog(), "Record it");
       expect(words(await within(dialog()).findByRole("alert")), typed).toBe(problem);
       await waitFor(() => expect(document.activeElement).toBe(field("How much? (JOD)")));
@@ -325,12 +320,14 @@ describe("editing and paying", () => {
     expect(sent("expenses:update")).toMatchObject([{ expenseId: "rent", status: "PENDING", paymentMethod: undefined, bankAccountId: null }]);
   });
 
-  test("a bank that is not in the list is only called unused when the whole list was read", async () => {
+  test("a bank that is not in the list is said to be only that, and only when the whole list was read", async () => {
     server.answers[BANKS] = { banks: [], truncated: true };
     const page = await open("Showroom rent", "Edit");
     expect(words(dialog())).toContain("We could not read which bank.");
     page.changed(() => (server.answers[BANKS] = { banks: [], truncated: false }));
-    expect(words(dialog())).toContain("A bank that is no longer in use.");
+    // Why it is not there is not known: it may be closed, or its account may be.
+    expect(words(dialog())).toContain("A bank that is not in the list of banks to pay from.");
+    expect(words(dialog())).not.toContain("in use");
   });
 
   test("paying sends what the old form sent", async () => {
@@ -371,12 +368,16 @@ describe("deleting and undoing", () => {
     expect(toast.success).toHaveBeenCalledWith("The expense is deleted.");
   });
 
+  // The server gives this one answer for an expense that is written in the books and for one that waits to be, where
+  // undoing takes the waiting entry away. So the window promises nothing about entries.
   test("an expense in the books is reversed with a reason", async () => {
     server.command.mockRejectedValueOnce(IN_THE_BOOKS);
     await open("Brake pads", "Delete");
     expect(words(dialog())).toContain("2021 Kia Sportage");
     press(dialog(), "Delete it");
-    expect(await within(dialog()).findByText(/It is in the books, so it was not deleted\. Undoing it/)).toBeTruthy();
+    expect(
+      await within(dialog()).findByText("It was already sent to the books, so it was not deleted. Undoing it cancels it there as well, and it leaves this list."),
+    ).toBeTruthy();
     expect(toast.error).not.toHaveBeenCalled();
     await tried("Undo it");
     expect(words(within(dialog()).getByRole("alert"))).toBe("Write why.");
@@ -394,7 +395,7 @@ describe("deleting and undoing", () => {
     server.command.mockRejectedValueOnce(IN_THE_BOOKS);
     await open("Brake pads", "Delete");
     press(dialog(), "Delete it");
-    expect(await within(dialog()).findByText(/Someone who manages the accounts can undo it\./)).toBeTruthy();
+    expect(await within(dialog()).findByText(/^It was already sent to the books, .*Someone who manages the accounts can undo it\.$/)).toBeTruthy();
     expect(button("Undo it", dialog())).toBeNull();
     expect(button("Delete it", dialog())).toBeNull();
     expect(server.sent).toHaveLength(1);
@@ -405,7 +406,7 @@ describe("deleting and undoing", () => {
     server.command.mockRejectedValueOnce(IN_THE_BOOKS);
     await open("Brake pads", "Delete");
     press(dialog(), "Delete it");
-    expect(await within(dialog()).findByText(/Undoing this kind is not open yet\. Nothing has changed\./)).toBeTruthy();
+    expect(await within(dialog()).findByText(/^It was already sent to the books, .*Undoing this kind is not open yet\. Nothing has changed\.$/)).toBeTruthy();
     expect(button("Undo it", dialog())).toBeNull();
     expect(server.sent).toHaveLength(1);
   });
@@ -485,6 +486,83 @@ describe("what changes while a window is open", () => {
     answer("done");
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("The expense is deleted."));
     expect(field("What was it for?").value).toBe("Half written");
+  });
+});
+
+describe("a list that could not be read", () => {
+  test.each([
+    [CARS, "We could not read the cars, so none can be chosen now."],
+    [TEAM, "We could not read the team, so who paid cannot be chosen now."],
+  ])("%s: the page and what was typed stay, and the rest can still be recorded", async (list, said) => {
+    const answer = server.answers[list];
+    const page = openPage();
+    await settled();
+    await openWindow(main(), "Record an expense");
+    fill("What was it for?", "Water");
+    fill("How much? (JOD)", "12");
+    page.changed(() => (server.answers[list] = new Error("read failed")));
+    expect(words(within(dialog()).getByRole("alert"))).toContain(said);
+    expect(words(main())).toContain("All expenses");
+    expect([field("What was it for?").value, field("How much? (JOD)").value]).toEqual(["Water", "12"]);
+    // Another try reads it again, still with what was typed.
+    server.answers[list] = answer;
+    press(dialog(), "Try again");
+    expect(within(dialog()).queryByRole("alert")).toBeNull();
+    page.changed(() => (server.answers[list] = new Error("read failed")));
+    press(dialog(), "Record it");
+    await windowGone();
+    expect(sent("expenses:create")).toEqual([{ ...PLAIN, title: "Water", amount: 12, date: day(12, 24) }]);
+  });
+
+  test("a cost the supplier bears stays the supplier's when the cars fail after the choice", async () => {
+    const page = openPage();
+    await settled();
+    await openWindow(main(), "Record an expense");
+    fill("What was it for?", "Customs papers");
+    fill("How much? (JOD)", "70");
+    await chooseCar("camry", "2023 Toyota Camry");
+    pick("The supplier");
+    page.changed(() => (server.answers[CARS] = new Error("read failed")));
+    expect(words(within(dialog()).getByRole("alert"))).toContain("We could not read the cars");
+    expect(words(dialog())).toContain("The car's supplier owes it back to us.");
+    press(dialog(), "Record it");
+    await windowGone();
+    expect(sent("expenses:create")).toMatchObject([{ vehicleId: "car-9", costBearer: "SUPPLIER" }]);
+  });
+
+  test("without the banks nothing is paid from one, and it does not look as if they were still being read", async () => {
+    const answer = server.answers[BANKS];
+    server.answers[BANKS] = new Error("read failed");
+    await record();
+    fill("What was it for?", "Ads");
+    fill("How much? (JOD)", "50");
+    pick("Card");
+    expect(words(within(dialog()).getByRole("alert"))).toContain("We could not read the banks, so none can be chosen now.");
+    expect(words(dialog())).not.toContain("Reading the banks…");
+    press(dialog(), "Record it");
+    expect(await within(dialog()).findByText("Choose the bank it was paid from.")).toBeTruthy();
+    expect(server.sent).toEqual([]);
+    server.answers[BANKS] = answer;
+    press(dialog(), "Try again");
+    fill("Which bank?", "bank-1");
+    press(dialog(), "Record it");
+    await windowGone();
+    expect(sent("expenses:create")).toMatchObject([{ paymentMethod: "CARD", bankAccountId: "bank-1" }]);
+  });
+
+  test("without the banks, the one a paid expense came from is not said to be missing from them", async () => {
+    server.answers[BANKS] = new Error("read failed");
+    await open("Showroom rent", "Edit");
+    expect(words(dialog())).toContain("We could not read which bank.");
+  });
+
+  test("a payment reads the cars only for an expense that has one", async () => {
+    server.answers[CARS] = new Error("read failed");
+    await open("Electricity", "Pay it");
+    expect(within(dialog()).queryByRole("alert")).toBeNull();
+    cleanup();
+    await open("Tow truck", "Pay it");
+    expect(words(within(dialog()).getByRole("alert"))).toContain("We could not read the cars");
   });
 });
 

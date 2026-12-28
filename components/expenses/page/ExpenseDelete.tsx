@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation } from "convex/react";
 import { About } from "@/components/expenses/ExpenseDialog";
 import type { Moved } from "@/components/expenses/expense.schema";
-import { carName } from "@/components/expenses/expenseForm";
+import { amountScale, carName } from "@/components/expenses/expenseForm";
 import { expenseRefusal, IN_THE_BOOKS, NOT_IN_THE_BOOKS } from "@/components/expenses/expenseRefusals";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { NoteField } from "@/components/tasks/TaskFields";
@@ -16,9 +16,10 @@ import { getErrorMessage } from "@/lib/errors";
 import { isUnpaid, type Expense } from "./expenseView";
 
 /**
- * `delete` until the server says the expense is in the books. After that it can only be undone there: `undo` for
- * someone who manages the accounts, `ask` for anyone else, and `supplier` for a cost that a supplier owes back, which
- * the server does not undo yet.
+ * `delete` until the server says the expense went to the books. It answers the same for one that is written there and
+ * for one that still waits to be, so the words are true of both. After that it can only be undone: `undo` for someone
+ * who manages the accounts, `ask` for anyone else, and `supplier` for a cost that a supplier bears, which the server
+ * does not undo yet.
  */
 type Step = "delete" | "undo" | "ask" | "supplier";
 const NOTES = { undo: "SpendUndoNote", ask: "SpendUndoAsk", supplier: "SpendUndoSupplier" } as const;
@@ -37,7 +38,7 @@ function Why({ value, onChange, error, label }: Readonly<{ value: string; onChan
   );
 }
 
-/** Deletes an expense, or undoes one that is in the books, with a reason. */
+/** Deletes an expense, or undoes one that went to the books, with a reason. */
 export function ExpenseDelete({ orgId, expense, mayUndo, movedSince, onClose }: Readonly<{
   orgId: Id<"organizations">;
   expense: Expense;
@@ -94,7 +95,13 @@ export function ExpenseDelete({ orgId, expense, mayUndo, movedSince, onClose }: 
   return (
     <WorkDialog
       title={t(step === "delete" ? "SpendDeleteTitle" : "SpendUndoTitle")}
-      about={<About title={expense.title} amount={money.format(expense.amount)} car={expense.vehicleSummary ? carName(expense.vehicleSummary) : undefined} />}
+      about={
+        <About
+          title={expense.title}
+          amount={money.format(expense.amount, money.code, amountScale(expense.amount, money.code))}
+          car={expense.vehicleSummary ? carName(expense.vehicleSummary) : undefined}
+        />
+      }
       note={<span role={step === "delete" ? undefined : "status"}>{t(step === "delete" ? deleteNote : NOTES[step])}</span>}
       ok={acts ? t(step === "undo" ? "SpendUndoOk" : "SpendDeleteOk") : undefined}
       onSubmit={acts ? submit : undefined}

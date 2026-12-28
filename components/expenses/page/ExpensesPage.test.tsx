@@ -287,6 +287,14 @@ describe("an address that names an expense", () => {
     page.changed(() => (server.stuckAt = null));
     expect(await screen.findByText("The expense you came for is not in this list. It may have been deleted.")).toBeTruthy();
   });
+
+  test("it is also said when no expense is left", async () => {
+    server.search = "highlightId=deleted-one";
+    server.pages = [[]];
+    openPage();
+    expect(await screen.findByRole("heading", { name: "No expenses recorded" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("The expense you came for is not in this list. It may have been deleted.");
+  });
 });
 
 describe("who sees what", () => {

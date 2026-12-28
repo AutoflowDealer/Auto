@@ -15,7 +15,7 @@ import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { OrgProvider } from "@/components/providers/OrgProvider";
 import type { Id } from "@/convex/_generated/dataModel";
 import { expensesPageAr, expensesPageEn } from "@/lib/i18n/domains/expensesPage";
-import { ACCOUNTANT, BANKS, CARS, day, many, NOW, ROWS, SENIOR, server, SOURCED, usualDay, without } from "./__fixtures__/expensesServer";
+import { ACCOUNTANT, BANKS, CARS, day, many, NOW, ROWS, SENIOR, server, SOURCED, TEAM, usualDay, without } from "./__fixtures__/expensesServer";
 import type { Expense } from "./expenseView";
 
 const state = vi.hoisted(() => ({ locale: "en" as "en" | "ar" }));
@@ -161,6 +161,11 @@ const STATES: Record<string, { set?: () => void; then?: () => unknown }> = {
   "record-no-banks": { set: () => (server.answers[BANKS] = { banks: [], truncated: false }), then: async () => {
     await fillIn();
     choose("SpendFrom_CHEQUE");
+  } },
+  "record-not-read": { set: () => [CARS, TEAM, BANKS].forEach((list) => (server.answers[list] = new Error("synthetic"))), then: async () => {
+    await fillIn();
+    choose("SpendFrom_CHEQUE");
+    await waitFor(() => expect(within(window_()).getByText(word("SpendNotRead_banks"))).toBeTruthy());
   } },
   "record-supplier": { then: async () => {
     await fillIn();
