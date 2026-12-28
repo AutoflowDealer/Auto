@@ -131,7 +131,8 @@ export function makeLanguageControl(options: LanguageButton = {}, document: Fake
       passOneLook();
       return read;
     }),
-    click: vi.fn(async (_limit?: Limit): Promise<void> => {
+    click: vi.fn(async (limit?: Limit): Promise<void> => {
+      if (gone) return neverFound("locator.click", limit);
       if (fault === "press does nothing") return;
       if (build === "one-press") show(code === "EN" ? JORDANIAN.code : "EN");
       else menuOpen = fault !== "menu stays closed";

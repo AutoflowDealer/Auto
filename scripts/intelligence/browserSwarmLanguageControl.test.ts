@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { describe, expect, it } from "vitest";
-import { JORDANIAN, LanguageNotAppliedError, STANDARD, switchToJordanianArabic } from "../../playwright/fixtures/languageEither";
+import { LanguageNotAppliedError, STANDARD, switchToJordanianArabic } from "../../playwright/fixtures/languageEither";
 import { documentIn, makeLanguageControl, withFastClock, type LanguageButton } from "./browserSwarmLanguageControlFixture";
 
 /** The helper gives up after 10 s of waiting for the button; two polls more are allowed for. */
