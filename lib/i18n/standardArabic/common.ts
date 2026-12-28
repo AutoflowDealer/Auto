@@ -37,5 +37,9 @@ export const commonStandard: Partial<Record<keyof typeof commonAr, string>> = {
   WillLoadDefaultLeadSources: "سنحمّل مصادر افتراضية للعملاء المحتملين (زيارة مباشرة، الموقع، فيسبوك، إلخ). يمكنك تخصيصها لاحقًا في الإعدادات.",
   WillCreateDefaultPipeline: "سننشئ مراحل افتراضية لمسار المبيعات (جديد → تم التواصل → مهتم → …). يمكنك إعادة تسميتها وترتيبها في الإعدادات.",
   CollectionLabel_RETURNED: "مرتجع",
+  // The button of the window that records a cleared cheque, its only use.
+  Clear: "تأكيد التحصيل",
+  CollectionToastChequeCleared: "حُصِّل الشيك وسُجِّلت الدفعة.",
+  ReturnClearedChequeWarning: "حُصِّل هذا الشيك من قبل. إرجاعه سيُلغي الدفعة المحصَّلة ويعيد فتح الذمة ويعكس القيد المحاسبي المرحّل، مع إمكانية تسجيل رسوم البنك.",
   TradeInCredit: "خصم قيمة السيارة المستبدلة",
 };

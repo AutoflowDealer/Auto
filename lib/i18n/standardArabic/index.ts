@@ -38,6 +38,7 @@ import { salesOperationsStandard } from "./sales/salesOperations";
 import { salesQuotationsStandard } from "./sales/salesQuotations";
 import { salesRecordsStandard } from "./sales/salesRecords";
 import { saleWizardStandard } from "./sales/saleWizard";
+import { settlementErrorsStandard } from "./sales/settlementErrors";
 import { searchStandard } from "./search";
 import { settingsStandard } from "./settings";
 import { settingsAccountStandard } from "./settingsAccount";
@@ -77,6 +78,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...customersStandard,
   ...leadsStandard,
   // domains/sales.ts
+  ...settlementErrorsStandard,
   ...salesRecordsStandard,
   ...approvalStandard,
   ...salesOperationsStandard,
