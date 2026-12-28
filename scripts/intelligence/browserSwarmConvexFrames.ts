@@ -4,6 +4,7 @@
  * (request id, arguments, command identity) and which response belongs to
  * which request. Nothing here forges or rewrites a frame.
  */
+import type { WebSocketRoute } from "@playwright/test";
 
 export interface ConvexMutationRequestFrame {
   requestId: number;
@@ -44,6 +45,23 @@ export function isConvexSyncSocketUrl(url: string | URL): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Tells `onClosed` when either side of a connection closes. Playwright passes a close on to the other side only while
+ * nobody listens for it, so it is passed on here, with the same code and reason.
+ */
+export function watchClose(
+  socket: Pick<WebSocketRoute, "onClose" | "close">,
+  server: Pick<WebSocketRoute, "onClose" | "close">,
+  onClosed: () => void,
+): void {
+  const passOnTo = (other: Pick<WebSocketRoute, "close">) => (code?: number, reason?: string): void => {
+    onClosed();
+    void other.close({ code, reason });
+  };
+  socket.onClose(passOnTo(server));
+  server.onClose(passOnTo(socket));
 }
 
 export function parseConvexMutationRequest(

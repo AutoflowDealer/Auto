@@ -868,7 +868,7 @@ describe("SCRUM-350 initial browser attack handlers", () => {
   it.each([
     ["menu", "EN", {}], ["menu", "فصحى", {}], ["named-menu", "EN", {}], ["named-menu", "فصحى", {}],
     // The button shows AR while Standard Arabic loads, and before the saved language is applied.
-    ["named-menu", "فصحى", { busyLooks: 5 }], ["named-menu", "فصحى", { savedLateLooks: 5 }],
+    ["named-menu", "فصحى", { busyLooks: 5 }], ["named-menu", "فصحى", { savedLateLooks: 5 }], ["named-menu", "EN", { savedLateLooks: 5 }],
     ["named-menu", "EN", { documentLateLooks: 5 }], ["named-menu", "EN", { noStorage: true }],
   ] as const)("chooses Jordanian Arabic in a build with a language %s that shows %s, %j", async (build, code, late) => {
     const fixture = makeBrowserFixture(defaultScenario({ languageButton: { build, code, appears: "late", ...late } }));

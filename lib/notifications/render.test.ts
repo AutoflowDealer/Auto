@@ -24,6 +24,14 @@ describe("renderNotification", () => {
     expect(message).toContain("أحمد");
   });
 
+  test("a second Arabic wording is used where it has a text, and the usual Arabic everywhere else", () => {
+    const standard = (key: string) => (key === "Notif_LeadAssigned_Message" ? "كلّفك {actorName} بمتابعة عميل محتمل." : key);
+    const usual = renderNotification("ar", "lead.assigned", { actorName: "أحمد" });
+    const second = renderNotification("ar", "lead.assigned", { actorName: "أحمد" }, standard);
+    expect(second).toEqual({ title: usual.title, message: "كلّفك أحمد بمتابعة عميل محتمل." });
+    expect(renderNotification("en", "lead.assigned", { actorName: "Alice" }, standard).message).toBe("Alice assigned a lead to you.");
+  });
+
   test("substitutes multiple distinct placeholders", () => {
     const { message } = renderNotification("en", "vehicle.deleted", {
       actorName: "Bob",
