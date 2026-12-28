@@ -8,6 +8,7 @@ import {
   USER_AUTH_FILE,
   authenticatedConvexClient,
 } from "../../playwright/utils";
+import { LANGUAGE_SWITCH_TIMEOUT_MS, LanguageNotAppliedError, languageControl, switchToJordanianArabic } from "../../playwright/fixtures/languageEither";
 import type {
   BrowserAttackHandlerRegistry,
   BrowserMissionExecutionContext,
@@ -300,6 +301,7 @@ async function runRtlParityAttack(
   context: BrowserMissionExecutionContext,
 ): Promise<BrowserMissionEvidence> {
   const startedAt = new Date().toISOString();
+  const budget = missionBudget(context.mission.timeoutMs);
   const runtime = await openMissionBrowser(context);
   let cleanupStarted = false;
 
@@ -322,24 +324,21 @@ async function runRtlParityAttack(
       (entry) => entry !== null && String(entry._id) === orgIdBefore,
     );
 
-    const toggle = runtime.page.getByRole("button", { name: /^(en|ar)$/i });
-    const toggleVisible = await toggle.isVisible({ timeout: 5_000 });
-
+    const toggleVisible = await waitVisible(languageControl(runtime.page), CONTROL_READY_TIMEOUT_MS);
     if (!toggleVisible) {
       throw new Error("RTL parity harness could not locate the EN/AR language control.");
     }
 
-    const label = ((await toggle.textContent()) ?? "").trim().toLowerCase();
-    if (label === "en") {
-      // The control opens a menu. A build older than the menu switches at once.
-      const opensMenu = (await toggle.getAttribute("aria-haspopup")) === "menu";
-      await toggle.click();
-      if (opensMenu) await runtime.page.getByRole("menuitemradio", { name: "العربية (الأردن)" }).click();
-    } else if (label !== "ar") {
-      throw new Error("RTL parity harness could not operate the EN/AR language control.");
-    }
-
-    await runtime.page.waitForTimeout(250);
+    // One press on an older build, a choice from a menu on a newer one. A button that shows an unknown language throws
+    // here; a page that never comes to show Jordanian Arabic is a product answer, and the oracle fails.
+    const switchTimeout = budget(LANGUAGE_SWITCH_TIMEOUT_MS, "the language switch");
+    const languageFault = await switchToJordanianArabic(runtime.page, switchTimeout).then(
+      () => null,
+      (error: unknown) => {
+        if (error instanceof LanguageNotAppliedError) return error.message;
+        throw error;
+      },
+    );
 
     const html = runtime.page.locator("html");
     const dir = await html.getAttribute("dir");
@@ -347,6 +346,7 @@ async function runRtlParityAttack(
     const orgIdAfter = orgIdFromUrl(runtime.page.url());
     const passed =
       backendOwnsOrg &&
+      languageFault === null &&
       dir === "rtl" &&
       lang === "ar" &&
       orgIdAfter === orgIdBefore;
@@ -359,7 +359,8 @@ async function runRtlParityAttack(
       dir,
       lang,
       toggleVisible,
-      switched: true,
+      switched: languageFault === null,
+      languageFault,
     });
     cleanupStarted = true;
     const artifacts = [
@@ -377,7 +378,7 @@ async function runRtlParityAttack(
         passed,
         summary: passed
           ? "Arabic mode preserved the authenticated organization while flipping the document to ar/rtl."
-          : "RTL parity diverged from the authenticated backend organization or failed to reach ar/rtl.",
+          : "RTL parity diverged from the authenticated backend organization or failed to reach Jordanian Arabic in ar/rtl.",
       },
       artifacts,
     };
@@ -452,7 +453,7 @@ function missionBudget(timeoutMs: number): MissionBudget {
     const left = deadline - Date.now();
     if (left <= 0) {
       throw new Error(
-        "UI/backend authority harness ran out of mission time before " + before + ".",
+        "Browser attack harness ran out of mission time before " + before + ".",
       );
     }
     return Math.min(wantedMs, left);
