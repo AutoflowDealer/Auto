@@ -6,7 +6,8 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import type { WallTime } from "./taskDays";
 
-const control =
+/** How a control looks, for a control that <Field> below holds in another file. */
+export const control =
   "min-h-11 w-full min-w-0 rounded-xl border border-input bg-(--show-page) px-3.5 py-2 font-medium placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-(--show-accent-text) aria-invalid:border-(--show-accent-text) dark:[color-scheme:dark]";
 
 type FieldProps = Readonly<{
@@ -22,7 +23,7 @@ const describedBy = (id: string, hint?: string, error?: string) =>
   [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined;
 type Wired = { id: string; "aria-invalid"?: true; "aria-describedby"?: string };
 
-function Field({ label, optional, error, hint, wide, children }: FieldProps & { children: (wired: Wired) => ReactNode }) {
+export function Field({ label, optional, error, hint, wide, children }: FieldProps & { children: (wired: Wired) => ReactNode }) {
   const { t } = useLanguage();
   const id = useId();
   return (
