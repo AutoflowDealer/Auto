@@ -96,7 +96,7 @@ export const quotesStandard: Record<keyof typeof quotesAr, string> = {
   QuoPhoneLoading: "جارٍ البحث عن رقم العميل…",
   QuoPhoneFailed: "تعذّر تحميل رقم العميل.",
   QuoPhoneNone: "لا يوجد للعميل رقم يمكن فتحه في واتساب.",
-  QuoSendOk: "تم الإرسال",
+  QuoSendOk: "تأكيد الإرسال",
   QuoSaidSent: "سُجّل أنه أُرسل. بانتظار العميل.",
   QuoYesTitle: "هل وافق العميل؟",
   QuoYesNote: "يُبلَّغ من أعدّ العرض. ثم نتابع البيع.",

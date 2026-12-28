@@ -53,6 +53,11 @@ test("the commands named in the standard help are understood", () => {
 test("a page is found by its standard name and by its usual Arabic name", () => {
   const access = assistantNavigation("shop", ALL_PERMISSIONS, true, standardT);
   const usual = assistantNavigation("shop", ALL_PERMISSIONS, true);
+  // Named here by hand, so the test fails when the standard names are not used.
+  for (const [name, href] of [["العملاء المحتملون", "/leads"], ["رسائل التواصل", "/social-inbox"]]) {
+    expect(resolvePage(access, name), name).toBe(href);
+    expect(resolvePage(usual, name), name).toBeUndefined();
+  }
   for (const [i, page] of access.pages.entries()) {
     expect(resolvePage(access, page.ar), page.ar).toBe(page.href);
     expect(resolvePage(access, usual.pages[i].ar), usual.pages[i].ar).toBe(page.href);

@@ -15,7 +15,11 @@ type LanguageContextType = {
   t: (key: keyof typeof dictionaries.en | (string & {})) => string;
   isRtl: boolean;
   dir: "rtl" | "ltr";
+  /** The wording the texts are in now. While Standard Arabic loads, or could not be loaded, that is "jordanian". */
   arabicWording: ArabicWording;
+  /** Standard Arabic that was chosen and is not on screen yet. */
+  standardArabic: "idle" | "loading" | "failed";
+  /** Choosing Standard Arabic again after a failure loads it again. */
   setArabicWording: (wording: ArabicWording) => void;
 };
 
@@ -46,33 +50,40 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   // below (English or Arabic) only overrides it after mount, once we can
   // actually read localStorage.
   const [locale, setLocaleState] = useState<Locale>("ar");
-  const [arabicWording, setArabicWordingState] = useState<ArabicWording>("jordanian");
+  const [chosenWording, setChosenWording] = useState<ArabicWording>("jordanian");
   const [standardTexts, setStandardTexts] = useState<Readonly<Record<string, string>> | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     const saved = readSaved("autoflow-locale");
     if (saved === "en" || saved === "ar") setLocaleState(saved);
-    if (readSaved("autoflow-arabic") === "standard") setArabicWordingState("standard");
+    if (readSaved("autoflow-arabic") === "standard") setChosenWording("standard");
     setMounted(true);
   }, []);
 
   const setLocale = useCallback((newLocale: Locale) => {
     setLocaleState(newLocale);
+    setLoadFailed(false);
     save("autoflow-locale", newLocale);
   }, []);
 
   const setArabicWording = useCallback((wording: ArabicWording) => {
-    setArabicWordingState(wording);
+    setChosenWording(wording);
+    setLoadFailed(false);
     save("autoflow-arabic", wording);
   }, []);
 
   const isRtl = locale === "ar";
   const dir = isRtl ? "rtl" : "ltr";
-  const wantsStandard = isRtl && arabicWording === "standard";
+  const wantsStandard = isRtl && chosenWording === "standard";
+  const appliedTexts = wantsStandard ? standardTexts : null;
+  const arabicWording: ArabicWording = appliedTexts ? "standard" : "jordanian";
+  const waiting = loadFailed ? "failed" : "loading";
+  const standardArabic = wantsStandard && !appliedTexts ? waiting : "idle";
 
   useEffect(() => {
-    if (!wantsStandard || standardTexts) return;
+    if (standardArabic !== "loading") return;
     let wanted = true;
     loadStandardArabic().then(
       (texts) => {
@@ -80,15 +91,14 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
       },
       (error: unknown) => {
         console.error("Could not load the Standard Arabic texts", error);
-        // Say what is really on screen, so that choosing it again tries again.
         // The saved choice stays for the next visit.
-        if (wanted) setArabicWordingState("jordanian");
+        if (wanted) setLoadFailed(true);
       },
     );
     return () => {
       wanted = false;
     };
-  }, [wantsStandard, standardTexts]);
+  }, [standardArabic]);
 
   useEffect(() => {
     if (mounted) {
@@ -109,12 +119,12 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
 
   const t = useCallback((key: keyof typeof dictionaries.en | (string & {})) => {
     const k = key as keyof typeof dictionaries.en;
-    return (wantsStandard && standardTexts?.[k]) || dictionaries[locale][k] || dictionaries["en"][k] || key;
-  }, [locale, wantsStandard, standardTexts]);
+    return appliedTexts?.[k] || dictionaries[locale][k] || dictionaries["en"][k] || key;
+  }, [locale, appliedTexts]);
 
   const value = useMemo<LanguageContextType>(
-    () => ({ locale, setLocale, t, isRtl, dir, arabicWording, setArabicWording }),
-    [locale, setLocale, t, isRtl, dir, arabicWording, setArabicWording],
+    () => ({ locale, setLocale, t, isRtl, dir, arabicWording, standardArabic, setArabicWording }),
+    [locale, setLocale, t, isRtl, dir, arabicWording, standardArabic, setArabicWording],
   );
 
   return (

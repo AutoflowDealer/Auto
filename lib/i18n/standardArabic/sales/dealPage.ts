@@ -158,7 +158,7 @@ export const dealPageStandard: Record<
   DealPageDo_CompleteDocumentsFirstAction_why: "لا يمكن تسجيل الموافقة قبل اكتمال المستندات.",
   DealPageDo_CompleteDocumentsFirstAction_do: "إكمال المستندات",
   DealPageDo_CompleteDocumentsAction_title: "أكمل مستندات العميل",
-  DealPageDo_CompleteDocumentsAction_why: "لا يمكن أن تتقدم الصفقة قبل اكتمالها.",
+  DealPageDo_CompleteDocumentsAction_why: "لا يمكن أن تتقدم الصفقة قبل اكتمال المستندات.",
   DealPageDo_CompleteDocumentsAction_do: "إكمال المستندات",
   DealPageDo_RecordQuotationAction_title: "سجّل السعر الذي طلبناه من الشركة",
   DealPageDo_RecordQuotationAction_why: "نقارن ردّهم به.",

@@ -22,13 +22,14 @@ beforeEach(() => {
 });
 
 function Probe() {
-  const { t, locale, isRtl, dir, arabicWording, setArabicWording, setLocale } = useLanguage();
+  const { t, locale, isRtl, dir, arabicWording, standardArabic, setArabicWording, setLocale } = useLanguage();
   return (
     <>
       <p data-testid="text">{t("Save")}</p>
       <p data-testid="other">{t("Cancel")}</p>
       <p data-testid="unknown">{t("NoSuchKeyAnywhere")}</p>
       <p data-testid="state">{[locale, isRtl, dir, arabicWording].join(" ")}</p>
+      <p data-testid="standard">{standardArabic}</p>
       <button onClick={() => setArabicWording("standard")}>standard</button>
       <button onClick={() => setArabicWording("jordanian")}>jordanian</button>
       <button onClick={() => setLocale("en")}>en</button>
@@ -39,6 +40,7 @@ function Probe() {
 const show = () => render(<LanguageProvider><Probe /></LanguageProvider>);
 const text = () => screen.getByTestId("text").textContent;
 const state = () => screen.getByTestId("state").textContent;
+const standard = () => screen.getByTestId("standard").textContent;
 const press = (name: string) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
 
 describe("the Arabic wording preference", () => {
@@ -98,14 +100,42 @@ describe("the Arabic wording preference", () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
-  test("while it loads the present Arabic shows", async () => {
+  test("while it loads the present Arabic shows, and that is what the page says is on", async () => {
     let arrive: (texts: Record<string, string>) => void = () => {};
     load.mockReturnValue(new Promise((resolve) => { arrive = resolve; }));
     saved.set("autoflow-arabic", "standard");
     await act(async () => void show());
     expect(text()).toBe(JORDANIAN);
+    expect(state()).toBe("ar true rtl jordanian");
+    expect(standard()).toBe("loading");
     await act(async () => arrive({ Save: STANDARD }));
     expect(text()).toBe(STANDARD);
+    expect(state()).toBe("ar true rtl standard");
+    expect(standard()).toBe("idle");
+  });
+
+  test.each(["jordanian", "en"])("choosing %s while it loads wins over the texts that arrive later", async (other) => {
+    let arrive: (texts: Record<string, string>) => void = () => {};
+    load.mockReturnValue(new Promise((resolve) => { arrive = resolve; }));
+    await act(async () => void show());
+    await press("standard");
+    await press(other);
+    expect(standard()).toBe("idle");
+    await act(async () => arrive({ Save: STANDARD }));
+    expect(text()).toBe(other === "en" ? dictionaries.en.Save : JORDANIAN);
+    expect(standard()).toBe("idle");
+  });
+
+  test("a failure that arrives after another choice is not reported", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    let fail: (error: Error) => void = () => {};
+    load.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    await act(async () => void show());
+    await press("standard");
+    await press("jordanian");
+    await act(async () => fail(new Error("offline")));
+    expect(standard()).toBe("idle");
+    logged.mockRestore();
   });
 
   test("when it cannot be loaded the present Arabic stays and is what is marked, and choosing again tries again", async () => {
@@ -116,9 +146,12 @@ describe("the Arabic wording preference", () => {
     expect(text()).toBe(JORDANIAN);
     expect(state()).toBe("ar true rtl jordanian");
     expect(saved.get("autoflow-arabic")).toBe("standard");
+    expect(standard()).toBe("failed");
+    expect(load).toHaveBeenCalledTimes(1);
     expect(logged).toHaveBeenCalled();
     await press("standard");
     expect(text()).toBe(STANDARD);
+    expect(standard()).toBe("idle");
     logged.mockRestore();
   });
 

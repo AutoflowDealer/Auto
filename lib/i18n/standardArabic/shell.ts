@@ -19,6 +19,10 @@ export const shellStandard: Record<keyof typeof shellMessages.ar, string> = {
   ShellFeedback: "إرسال ملاحظة",
   ShellWhatsNew: "ما الجديد",
 
+  LanguageLoading: "جارٍ تحميل العربية الفصحى…",
+  LanguageFailed: "تعذّر تحميل العربية الفصحى.",
+  LanguageRetry: "المحاولة مرة أخرى",
+
   SettingsQuestion: "ما الذي تريد تغييره؟",
   BackToSettings: "الإعدادات",
   SettingsDealership: "المعرض",

@@ -20,7 +20,7 @@ export const leadsDeskStandard: Record<keyof typeof leadsDeskAr, string> = {
   ProspectTurnMe: "دورك: {name} ينتظر منذ {time}",
   ProspectTurnSeller: "دور {seller}: {name} ينتظر منذ {time}",
   ProspectTurnNone: "{name} ينتظر منذ {time}، وليس له مندوب مبيعات",
-  ProspectTurnAny: "أطول انتظار {time}",
+  ProspectTurnAny: "أطول منتظر منذ {time}",
   ProspectTurnFirst: "ابدأ بمن سأل أولًا",
   ProspectTurnNobody_one: "واحد منهم ليس له مندوب مبيعات",
   ProspectTurnNobody_two: "اثنان منهم ليس لهما مندوب مبيعات",

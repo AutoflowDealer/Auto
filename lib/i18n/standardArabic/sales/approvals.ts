@@ -59,7 +59,7 @@ export const approvalStandard: Record<keyof typeof approvalMessages.ar, string> 
   ApvNo_PROFIT: "يجب تغيير السعر، أو طلب الموافقة من جديد.",
   ApvOff_PROFIT: "لم تعد هذه السيارة ضمن مخزونك، لذا لا يمكن اعتماد السعر. يمكنك رفض الطلب.",
   ApvAsk_DEPOSIT: "هل وصل مبلغ [{amount}] من {customer}؟",
-  ApvOk_DEPOSIT: "نعم، تسجيله",
+  ApvOk_DEPOSIT: "تأكيد التسجيل",
   ApvRefuse_DEPOSIT: "لم يصل",
   ApvYes_DEPOSIT: "يُسجَّل المبلغ عربونًا مقبوضًا من العميل.",
   ApvNo_DEPOSIT: "لا يُسجَّل أي عربون، ويرى صاحب الطلب سببك.",

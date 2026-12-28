@@ -4,7 +4,7 @@ export const financeApplicationsStandard: Partial<Record<keyof typeof financeApp
   JOD: "دينار أردني",
   DisbursementLoadingBanks: "جارٍ تحميل الحسابات المصرفية…",
   LoadingFinance: "جارٍ تحميل شركات التمويل…",
-  DepositForfeitedSuccess: "تمت مصادرة الدفعة المقدمة.",
+  DepositForfeitedSuccess: "تمت مصادرة العربون.",
   NoCustomerStatusesConfigured:
     "لم تُهيَّأ حالات العملاء بعد — يمكنك إعدادها في الإعدادات، في صفحة «مصادر العملاء المحتملين».",
 };

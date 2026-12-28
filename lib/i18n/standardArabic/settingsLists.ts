@@ -46,7 +46,7 @@ export const settingsListsStandard: Record<keyof typeof settingsListsAr, string>
   SetStageHiddenNow: "لا تُعرض للاختيار على الويب. ومن فيها من العملاء المحتملين يبقون فيها.",
   SetStageStill_CONTACTED: "العميل المحتمل المغلق الذي يُعاد فتحه ما زال يعود إلى هنا.",
   SetStageStill_TEST_DRIVE: "طلب تجربة القيادة من موقعك ما زال يبدأ من هنا.",
-  SetStageStill_NEGOTIATION: "إرسال عرض سعر ما زال قادرًا على نقل العميل المحتمل إلى هنا.",
+  SetStageStill_NEGOTIATION: "ما زال من الممكن أن ينتقل العميل المحتمل إلى هنا عند إرسال عرض سعر إليه.",
   SetStageRenameTitle: "تغيير اسم المرحلة",
   SetStageRenameNote: "تعرض صفحة العملاء المحتملين الاسم الذي تختاره كما تكتبه، بالعربية وبالإنجليزية. أما الاسم الجاهز فيظهر لكل شخص بلغته.",
   SetStageReadyName: "هذا اسم جاهز، ويعرضه النظام بألفاظه الخاصة. اكتب اسمًا آخر.",

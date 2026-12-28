@@ -189,7 +189,7 @@ export const leadDeskStandard: Record<keyof typeof leadDeskAr, string> = {
   ProspectNoteNote: "لا يراها العميل، ولا يمكن تغييرها لاحقًا.",
   ProspectNoteWhat: "الملاحظة",
   ProspectNeedNote: "اكتب الملاحظة.",
-  ProspectNoteTooLong: "{n} حرفًا على الأكثر.",
+  ProspectNoteTooLong: "{n} حرف على الأكثر.",
   ProspectRemoveTitle: "هل تزيله من القائمة؟",
   ProspectRemoveNote: "هذا للاسم المكرر أو المضاف بالخطأ. إذا كان لن يشتري، فالأفضل تسجيل السبب. يمكنك إعادته من الصفحة نفسها.",
   ProspectRemoveNoteOnly: "هذا للاسم المكرر أو المضاف بالخطأ.",

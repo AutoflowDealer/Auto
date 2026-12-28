@@ -78,7 +78,7 @@ export const dealPageAnswersStandard: Record<keyof typeof dealPageAnswers.ar, st
   DealPageStop_FIRST_PAYMENT_CAPACITY: "ما دفعه العميل لا يطابق الدفعة الأولى. يجب أن يتحقق المحاسب من ذلك.",
   DealPageStop_FIRST_PAYMENT_PROOF_MISSING: "الدفعة الأولى غير مكتملة.",
   DealPageStop_FIRST_PAYMENT_PROOF_MISSING_of: "الدفعة الأولى غير مكتملة. لدينا {paid} وقيمتها {first}.",
-  DealPageStop_FIRST_PAYMENT_PROOF_MISSING_excess: "الدفعة الأولى غير مكتملة. لدينا {paid} وقيمتها {first}. الزيادة البالغة {excess} عن القيمة المعتمدة من حقنا ولا تحتاج إلى مراجعة. إذا كان العميل قد دفع جزءًا منها إلى شركة التمويل، فصحّحوا تلك الدفعة بدلًا من تسجيلها مرة أخرى.",
+  DealPageStop_FIRST_PAYMENT_PROOF_MISSING_excess: "الدفعة الأولى غير مكتملة. لدينا {paid} وقيمتها {first}. الزيادة البالغة {excess} عن القيمة المعتمدة من حقنا ولا تحتاج إلى مراجعة. إذا كان العميل قد دفع جزءًا منها إلى شركة التمويل، فصحّح تلك الدفعة بدلًا من تسجيلها مرة أخرى.",
   DealPageStop_FIRST_PAYMENT_PROOF_UNAVAILABLE: "تعذّر علينا التحقق من الدفعة الأولى. يجب أن يتحقق المحاسب منها.",
   DealPageStop_CASH_HANDOVER_BALANCE_UNAPPROVED: "لم يدفع العميل المبلغ كاملًا. يُتاح التسليم بعد أن يدفعه.",
   DealPageStop_HANDOVER_APPROVAL_FIGURES_UNPOSTABLE: "الأرقام المعتمدة غير متطابقة، ويجب أن يتحقق المحاسب منها. إذا سلّمت السيارة الآن تعلق الصفقة.",

@@ -1,5 +1,8 @@
 "use client";
 
+import { useEffect } from "react";
+import { Loader2, TriangleAlert } from "lucide-react";
+import { toast } from "sonner";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { barButton } from "@/components/layout/shellStyles";
 import {
@@ -17,11 +20,26 @@ const JORDANIAN = { id: "jordanian", code: "AR", name: "العربية (الأر
 const STANDARD = { id: "standard", code: "فصحى", name: "العربية الفصحى", locale: "ar", wording: "standard" } as const;
 const ENGLISH = { id: "en", code: "EN", name: "English", locale: "en", wording: null } as const;
 const CHOICES = [JORDANIAN, STANDARD, ENGLISH];
+const FAILED_TOAST = "standard-arabic-failed";
 
 export function LanguageSwitcher() {
-  const { locale, setLocale, arabicWording, setArabicWording, t } = useLanguage();
+  const { locale, setLocale, arabicWording, standardArabic, setArabicWording, t } = useLanguage();
   const arabic = arabicWording === "standard" ? STANDARD : JORDANIAN;
   const current = locale === "en" ? ENGLISH : arabic;
+  const loading = standardArabic === "loading";
+  const failed = standardArabic === "failed";
+  const standardNote = (loading && t("LanguageLoading")) || (failed && t("LanguageFailed"));
+
+  useEffect(() => {
+    if (!failed) {
+      toast.dismiss(FAILED_TOAST);
+      return;
+    }
+    toast.error(t("LanguageFailed"), {
+      id: FAILED_TOAST,
+      action: { label: t("LanguageRetry"), onClick: () => setArabicWording("standard") },
+    });
+  }, [failed, setArabicWording, t]);
 
   const choose = (id: string) => {
     const choice = CHOICES.find((c) => c.id === id);
@@ -35,9 +53,15 @@ export function LanguageSwitcher() {
       <DropdownMenuTrigger
         className={cn(barButton, "data-[state=open]:bg-(--shell-panel)")}
         title={t("SwitchLanguage")}
+        aria-label={`${t("SwitchLanguage")}: ${current.name}, ${current.code}`}
+        aria-busy={loading}
+        data-testid="language-switcher"
       >
         <span className={cn("font-semibold", current === STANDARD ? "text-xs" : "text-sm")}>{current.code}</span>
+        {loading && <Loader2 aria-hidden className="absolute end-0.5 top-0.5 size-3.5 animate-spin motion-reduce:animate-none" />}
+        {failed && <TriangleAlert aria-hidden className="absolute end-0.5 top-0.5 size-3.5 text-destructive" />}
       </DropdownMenuTrigger>
+      <span role="status" className="sr-only">{loading && t("LanguageLoading")}</span>
       <DropdownMenuContent className="warm-shell w-52 rounded-xl" align="end" side="bottom" sideOffset={8} collisionPadding={8}>
         <DropdownMenuRadioGroup value={current.id} onValueChange={choose} aria-label={t("SwitchLanguage")}>
           {CHOICES.map((choice) => (
@@ -46,7 +70,15 @@ export function LanguageSwitcher() {
               value={choice.id}
               className="min-h-11 cursor-pointer text-[15px] data-[state=checked]:font-bold"
             >
-              <bdi lang={choice.locale}>{choice.name}</bdi>
+              <span className="grid min-w-0">
+                <bdi lang={choice.locale}>{choice.name}</bdi>
+                {choice === STANDARD && standardNote && (
+                  <span className={cn("text-xs font-normal", failed ? "text-destructive" : "text-muted-foreground")}>
+                    {standardNote}
+                    {failed && ` ${t("LanguageRetry")}`}
+                  </span>
+                )}
+              </span>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>

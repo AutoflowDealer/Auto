@@ -3,8 +3,11 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { LanguageProvider, useLanguage } from "@/components/providers/LanguageProvider";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { dictionaries } from "@/lib/i18n/dictionaries";
+import { loadStandardArabic } from "@/lib/i18n/loadStandardArabic";
+import { Toaster } from "sonner";
 
-vi.mock("@/lib/i18n/loadStandardArabic", () => ({ loadStandardArabic: async () => ({ Save: "حفظ بالفصحى" }) }));
+vi.mock("@/lib/i18n/loadStandardArabic", () => ({ loadStandardArabic: vi.fn() }));
+const load = vi.mocked(loadStandardArabic);
 
 const JORDANIAN = "العربية (الأردن)";
 const STANDARD = "العربية الفصحى";
@@ -15,6 +18,8 @@ beforeAll(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 });
 beforeEach(() => {
+  load.mockReset();
+  load.mockResolvedValue({ Save: "حفظ بالفصحى" });
   saved = new Map();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => saved.get(key) ?? null,
@@ -24,8 +29,8 @@ beforeEach(() => {
 
 const Text = () => <p data-testid="text">{useLanguage().t("Save")}</p>;
 async function show() {
-  await act(async () => void render(<LanguageProvider><LanguageSwitcher /><Text /></LanguageProvider>));
-  return screen.getByRole("button");
+  await act(async () => void render(<LanguageProvider><LanguageSwitcher /><Text /><Toaster /></LanguageProvider>));
+  return screen.getByTestId("language-switcher");
 }
 /** Opens with the keyboard, as a person without a mouse does. */
 async function open(button: HTMLElement) {
@@ -57,13 +62,56 @@ test.each([
   const button = await show();
   await pick(button, name);
   expect(button.textContent).toBe(code);
-  expect(button.title).toBe(locale === "en" ? dictionaries.en.SwitchLanguage : dictionaries.ar.SwitchLanguage);
+  expect(button.getAttribute("aria-label")).toBe(`${dictionaries[locale === "en" ? "en" : "ar"].SwitchLanguage}: ${name}, ${code}`);
   expect(screen.getByTestId("text").textContent).toBe(text);
   expect(document.documentElement.dir).toBe(dir);
   expect(saved.get("autoflow-locale")).toBe(locale);
   expect(saved.get("autoflow-arabic")).toBe(wording);
   await waitFor(() => expect(document.activeElement).toBe(button));
   expect(marked(await open(button))).toEqual([name]);
+});
+
+test("while Standard Arabic loads, the button and the mark stay on what is shown, and the wait is said", async () => {
+  let arrive: (texts: Record<string, string>) => void = () => {};
+  load.mockReturnValue(new Promise((resolve) => { arrive = resolve; }));
+  const button = await show();
+  const name = () => screen.getByTestId("language-switcher").textContent;
+  await pick(button, STANDARD);
+  expect(name()).toBe("AR");
+  expect(button.getAttribute("aria-busy")).toBe("true");
+  await waitFor(() => expect(screen.getByText(dictionaries.ar.LanguageLoading).getAttribute("role")).toBe("status"));
+  const menu = await open(button);
+  expect(marked(menu)).toEqual([JORDANIAN]);
+  expect(within(menu).getByText(dictionaries.ar.LanguageLoading)).toBeTruthy();
+  await act(async () => arrive({ Save: "حفظ بالفصحى" }));
+  expect(name()).toBe("فصحى");
+  expect(button.getAttribute("aria-busy")).toBe("false");
+  expect(marked(menu)).toEqual([STANDARD]);
+  expect(screen.queryByText(dictionaries.ar.LanguageLoading)).toBeNull();
+});
+
+test.each(["the notice", "the menu"])("when it cannot be loaded that is said, and %s tries again", async (way) => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  load.mockRejectedValueOnce(new Error("offline"));
+  const button = await show();
+  await pick(button, STANDARD);
+  expect(button.textContent).toBe("AR");
+  expect(screen.getByTestId("text").textContent).toBe(dictionaries.ar.Save);
+  await screen.findByText(dictionaries.ar.LanguageFailed);
+  if (way === "the notice") {
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: dictionaries.ar.LanguageRetry })));
+  } else {
+    const menu = await open(button);
+    expect(marked(menu)).toEqual([JORDANIAN]);
+    const row = within(menu).getByRole("menuitemradio", { name: new RegExp(STANDARD) });
+    expect(row.textContent).toContain(dictionaries.ar.LanguageFailed);
+    await act(async () => void fireEvent.click(row));
+  }
+  expect(screen.getByTestId("text").textContent).toBe("حفظ بالفصحى");
+  expect(button.textContent).toBe("فصحى");
+  await waitFor(() => expect(screen.queryByText(dictionaries.ar.LanguageFailed)).toBeNull());
+  expect(load).toHaveBeenCalledTimes(2);
+  logged.mockRestore();
 });
 
 test("the arrow keys move through the choices and Escape closes without choosing", async () => {

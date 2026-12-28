@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
 import { mainNavigation } from "@/lib/navigation";
 import { PageFinder } from "./PageFinder";
@@ -20,6 +20,12 @@ async function finds(saved: Record<string, string>, term: string) {
 
 test.each(["المصروفات", "المصاريف", "Expenses"])("with Standard Arabic on, %s finds the page", async (term) => {
   expect(await finds({ "autoflow-arabic": "standard" }, term)).toContain("/expenses");
+});
+
+test("a name that only Standard Arabic uses finds its page there and nowhere else", async () => {
+  expect(await finds({ "autoflow-arabic": "standard" }, "العملاء المحتملون")).toEqual(["/leads"]);
+  cleanup();
+  expect(await finds({}, "العملاء المحتملون")).toEqual([]);
 });
 
 test.each(["المصاريف", "Expenses"])("with the usual Arabic, %s finds the page", async (term) => {

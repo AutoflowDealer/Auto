@@ -95,7 +95,7 @@ export const customerPageStandard: Record<keyof typeof customerPageAr, string> =
   OneFolkNoQuotes: "لا توجد عروض بعد",
   OneFolkQuoteBy: "أعدّه {who}",
   OneFolkCash: "نقدي",
-  OneFolkRowAsked: "ما سأل عنه",
+  OneFolkRowAsked: "موضوع استفساره",
   OneFolkLeads_one: "سأل مرة واحدة",
   OneFolkLeads_two: "سأل مرتين",
   OneFolkLeads_few: "سأل {n} مرات",
