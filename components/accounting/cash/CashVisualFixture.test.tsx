@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { capture, drawInBars, saidByPage } from "./__fixtures__/bars";
 import {
   account, ACCOUNTANT, ACCOUNTS, APPROVER, at, book, BOOKKEEPER, BOOKS, BOXES, countedBox, december, DEPOSIT_BANKS, liquidity, LOOKS_ONLY, MONEY, move, MOVES, NOW, offer,
-  OFFERS, OPENING, SECOND, server, session, transfer, TRANSFERS, usualDay,
+  OFFERS, OPENING, OWN_CURRENCY, SECOND, server, session, transfer, TRANSFERS, usualDay,
 } from "./__fixtures__/cashServer";
 
 const state = vi.hoisted(() => ({ locale: "en" as "en" | "ar", part: "cash" }));
@@ -115,7 +115,7 @@ const DRAWER: Record<string, Look> = {
   },
   capped: { set: () => { server.answers[BOXES] = Array.from({ length: 200 }, (_, day) => ({ ...earlier()[day % 4]!, _id: `day-${day}` })); } },
   undated: { set: () => { server.permissions = BOOKKEEPER; server.answers[BOXES] = earlier(); } },
-  "window-no-currency": { set: () => { server.permissions = BOOKKEEPER; server.answers[BOXES] = []; }, then: () => press(TOP_BUTTON) },
+  "window-no-currency": { set: () => { server.permissions = BOOKKEEPER; server.answers[BOXES] = []; server.answers[OWN_CURRENCY] = new Error("synthetic"); }, then: () => press(TOP_BUTTON) },
   moves: { then: () => open(FIRST_ROW) },
   failed: { set: () => { server.answers[BOXES] = new Error("synthetic"); } },
   loading: { set: () => { server.answers[BOXES] = undefined; } },

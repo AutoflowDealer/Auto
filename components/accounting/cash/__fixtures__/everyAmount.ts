@@ -10,8 +10,8 @@ export const SHOWN = "316.854";
 export const TWICE = "633.708";
 export type Locale = "en" | "ar";
 
-/** A currency, a figure, or any other sign. Spaces and the ends of texts count for nothing. */
-const PIECE = /JOD|د\.أ|\d[\d.,]*|[^\s|]/g;
+/** A currency, a figure up to its last digit, or any other sign. Spaces and the ends of texts count for nothing. */
+const PIECE = /JOD|د\.أ|\d+(?:,\d+)*(?:\.\d+)?|[^\s|]/g;
 const isFigure = (piece = "") => /^\d/.test(piece);
 /** The figures that carry a currency, before or after it. Texts that only stand beside each other are kept apart. */
 export function amountsIn(root: Element): string[] {
@@ -24,7 +24,7 @@ export function amountsIn(root: Element): string[] {
     const [first, second] = [pieces[place]!, pieces[place + 1]!];
     const before = isFigure(first) && ["JOD", "د.أ"].includes(second);
     if (!before && !(first === "JOD" && isFigure(second))) continue;
-    amounts.push((before ? first : second).replace(/[.,]$/, ""));
+    amounts.push(before ? first : second);
     // A currency belongs to one figure only.
     place++;
   }

@@ -16,7 +16,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { DateField, Refusal } from "../page/DateField";
 import { minorMoney } from "../page/minorMoney";
 import { dayText, type Said } from "../page/said";
-import { useDealership } from "../page/useDealership";
+import { useOwnCurrency } from "../page/useOwnCurrency";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
 import { offerMoney } from "./Openings";
 import type { BankName } from "./Places";
@@ -66,8 +66,9 @@ function statementMinor(typed: string, currency: string): number | null {
 
 function AddBank({ orgId, said: { t }, form, onForm, onClose }: Omit<Shared, "reads"> & Readonly<{ form: Bank; onForm: (form: Bank) => void }>) {
   const create = useMutation(api.bankAccounts.create);
-  // Empty for someone who cannot read the settings: the currency is then theirs to write, never guessed.
-  const own = useDealership().currency ?? "";
+  const read = useOwnCurrency(orgId);
+  // Empty until it is read, and nothing is sent without one: it is then theirs to write, never guessed.
+  const own = read.state === "ready" ? read.data : "";
   const [tried, setTried] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const currency = (form.currency ?? own).trim().toUpperCase();
@@ -116,6 +117,7 @@ function AddBank({ orgId, said: { t }, form, onForm, onClose }: Omit<Shared, "re
       <TextField optional wide label={t("CashPageIban")} value={form.iban} onChange={(iban) => change({ iban })} />
       <TextField
         label={t("CashPageCurrency")}
+        hint={read.state === "ready" ? undefined : t(read.state === "loading" ? "CashPageReadsCurrency" : "CashPageNoCurrency")}
         error={tried && !goodCurrency ? t("CashPageNeedCurrency") : undefined}
         value={form.currency ?? own}
         onChange={(typed) => change({ currency: typed.toUpperCase().slice(0, 3) })}

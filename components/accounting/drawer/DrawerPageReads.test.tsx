@@ -13,7 +13,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 import {
-  ACCOUNTANT, askedFor, at, BOOKKEEPER, BOXES, countedBox, move, MOVES, NOW, server, session, usualDay,
+  ACCOUNTANT, askedFor, at, BOOKKEEPER, BOXES, countedBox, move, MOVES, NOW, OWN_CURRENCY, server, session, usualDay,
 } from "../cash/__fixtures__/cashServer";
 import { headline, openPart, openRow, openWindow, page, panel, press, said, type, windowGone, words } from "../cash/__fixtures__/openCash";
 
@@ -27,7 +27,10 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   usualDay();
 });
+const DEVICE_ZONE = process.env.TZ;
 afterEach(() => {
+  if (DEVICE_ZONE === undefined) delete process.env.TZ;
+  else process.env.TZ = DEVICE_ZONE;
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -102,11 +105,22 @@ describe("someone who cannot read the dealership's time zone", () => {
     expect(buttons()).toEqual(offered);
     expect(words(document.querySelector("main"))).not.toMatch(/today|yesterday|Thursday/i);
   });
-  test("reads the day and the hour of a count", async () => {
+  test.each([
+    ["Asia/Amman", "24 December at 11:30"],
+    ["Pacific/Honolulu", "23 December at 22:30"],
+  ])("reads the day and the hour of a count as their own device has them: %s", async (zone, when) => {
+    process.env.TZ = zone;
     server.answers[BOXES] = [countedBox()];
     await openPart("drawer");
-    expect(words(top())).toContain("Counted on 24 December at 11:30.");
+    expect(words(top())).toContain(`Counted on ${when}.`);
   });
+});
+test("a count is written in the dealership's zone, not the device's, for whoever can read it", async () => {
+  process.env.TZ = "Pacific/Honolulu";
+  server.answers[BOXES] = [countedBox()];
+  await openPart("drawer");
+  expect(words(top())).toContain("11:30");
+  expect(words(top())).not.toContain("22:30");
 });
 
 describe("earlier counts", () => {
@@ -130,23 +144,41 @@ describe("the currency of the cash that opens a box", () => {
     press(dialog, "Open it");
     return dialog;
   };
-  test("is the newest box's when the settings are not this person's to read", async () => {
-    server.permissions = BOOKKEEPER;
-    server.answers[BOXES] = [countedBox({ status: "APPROVED", currency: "USD" })];
-    await openPart("drawer");
-    const dialog = await openWith("12.345");
-    expect(await said(dialog)).toContain("Write the amount");
-    type(dialog, "The cash in it now", "12.34");
-    press(dialog, "Open it");
-    await windowGone();
-    expect(server.sent).toEqual([{ name: "cashDrawer:open", args: { orgId: "org-a", openingFloatMinor: 1_234 } }]);
-  });
-  test("without either, nothing is sent and the reason is said", async () => {
-    server.permissions = BOOKKEEPER;
-    await openPart("drawer");
-    const dialog = await openWith("12.5");
-    expect(await said(dialog)).toContain("We cannot read the dealership's currency from your account");
-    expect(server.sent).toEqual([]);
+  describe("for someone who may not read the settings", () => {
+    beforeEach(() => { server.permissions = BOOKKEEPER; });
+    test.each([["JOD", "12.34", 12_340], ["USD", "12.34", 1_234], ["JOD", "0", 0]])(
+      "opens the very first box in %s with %s",
+      async (currency, amount, openingFloatMinor) => {
+        server.answers[OWN_CURRENCY] = currency;
+        await openPart("drawer");
+        await openWith(amount);
+        await windowGone();
+        expect(server.sent).toEqual([{ name: "cashDrawer:open", args: { orgId: "org-a", openingFloatMinor } }]);
+        expect(askedFor(OWN_CURRENCY)[0]).toEqual({ orgId: "org-a" });
+      },
+    );
+    test.each([["USD", "JOD", 12_340], ["JOD", "USD", 1_234]])(
+      "is not that of the newest box: %s before, %s now",
+      async (before, now, openingFloatMinor) => {
+        server.answers[OWN_CURRENCY] = now;
+        server.answers[BOXES] = [countedBox({ status: "APPROVED", currency: before })];
+        await openPart("drawer");
+        await openWith("12.34");
+        await windowGone();
+        expect(server.sent).toEqual([{ name: "cashDrawer:open", args: { orgId: "org-a", openingFloatMinor } }]);
+      },
+    );
+    test.each([
+      ["is still read", undefined, "Reading the dealership's currency"],
+      ["could not be read", new Error("down"), "We could not read the dealership's currency"],
+    ])("sends nothing and says so while it %s", async (_, answer, reason) => {
+      server.answers[OWN_CURRENCY] = answer;
+      server.answers[BOXES] = [countedBox({ status: "APPROVED" })];
+      await openPart("drawer");
+      const dialog = await openWith("12.34");
+      await waitFor(() => expect(words(dialog)).toContain(reason));
+      expect(server.sent).toEqual([]);
+    });
   });
   test("is the settings' for whoever can read them, whatever the newest box was in", async () => {
     server.permissions = ACCOUNTANT;
@@ -154,5 +186,6 @@ describe("the currency of the cash that opens a box", () => {
     await openPart("drawer");
     await openWith("12.345");
     await waitFor(() => expect(server.sent).toEqual([{ name: "cashDrawer:open", args: { orgId: "org-a", openingFloatMinor: 12_345 } }]));
+    expect(askedFor(OWN_CURRENCY)).toEqual([]);
   });
 });

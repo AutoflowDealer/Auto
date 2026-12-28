@@ -13,10 +13,10 @@ vi.mock("next/navigation", () => ({
 }));
 
 import {
-  account, ACCOUNTS, BOOKKEEPER, BOOKS, book, BOXES, countedBox, liquidity, MONEY, NOW, SECOND, sentTo, server, session, transfer, TRANSFERS,
+  account, ACCOUNTS, BOOKKEEPER, BOOKS, book, BOXES, countedBox, liquidity, MONEY, NOW, OWN_CURRENCY, SECOND, sentTo, server, session, transfer, TRANSFERS,
   usualDay,
 } from "./__fixtures__/cashServer";
-import { headline, lineOf, openPart, openRow, openWindow, page, press, windowGone, words } from "./__fixtures__/openCash";
+import { headline, lineOf, openPart, openRow, openWindow, page, press, type, windowGone, words } from "./__fixtures__/openCash";
 
 beforeAll(() => {
   Element.prototype.hasPointerCapture ??= () => false;
@@ -117,14 +117,33 @@ describe("the count of the box", () => {
   });
 });
 
-test("a new bank's currency is asked of someone who cannot read the dealership's own", async () => {
-  server.permissions = BOOKKEEPER;
-  await openPart();
-  const dialog = await openWindow(document.querySelector("main")!, "Add a bank account");
-  expect((within(dialog).getByLabelText(/^Currency/) as HTMLInputElement).value).toBe("");
-  press(dialog, "Add it");
-  await waitFor(() => expect(words(dialog)).toContain("Write the three letters of its currency"));
-  expect(server.sent).toEqual([]);
+describe("a new bank's currency, for someone who may not read the settings", () => {
+  const add = async () => {
+    server.permissions = BOOKKEEPER;
+    await openPart();
+    const dialog = await openWindow(document.querySelector("main")!, "Add a bank account");
+    type(dialog, /Account name/, "Receiving bank");
+    type(dialog, /^Balance/, "12.34");
+    press(dialog, "Add it");
+    return dialog;
+  };
+  test.each([["USD", 1_234], ["JOD", 12_340]])("is the dealership's own: %s", async (currency, openingBalanceMinor) => {
+    server.answers[OWN_CURRENCY] = currency;
+    await add();
+    await windowGone();
+    expect(sentTo("bankAccounts:create")).toMatchObject([{ currency, openingBalanceMinor }]);
+  });
+  test.each([
+    ["is still read", undefined, "Reading the dealership's currency"],
+    ["could not be read", new Error("down"), "We could not read the dealership's currency"],
+  ])("is empty while it %s, and nothing is sent", async (_, answer, reason) => {
+    server.answers[OWN_CURRENCY] = answer;
+    const dialog = await add();
+    await waitFor(() => expect(words(dialog)).toContain("Write the three letters of its currency"));
+    expect(words(dialog)).toContain(reason);
+    expect((within(dialog).getByLabelText(/^Currency/) as HTMLInputElement).value).toBe("");
+    expect(server.sent).toEqual([]);
+  });
 });
 
 test("the keyboard keeps its place when the button for older transfers goes", async () => {

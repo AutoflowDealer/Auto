@@ -54,8 +54,11 @@ The server decides every action again. The page only leaves out buttons that can
   "done for today" nor that no box is open.
 - **Movements are asked for after a press**, as before, because the server sends all of a box's movements at once.
 - **`view:settings` is not part of the accountant's role**, and the server then answers `null` for the settings. The page
-  does not take that for a known time zone or currency: it says no "today", takes the currency of a new box from the
-  newest box, and with no box either it sends nothing and says why. A new bank's currency is then left to be typed.
+  does not take that for a known time zone or currency. It says no "today", and writes hours in the zone of the person's
+  own device, as the drawer did before. The currency of a new box and of a new bank then comes from
+  `getManualJournalOrgCurrency`, which needs `view:finance` only and reads the same row, with the same default, as
+  `cashDrawer.open` does. While that is read, or when it fails, the page says so and does not fill one in: a box is not
+  opened, and a bank is added only once the person wrote its currency.
 - **Matching gets an address of its own**, `/accounting/match`, reached from the cash page. In this change it holds the
   screen that was there. Its redesign is the next change, so that each stays small enough to review.
 
@@ -74,13 +77,11 @@ The list of every old control is kept with the change: bank screen and drawer. I
 
 ## Raised in review, and decided
 
-- **The currency of the newest box can be out of date** after a dealership with no other financial record changes its
-  currency. Declined here: the screen before fell back to JOD in the same place. The server is to settle it (SCRUM-1294).
-- **An accountant cannot open the very first box.** Accepted: an owner or a manager opens it, until finance roles can
-  read the currency (SCRUM-1294).
-- **A time is written in Amman's zone without saying so** when the settings cannot be read. Declined here: it is the same
-  default as on the merged pages (SCRUM-1294).
-- **The statement upload rounds extra decimals, and a box's movements are read without a limit.** Both are as before.
+- **The currency of the newest box can be out of date, and an accountant could not open the very first box.** Both fixed:
+  the currency is the dealership's own, from the settings or from the read above. No box is a source for a new one.
+- **A time was written in Amman's zone without saying so** when the settings cannot be read. Fixed: the device's zone.
+- **The statement upload rounds extra decimals, and a box's movements are read without a limit.** Declined here: both are
+  as before.
 
 ## Five ways this could be wrong, and the test that catches each
 

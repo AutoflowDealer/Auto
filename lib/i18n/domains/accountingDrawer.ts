@@ -108,9 +108,10 @@ const accountingDrawerMessages = defineBilingualMessages({
   BoxOpenTitle: ["How much is in the box now?", "كم في الصندوق هلأ؟"],
   BoxOpenAmount: ["The cash in it now", "الكاش اللي فيه هلأ"],
   BoxOpenHint: ["Count it before you open it. If it is empty, write zero.", "عدّه قبل ما تفتحه. إذا فاضي، اكتب صفر."],
+  BoxReadsCurrency: ["Reading the dealership's currency", "عم نقرأ عملة المعرض"],
   BoxNoCurrency: [
-    "We cannot read the dealership's currency from your account, so the first box cannot be opened from it. Someone who can see the settings can open it.",
-    "حسابك ما بيقدر يقرأ عملة المعرض، فما بينفتح منه أول صندوق. خلّي حدا بيشوف الإعدادات يفتحه.",
+    "We could not read the dealership's currency, so the box cannot be opened yet. Close this window and try again.",
+    "ما قدرنا نقرأ عملة المعرض، فما بينفتح الصندوق هلأ. سكّر الشباك وجرّب من جديد.",
   ],
   BoxOpenReview: ["The box opens with {amount}.", "الصندوق بينفتح على {amount}."],
   BoxOpenDo: ["Open it", "افتحه"],
