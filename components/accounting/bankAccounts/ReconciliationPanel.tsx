@@ -7,7 +7,7 @@ import { CheckCircle2, Loader2, RotateCcw, XCircle } from "lucide-react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useLanguage } from "@/components/providers/LanguageProvider";
-import { useCurrencyFormatter, useCurrencyFormatterInCurrency } from "@/hooks/useCurrencyFormatter";
+import { useCurrencyFormatterInCurrency } from "@/hooks/useCurrencyFormatter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -57,7 +57,6 @@ export function ReconciliationPanel({
   canManageFinance: boolean;
 }>) {
   const { t } = useLanguage();
-  const formatCurrency = useCurrencyFormatter();
   const formatBankCurrency = useCurrencyFormatterInCurrency();
   const { isOwner, hasPermission } = usePermissions();
   const canRecordBankReturn = canManageFinance && (isOwner || hasPermission("approve:requests"));
@@ -215,7 +214,7 @@ export function ReconciliationPanel({
                       </TableCell>
                       <TableCell>{s.description}</TableCell>
                       <TableCell className="text-right font-medium">
-                        {formatCurrency(s.amountMinor / factor)}
+                        {formatBankCurrency(s.amountMinor / factor, currency, scaleForCurrency(currency))}
                       </TableCell>
                       <TableCell>
                         <SuggestedStatementMatch suggested={suggested} candidateCount={s.candidates.length} />
@@ -282,7 +281,7 @@ export function ReconciliationPanel({
                       </TableCell>
                       <TableCell>{line.description}</TableCell>
                       <TableCell className="text-right font-medium">
-                        {formatCurrency(line.amountMinor / factor)}
+                        {formatBankCurrency(line.amountMinor / factor, currency, scaleForCurrency(currency))}
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300">
