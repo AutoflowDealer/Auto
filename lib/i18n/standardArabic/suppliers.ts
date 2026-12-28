@@ -175,7 +175,7 @@ export const suppliersStandard: Partial<Record<keyof typeof suppliersAr, string>
   SuppliersStmtReconSubledger: "المدفوع حسب هذا الحساب",
   SuppliersStmtReconLedger: "حسب الدفاتر",
   SuppliersStmtReconCreditNote: "نفحص الدفعات فقط. لا تفصّل الدفاتر ما علينا لكل مورّد، ولا يكشف هذا الفحص إن دفعنا أكثر مما علينا.",
-  SuppliersStmtReconOpeningNote: "سجلات من قبل النظام غير مشمولة بالفحص: {count}.",
+  SuppliersStmtReconOpeningNote: "سجلات تعود إلى ما قبل النظام غير مشمولة بالفحص: {count}.",
   SuppliersStmtHistoryInferred: "من سجل قديم مكتوب عليه أنه مدفوع. ليست له تفاصيل دفعة.",
   SuppliersStmtHistoryUnverified: "مبالغ وصلتنا وليست في الدفاتر بعد: {count}. لا يمكننا عرضها، لذا لا يوجد مجموع.",
   SuppliersStmtHistoryReceivedScope: "ما دفعه المورّد فقط. عربون العميل غير محسوب.",

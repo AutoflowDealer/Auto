@@ -4,7 +4,8 @@ import { getDictionary } from "../../lib/i18n/dictionaries";
 type Language = "en" | "ar";
 
 // The new page's words are written out: this branch's dictionary may not have them.
-const FROM_BEFORE: Record<Language, string> = { en: "From before the system", ar: "من قبل النظام" };
+// The Arabic words are changing from the first to the second: a browser run can meet a page with either.
+const FROM_BEFORE: Record<Language, string | RegExp> = { en: "From before the system", ar: /من قبل النظام|من قبل ما يبلّش النظام/ };
 const PAY: Record<Language, string> = { en: "Pay the supplier", ar: "ادفع للمورّد" };
 
 /**

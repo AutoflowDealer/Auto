@@ -128,6 +128,17 @@ async function pilotCapture(page: Page, testInfo: TestInfo, cell: string) {
   await page.screenshot({ path: file, fullPage: true });
 }
 
+// The drawer page is being redesigned (#1275), and the new one has no inner tab. This spec also runs against a build of
+// that design before it reaches main, so the drawer part takes either page. The new one is known by its status panel,
+// which it paints in every state for everyone who may open it: a missing tab alone is not taken for it.
+async function drawerTabs(scope: Locator, tabs: readonly string[]): Promise<readonly string[]> {
+  const oldTab = scope.locator('[role="tab"][id$="-trigger-cashDrawer"]:visible');
+  const newStatus = scope.locator("#drawer-status");
+  // Asked only after this wait: one of the two is there. A page with neither fails here.
+  await oldTab.or(newStatus).waitFor({ state: "visible" });
+  return (await newStatus.isVisible()) ? [] : tabs;
+}
+
 // Each locale/viewport cell runs on its own page (withLocalePage) so exactly one
 // locale init script is installed; pageerrors from every cell are collected.
 test("pilot Accounting traversal paints every section and nested reader", { tag: PILOT_G8_ROLE_TAG }, async ({ context, baseURL }, testInfo) => {
@@ -150,7 +161,7 @@ test("pilot Accounting traversal paints every section and nested reader", { tag:
           if (view.part) await expect(scope).not.toBeEmpty();
           // Each inner tab is looked up only inside what the previous step opened.
           // Radix tab IDs encode the stable tab value in both locales.
-          for (const tab of view.tabs) {
+          for (const tab of view.part === "drawer" ? await drawerTabs(scope, view.tabs) : view.tabs) {
             const trigger = scope.locator(`[role="tab"][id$="-trigger-${tab}"]:visible`);
             await trigger.click();
             await expect(trigger).toHaveAttribute("aria-selected", "true");

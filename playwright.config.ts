@@ -88,7 +88,8 @@ export default defineConfig({
         // same way a browser does.
         url: `${baseURL}/api/health`,
         reuseExistingServer: !process.env.CI,
-        timeout: 180_000,
+        // A cold build and start took 105 to 179 s on GitHub runners, so wait 7 minutes.
+        timeout: 420_000,
         stdout: "pipe",
         stderr: "pipe",
         // SCRUM-892: a local-backend job writes the self-hosted admin key to
