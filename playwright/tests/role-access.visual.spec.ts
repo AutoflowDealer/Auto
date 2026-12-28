@@ -22,7 +22,7 @@ test.beforeAll(async () => {
     "components/auth/RoleAccessVisualFixture.test.tsx"], {
     cwd: ROOT, env: { ...process.env, ROLE_ACCESS_VISUAL_FIXTURE_DIR: fixtures }, stdio: "inherit", timeout: 120_000,
   });
-  const expected = STATES.flatMap(state => ["en", "ar"].map(locale => `${state}-${locale}.html`)).sort();
+  const expected = [...STATES, ...Object.keys(marketText)].flatMap(state => ["en", "ar"].map(locale => `${state}-${locale}.html`)).sort();
   expect(readdirSync(fixtures).sort()).toEqual(expected);
   for (const file of expected) expect(readFileSync(resolve(fixtures, file), "utf8").trim().length).toBeGreaterThan(0);
   const here = createRequire(__filename), entry = here.resolve("@tailwindcss/postcss"), tailwindModule = here(entry);
@@ -30,6 +30,66 @@ test.beforeAll(async () => {
   const postcss = here(createRequire(entry).resolve("postcss")), input = resolve(ROOT, "app/globals.css");
   css = (await postcss([tailwind({ base: ROOT })]).process(readFileSync(input, "utf8"), { from: input })).css;
   expect(css).toContain("--background");
+});
+
+// Role paint uses its own two widths and a separate role-access-* artifact inventory.
+const marketWidths = [320, 390, 1440] as const;
+
+function checkMarketFrames(info: TestInfo) {
+  const expected = ["market-list", "market-review", "market-empty", "market-loading", "market-failed"].flatMap(state =>
+    ["en", "ar"].flatMap(locale => ["light", "dark"].flatMap(theme =>
+      marketWidths.map(width => `${state}-${locale}-${theme}-${width}.png`))));
+  const frames = readdirSync(info.outputDir).filter(name => name.startsWith("market-"));
+  expect(frames.sort()).toEqual(expected.sort());
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  for (const name of frames) {
+    const bytes = readFileSync(info.outputPath(name));
+    expect(bytes.length, name).toBeGreaterThan(signature.length);
+    expect(bytes.subarray(0, signature.length), name).toEqual(signature);
+  }
+}
+
+const marketText = {
+  "market-list": ["Synthetic Buyer", "Synthetic Buyer"],
+  "market-review": ["Send the offer", "ابعت العرض"],
+  "market-empty": ["No requests yet", "ما في طلبات لسا"],
+  "market-loading": ["Reading the market requests…", "عم نقرأ طلبات السوق…"],
+  "market-failed": ["We could not read the trade-ins.", "ما قدرنا نقرأ طلبات التبديل."],
+} as const;
+
+test("market requests fit the shell and show an exact trade-in review", async ({ browser }, info) => {
+  test.setTimeout(180_000);
+  for (const locale of ["en", "ar"]) {
+    const dir = locale === "ar" ? "rtl" : "ltr";
+    for (const width of marketWidths) {
+      const context = await newContainedContext(browser, { viewport: { width, height: 900 } });
+      try {
+        const page = await context.newPage();
+        for (const [state, labels] of Object.entries(marketText)) {
+          const body = readFileSync(resolve(fixtures, `${state}-${locale}.html`), "utf8");
+          await page.setContent(`<!doctype html><html lang="${locale}" dir="${dir}"><head><style>${css}</style></head><body>${body}</body></html>`);
+          await expect(page.getByText(labels[locale === "ar" ? 1 : 0]).first()).toBeAttached();
+          if (state === "market-review") {
+            await expect(page.getByRole("dialog")).toContainText("8,249.999");
+            await expect(page.getByRole("dialog")).toContainText(locale === "ar" ? "120,000 كم" : "120,000 km");
+            await expect(page.getByRole("dialog")).toHaveCSS("direction", dir);
+          }
+          if (state === "market-list") await expect(page.locator("summary")).toHaveCount(2);
+          for (const theme of ["light", "dark"]) {
+            await page.evaluate(dark => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+            const id = `${state}-${locale}-${theme}-${width}`;
+            const overflow = await page.evaluate(() => [...document.querySelectorAll("html,main,summary,[role=dialog]")]
+              .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.tagName));
+            expect(overflow, id).toEqual([]);
+            await captureWithDiagnostics(page, {
+              path: info.outputPath(`${id}.png`), fullPage: true, animations: "disabled",
+            }, () => info.outputPath(`failure-${id}.json`));
+          }
+        }
+      } finally { await context.close(); }
+    }
+  }
+  checkMarketFrames(info);
 });
 
 // Literals are written independently of the markup and dictionary producer.
@@ -41,10 +101,10 @@ const COPY = {
   "quote-choice": { en: "Synthetic eligibility", ar: "Synthetic eligibility" },
   "lead-reader": { en: "There is nobody to follow up.", ar: "ما في حدا لازم تتابعوه." },
   "lead-reader-detail": { en: "Synthetic Buyer", ar: "Synthetic Buyer" },
-  "marketplace-reply": { en: "Not available", ar: "غير متوفرة" },
+  "marketplace-reply": { en: "Not available", ar: "مش متوفرة" },
   "lead-source-loading": { en: "How they reached us", ar: "كيف وصلنا" },
   "quote-status-loading": { en: "Loading customer statuses…", ar: "جارٍ تحميل حالات العميل…" },
-  "marketplace-default": { en: "I have something similar", ar: "عندي سيارة مشابهة" },
+  "marketplace-default": { en: "We have a similar one", ar: "عنا سيارة مشابهة" },
 } as const;
 
 async function paint(browser: Parameters<typeof newContainedContext>[0], info: TestInfo, states: readonly State[]) {
@@ -75,8 +135,11 @@ async function paint(browser: Parameters<typeof newContainedContext>[0], info: T
             await expect(page.getByRole("dialog", { includeHidden: true })).toHaveCount(0);
           }
           if (state === "marketplace-reply") {
-            await expect(page.getByRole("button", { name: locale === "en" ? "Send reply" : "إرسال الرد", exact: true })).toBeEnabled();
-            await expect(page.getByRole("combobox")).toHaveCount(1);
+            await expect(page.getByRole("button", { name: locale === "en" ? "Save the answer" : "سجّل الرد", exact: true })).toBeEnabled();
+            await expect(page.getByRole("radio", { name: COPY[state][locale], exact: true })).toBeChecked();
+            // The kind is the only choice: no car and no price goes with this answer.
+            await expect(page.getByRole("dialog").getByRole("combobox")).toHaveCount(0);
+            await expect(page.getByRole("dialog").getByRole("textbox")).toHaveCount(1);
           }
           if (state === "lead-source-loading") {
             await expect(page.getByRole("dialog")).toBeVisible();
@@ -86,7 +149,8 @@ async function paint(browser: Parameters<typeof newContainedContext>[0], info: T
             await expect(page.getByText(locale === "en" ? "No customer statuses configured yet — set them up in Settings, under Lead sources." : "لم يتم تكوين حالات العميل بعد — قم بإعدادها في الإعدادات، في صفحة «من وين بيجوا المهتمين».", { exact: true })).toHaveCount(0);
           }
           if (state === "marketplace-default") {
-            await expect(page.getByRole("combobox").first()).toHaveText(COPY[state][locale]);
+            await expect(page.getByRole("radio", { name: COPY[state][locale], exact: true })).toBeChecked();
+            await expect(page.getByRole("radio", { name: locale === "en" ? "We have this car" : "عنا نفس السيارة", exact: true })).toHaveCount(0);
           }
           if (state === "lead-source") {
             await expect(page.getByRole("dialog")).toHaveCSS("opacity", "1");
