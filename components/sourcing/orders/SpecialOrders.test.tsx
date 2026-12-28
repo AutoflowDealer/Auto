@@ -262,6 +262,21 @@ describe("suppliers' accounts", () => {
     expect(about("2020 Toyota Camry")).toBe("Vehicle2020 Toyota Camry");
   });
 
+  // The system knows only the day each was entered, so it cannot tell which of them has waited longer.
+  test.each([
+    ["en", [], "2 payments to suppliers are waiting. The first of them in the list is to Omar Autos: 9,250.500 JOD."],
+    ["en", [account()], "3 payments to suppliers are waiting. The first of them in the list is to Omar Autos: 9,250.500 JOD."],
+    ["ar", [], "دفعتين للمورّدين ناطرين، أولهم بالقائمة لـOmar Autos: 9,250.500 د.أ."],
+    ["ar", [account()], "3 دفعات للمورّدين ناطرين، أولهم بالقائمة لـOmar Autos: 9,250.500 د.أ."],
+  ] as const)("of two balances from before the system none is called the longest: %s, with %o", (locale, others, sentence) => {
+    server.locale = locale;
+    accounts(oldBalance({ _id: "p1", sourcedFromName: "Rami Motors", vehicleDesc: "Rami's balance", createdAt: NOW }), ...others, oldBalance());
+    open();
+    expect(top()).toContain(sentence);
+    expect(top()).not.toMatch(/longest|أقدم/);
+    expect(cars().slice(0, 2)).toEqual(["2012 Kia Picanto", "Rami's balance"]);
+  });
+
   test("the window names an account from before the system that can no longer be paid as an account", async () => {
     accounts(oldBalance());
     const view = open();

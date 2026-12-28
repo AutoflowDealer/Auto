@@ -36,13 +36,14 @@ const accountValues = (account: Account, said: Said) => ({
   car: account.vehicleDesc,
 });
 
-function payTold({ row, count }: Extract<Next, { kind: "pay" }>, { said, canPay }: OrdersPage): Told {
+function payTold({ row, count, longest }: Extract<Next, { kind: "pay" }>, { said, canPay }: OrdersPage): Told {
   const { account } = row;
   const openedAt = openedAtOf(account);
+  const many = counted(said, longest ? "OrdHeadPay" : "OrdHeadPayFirst", count);
   return {
     values: accountValues(account, said),
     turn: canPay ? "OrdTurnPay" : "OrdTurnPayOther",
-    sentence: count === 1 && isFromBefore(account) ? said.t("OrdHeadPayOld") : counted(said, "OrdHeadPay", count),
+    sentence: count === 1 && isFromBefore(account) ? said.t("OrdHeadPayOld") : many,
     since: openedAt === null ? undefined : interpolate(said.t("OrdPaySince"), { time: daysText(said, daysSince(said, openedAt)) }),
     button: canPay ? { text: "OrdPayName", ask: { kind: "pay", key: row.key } } : undefined,
     who: canPay ? undefined : "OrdPayOther",

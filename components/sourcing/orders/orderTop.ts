@@ -1,10 +1,11 @@
-import { canCollect, standingOf, type AccountRow, type Cost, type CostList, type OrderRow, type Row } from "./orderRows";
+import { canCollect, isFromBefore, standingOf, type AccountRow, type Cost, type CostList, type OrderRow, type Row } from "./orderRows";
 import { customerOf } from "./orderWords";
 import { dataOf, type Read } from "./useSourcingReads";
 
 /** The one thing that is needed next, and how many more like it there are. */
 export type Next =
-  | Readonly<{ kind: "pay"; row: AccountRow; count: number }>
+  /** `longest`: this one has waited longest. Of two balances from before the system nobody knows which has. */
+  | Readonly<{ kind: "pay"; row: AccountRow; count: number; longest: boolean }>
   /** `forCustomer`: everyone counted waits for a customer, and this one's name is known. */
   | Readonly<{ kind: "coming"; row: OrderRow; count: number; forCustomer: boolean }>
   | Readonly<{ kind: "open"; row: AccountRow }>
@@ -17,7 +18,8 @@ const isComing = (row: Row): row is OrderRow => row.kind === "order" && row.plac
 
 function nextPayment(rows: readonly Row[]): Next | null {
   const waiting = rows.filter(isAccount).filter(({ account }) => standingOf(account) === "PENDING");
-  return waiting[0] ? { kind: "pay", row: waiting[0], count: waiting.length } : null;
+  const longest = waiting.filter(({ account }) => isFromBefore(account)).length < 2;
+  return waiting[0] ? { kind: "pay", row: waiting[0], count: waiting.length, longest } : null;
 }
 
 /** A car held for a customer before one that is not, and the one that has waited longest. */
