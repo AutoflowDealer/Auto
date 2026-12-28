@@ -29,13 +29,11 @@ export function SupplierSummary({ supplier }: Readonly<{ supplier: FullSupplier 
     ["SuppliersFieldTaxJurisdiction", supplier.taxJurisdiction],
   ];
   return (
-    <dl className="grid gap-3 sm:grid-cols-2">
+    <dl className="grid gap-4 @min-[640px]:grid-cols-2">
       {rows.map(([label, value]) => (
         <div key={label}>
-          <dt className="text-xs text-muted-foreground">{translate(label)}</dt>
-          <dd className="text-sm">
-            <bdi>{value || "—"}</bdi>
-          </dd>
+          <dt className="text-[0.9375rem] text-muted-foreground">{translate(label)}</dt>
+          <dd>{value ? <bdi className="font-bold">{value}</bdi> : translate("SupNotRecorded")}</dd>
         </div>
       ))}
     </dl>
