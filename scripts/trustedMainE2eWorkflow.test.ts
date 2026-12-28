@@ -410,6 +410,11 @@ describe("SCRUM-892 trusted main E2E: a per-job local backend and no cloud crede
     for (const step of steps.slice(mark, suite + 1)) expect(step.if).toBeUndefined();
   });
 
+  test("the app server has time for a cold production build", () => {
+    const server = baseConfig.webServer;
+    expect(server && !Array.isArray(server) ? server.timeout : undefined).toBe(420_000);
+  });
+
   test("the app server never inherits the self-hosted admin key", () => {
     // Playwright 1.61 starts the server with { ...process.env, ...webServer.env }.
     for (const config of [baseConfig, scenariosConfig, openingProofConfig]) {
