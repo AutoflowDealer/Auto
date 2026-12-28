@@ -21,9 +21,6 @@ const normalize = (label: string) =>
     .replace(/[\u064b-\u065f\u0640]/gu, "")
     .replace(/\s+/gu, " ")
     .replace(/\.$/u, "");
-function localized(href: string, key: string, ...aliases: string[]): Page {
-  return { href, en: lookup("en", key), ar: lookup("ar", key), aliases };
-}
 export function resolvePage(access: PageAccess, name: string) {
   const term = normalize(name);
   if (!term) return;
@@ -36,8 +33,20 @@ export function resolvePage(access: PageAccess, name: string) {
 
 // Page discovery only. A path never authorizes a query or a write. Each
 // page and each Convex function retain the existing record-specific checks.
-export function assistantNavigation(orgId: string, permissions: readonly string[], owner: boolean): PageAccess {
+// `standard` gives the Standard Arabic page names when that wording is on
+// screen. The usual Arabic name is still understood.
+export function assistantNavigation(
+  orgId: string,
+  permissions: readonly string[],
+  owner: boolean,
+  standard?: (key: string) => string,
+): PageAccess {
   const has = (permission: string) => permissions.includes(permission);
+  const localized = (href: string, key: string, ...aliases: string[]): Page => {
+    const ar = lookup("ar", key);
+    if (!standard || !ar) return { href, en: lookup("en", key), ar, aliases };
+    return { href, en: lookup("en", key), ar: standard(key), aliases: [ar, ...aliases] };
+  };
   const pages: Page[] = [];
   for (const item of [...mainNavigation, ...settingsNavigation, settingsEntry]) {
     // These routes have page guards distinct from sidebar placement.

@@ -326,18 +326,17 @@ async function runRtlParityAttack(
     const toggleVisible = await toggle.isVisible({ timeout: 5_000 });
 
     if (!toggleVisible) {
-      throw new Error(
-        "RTL parity harness could not locate the EN/AR language control.",
-      );
+      throw new Error("RTL parity harness could not locate the EN/AR language control.");
     }
 
     const label = ((await toggle.textContent()) ?? "").trim().toLowerCase();
     if (label === "en") {
+      // The control opens a menu. A build older than the menu switches at once.
+      const opensMenu = (await toggle.getAttribute("aria-haspopup")) === "menu";
       await toggle.click();
+      if (opensMenu) await runtime.page.getByRole("menuitemradio", { name: "العربية (الأردن)" }).click();
     } else if (label !== "ar") {
-      throw new Error(
-        "RTL parity harness could not operate the EN/AR language control.",
-      );
+      throw new Error("RTL parity harness could not operate the EN/AR language control.");
     }
 
     await runtime.page.waitForTimeout(250);

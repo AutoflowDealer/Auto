@@ -15,7 +15,7 @@ import { renderNotification } from "@/lib/notifications/render";
 import { CATEGORY_ICONS } from "@/lib/notifications/icons";
 
 export function NotificationsBell() {
-  const { t, locale } = useLanguage();
+  const { t, locale, arabicWording } = useLanguage();
   const { activeOrgId } = useOrg();
   const notifications = useQuery(
     api.notifications.list,
@@ -116,7 +116,7 @@ export function NotificationsBell() {
   // stored plain-text title/message.
   const renderNotif = (notif: { type?: string; data?: any; title?: string; message?: string }) => {
     if (notif.type) {
-      return renderNotification(locale, notif.type, notif.data);
+      return renderNotification(locale, notif.type, notif.data, arabicWording === "standard" ? t : undefined);
     }
     return { title: notif.title ?? "", message: notif.message ?? "" };
   };

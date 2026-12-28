@@ -16,20 +16,18 @@ export const normalize = (value: string) =>
     .normalize("NFKD")
     .replace(STRIPPED_MARKS, "");
 
-function matches(items: NavItem[], term: string) {
+function matches(items: NavItem[], term: string, t: (key: string) => string) {
   const exact: NavItem[] = [];
   const partial: NavItem[] = [];
   for (const item of items) {
-    // Both the menu wording and the page's own name, in both languages.
-    const labels = [item.name, navLabelKey(item)].flatMap((name) => {
+    // Both the menu wording and the page's own name, in both languages and in
+    // the wording on screen, which can be Standard Arabic.
+    const keys: string[] = [item.name, navLabelKey(item)];
+    if (item.name === "Billing") keys.push("BillingManagePlan");
+    const labels = keys.flatMap((name) => {
       const key = name as TranslationKey;
-      return [dictionaries.en[key], dictionaries.ar[key]];
+      return [dictionaries.en[key], dictionaries.ar[key], t(key)];
     });
-    if (item.name === "Billing")
-      labels.push(
-        dictionaries.en.BillingManagePlan,
-        dictionaries.ar.BillingManagePlan,
-      );
     const names = labels.filter(Boolean).map(normalize);
     if (names.includes(term)) exact.push(item);
     else if (names.some((name) => name.includes(term))) partial.push(item);
@@ -56,7 +54,7 @@ export function PageFinder({
   const list = useRef<HTMLUListElement>(null);
   if (items.length < 2) return children;
   const term = normalize(query);
-  const found = term ? matches(items, term) : [];
+  const found = term ? matches(items, term, t) : [];
   const results = found.slice(0, limit);
   const more = found.length > results.length;
   const reset = () => setQuery("");

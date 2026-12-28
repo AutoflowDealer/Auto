@@ -7,6 +7,7 @@ import {
 } from "./browserAttackSwarm";
 import { customersAr, customersEn } from "../../lib/i18n/domains/customers";
 import type { BrowserMissionExecutionContext } from "./browserAttackSwarmExecutor";
+import { makeStatefulTracing } from "./browserSwarmStatefulTracingFixture";
 
 const mocks = vi.hoisted(() => ({
   chromiumLaunch: vi.fn(),
@@ -45,6 +46,8 @@ type Scenario = {
   orgId: string;
   languageButtonVisible: boolean;
   initialLanguageButton: "en" | "ar";
+  // A build from before the language menu, where one press switches.
+  languageButtonSwitchesAtOnce?: boolean;
   addCustomerVisible: boolean;
   // The Add Customer control only renders this long after /customers loads
   // (the app shows "Loading your workspace..." until then). Absent = instant.
@@ -113,49 +116,6 @@ function defaultScenario(overrides: Partial<Scenario> = {}): Scenario {
   };
 }
 
-// A tracing fake with the state machine of the real Playwright server
-// (playwright-core coreBundle Tracing.start/startChunk/stop), unlike the
-// always-succeeding vi.fn() pair below. SCRUM-826 / SCRUM-824 G4: the
-// Playwright TEST RUNNER starts tracing itself on every context created while
-// a test runs (trace: "retain-on-failure"), so a handler's own tracing.start()
-// threw "Tracing has been already started" and both attack workers died with
-// HARNESS_ERROR. Mock-only tracing could never see that.
-function makeStatefulTracing() {
-  const machine = { started: false, recording: false };
-  const writtenPaths: string[] = [];
-  const startOptions: unknown[] = [];
-  return {
-    machine,
-    writtenPaths,
-    startOptions,
-    start: vi.fn(async (options?: unknown) => {
-      if (machine.started) {
-        throw new Error("tracing.start: Tracing has been already started");
-      }
-      startOptions.push(options);
-      machine.started = true;
-      machine.recording = true;
-    }),
-    startChunk: vi.fn(async () => {
-      // Server behavior: a running chunk is discarded, then a new one begins.
-      if (!machine.started) {
-        throw new Error(
-          "tracing.startChunk: Must start tracing before starting a new chunk",
-        );
-      }
-      machine.recording = true;
-    }),
-    stop: vi.fn(async (options?: { path?: string }) => {
-      if (!machine.started) {
-        throw new Error("tracing.stop: Must start tracing before stopping");
-      }
-      if (options?.path && machine.recording) writtenPaths.push(options.path);
-      machine.started = false;
-      machine.recording = false;
-    }),
-  };
-}
-
 type TracingMode = "mock" | "stateful" | "runner-started";
 
 function makeBrowserFixture(
@@ -178,12 +138,18 @@ function makeBrowserFixture(
     closed: false,
   };
 
+  const switchToArabic = async () => {
+    state.lang = "ar";
+    state.dir = "rtl";
+  };
   const languageToggle = {
     isVisible: vi.fn(async () => scenario.languageButtonVisible),
     textContent: vi.fn(async () => scenario.initialLanguageButton),
+    getAttribute: vi.fn(async (name: string) =>
+      name === "aria-haspopup" && !scenario.languageButtonSwitchesAtOnce ? "menu" : null,
+    ),
     click: vi.fn(async () => {
-      state.lang = "ar";
-      state.dir = "rtl";
+      if (scenario.languageButtonSwitchesAtOnce) await switchToArabic();
     }),
   };
 
@@ -345,6 +311,9 @@ function makeBrowserFixture(
     url: vi.fn(() => state.currentUrl),
     getByRole: vi.fn((role: string, options?: { name?: string | RegExp }) => {
       if (role === "dialog") return dialog;
+      if (role === "menuitemradio" && options?.name === "العربية (الأردن)") {
+        return { click: switchToArabic };
+      }
       if (
         role === "button" &&
         options?.name instanceof RegExp
@@ -869,6 +838,14 @@ describe("SCRUM-350 initial browser attack handlers", () => {
 
       expect(fixture.browser.close).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("switches a build from before the language menu, where one press is enough", async () => {
+    makeBrowserFixture(defaultScenario({ languageButtonSwitchesAtOnce: true }));
+
+    const evidence = await handlerFor("RTL_PARITY")(executionContext("RTL_PARITY"));
+
+    expect(evidence.oracle.passed).toBe(true);
   });
 
   it("accepts a page that is already in Arabic without clicking the language toggle", async () => {
