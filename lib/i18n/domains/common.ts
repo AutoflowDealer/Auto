@@ -452,10 +452,6 @@ const accountingWorkspaceMessages = defineBilingualMessages({
     "Opening balances include vehicle costs. Your role needs cost-price access to view them.",
     "تتضمن الأرصدة الافتتاحية تكاليف السيارات. يحتاج دورك إلى صلاحية عرض سعر التكلفة لعرضها.",
   ],
-  VehicleExpensesCostAccessNote: [
-    "Vehicle-linked expenses are omitted when your role lacks cost-price access.",
-    "تُحجب مصاريف السيارات إذا لم يتضمن دورك صلاحية عرض سعر التكلفة.",
-  ],
   // SCRUM-760 ruling 11: convex/utils/legacyCollectionRefundContainment.ts.
   ServerError_LEGACY_COLLECTION_REFUND_PILOT_DISABLED: [
     "Recording a refund against a collection receivable is not available during the pilot. You can still reject a pending refund request. Nothing has been changed.",
@@ -917,7 +913,6 @@ export const commonEn = {
   AddedByColumn: "Added By",
   AllSources: "All Sources",
   AllStatuses: "All Statuses",
-  AllCategories: "All Categories",
   AllRoles: "All Roles",
   Price: "Price",
   Overview: "Overview",
@@ -2032,7 +2027,6 @@ export const commonAr = {
   AddedByColumn: "أضيف بواسطة",
   AllSources: "كل المصادر",
   AllStatuses: "كل الحالات",
-  AllCategories: "كل الفئات",
   AllRoles: "كل الأدوار",
   Price: "السعر",
   Overview: "نظرة عامة",
