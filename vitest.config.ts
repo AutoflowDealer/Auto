@@ -39,6 +39,9 @@ export default defineConfig({
     // --silent and onConsoleLog no longer apply. Remove once on a Vitest that has
     // the fix.
     disableConsoleIntercept: true,
+    // Vitest's 5 s default is too short under v8 coverage on shared CI runners: a
+    // test that takes about 1 s there hit it in the merge queue (SCRUM-1299).
+    testTimeout: 20_000,
     include: ["**/*.test.ts", "**/*.test.tsx"],
     exclude: [
       "node_modules",
