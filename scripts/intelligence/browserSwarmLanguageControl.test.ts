@@ -1,7 +1,10 @@
 import type { Page } from "@playwright/test";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { JORDANIAN, LanguageNotAppliedError, STANDARD, switchToJordanianArabic } from "../../playwright/fixtures/languageEither";
-import { documentIn, makeLanguageControl, type LanguageButton } from "./browserSwarmLanguageControlFixture";
+import { documentIn, makeLanguageControl, withFastClock, type LanguageButton } from "./browserSwarmLanguageControlFixture";
+
+/** The helper gives up after 10 s of waiting for the button; one poll more is allowed for. */
+const GIVES_UP_WITHIN_MS = 10_100;
 
 /** A page that has nothing but the language button. */
 function pageWith(options: LanguageButton) {
@@ -11,7 +14,6 @@ function pageWith(options: LanguageButton) {
     getByTestId: language.byTestId,
     getByRole: (role: string, { name }: { name: string | RegExp }) =>
       role === "button" ? language.byName(name as RegExp) : { click: () => language.choose(String(name)) },
-    waitForTimeout: vi.fn(async () => undefined),
   } as unknown as Page;
   return { page, language, document };
 }
@@ -38,7 +40,7 @@ describe("switchToJordanianArabic", () => {
   it("fails when the button never finishes loading", async () => {
     const { page, language } = pageWith({ build: "named-menu", code: STANDARD.code, busyLooks: Infinity });
 
-    await expect(switchToJordanianArabic(page)).rejects.toThrow(/never finished loading/);
+    await expect(withFastClock(GIVES_UP_WITHIN_MS, () => switchToJordanianArabic(page))).rejects.toThrow(/never finished loading/);
     expect(language.button.click).not.toHaveBeenCalled();
   });
 
@@ -46,7 +48,7 @@ describe("switchToJordanianArabic", () => {
   it("fails when the Jordanian choice changes nothing", async () => {
     const { page, language, document } = pageWith({ build: "named-menu", code: STANDARD.code, fault: "choice does nothing" });
 
-    const failure = await switchToJordanianArabic(page).catch((error: unknown) => error);
+    const failure = await withFastClock(GIVES_UP_WITHIN_MS, () => switchToJordanianArabic(page)).catch((error: unknown) => error);
 
     expect(failure).toBeInstanceOf(LanguageNotAppliedError);
     expect(String(failure)).toContain(`still shows ${STANDARD.code}`);
@@ -57,7 +59,7 @@ describe("switchToJordanianArabic", () => {
   it("fails when one press on today's button changes nothing", async () => {
     const { page } = pageWith({ build: "one-press", code: "EN", fault: "press does nothing" });
 
-    await expect(switchToJordanianArabic(page)).rejects.toThrow(LanguageNotAppliedError);
+    await expect(withFastClock(GIVES_UP_WITHIN_MS, () => switchToJordanianArabic(page))).rejects.toThrow(LanguageNotAppliedError);
   });
 
   it("stops at a menu button that shows an unknown language, and opens nothing", async () => {

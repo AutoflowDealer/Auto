@@ -19,6 +19,25 @@ export function documentIn({ code = "EN" }: LanguageButton = {}): FakeDocument {
   return code === "EN" ? { lang: "en", dir: "ltr" } : { lang: "ar", dir: "rtl" };
 }
 
+/** Runs `run` with the clock pushed forward, so a wait that gives up costs no real time. Fails if it takes over `limitMs`. */
+export async function withFastClock<T>(limitMs: number, run: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    let ended = false;
+    const outcome = run().finally(() => {
+      ended = true;
+    });
+    outcome.catch(() => undefined);
+    for (let passed = 0; !ended; passed += 100) {
+      if (passed > limitMs) throw new Error(`Still waiting after ${limitMs} ms`);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    return await outcome;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 function timeout(what: string): Error {
   const error = new Error(`${what}: Timeout exceeded.`);
   error.name = "TimeoutError";

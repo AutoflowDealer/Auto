@@ -7,7 +7,7 @@ import {
 } from "./browserAttackSwarm";
 import { customersAr, customersEn } from "../../lib/i18n/domains/customers";
 import type { BrowserMissionExecutionContext } from "./browserAttackSwarmExecutor";
-import { documentIn, makeLanguageControl, type LanguageButton } from "./browserSwarmLanguageControlFixture";
+import { documentIn, makeLanguageControl, withFastClock, type LanguageButton } from "./browserSwarmLanguageControlFixture";
 
 const mocks = vi.hoisted(() => ({
   chromiumLaunch: vi.fn(),
@@ -16,7 +16,8 @@ const mocks = vi.hoisted(() => ({
   writeFile: vi.fn(async () => undefined),
 }));
 
-vi.mock("@playwright/test", () => ({
+vi.mock("@playwright/test", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@playwright/test")>()),
   chromium: { launch: mocks.chromiumLaunch },
 }));
 
@@ -882,7 +883,8 @@ describe("SCRUM-350 initial browser attack handlers", () => {
   it.each(["press does nothing", "menu stays closed", "choice does nothing"] as const)("fails the product, not the harness, when the %s", async (fault) => {
     makeBrowserFixture(defaultScenario({ languageButton: { build: "named-menu", code: "فصحى", fault } }));
 
-    expect((await handlerFor("RTL_PARITY")(executionContext("RTL_PARITY"))).oracle.passed).toBe(false);
+    const evidence = await withFastClock(12_000, () => handlerFor("RTL_PARITY")(executionContext("RTL_PARITY")));
+    expect(evidence.oracle.passed).toBe(false);
   });
 
   it("propagates a DOM oracle read failure as a harness error", async () => {

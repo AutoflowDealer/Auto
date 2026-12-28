@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 /*
  * The trusted browser runs use main's harness against the branch they test, so the helpers in this file work with the
@@ -12,8 +12,8 @@ export const LANGUAGE_TEST_ID = "language-switcher";
 
 const KNOWN_CODES: readonly string[] = ["EN", JORDANIAN.code, STANDARD.code];
 const MENU_ITEM_TIMEOUT_MS = 5_000;
-const SETTLE_POLL_MS = 100;
-const SETTLE_POLLS = 100;
+const READ_TIMEOUT_MS = 5_000;
+const SETTLE_TIMEOUT_MS = 10_000;
 
 /** The app was asked for a language and did not show it: a fault of the app, not of the harness. */
 export class LanguageNotAppliedError extends Error {
@@ -47,12 +47,23 @@ export async function chooseFromLanguageMenu(page: Page, name: string): Promise<
  */
 async function settledLanguage(page: Page, accepts: (code: string) => boolean): Promise<string> {
   let shown = "loading";
-  for (let poll = 0; poll < SETTLE_POLLS; poll += 1) {
-    const control = languageControl(page);
-    const busy = (await control.getAttribute("aria-busy")) === "true";
-    shown = busy ? "loading" : ((await control.textContent()) ?? "").trim().toUpperCase();
-    if (!busy && accepts(shown)) return shown;
-    await page.waitForTimeout(SETTLE_POLL_MS);
+  let readFailure: unknown;
+  const settled = async () => {
+    try {
+      const control = languageControl(page);
+      const busy = (await control.getAttribute("aria-busy", { timeout: READ_TIMEOUT_MS })) === "true";
+      shown = busy ? "loading" : ((await control.textContent({ timeout: READ_TIMEOUT_MS })) ?? "").trim().toUpperCase();
+      return !busy && accepts(shown);
+    } catch (error) {
+      readFailure = error;
+      throw error;
+    }
+  };
+  try {
+    await expect.poll(settled, { timeout: SETTLE_TIMEOUT_MS, intervals: [100] }).toBe(true);
+  } catch (error) {
+    // A button that cannot be read is the harness's problem; one that never settles is the caller's to judge.
+    if (readFailure !== undefined) throw error;
   }
   return shown;
 }
