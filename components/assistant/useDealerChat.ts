@@ -14,6 +14,7 @@ import { api } from "@/convex/_generated/api";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 
 import { assistantNavigation, resolvePage } from "./assistantNavigation";
+import { wordingFor } from "./standardWording";
 import { appendDictation, deviceRecognizer, dictation, type Dictation } from "./deviceSpeech";
 import { useVoiceNoteRecorder, type RecordedVoiceNote } from "./useVoiceNoteRecorder";
 import { MAX_VOICE_NOTE_BYTES } from "./voiceNote";
@@ -32,7 +33,8 @@ interface Props {
   onExpenseForm: () => void;
 }
 export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm }: Readonly<Props>) {
-  const { isRtl: ar, t } = useLanguage();
+  const { isRtl: ar, arabicWording, t } = useLanguage();
+  const standard = ar && arabicWording === "standard";
   const { returnFocusTo } = useExpenseAssistantState();
   const router = useRouter();
   const send = useAction(api.dealerAssistant.send);
@@ -108,9 +110,13 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
   const inFlight = useRef(false);
   const current = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
-  const l = (en: string, arabic: string) => (ar ? arabic : en);
+  const l = wordingFor(ar, standard);
   const allowed = (p: string) => owner || permissions.includes(p);
-  const access = useMemo(() => assistantNavigation(orgId, permissions, owner), [orgId, permissions, owner]);
+  const standardNames = standard ? t : undefined;
+  const access = useMemo(
+    () => assistantNavigation(orgId, permissions, owner, standardNames),
+    [orgId, permissions, owner, standardNames],
+  );
   const examples = chatExamples(allowed, l);
   useLayoutEffect(() => {
     alive.current = true;
@@ -225,7 +231,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       );
       return true;
     }
-    const name = /^(?:open|go to|افتح|روح على)\s+(\S.*)$/u.exec(command)?.[1];
+    const name = /^(?:open|go to|افتح|روح على|انتقل إلى|انتقل الى)\s+(\S.*)$/u.exec(command)?.[1];
     if (
       !name ||
       ((command.startsWith("open ") || command.startsWith("افتح ")) &&
@@ -301,8 +307,8 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
         setScreen(false);
         return;
       }
-      if (!activeSurface() && /^(?:go to |روح على |pages$|الصفحات$)/iu.test(message) && navigate(message)) return;
-      const result = screenCommand(message, access, ar, controls.current);
+      if (!activeSurface() && /^(?:go to |روح على |انتقل إلى |انتقل الى |pages$|الصفحات$)/iu.test(message) && navigate(message)) return;
+      const result = screenCommand(message, access, ar, controls.current, standard);
       controls.current = result.listing;
       setReview(result.review ?? null);
       append(false, result.text);
@@ -329,7 +335,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       setScreen(true);
       window.requestAnimationFrame(() => {
         if (!alive.current) return;
-        const result = screenCommand(message, access, ar);
+        const result = screenCommand(message, access, ar, undefined, standard);
         controls.current = result.listing;
         append(false, result.text);
       });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -83,15 +83,20 @@ describe("supplier navigation", () => {
       const text = dictionaries[locale];
       world.locale = locale;
       const view = render(<SupplierStatementSection {...props} />);
-      expect(screen.getByRole("link", { name: "2024 Toyota Camry" }).getAttribute("href")).toBe("/org1/vehicles?supplierVehicleId=vehicle1");
-      expect(screen.getByText(text.SuppliersRowAP)).not.toBeNull();
-      expect(screen.getByText(/Synthetic supplier/)).not.toBeNull();
-      expect(screen.getByText(/9,500/)).not.toBeNull();
-      expect(document.querySelector("time")?.getAttribute("datetime")).toBe("2026-11-10T09:00:00.000Z");
+      const showsItsRecord = (place: HTMLElement) => {
+        const row = within(place);
+        expect(row.getByRole("link", { name: "2024 Toyota Camry" }).getAttribute("href")).toBe("/org1/vehicles?supplierVehicleId=vehicle1");
+        expect(row.getByText(text.SuppliersRowAP)).not.toBeNull();
+        expect(row.getByText(/Synthetic supplier/)).not.toBeNull();
+        expect(place.textContent).toMatch(/9,500/);
+        expect(place.querySelector("time")?.getAttribute("datetime")).toBe("2026-11-10T09:00:00.000Z");
+      };
+      showsItsRecord(screen.getByRole("region", { name: text.SuppliersStmtPayableTitle }));
       saveRender("outstanding", view.container);
-      fireEvent.mouseDown(screen.getByRole("tab", { name: text.SuppliersTabSettled }), { button: 0, ctrlKey: false });
-      expect(screen.getByRole("link", { name: "2024 Toyota Camry" })).not.toBeNull();
-      expect(screen.getByText(text.SuppliersRowAP)).not.toBeNull();
+      const paid = screen.getByText(text.SupPaid).closest("details");
+      if (!paid) throw new Error("no row for what was paid before");
+      act(() => { paid.open = true; fireEvent(paid, new Event("toggle")); });
+      showsItsRecord(paid);
       saveRender("settled", view.container);
       cleanup();
     }

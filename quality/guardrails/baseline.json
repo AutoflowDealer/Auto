@@ -53,8 +53,6 @@
     "components/sales/QuoteDialog.tsx": 618,
     "components/sales/SaleDialog.tsx": 888,
     "components/sales/wizard/steps/Step4QuoteSuccess.tsx": 739,
-    "components/suppliers/management/SupplierDetailScreen.tsx": 681,
-    "components/suppliers/management/SupplierStatementSection.tsx": 614,
     "components/vehicles/VehicleDialog.tsx": 1690,
     "components/vehicles/VehicleImportDialog.tsx": 1235,
     "convex/accounting/accountSnapshots.ts": 937,
@@ -164,11 +162,6 @@
     {
       "rule": "components-no-convex-utils",
       "from": "components/accounting/FixedAssetsTab.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/accounting/GeneralLedgerTab.tsx",
       "to": "convex/utils/permissions"
     },
     {
@@ -383,38 +376,8 @@
     },
     {
       "rule": "components-no-convex-utils",
-      "from": "components/suppliers/management/SupplierBalancesScreen.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/suppliers/management/SupplierBalancesScreen.tsx",
-      "to": "convex/utils/supplierDueDates"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/suppliers/management/SupplierDetailScreen.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/suppliers/management/SupplierListScreen.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/suppliers/management/SupplierStatementSection.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
       "from": "components/suppliers/management/SupplierStatementSection.tsx",
       "to": "convex/utils/supplierDueDates"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/suppliers/management/SupplierSummaryTiles.tsx",
-      "to": "convex/utils/permissions"
     },
     {
       "rule": "components-no-convex-utils",

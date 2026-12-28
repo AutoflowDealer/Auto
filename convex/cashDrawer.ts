@@ -14,6 +14,7 @@ import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
 import { PERMISSIONS } from "./utils/permissions";
 import { assertDifferentActors } from "./utils/financialGuards";
 import { listEligibleBanks, requireActiveBankInCurrency } from "./utils/bankAccountGuards";
+import { canonicalCurrency } from "./utils/manualJournalSnapshot";
 import { hookCashDrawerDeposited, getOrgCurrency } from "./accounting/workflowHooks";
 
 const movementTypeValidator = v.union(
@@ -61,11 +62,30 @@ async function requireDepositBank(
   });
 }
 
+/**
+ * SCRUM-1298: an opening amount arrives in minor units, so it means what the person wrote only in the currency it was
+ * written in. `ServerError_CASH_DRAWER_CURRENCY_NOT_AS_ENTERED` in lib/i18n/domains/cashDrawerCurrencyErrors.ts carries the
+ * same text with {placeholders} and the Arabic.
+ */
+function refuseUnlessWrittenIn(writtenIn: string, orgCurrency: string): void {
+  const written = canonicalCurrency(writtenIn);
+  if (written !== null && written === canonicalCurrency(orgCurrency)) return;
+  const enteredCurrency = writtenIn.trim();
+  throw new ConvexError({
+    code: "CASH_DRAWER_CURRENCY_NOT_AS_ENTERED",
+    message: `This amount was written in ${enteredCurrency}, but the cash drawer would open in ${orgCurrency}. Nothing was saved. Check the currency, then write the amount again.`,
+    enteredCurrency,
+    currentCurrency: orgCurrency,
+  });
+}
+
 export const open = mutation({
   args: {
     orgId: v.id("organizations"),
     branchId: v.optional(v.id("branches")),
     openingFloatMinor: v.number(),
+    // SCRUM-1298: the currency that was shown beside the amount. Optional so an older client still works.
+    expectedCurrency: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.MANAGE_FINANCE]);
@@ -91,6 +111,7 @@ export const open = mutation({
     }
 
     const currency = await getOrgCurrency(ctx, args.orgId);
+    if (args.expectedCurrency !== undefined) refuseUnlessWrittenIn(args.expectedCurrency, currency);
     const now = Date.now();
 
     return await ctx.db.insert("cashDrawerSessions", {

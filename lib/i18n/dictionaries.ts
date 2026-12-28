@@ -28,9 +28,11 @@ import { marketplaceEn, marketplaceAr } from "./domains/marketplace";
 import { payrollEn, payrollAr } from "./domains/payroll";
 import { supportInboxEn, supportInboxAr } from "./domains/supportInbox";
 import { suppliersEn, suppliersAr } from "./domains/suppliers";
+import { supplierPagesEn, supplierPagesAr } from "./domains/supplierPages";
 import { chartOfAccountsEn, chartOfAccountsAr } from "./domains/chartOfAccounts";
 import { accountingFrontEn, accountingFrontAr } from "./domains/accountingFront";
 import { accountingDuesEn, accountingDuesAr } from "./domains/accountingDues";
+import { accountingJournalEn, accountingJournalAr } from "./domains/accountingJournal";
 import { aiAdminEn, aiAdminAr } from "./domains/aiAdmin";
 import { expenseAssistantEn, expenseAssistantAr } from "./domains/expenseAssistant";
 import { treasuryEn, treasuryAr } from "./domains/treasury";
@@ -40,6 +42,7 @@ import { prepaidReclassificationEn, prepaidReclassificationAr } from "./domains/
 import { prepaidReclassificationErrorsEn, prepaidReclassificationErrorsAr } from "./domains/prepaidReclassificationErrors";
 import { openingExpensePrepaidErrorsEn, openingExpensePrepaidErrorsAr } from "./domains/openingExpensePrepaidErrors";
 import { manualJournalCurrencyErrorsEn, manualJournalCurrencyErrorsAr } from "./domains/manualJournalCurrencyErrors";
+import { cashDrawerCurrencyErrorsEn, cashDrawerCurrencyErrorsAr } from "./domains/cashDrawerCurrencyErrors";
 import { openingExpensePrepaidEn, openingExpensePrepaidAr } from "./domains/openingExpensePrepaid";
 import { preSystemRecognitionErrorsEn, preSystemRecognitionErrorsAr } from "./domains/preSystemRecognitionErrors";
 import { preSystemRecognitionEn, preSystemRecognitionAr } from "./domains/preSystemRecognition";
@@ -101,9 +104,11 @@ const en = {
   ...payrollEn,
   ...supportInboxEn,
   ...suppliersEn,
+  ...supplierPagesEn,
   ...chartOfAccountsEn,
   ...accountingFrontEn,
   ...accountingDuesEn,
+  ...accountingJournalEn,
   ...aiAdminEn,
   ...expenseAssistantEn,
   ...treasuryEn,
@@ -115,6 +120,7 @@ const en = {
   ...preSystemRecognitionEn,
   ...openingExpensePrepaidErrorsEn,
   ...manualJournalCurrencyErrorsEn,
+  ...cashDrawerCurrencyErrorsEn,
   ...openingExpensePrepaidEn,
   ...postCutoverCorrectionErrorsEn,
   ...scrum1082ErrorsEn,
@@ -192,9 +198,11 @@ const ar: Record<keyof typeof en, string> = {
   ...payrollAr,
   ...supportInboxAr,
   ...suppliersAr,
+  ...supplierPagesAr,
   ...chartOfAccountsAr,
   ...accountingFrontAr,
   ...accountingDuesAr,
+  ...accountingJournalAr,
   ...aiAdminAr,
   ...expenseAssistantAr,
   ...treasuryAr,
@@ -206,6 +214,7 @@ const ar: Record<keyof typeof en, string> = {
   ...preSystemRecognitionAr,
   ...openingExpensePrepaidErrorsAr,
   ...manualJournalCurrencyErrorsAr,
+  ...cashDrawerCurrencyErrorsAr,
   ...openingExpensePrepaidAr,
   ...postCutoverCorrectionErrorsAr,
   ...scrum1082ErrorsAr,
