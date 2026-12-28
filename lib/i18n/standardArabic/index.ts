@@ -61,6 +61,7 @@ import { supportInboxStandard } from "./supportInbox";
 import { tasksStandard } from "./tasks";
 import { teamStandard } from "./team";
 import { teamChatStandard } from "./teamChat";
+import { treasuryStandard } from "./treasury";
 import { vehicleDetailStandard } from "./vehicleDetails";
 import { vehicleLotStandard } from "./vehicleLot";
 import { vehiclePageStandard } from "./vehiclePage";
@@ -118,6 +119,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...accountingMatchStandard,
   ...accountingJournalStandard,
   ...aiAdminStandard,
+  ...treasuryStandard,
   ...cashFlowStandard,
   ...manualJournalScreenStandard,
   ...cashBalanceApprovalErrorsStandard,
