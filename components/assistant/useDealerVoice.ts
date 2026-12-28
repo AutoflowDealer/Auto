@@ -85,9 +85,17 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
   async function submit(message: string) {
     if (locked) return;
     setNote("");
+    // Send and Cancel can disappear or become disabled. Move focus while
+    // the user is invoking them, never when the network reply arrives.
+    chat.box.current?.focus({ preventScroll: true });
     await chat.submit(message);
   }
+  function movePanel() {
+    setNote("");
+    chat.movePanel();
+  }
   return {
+    movePanel,
     recorder: recorder.state === "idle" ? chat.recorder : recorder,
     recording: chat.recording || recorder.state === "recording",
     note: note || chat.note,

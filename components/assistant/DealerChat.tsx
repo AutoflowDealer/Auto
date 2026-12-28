@@ -42,8 +42,8 @@ function ReplyText({ text }: Readonly<{ text: string }>) {
 
 function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readonly<Props>) {
   const chat = useDealerChat({ orgId, permissions, owner, voice, onExpenseForm });
-  const { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, movePanel, surface, closePanel, busy, current, box, l, allowed, examples, listening } = chat;
-  const { note, recorder, canCapture, transcribing, speechLanguage, setSpeechLanguage, allowService, recording, locked, record, submit } = useDealerVoice(chat, voice);
+  const { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, surface, closePanel, busy, current, box, l, allowed, examples, listening } = chat;
+  const { note, recorder, canCapture, transcribing, speechLanguage, setSpeechLanguage, allowService, recording, locked, record, submit, movePanel } = useDealerVoice(chat, voice);
   const accept = pending?.batch ? l("Confirm all", "اعتمد الكل") : l("Confirm", "اعتمد");
   const cancel = l("Cancel", "إلغاء");
   const approving = !cancelOnly && (!!review || pending?.kind === "review");
@@ -140,6 +140,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
           <button
             type="button"
             className="min-h-11 text-sm font-bold text-(--show-accent-text)"
+            disabled={locked}
             onClick={movePanel}
           >
             {l("Move", "حرّك")}

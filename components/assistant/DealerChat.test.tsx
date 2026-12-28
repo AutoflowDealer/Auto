@@ -102,6 +102,53 @@ test.each(["dashboard", "log"])("a delayed reply preserves focus in the %s", asy
   }
 });
 
+test.each(["Send", "Cancel"])("%s focuses the composer before the control disables", async label => {
+  const box = screen.getByRole("textbox");
+  if (label === "Cancel") {
+    type("My tasks");
+    await screen.findByText("Check Call Omar");
+    api.confirm.mockResolvedValueOnce({kind:"cancelled", text:"Cancelled."});
+  } else {
+    api.send.mockResolvedValueOnce({kind:"done", text:"Sent."});
+    fireEvent.change(box, { target: { value: "My tasks" } });
+  }
+  const button = screen.getByRole("button", {name:label});
+  button.focus();
+  fireEvent.click(button);
+  expect(document.activeElement).toBe(box);
+  await screen.findByText(label === "Cancel" ? "Cancelled." : "Sent.");
+  expect(document.activeElement).toBe(box);
+});
+
+test.each(["Send", "Cancel"])("%s keeps keyboard focus on failure", async label => {
+  const box = screen.getByRole("textbox");
+  if (label === "Cancel") {
+    type("My tasks");
+    await screen.findByText("Check Call Omar");
+    api.confirm.mockRejectedValueOnce(Error("Offline"));
+  } else {
+    api.send.mockRejectedValueOnce(Error("Offline"));
+    fireEvent.change(box, { target: { value: "My tasks" } });
+  }
+  const button = screen.getByRole("button", {name:label});
+  button.focus();
+  fireEvent.click(button);
+  await screen.findByText(label === "Cancel" ? /Cancellation not verified/ : /verify that request/);
+  expect(document.activeElement).toBe(box);
+});
+
+test("Move supersedes a previous microphone notice without losing a draft", async () => {
+  type("screen");
+  await screen.findByRole("dialog", { name: "Page controls" });
+  fireEvent.click(screen.getByRole("button", {name:"Record"}));
+  expect(screen.getByRole("status").textContent).toContain("unavailable");
+  const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+  fireEvent.change(box, {target:{value:"draft"}});
+  fireEvent.click(screen.getByRole("button", {name:"Move"}));
+  expect(screen.getByRole("status").textContent).toContain("Moved to the top");
+  expect(box.value).toBe("draft");
+});
+
 test("both turns remain in the conversation after a follow-up", async () => {
   api.send.mockResolvedValueOnce({ kind: "done", text: "Today’s tasks" })
     .mockResolvedValueOnce({ kind: "done", text: "Tomorrow’s tasks" });
