@@ -46,6 +46,33 @@ async function setup() {
   return { t, roleId, send, review, expenses, net, debt, d };
 }
 
+test("marked fractions cannot alias an integer list even in a bound retry", async () => {
+  const { t, d, expenses, send, net } = await setup();
+  const caller = t.withIdentity({ subject: d.subject });
+  const requestId = crypto.randomUUID();
+  const resend = (message: string) => caller.action(api.dealerAssistant.send, { orgId:d.orgId, ar:true, message, requestId });
+  const amount = "دفعت عشر دنانير تنظيف كاش";
+  const fraction = "دفعت عُشْر دنانير تنظيف كاش";
+  vi.setSystemTime(new Date("2026-12-27T20:59:00Z"));
+  for (const message of [fraction, "دفعت خُمُس دنانير بنزين كاش", "paid five fuel cash then مصروف معلق سُبع دنانير تنظيف", "دفعت تُسْع دنانير صيانة كاش"])
+    expect((await send(message)).kind, message).toBe("blocked");
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  const pending = await resend(amount);
+  if (pending.kind !== "review") throw Error(pending.text);
+  expect((await resend(fraction)).kind).toBe("blocked");
+  expect((await send(fraction)).kind).toBe("blocked");
+  const receipt = await caller.mutation(api.dealerAssistant.confirm, {
+    orgId:d.orgId, proposalId:pending.proposalId, command:"confirm all",
+  });
+  expect(receipt.kind).toBe("done");
+  vi.setSystemTime(new Date("2026-12-27T21:02:00Z"));
+  expect((await send(fraction)).kind).toBe("blocked");
+  expect((await resend(fraction)).kind).toBe("blocked");
+  expect(await resend(amount)).toEqual(receipt);
+  expect(await expenses()).toHaveLength(1);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
 test("a stale confirmation never treats a different message as approval or cancels a receipt", async () => {
   const { review, expenses, send, net } = await setup();
   vi.setSystemTime(new Date("2026-12-27T20:59:00Z"));

@@ -86,7 +86,14 @@ export function clauses(input: string): string[] | null {
   // words() collapses every run of whitespace to one space.
   const parts = clean.split(/(?:[;؛،]|,(?= )| then | ثم | (?:and |و ?)(?=(?:\d|قبض|استلم|صرف|دفعت|مصروف|معلومات|حالة |سجل |paid |spent |pending |unpaid |expense |receive|collect|deal info|show deal)))(?: ?(?:and |و(?=قبض|صرف|مصروف|دفعت|\d)|ثم ))?/u);
   if (parts.length === 1 && !info.test(clean) && !movement.test(clean)) return null;
-  return parts.map(s => s.trim().replace(/[.]$/u, ""));
+  const result = parts.map(s => s.trim().replace(/[.]$/u, ""));
+  // Check original short forms before either caller compares canonical text.
+  // A marked fraction (عُشْر) must never become an integer, even with دنانير.
+  // [] rejects the entire list. null would fall through to single intents.
+  const marked = input.normalize("NFKC").split(/\s+/u).some(token =>
+    /[\u064b-\u065f]/u.test(token) && beforePluralDinars.has(words(token)));
+  if (marked && result.some(part => spokenExpense(part) !== part)) return [];
+  return result;
 }
 
 export function parseItem(raw: string, currency: string, today: string): Item | null {

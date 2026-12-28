@@ -144,7 +144,7 @@ export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, a
   onMatch?: (existing: Doc<"aiAssistantProposals">) => Promise<void>): Promise<BatchReply | { steps: Step[]; message: string; key: string; businessDay: string; required: Permission[]; userId: Id<"users"> } | null> {
   const parts = clauses(message);
   if (!parts) return null;
-  if (parts.length > 10 || /[\u202a-\u202e\u2066-\u2069]/u.test(message)) return failed(ar, parts.length);
+  if (!parts.length || parts.length > 10 || /[\u202a-\u202e\u2066-\u2069]/u.test(message)) return failed(ar, parts.length);
   const { membership, role, user } = await requireTenantAuth(ctx, orgId);
   if (!activeEmployee(membership, role, user) || !(await isAiDraftEnabledForOrg(ctx, orgId))) throw Error("Unavailable");
   const confirms = ["confirm all","اعتمد الكل","تاكيد الكل","اعتمد الجميع"].includes(command ?? "");
