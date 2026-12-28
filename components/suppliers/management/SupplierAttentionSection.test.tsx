@@ -49,11 +49,18 @@ function saveRender(name: string, container: HTMLElement) {
 beforeEach(() => { world.locale = "en"; world.permissions = ["view:finance", "view:cost_price"]; world.plan = true;
   world.data = page(); world.failure = false; world.calls = []; });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
+/** The reminders are a closed row of the supplier's page, and are read once it is opened. */
+function openReminders() {
+  const row = screen.getByText((world.locale === "ar" ? ar : en).SupReminders).closest("details");
+  if (!row) throw new Error("the reminders row is not on the page");
+  expect(world.calls).toEqual([]);
+  act(() => { row.open = true; fireEvent(row, new Event("toggle")); });
+}
 
 describe("supplier needs attention", () => {
   test.each([null, 0, -2, Number.NaN])("hides the overdue label for %s days", daysOverdue => {
     const { container } = render(<SupplierAttentionView data={page([{ ...baseRow, daysOverdue }]) as never} kind="PAYABLE" hasPrevious={false} onNext={() => undefined} onPrevious={() => undefined} />);
-    expect(container.textContent).not.toContain("days overdue");
+    expect(container.textContent).not.toMatch(/day(s)? late/i);
     expect(container.textContent).not.toContain("NaN");
   });
   function showsAlerts(locale: "en" | "ar") {
@@ -77,6 +84,7 @@ describe("supplier needs attention", () => {
 
   test("A/P and A/R groups remain separate on the supplier workspace", () => {
     render(<SupplierAttentionSection {...props} />);
+    openReminders();
     expect(screen.getByRole("region", { name: en.SuppliersStmtAttnPayableTitle })).toBeTruthy();
     expect(screen.getByRole("region", { name: en.SuppliersStmtAttnReceivableTitle })).toBeTruthy();
     expect(screen.getByText(en.SuppliersStmtAttnEligibility)).toBeTruthy();
@@ -111,7 +119,7 @@ describe("supplier needs attention", () => {
   function permissionSkips({ permissions }: { permissions: string[] }) {
     world.permissions = permissions; render(<SupplierAttentionSection {...props} />);
     expect(world.calls).toEqual([]);
-    expect(screen.queryByText(en.SuppliersStmtAttnTitle)).toBeNull();
+    expect(screen.queryByText(en.SupReminders)).toBeNull();
   }
   test("no finance or cost permission skips alert reads", () => permissionSkips({ permissions: [] }));
   test("finance-only permission skips alert reads", () => permissionSkips({ permissions: ["view:finance"] }));
@@ -122,6 +130,7 @@ describe("supplier needs attention", () => {
     expect(world.calls).toEqual([]);
     world.plan = false; rerender(<SupplierAttentionSection {...props} />);
     expect(world.calls).toEqual([]);
+    expect(screen.queryByText(en.SupReminders)).toBeNull();
     expect(screen.getByText(en.SuppliersStmtPlanGate)).toBeTruthy();
   });
 
@@ -130,6 +139,7 @@ describe("supplier needs attention", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       const view = render(<SupplierAttentionSection {...props} />);
+      openReminders();
       expect(screen.getAllByRole("alert")[0]?.textContent).toContain(text.ServerError_SUPPLIER_ATTENTION_UNAVAILABLE);
       expect(screen.queryByText(/private database detail/)).toBeNull();
       saveRender("error", view.container);
@@ -140,6 +150,7 @@ describe("supplier needs attention", () => {
 
   test("next page and previous page change only that family's cursor", () => {
     world.data = page([], { complete: false, isDone: false }); render(<SupplierAttentionSection {...props} />);
+    openReminders();
     const group = screen.getByRole("region", { name: en.SuppliersStmtKindPayable });
     fireEvent.click(within(group).getByRole("button", { name: en.SuppliersStmtAttnNext }));
     expect(world.calls).toContainEqual(expect.objectContaining({ kind: "PAYABLE", paginationOpts: { numItems: 25, cursor: "CURSOR_1" } }));
@@ -150,7 +161,7 @@ describe("supplier needs attention", () => {
 
   test("an open tab refreshes at Amman midnight", () => {
     vi.useFakeTimers(); vi.setSystemTime(Date.parse("2026-06-15T20:59:59Z"));
-    render(<SupplierAttentionSection {...props} />); world.calls = [];
+    render(<SupplierAttentionSection {...props} />); openReminders(); world.calls = [];
     act(() => vi.advanceTimersByTime(1000));
     expect(world.calls).toContainEqual(expect.objectContaining({ nowMs: Date.parse("2026-06-15T21:00:00Z") }));
   });
@@ -185,9 +196,12 @@ describe("supplier needs attention", () => {
         if (kind === "RECEIVABLE") return page([{ ...baseRow, kind, id: "AR_1", outstandingMinor: 3_000_000, daysOverdue: -2, dueDate: "2026-06-17", step: "T_MINUS_3" }]);
         return page([{ ...baseRow, kind, id: "RECOVERY_1", outstandingMinor: 150_000, dueDate: null, daysOverdue: null, status: "HELD", heldReason: "NO_DUE_DATE" }]);
       };
+      world.calls = [];
       const view = render(<SupplierAttentionSection {...props} />);
+      openReminders();
       expect(view.container.querySelector("[dir]")?.getAttribute("dir")).toBe(locale === "ar" ? "rtl" : "ltr");
-      expect(screen.getByText(text.SuppliersStmtAttnTitle)).toBeTruthy();
+      expect(screen.getByRole("region", { name: text.SuppliersStmtAttnPayableTitle }).textContent).not.toContain("3,000");
+      expect(screen.getByRole("region", { name: text.SuppliersStmtAttnReceivableTitle }).textContent).not.toContain("9,500");
       expect(screen.getByText(text.SuppliersStmtAttnUnlinked)).toBeTruthy();
       saveRender("populated", view.container); cleanup();
       const states = render(<>

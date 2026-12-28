@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "file": "components/team/AddPersonDialog.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/team/AddPersonDialog.tsx",
+      "callSiteId": "components/team/AddPersonDialog.tsx:83:11",
+      "functionId": "memberships:createAccount",
+      "contractPath": "firstName",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "3ddc4732e4ffaf07",
+      "multiplicity": 1,
+      "rationale": "Sends the first name on screen, trimmed: the typed text, or the one checkEmailExists returned for this same address. The form sends nothing while it is empty. The backend declares v.string() and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 first review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/team/AddPersonDialog.tsx\",\"40a875973c17039e43474925f89e1afa3c961b96\"],[\"convex/memberships.ts\",\"6f2de8c2af221ab03f75b7f4bfb67a47ba1f52bf\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/team/AddPersonDialog.tsx",
+      "callSiteId": "components/team/AddPersonDialog.tsx:83:11",
+      "functionId": "memberships:createAccount",
+      "contractPath": "lastName",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "cf51c86855389134",
+      "multiplicity": 1,
+      "rationale": "Sends the family name on screen, trimmed: the typed text, or the one checkEmailExists returned for this same address. The form sends nothing while it is empty. The backend declares v.string() and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 first review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/team/AddPersonDialog.tsx\",\"40a875973c17039e43474925f89e1afa3c961b96\"],[\"convex/memberships.ts\",\"6f2de8c2af221ab03f75b7f4bfb67a47ba1f52bf\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/team/AddPersonDialog.tsx",
+      "callSiteId": "components/team/AddPersonDialog.tsx:83:11",
+      "functionId": "memberships:createAccount",
+      "contractPath": "roleId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (id) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "623e2df12959d722",
+      "multiplicity": 1,
+      "rationale": "Sends the _id of the row chosen in the window, found again in the roles this person may give at the press; nothing is sent while no row is found. The rows are the answer of roles.list. The backend declares v.id(\"roles\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 first review 2026-12-28 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/team/AddPersonDialog.tsx\",\"40a875973c17039e43474925f89e1afa3c961b96\"],[\"convex/memberships.ts\",\"6f2de8c2af221ab03f75b7f4bfb67a47ba1f52bf\"]]"
+    }
+  ]
+}

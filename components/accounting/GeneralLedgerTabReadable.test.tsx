@@ -8,9 +8,9 @@
  * screen against the real dictionaries in both locales.
  */
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { dictionaries } from "@/lib/i18n/dictionaries";
-import { GeneralLedgerTab } from "./GeneralLedgerTab";
+import { JournalPage } from "./journal/JournalPage";
 
 let mockLocale: "en" | "ar" = "ar";
 const RAW_KEY = '["pd7pw6","k179v2",null,"JOD",4641000,1795651200000,"4641"]:9a19c2be-0000';
@@ -100,8 +100,21 @@ vi.mock("convex/react", async () => {
   };
 });
 
+/** The original, its reversal and the old entry, each found by its own id: the page shows the newest day first. */
 function rows() {
-  return screen.getAllByTestId("journal-entry-row");
+  const shown = screen.getAllByTestId("journal-entry-row");
+  expect(shown).toHaveLength(mockEntries.length);
+  return [originalEntry, reversalEntry, legacyEntry].map(({ _id }) => shown.find((row) => row.dataset.entryId === _id)!);
+}
+
+function statuses() {
+  return rows().map((row) => row.querySelector("[data-testid='journal-entry-status']")?.textContent);
+}
+
+/** Where an entry came from and its status are read once it is opened. */
+async function openAll() {
+  for (const row of rows()) fireEvent.click(row.querySelector("summary")!);
+  await waitFor(() => expect(screen.getAllByTestId("journal-entry-status")).toHaveLength(rows().length));
 }
 
 describe("SCRUM-1013 General Ledger journal in Arabic", () => {
@@ -111,8 +124,9 @@ describe("SCRUM-1013 General Ledger journal in Arabic", () => {
     mockEntries = [originalEntry, reversalEntry, legacyEntry];
   });
 
-  test("the source column names the family and never shows the raw source key", () => {
-    render(<GeneralLedgerTab />);
+  test("the source names the family and never shows the raw source key", async () => {
+    render(<JournalPage />);
+    await openAll();
     const text = document.body.textContent ?? "";
     expect(text).not.toContain("treasuryTransfers: [");
     expect(text).not.toContain("treasuryTransfers");
@@ -123,7 +137,7 @@ describe("SCRUM-1013 General Ledger journal in Arabic", () => {
   });
 
   test("the description is built in Arabic with the banks, the typed note and the reversal links", () => {
-    render(<GeneralLedgerTab />);
+    render(<JournalPage />);
     const [original, reversal, legacy] = rows();
     expect(original.textContent).toContain("تحويل بين الحسابات");
     expect(original.textContent).toContain("النقد في الصندوق");
@@ -144,7 +158,7 @@ describe("SCRUM-1013 General Ledger journal in Arabic", () => {
   });
 
   test("mixed-direction values are isolated so they keep their order inside RTL text", () => {
-    render(<GeneralLedgerTab />);
+    render(<JournalPage />);
     const [original] = rows();
     const isolated = [...original.querySelectorAll("bdi")].map((node) => node.textContent);
     expect(isolated).toEqual(expect.arrayContaining(["JE-ORIGINAL1", "Arab Bank Amman", "4641", "JE-REVERSAL1"]));
@@ -152,25 +166,28 @@ describe("SCRUM-1013 General Ledger journal in Arabic", () => {
     expect(number?.getAttribute("dir")).toBe("ltr");
   });
 
-  test("status badges are Arabic", () => {
-    render(<GeneralLedgerTab />);
-    const statuses = screen.getAllByTestId("journal-entry-status").map((badge) => badge.textContent);
-    expect(statuses).toEqual(["معكوس", "مُرحّل", "مُرحّل"]);
+  test("statuses are Arabic", async () => {
+    render(<JournalPage />);
+    await openAll();
+    expect(statuses()).toEqual(["معكوس", "مُرحّل", "مُرحّل"]);
     expect(document.body.textContent).not.toMatch(/\bPOSTED\b|\bREVERSED\b/);
   });
 
-  test("the full description stays reachable when the cell truncates", () => {
-    render(<GeneralLedgerTab />);
-    const memo = rows()[1].querySelector("[data-testid='journal-entry-memo']");
-    expect(memo?.getAttribute("title")).toContain("عكس: تحويل بين الحسابات");
-    expect(memo?.getAttribute("title")).toContain("Entered against the wrong bank");
+  test("the whole description is on the closed row, and nothing cuts it", () => {
+    render(<JournalPage />);
+    const memo = rows()[1].querySelector("[data-testid='journal-entry-memo']")!;
+    expect(memo.textContent).toContain("عكس: تحويل بين الحسابات");
+    expect(memo.textContent).toContain("Entered against the wrong bank");
+    expect(memo.closest("summary")!.innerHTML).not.toMatch(/truncate|line-clamp|overflow-hidden/);
   });
 
-  test("the lines dialog shows Arabic account names, the bank, Arabic leg labels and the Arabic period", async () => {
-    render(<GeneralLedgerTab />);
-    fireEvent.click(screen.getAllByTestId("view-entry-lines-btn")[1]);
-    const dialog = await screen.findByRole("dialog");
-    const text = dialog.textContent ?? "";
+  test("an opened entry shows Arabic account names, the bank, Arabic leg labels and the Arabic period", async () => {
+    render(<JournalPage />);
+    fireEvent.click(rows()[1].querySelector("summary")!);
+    await screen.findByRole("table");
+    const text = rows()[1].textContent ?? "";
+    // 2 November to 2 December is not one month, so the period reads as its two days.
+    expect(screen.getByTestId("entry-period").textContent).toMatch(/2 .*2026.*–.*2 .*2026.*2026-P2/);
     expect(text).toContain("النقد في الصندوق");
     expect(text).toContain("الحساب البنكي");
     expect(text).toContain("Arab Bank Amman");
@@ -192,9 +209,10 @@ describe("SCRUM-1013 General Ledger journal in English", () => {
     mockLocale = "ar";
   });
 
-  test("English renders the same facts in English and never the raw key", () => {
+  test("English renders the same facts in English and never the raw key", async () => {
     mockLocale = "en";
-    render(<GeneralLedgerTab />);
+    render(<JournalPage />);
+    await openAll();
     const text = document.body.textContent ?? "";
     expect(text).not.toContain("treasuryTransfers");
     expect(text).not.toContain(RAW_KEY);
@@ -204,7 +222,7 @@ describe("SCRUM-1013 General Ledger journal in English", () => {
     expect(original.textContent).toContain("Reversed by");
     expect(reversal.textContent).toContain("Reversal: Transfer between accounts");
     expect(reversal.textContent).toContain("Reverses");
-    expect(screen.getAllByTestId("journal-entry-source")[0].textContent).toBe("Treasury transfer");
-    expect(screen.getAllByTestId("journal-entry-status").map((badge) => badge.textContent)).toEqual(["Reversed", "Posted", "Posted"]);
+    expect(within(original).getByTestId("journal-entry-source").textContent).toBe("Treasury transfer");
+    expect(statuses()).toEqual(["Reversed", "Posted", "Posted"]);
   });
 });

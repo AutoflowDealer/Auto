@@ -23,16 +23,16 @@ const Claims = dynamic(() => import("./ClaimsTab").then((file) => file.ClaimsTab
 const Cash = dynamic(() => import("./cash/CashPage").then((file) => file.CashPage), { loading: Loading });
 const Drawer = dynamic(() => import("./drawer/DrawerPage").then((file) => file.DrawerPage), { loading: Loading });
 const Match = dynamic(() => import("./bankAccounts/MatchTab").then((file) => file.MatchTab), { loading: Loading });
-const Ledger = dynamic(() => import("./GeneralLedgerTab").then((file) => file.GeneralLedgerTab), { loading: Loading });
-const ManualJournal = dynamic(() => import("./ManualJournalTab").then((file) => file.ManualJournalTab), { loading: Loading });
+const Journal = dynamic(() => import("./journal/JournalPage").then((file) => file.JournalPage), { loading: Loading });
+const Manual = dynamic(() => import("./manual/ManualPage").then((file) => file.ManualPage), { loading: Loading });
 const Setup = dynamic(() => import("./AccountingSetupTab").then((file) => file.AccountingSetupTab), { loading: Loading });
 const Reports = dynamic(() => import("./FinancialReportsTab").then((file) => file.FinancialReportsTab), { loading: Loading });
 const FixedAssets = dynamic(() => import("./FixedAssetsTab").then((file) => file.FixedAssetsTab), { loading: Loading });
 const Prepaid = dynamic(() => import("./PrepaidExpensesTab").then((file) => file.PrepaidExpensesTab), { loading: Loading });
 const Partners = dynamic(() => import("./PartnerEquityTab").then((file) => file.PartnerEquityTab), { loading: Loading });
 
-/** The dues, cash and banks, and the cash count are not here: each has a frame, a way back and a title of its own. */
-const SCREENS: Record<Exclude<Part, "dues" | "cash" | "drawer">, () => ReactNode> = {
+/** The redesigned pages are not here: each has a frame, a way back and a title of its own. */
+const SCREENS: Record<Exclude<Part, "dues" | "cash" | "drawer" | "journal" | "manual">, () => ReactNode> = {
   cheques: () => <Collections tab="cheques" />,
   payments: () => <Collections tab="payments" />,
   "payment-links": () => <Collections tab="paymentLinks" />,
@@ -40,8 +40,6 @@ const SCREENS: Record<Exclude<Part, "dues" | "cash" | "drawer">, () => ReactNode
   "collection-requests": () => <Collections tab="approvals" />,
   "finance-dues": () => <Claims />,
   match: () => <Match />,
-  journal: () => <Ledger />,
-  manual: () => <ManualJournal />,
   close: () => <Setup view="close" />,
   setup: () => <Setup view="settings" />,
   statements: () => <Reports />,
@@ -67,6 +65,8 @@ export function AccountingPart({ part }: Readonly<{ part: Part }>) {
   if (part === "dues") return <Dues />;
   if (part === "cash") return <Cash />;
   if (part === "drawer") return <Drawer />;
+  if (part === "journal") return <Journal />;
+  if (part === "manual") return <Manual />;
   const back = backFrom(part);
   return (
     <div key={part} className={cn("mx-auto w-full max-w-[1600px]", NARROW.has(part) && "max-w-5xl")}>
