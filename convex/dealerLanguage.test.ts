@@ -264,3 +264,19 @@ test.each(["pending", "ready"])("language switch on remount cannot rebill a %s q
   expect((await caller.action(api.dealerAssistant.send, changed)).kind).toBe("done");
   expect(net.anthropic).toHaveLength(1);
 });
+
+test.each([
+  ["ورجيني المهام اللي علي اليوم", "tasksToday", "مهامي اليوم"],
+  ["المهام اللي عندي بكرا", "tasksTomorrow", "مهامي بكرا"],
+  ["مهام عندي اليوم", "tasksToday", "مهامي اليوم"],
+  ["ممكن تورجيني المهام اللي علي فات موعدها؟", "tasksOverdue", "مهامي المتأخرة"],
+])("Jordanian compound task subject retains its date on replay: %s", async (input, operation, title) => {
+  const { t, role, orgId, net, caller } = await setup({ operation }, ["view:tasks"]);
+  const args = { message: input, requestId, orgId, ar: true };
+  const send = () => caller.action(api.dealerAssistant.send, args);
+  expect((await send()).text).toContain(title);
+  expect((await send()).text).toContain(title);
+  await t.run(ctx => ctx.db.patch(role, { permissions: [] }));
+  expect((await send()).kind).toBe("blocked");
+  expect(net.anthropic).toHaveLength(1);
+});

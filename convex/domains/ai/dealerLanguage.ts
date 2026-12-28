@@ -69,7 +69,7 @@ export function periodFollowUp(message: string, listing?: string) {
 function taskQuestion(phrase: string): Read | undefined {
   if (/^(?:my )?(?:overdue|past due) tasks$/u.test(phrase)) return "tasksOverdue";
   if (/^(?:today's|tomorrow's) tasks$/u.test(phrase)) return phrase.startsWith("today") ? "tasksToday" : "tasksTomorrow";
-  const subject = /^(?:(?:my )?(?:pending |open )?tasks(?: assigned to me)?|(?:what|which) tasks (?:do i have(?: left)?|have i got|are assigned to me|are(?= ))|مهام|مهامي|المهام|مهمات|مهماتي|شغل|شغلي|شغلات|مهام عندي|عندي مهام|المهام اللي علي|المهام اللي عندي)(?: (?:due )?(.+))?$/u.exec(phrase);
+  const subject = /^(?:(?:my )?(?:pending |open )?tasks(?: assigned to me)?|(?:what|which) tasks (?:do i have(?: left)?|have i got|are assigned to me|are(?= ))|مهامي|مهام(?: عندي)?|المهام(?: اللي (?:علي|عندي))?|عندي مهام|مهماتي|مهمات|شغلات|شغلي|شغل)(?: (?:due )?(.+))?$/u.exec(phrase);
   if (subject) return subject[1] ? matchPhrase(periodNames, subject[1]) : "tasks";
   const idiom = /^(?:what(?:'s| is) on my plate|what do i (?:have|need) to do|what have i got to do|what(?:'s| is) left (?:for me|to do)|what do i have left(?: to do)?|(?:شو|ايش) (?:(?:ضايل|ضال|باقي|متبقي|لسا) )?(?:علي|عندي|الي|لازم اعمل|لازم اسوي|لازم اخلص|علي اعمل|عندي اعمل|وراى|وراي)) (.+)$/u.exec(phrase);
   return idiom ? matchPhrase(periodNames, idiom[1]) : undefined;
