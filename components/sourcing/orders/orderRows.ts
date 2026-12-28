@@ -110,8 +110,9 @@ export function paidThisMonth(account: Account, now: number, timeZone: string): 
 const plain = (text: string) =>
   text
     .normalize("NFKD")
-    // Accents, vowel signs and the stretched letter.
-    .replace(/\p{M}|\u0640/gu, "")
+    // The stretched letter, then accents and vowel signs. In Hindi and other scripts such a sign is part of the word.
+    .replaceAll("\u0640", "")
+    .replace(/([\p{Script=Latin}\p{Script=Arabic}])\p{M}+/gu, "$1")
     .replaceAll("ة", "ه")
     .replaceAll("ى", "ي")
     .replace(/[٠-٩]/g, (digit) => String((digit.codePointAt(0) ?? 0) - 0x660))

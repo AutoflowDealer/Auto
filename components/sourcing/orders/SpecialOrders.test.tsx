@@ -266,6 +266,15 @@ test.each([
   expect(page()).not.toContain("Nissan Sunny");
 });
 
+test("a vowel sign of Hindi stays a part of the name", () => {
+  // The two names differ in one vowel sign only.
+  orders(order({ customerName: "दिन" }), order({ _id: "v2", vehicleDesc: "Nissan Sunny", customerName: "दान" }));
+  open();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "दिन" } });
+  expect(read(lineOf("Kia Sorento"))).toContain("Kia Sorento");
+  expect(page()).not.toContain("Nissan Sunny");
+});
+
 describe("costs suppliers owe us", () => {
   test("costs suppliers owe us say what is left, and a list that was cut says so", async () => {
     orders(order());
