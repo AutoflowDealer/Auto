@@ -39,6 +39,55 @@ test.each([
   expect(net.anthropic).toHaveLength(0);
 }, 30000);
 
+test.each([
+  [false, "paid 3 salaries cash", "paid 3 jod salaries cash"],
+  [true, "دفعت 3 رواتب كاش", "دفعت 3 دنانير رواتب كاش"],
+] as const)("explicit money replaces an unusable legacy review, Arabic = %s", async (ar, oldText, explicit) => {
+  const { caller, t, orgId, net } = await setup({}, ["create:expenses", "view:expenses", "manage:finance"]);
+  const originalId = crypto.randomUUID();
+  const freshId = crypto.randomUUID();
+  const send = (requestId: string, message: string) => caller.action(api.dealerAssistant.send, { orgId, ar, requestId, message });
+  const old = await send(originalId, explicit);
+  if (old.kind !== "review") throw Error(old.text);
+  await t.run(ctx => ctx.db.patch(old.proposalId, { message: oldText }));
+  const fresh = () => send(freshId, explicit);
+  const review = await fresh();
+  if (review.kind !== "review") throw Error(review.text);
+  expect(review.proposalId).not.toBe(old.proposalId);
+  expect((await t.run(ctx => ctx.db.get(old.proposalId)))?.conversation?.state).toBe("cancelled");
+  expect((await send(originalId, oldText)).kind).toBe("blocked");
+  expect(await fresh()).toEqual(review);
+  const receipt = await caller.mutation(api.dealerAssistant.confirm, {orgId, proposalId:review.proposalId, command:"confirm all"});
+  expect(receipt.kind).toBe("done");
+  const expenses = () => t.run(ctx => ctx.db.query("expenses").collect());
+  const [bill] = await expenses();
+  await caller.mutation(api.expenses.reverseExpense, {orgId, expenseId:bill._id, reason:"Wrong payment"});
+  const reversed = await expenses();
+  expect(reversed).toHaveLength(1);
+  expect(await fresh()).toEqual(receipt);
+  expect(await send(crypto.randomUUID(), explicit)).toEqual(receipt);
+  expect((await send(originalId, oldText)).kind).toBe("blocked");
+  expect(await expenses()).toEqual(reversed);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
+test("a genuine legacy receipt remains available without admitting its bare count as a new charge", async () => {
+  const { caller, t, orgId } = await setup({}, ["create:expenses", "view:expenses", "manage:finance"]);
+  const requestId = crypto.randomUUID();
+  const send = (message: string, id = requestId) => caller.action(api.dealerAssistant.send, { orgId, ar:false, requestId:id, message });
+  const explicit = "paid 3 jod salaries cash";
+  const old = "paid 3 salaries cash";
+  const review = await send(explicit);
+  if (review.kind !== "review") throw Error(review.text);
+  const receipt = await caller.mutation(api.dealerAssistant.confirm, {orgId, proposalId:review.proposalId, command:"confirm all"});
+  expect(receipt.kind).toBe("done");
+  await t.run(ctx => ctx.db.patch(review.proposalId, {message:old}));
+  expect(await send(old)).toEqual(receipt);
+  expect((await send(old, crypto.randomUUID())).kind).toBe("blocked");
+  expect(await send(explicit, crypto.randomUUID())).toEqual(receipt);
+  expect(await t.run(ctx => ctx.db.query("expenses").collect())).toHaveLength(1);
+}, 30000);
+
 test("a repeated send recovers the same review and cannot be repurposed", async () => {
   const {caller, orgId, t} = await setup({});
   const args = {orgId, ar:false, message:"add task Call Ali tomorrow", requestId:crypto.randomUUID()};

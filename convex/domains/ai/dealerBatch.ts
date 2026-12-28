@@ -9,7 +9,7 @@ import { resolveDealNumber } from "../../utils/dealNumber";
 import { activeEmployee, words } from "./assistantScope";
 import { dealershipToday } from "./expenseProposalRequest";
 import { isAiDraftEnabledForOrg } from "./settings";
-import { allowedInSpokenList, billDescription, clauses, failed, quantityFailure, parseItem, spokenExpense, type Item } from "./dealerBatchInput";
+import { allowedInSpokenList, billDescription, failed, inspectBatch, parseItem, spokenExpense, type Item } from "./dealerBatchInput";
 
 type Org = Id<"organizations">;
 type Step = { line: string; facts: unknown; execute?: (key: string) => Promise<unknown> };
@@ -134,9 +134,10 @@ async function replay(ctx: MutationCtx, previous: Doc<"aiAssistantProposals">): 
 export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, ar: boolean,
   row?: Doc<"aiAssistantProposals">, command?: string,
   onMatch?: (existing: Doc<"aiAssistantProposals">) => Promise<void>): Promise<BatchReply | { steps: Step[]; message: string; key: string; businessDay: string; required: Permission[]; userId: Id<"users"> } | null> {
-  const parts = clauses(message);
-  if (!parts) return null;
-  if (!parts.length || parts.length > 10 || /[\u202a-\u202e\u2066-\u2069]/u.test(message)) return failed(ar, parts.length);
+  const input = inspectBatch(message, ar);
+  if (!input) return null;
+  const { parts, problem } = input;
+  if (!parts.length) return problem;
   const { membership, role, user } = await requireTenantAuth(ctx, orgId);
   if (!activeEmployee(membership, role, user) || !(await isAiDraftEnabledForOrg(ctx, orgId))) throw Error("Unavailable");
   const confirms = ["confirm all","اعتمد الكل","تاكيد الكل","اعتمد الجميع"].includes(command ?? "");
@@ -149,7 +150,6 @@ export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, a
       ? "انحفظت القائمة الأصلية. ما طبّقت الرسالة الجديدة ولا ألغيت القائمة. راجع السجل قبل أي طلب جديد."
       : "The original list was saved. I didn’t apply the new message or cancel the list. Check the register before starting another request." };
   }
-  const problem = quantityFailure(parts, ar);
   if (problem) return problem;
   const canonical = parts.join(";");
   const recent = row ? [] : await ctx.db.query("aiAssistantProposals").withIndex("by_requester_batch",
@@ -224,7 +224,9 @@ export async function batchPlan(ctx: MutationCtx, orgId: Org, message: string, a
   if (typeof steps === "number") return failed(ar, parts.length, steps);
   if (steps.every(s => !s.execute)) return { kind: "done", text: steps.map(s => s.line).join("\n") };
   if (reuse?.conversation) {
-    if (snapshot(steps) === reuse.conversation.snapshot) {
+    // An unchanged financial snapshot cannot make legacy wording confirmable.
+    const stored = inspectBatch(reuse.message, ar);
+    if (stored && !stored.problem && snapshot(steps) === reuse.conversation.snapshot) {
       await onMatch?.(reuse);
       return { kind: "review", batch: true, text: summary(steps, ar), proposalId: reuse._id };
     }

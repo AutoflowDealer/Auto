@@ -111,7 +111,18 @@ export function failed(ar: boolean, count: number, index?: number): { kind: "blo
     (count > 0 && count <= 10 ? "\n" + Array.from({length: count}, (_, i) => (i+1) + (ar ? " · لم يُنفذ" : " · Not executed")).join("\n") : "") };
 }
 
-export function quantityFailure(parts: readonly string[], ar: boolean) {
+// The same check applies before issuing a new review, returning an old
+// review or following a retry pointer. A completed receipt has no writer.
+export function inspectBatch(message: string, ar: boolean) {
+  const parts = clauses(message);
+  if (!parts) return null;
+  if (!parts.length || parts.length > 10 || /[\u202a-\u202e\u2066-\u2069]/u.test(message)) {
+    return { parts: [], problem: failed(ar, parts.length) };
+  }
+  return { parts, problem: quantityFailure(parts, ar) };
+}
+
+function quantityFailure(parts: readonly string[], ar: boolean) {
   const unclear = parts.findIndex(ambiguousQuantity);
   if (unclear !== -1) {
     const reply = failed(ar, parts.length, unclear + 1);
