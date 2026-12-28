@@ -92,6 +92,8 @@ export function ChequeGroups({ lists, ...shared }: ChequeShared & Readonly<{ lis
   const { said } = shared;
   const { t } = said;
   const [typed, setTyped] = useState("");
+  // Once somebody searched, the field stays: a cheque that leaves its list must not take it away with their words in it.
+  const [searched, setSearched] = useState(false);
   const [show, setShow] = useState<Group | "all">("all");
   const groups = GROUPS.map((group) => shownGroup(group, lists, shared)).filter((shown) => shown !== null);
   // A group that has emptied takes its button with it, and so must not keep the others hidden.
@@ -102,14 +104,17 @@ export function ChequeGroups({ lists, ...shared }: ChequeShared & Readonly<{ lis
   const found = read.some((cheque) => isWanted(said, cheque, typed));
   // A list that failed or is still being read was not searched either.
   const partly = inView.some(({ list, more }) => list !== null || more) || (kept === "all" && lists.HELD.state !== "ready");
-  if (groups.length === 0) return null;
+  if (groups.length === 0 && !typed) return null;
   return (
     <div className="space-y-6">
-      {(groups.length > 1 || read.length > 1) && (
+      {(groups.length > 1 || read.length > 1 || searched) && (
         <ListTools
           search={t("ChequesSearch")}
           typed={typed}
-          onType={setTyped}
+          onType={(next) => {
+            setSearched(true);
+            setTyped(next);
+          }}
           filter={t("ChequesFilter")}
           shows={groups.length > 1 ? (["all", ...groups.map(({ group }) => group)] as const).map((one) => ({ show: one, words: t(`ChequesShow_${one}`) })) : []}
           show={kept}

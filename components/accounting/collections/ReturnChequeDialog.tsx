@@ -85,8 +85,9 @@ export function ReturnChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow
     }
   }
 
+  // While it is saving the window stays: closed and opened again, it would send the same cheque twice.
   return (
-    <Dialog open={!!cheque} onOpenChange={onOpenChange}>
+    <Dialog open={!!cheque} onOpenChange={(open) => { if (!submitting) onOpenChange(open); }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("ReturnCheque" as any)}</DialogTitle>
@@ -125,6 +126,7 @@ export function ReturnChequeDialog({ cheque, onOpenChange }: { cheque: ChequeRow
         <DialogFooter>
           <Button
             variant="outline"
+            disabled={submitting}
             onClick={() => {
               idempotencyKeyRef.current = null;
               setUncertainReturn(false);

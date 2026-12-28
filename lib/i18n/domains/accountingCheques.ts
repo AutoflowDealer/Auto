@@ -25,6 +25,12 @@ const accountingChequesMessages = defineBilingualMessages({
   ChequesDue_few: ["[{n} are dated today or earlier]: {amount}.", "[{n} إجا موعدهم]: {amount}."],
   ChequesDue_other: ["[{n} are dated today or earlier]: {amount}.", "[{n} إجا موعدهم]: {amount}."],
   ChequesDueMore: ["[At least {n} are dated today or earlier]: {amount}.", "[{n} على الأقل إجا موعدهم]: {amount}."],
+  // Beside cheques that go back to their customer, only those for the bank are counted.
+  ChequesBankDue_one: ["[One of them goes to the bank]: {amount}.", "[واحد منهم للبنك]: {amount}."],
+  ChequesBankDue_two: ["[Two of them go to the bank]: {amount}.", "[اثنين منهم للبنك]: {amount}."],
+  ChequesBankDue_few: ["[{n} of them go to the bank]: {amount}.", "[{n} منهم للبنك]: {amount}."],
+  ChequesBankDue_other: ["[{n} of them go to the bank]: {amount}.", "[{n} منهم للبنك]: {amount}."],
+  ChequesBankDueMore: ["[At least {n} of them for the bank]: {amount}.", "[{n} منهم على الأقل للبنك]: {amount}."],
   ChequesNext: ["The next date is {day}: {amount}.", "أقرب موعد {day}: {amount}."],
   ChequesForBank: ["To take to the bank today", "لازم ينحطوا بالبنك اليوم"],
   ChequesCalm: ["Nothing for the bank today", "ما في شي للبنك اليوم"],
@@ -106,7 +112,8 @@ const accountingChequesMessages = defineBilingualMessages({
   ChequesDo_clear: ["It cleared", "انصرف"],
   ChequesDo_return: ["It came back", "رجع من البنك"],
   ChequesDo_replace: ["They replaced it", "بدّله العميل"],
-  ChequesDebts: ["See who owes us", "شوف مين عليه إلنا"],
+  // The page it opens is the one of all debts, not this customer's.
+  ChequesDebts: ["See everyone who owes us", "شوف كل اللي عليهم إلنا"],
 
   // The window of a deposit
   ChequesDepositTitle: ["Did you deposit this cheque?", "حطيت هالشيك بالبنك؟"],

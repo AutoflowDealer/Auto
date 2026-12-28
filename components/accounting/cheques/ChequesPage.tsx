@@ -93,7 +93,8 @@ function Cheques({ orgId }: Readonly<{ orgId: OrgId }>) {
     orgId,
     said,
     onAct: records ? (act, cheque) => open({ act, cheque }) : undefined,
-    seesDeals: hasPermission(PERMISSIONS.VIEW_FINANCE_APPLICATIONS),
+    // What the page of a deal asks for: app/(dashboard)/[orgId]/applications/[applicationId]/deal/page.tsx.
+    seesDeals: hasPermission(PERMISSIONS.VIEW_SALES),
   };
   return (
     <PageFrame className="space-y-7 pb-10">

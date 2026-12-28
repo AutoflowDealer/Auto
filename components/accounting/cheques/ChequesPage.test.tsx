@@ -279,6 +279,26 @@ describe("the dealership's own day", () => {
     expect(words(rowOf("Day 24"))).toContain("Dated today");
     expect(words(rowOf("Day 25"))).toContain("Dated 25 December");
   });
+
+  describe("west of UTC, the next date is the earliest day", () => {
+    // In New York the 27th lasts until 05:00 UTC on the 28th. A date is stored as midnight UTC, or as a moment of its day.
+    const dated = (id: string, chequeDate: number) => cheque(id, "Omar Khalil", { chequeDate });
+    beforeEach(() => {
+      server.settings = { currency: "JOD", currencySymbol: "د.أ", timezone: "America/New_York" };
+    });
+
+    test("also when a later day stands before it in the list", async () => {
+      lists({ ...none, HELD: page([dated("day-28", december(28)), dated("moment-27", december(28) + 60_000)]) });
+      await open();
+      expect(headline()).toBe("You have 2 cheques. The next date is 27 December: 600 JOD.");
+    });
+
+    test("and its sum is at least, for as long as an unread cheque can be of that day", async () => {
+      lists({ ...none, HELD: page([dated("moment-27", december(27) + 82_800_000), dated("day-28", december(28))], true) });
+      await open();
+      expect(headline()).toBe("You have at least 2 cheques. The next date is 27 December: at least 600 JOD.");
+    });
+  });
 });
 
 describe("nothing for the bank", () => {
@@ -362,9 +382,10 @@ describe("what is offered", () => {
     expect(within(one).getByRole("link", { name: "Open the deal" }).getAttribute("href")).toBe("/org-a/applications/deal-1/deal");
   });
 
-  test("the deal is not offered to someone who may not open it", async () => {
-    server.permissions = server.permissions.filter((permission) => permission !== "view:finance_applications");
-    expect(within(await row(FINANCE)).queryByRole("link")).toBeNull();
+  // The page of a deal asks for view:sales, and for nothing else.
+  test.each([["view:sales", 0], ["view:finance_applications", 1]])("the deal is offered to whoever may open it: without %s", async (missing, links) => {
+    server.permissions = server.permissions.filter((permission) => permission !== missing);
+    expect(within(await row(FINANCE)).queryAllByRole("link")).toHaveLength(links);
   });
 
   test("a drawer that was never confirmed is not guessed", async () => {
@@ -373,9 +394,9 @@ describe("what is offered", () => {
     expect(words(openRow("Finance company cheque"))).toContain("Written byNot confirmed");
   });
 
-  test("a cheque that came back leads to the debts, and does not say that it is still owed", async () => {
+  test("a cheque that came back leads to all the debts, says so, and does not say that it is still owed", async () => {
     const one = await row(BACK);
-    expect(within(one).getByRole("link", { name: "See who owes us" }).getAttribute("href")).toBe("/org-a/accounting/dues");
+    expect(within(one).getByRole("link", { name: "See everyone who owes us" }).getAttribute("href")).toBe("/org-a/accounting/dues");
     expect(words(one)).not.toMatch(/still owe/i);
   });
 });
@@ -389,6 +410,8 @@ describe("a cheque of a cancelled sale", () => {
     expect(words(rowOf("Rania Haddad"))).toContain("Sale cancelled: return this cheque to the customer");
     expect(main()?.replace(/[\u2066-\u2069]/g, "")).toBe("I deposited the cheque of Omar Khalil");
     expect(words(now())).toContain("1 of them is for a cancelled sale and goes back to the customer");
+    // Its 400 are not among what goes to the bank.
+    expect(headline()).toBe("You have 2 cheques. One of them goes to the bank: 600 JOD.");
   });
 
   test("alone, there is nothing to start with", async () => {

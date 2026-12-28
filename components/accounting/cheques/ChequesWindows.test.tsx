@@ -27,8 +27,10 @@ const lost = () => new TypeError("Failed to fetch");
 
 const open = () => openPart("cheques");
 const sent = (name: string) => server.sent.filter((one) => one.name === `collections:${name}`).map(({ args }) => args);
-const fill = (window: HTMLElement, hint: string, value: string) =>
-  fireEvent.change(within(window).getByPlaceholderText(hint), { target: { value } });
+/** A field by its label. The window of a returned cheque names its one only by the hint in it. */
+const field = (window: HTMLElement, name: string) =>
+  within(window).queryByLabelText<HTMLInputElement>(name) ?? within(window).getByPlaceholderText<HTMLInputElement>(name);
+const fill = (window: HTMLElement, name: string, value: string) => fireEvent.change(field(window, name), { target: { value } });
 /** Presses a window's button, and waits for the command to have been answered. */
 async function send(window: HTMLElement, button: string) {
   const before = server.sent.length;
@@ -141,21 +143,29 @@ test.each(["Omar Khalil/They replaced it", "Omar Khalil/It came back"])("what wa
   await windowGone();
   const next = await openWindow(openRow("Sara Hamdan"), new RegExp(`^${act}`));
   expect(words(next)).toContain("000202");
-  expect(within(next).getByPlaceholderText<HTMLInputElement>(hint).value).toBe("");
+  expect(field(next, hint).value).toBe("");
 });
 
-test.each([
+/** Each action, and the button of its window that sends it. */
+const SENDS = [
   ["I deposited it", "Yes, I deposited it"],
   ["It came back", "Return"],
   ["They replaced it", "Replace"],
   ["It cleared", "Clear"],
-])("a cheque that changed since it was seen closes the window and says so: %s", async (act, button) => {
+] as const;
+/** The window of an action on the one cheque there is, with what it needs filled in. */
+async function readyWindow(act: string) {
+  const window = await openWindow(openRow("Omar Khalil"), new RegExp(`^${act}`));
+  if (act === "They replaced it") for (const [name, value] of [["Bank", "B"], ["Cheque number", "7"], ["Amount", "450"]]) fill(window, name, value);
+  if (act === "It cleared") await choose(window, "Operating bank");
+  return window;
+}
+
+test.each(SENDS)("a cheque that changed since it was seen closes the window and says so: %s", async (act, button) => {
   server.command.mockRejectedValue(refusal());
   only(FACED);
   await open();
-  const window = await openWindow(openRow("Omar Khalil"), new RegExp(`^${act}`));
-  if (act === "They replaced it") for (const [hint, value] of [["Bank", "B"], ["Cheque number", "7"], ["Amount", "450"]]) fill(window, hint, value);
-  if (act === "It cleared") await choose(window, "Operating bank");
+  const window = await readyWindow(act);
   await send(window, button);
   await windowGone();
   expect(toast.error).toHaveBeenCalledTimes(1);
@@ -198,20 +208,64 @@ test("a clearing whose answer was lost is sent again as the same command, also a
   expect(between.idempotencyKey).not.toBe(once.idempotencyKey);
 });
 
-test("a deposit that ends late does not close the window opened since", async () => {
+/** Every way out of a window. */
+const LEAVE: Readonly<Record<string, (window: HTMLElement) => void>> = {
+  Cancel: (window) => press(window, "Cancel"),
+  "the cross": (window) => press(window, "Close"),
+  Escape: (window) => void fireEvent.keyDown(window, { key: "Escape" }),
+  "a click beside it": () => void fireEvent.pointerDown(document.body, { button: 0, pointerType: "mouse" }),
+};
+const WAYS = SENDS.flatMap(([act, button]) => Object.keys(LEAVE).map((way) => [act, way, button] as const));
+
+test.each(WAYS)("a window that is saving cannot be left, so its cheque is not opened and sent again: %s, by %s", async (act, way, button) => {
   let finish = () => {};
   server.command.mockReturnValueOnce(new Promise((done) => (finish = () => done("done"))));
+  only(FACED);
   await open();
-  const first = await openWindow(openRow("Omar Khalil"), /^I deposited it/);
-  press(first, "Yes, I deposited it");
-  press(first, "Cancel");
-  await windowGone();
-  const second = await openWindow(openRow("Aida Nassar"), /^They replaced it/);
-  fill(second, "Cheque number", "7");
+  const window = await readyWindow(act);
+  // The click beside a window is heard only from the moment after it opened.
+  await new Promise((done) => setTimeout(done, 0));
+  press(window, button);
+  LEAVE[way](window);
+  expect(window.isConnected).toBe(true);
   finish();
-  await waitFor(() => expect(toast.success).toHaveBeenCalled());
-  expect(second.isConnected).toBe(true);
-  expect(within(second).getByPlaceholderText<HTMLInputElement>("Cheque number").value).toBe("7");
+  await windowGone();
+  expect(server.sent).toHaveLength(1);
+
+  // The same cheque opens again as usual, and that window can be left.
+  const again = await openWindow(openRow("Omar Khalil"), new RegExp(`^${act}`));
+  await new Promise((done) => setTimeout(done, 0));
+  LEAVE[way](again);
+  await windowGone();
+  expect(server.sent).toHaveLength(1);
+});
+
+test("a search stays in reach when the cheque it found leaves its list", async () => {
+  const second = cheque("second", "Sara Hamdan", { chequeNumber: "000202" });
+  const now = (...held: Parameters<typeof page>[0]) => lists({ HELD: page(held), RETURNED: page([]), DEPOSITED: page([]) });
+  const shown = () => [...document.querySelectorAll("[data-cheque]")].map((row) => row.getAttribute("data-cheque"));
+  now(FACED, second);
+  const { changed } = await open();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "omar" } });
+  expect(shown()).toEqual(["faced"]);
+
+  const window = await readyWindow("It cleared");
+  await send(window, "Clear");
+  await windowGone();
+  changed(() => now(second));
+  expect(shown()).toEqual([]);
+  expect(screen.getByText("No cheque shown here has that name or number.")).toBeTruthy();
+  press(document.body, "Clear search");
+  expect(shown()).toEqual(["second"]);
+
+  // Also when none is left to search, and another one arrives after that.
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "sara" } });
+  changed(() => now());
+  expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("sara");
+  changed(() => now(FACED));
+  expect(shown()).toEqual([]);
+  press(document.body, "Clear search");
+  expect(shown()).toEqual(["faced"]);
 });
 
 test("closing a window gives the keyboard back to the button that opened it, or to the title once that is gone", async () => {

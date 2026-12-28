@@ -190,20 +190,27 @@ function cameBack(said: Said, back: ChequeList): { some?: string; note?: string;
 }
 
 type Sentence = Pick<Shown, "sentence" | "values">;
-function heldSentence(said: Said, rows: readonly ChequeRow[], more: boolean, due: readonly ChequeRow[], dueWhole: boolean): Sentence {
+function heldSentence(said: Said, held: Extract<ChequeList, { state: "ready" }>, due: readonly ChequeRow[], dueWhole: boolean): Sentence {
   const { t, today } = said;
+  const { rows, more } = held;
   const holding = more ? interpolate(t("ChequesHeldMore"), { n: rows.length }) : counted(said, "ChequesHeld", rows.length);
   if (due.length > 0) {
+    // Beside a cheque that goes back to its customer, only the others are for the bank: they are counted and summed alone.
+    const forBank = due.filter((cheque) => !goesBack(cheque));
+    const some = forBank.length > 0 && forBank.length < due.length;
+    const counting = some ? forBank : due;
+    const family = some ? "ChequesBankDue" : "ChequesDue";
     const dated = !dueWhole
-      ? interpolate(t("ChequesDueMore"), { n: due.length })
+      ? interpolate(t(`${family}More`), { n: counting.length })
       : rows.length === 1
         ? t("ChequesDueOnly")
-        : counted(said, "ChequesDue", due.length);
-    return { sentence: `${holding} ${dated}`, values: { amount: sumText(said, due, dueWhole) } };
+        : counted(said, family, counting.length);
+    return { sentence: `${holding} ${dated}`, values: { amount: sumText(said, counting, dueWhole) } };
   }
-  const nextDay = chequeDay(rows[0], today);
+  // The list is in the order of what is stored. West of UTC a stored moment can be of an earlier day than the row before it.
+  const nextDay = Math.min(...rows.map((cheque) => chequeDay(cheque, today)));
   const next = rows.filter((cheque) => chequeDay(cheque, today) === nextDay);
-  const whole = !more || rows.length > next.length;
+  const whole = readThrough(held, nextDay, today);
   return { sentence: `${holding} ${t("ChequesNext")}`, values: { day: dayText(said, nextDay), amount: sumText(said, next, whole) } };
 }
 
@@ -217,14 +224,14 @@ export function chequesView(lists: Lists, said: Said): ChequesView {
   if (held.state === "failed" || (held.rows.length === 0 && held.more))
     return { ...none, state: "unread", sentence: t("ChequesUnread"), notes: backNotes, retry: held.state === "failed" ? held.retry : held.loadMore };
 
-  const { rows, more } = held;
+  const { rows } = held;
   const due = rows.filter((cheque) => isIn("due", cheque, today));
   const dueWhole = readThrough(held, todayKey(today), today);
   const notForBank = due.filter(goesBack).length;
   const notes = notForBank > 0 ? [counted(said, "ChequesGoBack", notForBank)] : [];
   if (due.length > notForBank)
     return {
-      state: "ready", held, calm: false, turn: t("ChequesForBank"), ...heldSentence(said, rows, more, due, dueWhole),
+      state: "ready", held, calm: false, turn: t("ChequesForBank"), ...heldSentence(said, held, due, dueWhole),
       notes: [...notes, ...backNotes], first: due.find((cheque) => !goesBack(cheque)),
     };
   // Nothing for the bank today: what came back is next. The page is calm only once that list was read, with nothing in it.
@@ -232,7 +239,7 @@ export function chequesView(lists: Lists, said: Said): ChequesView {
   return {
     state: "ready", held, calm,
     turn: back.some ?? (dueWhole && due.length === 0 ? t("ChequesCalm") : undefined),
-    ...(rows.length === 0 ? { sentence: t("ChequesNone"), values: {} } : heldSentence(said, rows, more, due, dueWhole)),
+    ...(rows.length === 0 ? { sentence: t("ChequesNone"), values: {} } : heldSentence(said, held, due, dueWhole)),
     notes: [...notes, ...(back.note ? [back.note] : []), ...(rows.length === 0 ? [t("ChequesNoneNote")] : [])],
   };
 }

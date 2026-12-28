@@ -45,8 +45,9 @@ export function DepositChequeDialog({ cheque, who, amount, onOpenChange }: Reado
     }
   }
 
+  // While it is saving the window stays: closed and opened again, it would send the same cheque twice.
   return (
-    <Dialog open={!!cheque} onOpenChange={onOpenChange}>
+    <Dialog open={!!cheque} onOpenChange={(open) => { if (!submitting) onOpenChange(open); }}>
       <DialogContent closeLabel={t("Close")}>
         <DialogHeader>
           <DialogTitle>{t("ChequesDepositTitle")}</DialogTitle>
@@ -59,7 +60,7 @@ export function DepositChequeDialog({ cheque, who, amount, onOpenChange }: Reado
         </p>
         <p className="text-sm text-muted-foreground">{t("ChequesDepositWhat")}</p>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
+          <Button variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
           <Button onClick={submit} disabled={submitting}>{submitting ? t("Saving") : t("ChequesDepositDo")}</Button>
         </DialogFooter>
       </DialogContent>

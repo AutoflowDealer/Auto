@@ -32,7 +32,7 @@ held list was read past that day. Every other status is in a closed row at the e
 |---|---|
 | `HELD` | deposited, cleared, came back, replaced |
 | `DEPOSITED` | cleared, came back, replaced |
-| `RETURNED` | replaced, and a link to the customer's debts |
+| `RETURNED` | replaced, and a link to the page of all debts, in words that say so: that page cannot open at one customer |
 | `CLEARED` | none. The return of a cleared cheque is blocked during the pilot, and the reason is said once |
 | `REPLACED`, `CANCELLED` | none |
 
@@ -41,7 +41,9 @@ answers that it was replaced before (`convex/collections/chequeReplacement.ts`),
 company cheque keeps today's rule: deposited and came back only, with a line and a link to its deal, where the rest is done.
 
 A held cheque whose sale was cancelled keeps today's sentence about the customer's credit. The page never names it as the
-one to deposit next.
+one to deposit next, and leaves it out of the count and the sum that go to the bank.
+
+While an action is being saved its window stays open, so the same cheque cannot be opened and sent a second time.
 
 A cheque has no action of its own to register one: it always pays for a debt. "We got a cheque" opens the dues page, where
 each debt has that button.
@@ -56,10 +58,10 @@ each debt has that button.
    confirmed is not an amount, and is not counted as one". Or the last fils is rounded away, because the currency's symbol
    is taken for its code: "the fils are kept in every amount and total".
 3. A cheque of today is put on the wrong day near midnight: "just after midnight", "just before midnight",
-   "a date that was stored as a moment is the day it was here".
+   "a date that was stored as a moment is the day it was here", "west of UTC, the next date is the earliest day".
 4. A command goes out for another cheque, with another state than the person saw, or twice after a lost answer: "each action
    is sent for the cheque it was opened from", "the state that was seen is sent", "a clearing whose answer was lost is sent
-   again as the same command".
+   again as the same command", "a window that is saving cannot be left".
 5. The page starts with the cheque of a cancelled sale, or offers an action that the table above does not: "says so on its
    row, and is never the one to start with", "exactly the actions of the decision record".
 
@@ -69,3 +71,6 @@ each debt has that button.
 - **What is still owed behind a cheque that came back.** `listCheques` does not return it. The page does not say that the
   money is still owed, because it may have been paid another way since.
 - **The bank and day of a deposit.** The server takes only the day, and the old screen sends none. A server part adds both.
+- **The time zone, for someone who may not read the settings.** Amman, as on the other pages, until SCRUM-1294 sends it.
+- **Sums above 9,007,199,254,740,991 minor units.** Not an amount that is reached.
+- **An event stored at exactly midnight UTC, read west of UTC.** It shows the day of UTC. Not changed here.
