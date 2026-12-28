@@ -3,8 +3,9 @@ import { outlineButton, skeletonBar } from "@/components/page-kit/styles";
 import type { Id } from "@/convex/_generated/dataModel";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
+import { atLeast, money, type Said } from "../page/said";
 import { customerHref, DebtActions, DebtLine, DebtList, PaidFromDeal } from "./DebtLine";
-import { atLeast, money, whenDue, type OnAct, type Person, type Said } from "./duesView";
+import { whenDue, type OnAct, type Person } from "./duesView";
 import { useDebtsOf, type PersonDebts } from "./useDuesReads";
 
 export type PersonShared = Readonly<{

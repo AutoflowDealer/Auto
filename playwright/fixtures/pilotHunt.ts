@@ -13,7 +13,7 @@ export const PILOT_ACCOUNTING_VIEWS = [
   { part: "", tabs: [] },
   { part: "finance-dues", tabs: [] },
   { part: "dues", tabs: [] },
-  { part: "cheques", tabs: ["cheques"] },
+  { part: "cheques", tabs: [] },
   { part: "payment-links", tabs: ["paymentLinks"] },
   { part: "drawer", tabs: ["cashDrawer"] },
   { part: "payments", tabs: ["payments"] },

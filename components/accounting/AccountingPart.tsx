@@ -18,6 +18,7 @@ function Loading() {
 // Next.js does not split a client component imported by a server one (its lazy loading guide). The options are
 // written out in each call: the build reads them there and refuses a variable.
 const Dues = dynamic(() => import("./dues/DuesPage").then((file) => file.DuesPage), { loading: Loading });
+const Cheques = dynamic(() => import("./cheques/ChequesPage").then((file) => file.ChequesPage), { loading: Loading });
 const Collections = dynamic(() => import("./CollectionsTab").then((file) => file.CollectionsTab), { loading: Loading });
 const Claims = dynamic(() => import("./ClaimsTab").then((file) => file.ClaimsTab), { loading: Loading });
 const Banks = dynamic(() => import("./BankAccountsTab").then((file) => file.BankAccountsTab), { loading: Loading });
@@ -29,9 +30,8 @@ const FixedAssets = dynamic(() => import("./FixedAssetsTab").then((file) => file
 const Prepaid = dynamic(() => import("./PrepaidExpensesTab").then((file) => file.PrepaidExpensesTab), { loading: Loading });
 const Partners = dynamic(() => import("./PartnerEquityTab").then((file) => file.PartnerEquityTab), { loading: Loading });
 
-/** The dues, the journal and the manual entries are not here: each has a frame, a way back and a title of its own. */
-const SCREENS: Record<Exclude<Part, "dues" | "journal" | "manual">, () => ReactNode> = {
-  cheques: () => <Collections tab="cheques" />,
+/** The dues, the cheques, the journal and the manual entries are not here: each has a frame, a way back and a title of its own. */
+const SCREENS: Record<Exclude<Part, "dues" | "cheques" | "journal" | "manual">, () => ReactNode> = {
   drawer: () => <Collections tab="cashDrawer" />,
   payments: () => <Collections tab="payments" />,
   "payment-links": () => <Collections tab="paymentLinks" />,
@@ -55,6 +55,7 @@ export function AccountingPart({ part }: Readonly<{ part: Part }>) {
   const { activeOrgId } = useOrg();
   if (!activeOrgId) return null;
   if (part === "dues") return <Dues />;
+  if (part === "cheques") return <Cheques />;
   if (part === "journal") return <Journal />;
   if (part === "manual") return <Manual />;
   const fromDues = isDuesPart(part);
