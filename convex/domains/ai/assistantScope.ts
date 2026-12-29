@@ -41,6 +41,16 @@ export function unsafeNumbers(input: string) {
   return /[0-9٠-٩][\u0640\u064b-\u065f]/u.test(input.normalize("NFKC")) ||
     numberSpans(input) !== numberSpans(words(input));
 }
+
+// Discovery may broaden a collision set. Only a unique, literal result
+// may be selected. Do not first discard names with unsupported notation:
+// that can silently redirect a request to a sibling.
+export function directoryKey(label: string) {
+  return words(label).replace(/[\p{P}\p{S}\p{C}\s]+/gu, " ").trim();
+}
+export function literalTarget(label: string) {
+  return unsafeNumbers(label) || /[\p{C}\p{Zl}\p{Zp}]/u.test(label) ? undefined : words(label);
+}
 export function notationHelp(ar: boolean) {
   return {kind:"blocked" as const, text:ar
     ? "اكتب المبالغ بأرقام عادية مثل ١٢ أو 12. لم يُحفظ أي بند."

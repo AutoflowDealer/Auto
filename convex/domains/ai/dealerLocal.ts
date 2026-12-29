@@ -1,8 +1,7 @@
-import { stripCommandStops } from "../../../lib/assistantLanguage";
 import type { MutationCtx } from "../../_generated/server";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { Fields } from "./dealerFields";
-import { permitsPaidExtraction, saleEvidence, saleMode, salesInstruction, unsafeNumbers, words, type AssistantIntent } from "./assistantScope";
+import { directoryKey, literalTarget, permitsPaidExtraction, saleEvidence, saleMode, salesInstruction, unsafeNumbers, words, type AssistantIntent } from "./assistantScope";
 import { containsOperation, financingNarrative } from "./dealerBatchInput";
 import { dealershipToday } from "./expenseProposalRequest";
 
@@ -314,16 +313,14 @@ export async function localFields(
 }
 
 export function choose<T>(items: T[], term: string, label: (item: T) => string): T | undefined {
-  const tokens = words(term).split(" ").filter(Boolean);
-  if (!tokens.length) return;
-  // Count both readings of a possible sentence stop. Never use the
-  // looser comparison to authorize a label that did not match literally.
-  const possible = tokens.map(stripCommandStops);
-  const found = items.filter((item) => {
-    const parts = words(label(item)).split(" ").map(stripCommandStops);
-    return possible.every(token => token && parts.includes(token));
+  const termText = literalTarget(term);
+  const possible = directoryKey(term).split(" ");
+  if (!termText || !possible[0]) return;
+  const found = items.filter(item => {
+    const parts = directoryKey(label(item)).split(" ");
+    return possible.every(token => parts.includes(token));
   });
   if (found.length !== 1) return;
-  const literal = words(label(found[0])).split(" ");
-  return tokens.every(token => literal.includes(token)) ? found[0] : undefined;
+  const literal = literalTarget(label(found[0]))?.split(" ");
+  return literal && termText.split(" ").every(token => literal.includes(token)) ? found[0] : undefined;
 }

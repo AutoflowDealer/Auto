@@ -15,7 +15,11 @@ async function identitySetup() {
   });
   const send = (message: string, requestId = crypto.randomUUID()) =>
     caller.action(api.dealerAssistant.send, { orgId, message, requestId, ar:/\p{Script=Arabic}/u.test(message) });
-  return { ...fixture, bank, send };
+  const debt = (title:string) => caller.mutation(api.collections.createReceivable,{
+    orgId, customerId:fixture.d.customerId, amount:100, dueDate:Date.now(), title,
+    sourceType:"INTERNAL_INSTALLMENT", creditSystemKey:"MISCELLANEOUS_INCOME", idempotencyKey:crypto.randomUUID(),
+  });
+  return { ...fixture, bank, send, debt };
 }
 
 test.each([
@@ -124,3 +128,93 @@ test.each(["1,500","١٬٥٠٠","ألفين"])("money normalization never rewrit
   expect(await t.run(ctx=>ctx.db.query("quotes").first())).toBeNull();
   expect(net.anthropic).toHaveLength(0);
 });
+
+test.each(["10³","10③","１０３","1\uFE7703","1\u064E03"])("stored account typography is not a valid 103, %s", async spelling => {
+  const {t,bank,send,debt,net} = await identitySetup();
+  await bank("Reserve "+spelling);
+  await debt("Plan");
+  expect((await send("5 jod fuel card Reserve 103")).kind).toBe("blocked");
+  expect((await send("receive 5 for Plan bank transfer Reserve 103")).kind).toBe("blocked");
+  await bank("Reserve 103");
+  // Invalid matches still participate in the ambiguity check.
+  expect((await send("paid 5 fuel card Reserve 103")).kind).toBe("blocked");
+  expect(await t.run(ctx=>ctx.db.query("expenses").first())).toBeNull();
+  expect(await t.run(ctx=>ctx.db.query("collectionPayments").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+},30000);
+
+test("a stored customer, vehicle or lender cannot use a manufactured identifier", async () => {
+  const {t,d,send,net}=await identitySetup();
+  await t.run(ctx=>ctx.db.patch(d.vehicleId,{model:"Model 10³"}));
+  expect((await send("prepare cash quote for Cust Omer car Model 103 price 25000")).kind).not.toBe("review");
+  for (const raw of ["Lender 10³","Omar 10③","Group １０３","Model 1\uFE7703"]) {
+    const name = raw.split(" ")[0]+" 103";
+    expect(choose([raw],name,x=>x)).toBeUndefined();
+    expect(choose([raw,name],name,x=>x)).toBeUndefined();
+  }
+  expect(choose(["Model ١٠٣"],"Model 103",x=>x)).toBe("Model ١٠٣");
+  expect(await t.run(ctx=>ctx.db.query("quotes").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("an account renamed to unsupported digits cannot inherit its old confirmation", async () => {
+  const {t,caller,orgId,bank,send,net}=await identitySetup();
+  const target=await bank("Reserve ١٠٣");
+  const id=crypto.randomUUID();
+  const text="paid 5 fuel card Reserve 103";
+  const review=await send(text,id);
+  if(review.kind!=="review")throw Error(review.text);
+  await t.run(ctx=>ctx.db.patch(target,{name:"Reserve 10³"}));
+  expect((await send(text,id)).kind).toBe("blocked");
+  expect((await send(text)).kind).toBe("blocked");
+  const confirm=await caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:review.proposalId,command:"confirm all"});
+  expect(confirm.kind).toBe("blocked");
+  expect(await t.run(ctx=>ctx.db.query("expenses").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test.each([
+  ["Plan Cash.","receive 5 for Plan Cash."],
+  ["Plan.","receive 5 for Plan cash"],
+  ["Plan كاش.","قبض ٥ على Plan كاش."],
+  ["Plan نقدا،","قبض ٥ على Plan نقداً"],
+  ["Plan Card.","receive 5 for Plan card First"],
+  ["Plan bank transfer。","paid 3 fuel cash then receive 5 for Plan bank transfer First"],
+])("a payment method must not hide debt %s", async (longer,message)=>{
+  const {t,send,bank,debt,net}=await identitySetup();
+  await bank("First");
+  const small=await debt("Plan"), other=await debt(longer);
+  const result=await send(message);
+  expect(result.kind).toBe("blocked");
+  expect(await t.run(ctx=>ctx.db.query("collectionPayments").first())).toBeNull();
+  for(const id of [small,other])expect((await t.run(ctx=>ctx.db.get(id)))?.outstandingAmount).toBe(100);
+  expect(net.anthropic).toHaveLength(0);
+},30000);
+
+test("a single stored debt cannot normalize a superscript to the requested number", async ()=>{
+  const {t,send,debt}=await identitySetup();
+  const id=await debt("Plan 10³");
+  expect((await send("receive 5 for Plan 103 cash")).kind).toBe("blocked");
+  expect((await t.run(ctx=>ctx.db.get(id)))?.outstandingAmount).toBe(100);
+});
+
+test("a punctuated method sibling appearing at confirmation stops the entire mixed list", async ()=>{
+  const {t,caller,orgId,send,debt,net}=await identitySetup();
+  const id=await debt("Plan");
+  const message="paid 3 fuel cash then receive 5 for Plan cash";
+  const request=crypto.randomUUID();
+  const review=await send(message,request);
+  if(review.kind!=="review")throw Error(review.text);
+  await debt("Plan Cash.");
+  const effects=()=>t.run(async ctx=>({
+    due:(await ctx.db.get(id))?.outstandingAmount, expenses:await ctx.db.query("expenses").collect(),
+    payments:await ctx.db.query("collectionPayments").collect(),transactions:await ctx.db.query("transactions").collect(),
+    journals:await ctx.db.query("journalEntries").collect(),
+  }));
+  const before=await effects();
+  const confirm=await caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:review.proposalId,command:"confirm all"});
+  expect(confirm.kind).toBe("blocked");
+  expect((await send(message,request)).kind).toBe("blocked");
+  expect(await effects()).toEqual(before);
+  expect(net.anthropic).toHaveLength(0);
+},30000);

@@ -1,4 +1,3 @@
-import { stripCommandStops } from "../../../lib/assistantLanguage";
 import { api } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { MutationCtx } from "../../_generated/server";
@@ -7,7 +6,7 @@ import { requireOwnedRow, requireTenantAuth } from "../../utils/tenancy";
 import { PERMISSIONS as P, type Permission } from "../../utils/permissions";
 import { formatDealNumber } from "../../utils/dealNumberFormat";
 import { resolveDealNumber } from "../../utils/dealNumber";
-import { activeEmployee, words } from "./assistantScope";
+import { activeEmployee, directoryKey, literalTarget } from "./assistantScope";
 import { dealershipToday } from "./expenseProposalRequest";
 import { isAiDraftEnabledForOrg } from "./settings";
 import { allowedInSpokenList, billDescription, failed, inspectBatch, parseItem, spokenExpense, type Item } from "./dealerBatchInput";
@@ -21,7 +20,6 @@ export const BATCH_MODEL = "local-list-v1";
 const lineSafe = (text: string) => text.length <= 140 && !/[\p{C}\p{Zl}\p{Zp}]/u.test(text);
 const collectible = (status: Doc<"receivables">["status"]) =>
   ["OPEN", "PARTIALLY_PAID", "OVERDUE", "RESCHEDULED"].includes(status);
-const titleOf = (s: string) => words(s).replace(/\s+/gu, " ");
 async function info(ctx: MutationCtx, orgId: Org, number: number, ar: boolean): Promise<Step | null> {
   const target = await resolveDealNumber(ctx, orgId, number);
   if (!target) return null;
@@ -61,9 +59,10 @@ async function build(ctx: MutationCtx, orgId: Org, items: Item[], ar: boolean, c
       const offered = type === "receipt"
         ? await ctx.runQuery(api.collections.listReceiptBankOptions, { orgId, currency })
         : await ctx.runQuery(api.expenses.listPaymentBankOptions, { orgId });
-      const matches = offered.banks.filter(b => b.currency === currency && stripCommandStops(words(b.name)) === item.bank);
-      if (offered.truncated || matches.length !== 1 ||
-          words(matches[0].name) !== item.bank || !lineSafe(matches[0].name)) return i+1;
+      const key = directoryKey(item.bank);
+      const matches = offered.banks.filter(b => b.currency === currency && directoryKey(b.name) === key);
+      if (!key || offered.truncated || matches.length !== 1 ||
+          literalTarget(matches[0].name) !== item.bank || !lineSafe(matches[0].name)) return i+1;
       bankAccountId = matches[0]._id;
       name = matches[0].name;
     }
@@ -73,15 +72,18 @@ async function build(ctx: MutationCtx, orgId: Org, items: Item[], ar: boolean, c
     if (type === "receipt") {
       // Determine uniqueness before eligibility. A sale-linked namesake
       // must never redirect a receipt to a different debt.
+      const key = directoryKey(title);
       const found = debts.filter(r => !r.isDeleted && collectible(r.status)
-        && titleOf(r.title) === title);
-      if (!method || debts.length > 200 || found.length !== 1) return i+1;
+        && directoryKey(r.title) === key);
+      if (!key || !method || debts.length > 200 || found.length !== 1) return i+1;
       const debt = found[0];
-      if (debt.saleId) return i+1;
-      if (debts.some(d => d._id !== debt._id && !d.isDeleted &&
-          collectible(d.status) &&
-          titleOf(d.title).startsWith(title + " ") &&
-          /^(?:cash|نقدا|نقدي|كاش|bank transfer|card|حوالة|حواله|بطاقة|بطاقه)(?: |$)/u.test(titleOf(d.title).slice(title.length + 1)))) return i+1;
+      if (debt.saleId || literalTarget(debt.title) !== title) return i+1;
+      if (debts.some(d => {
+        if (d._id === debt._id || d.isDeleted || !collectible(d.status)) return false;
+        const other = directoryKey(d.title);
+        return other.startsWith(key + " ") &&
+          /^(?:cash|نقدا|نقدي|كاش|bank transfer|card|حوالة|حواله|بطاقة|بطاقه)(?: |$)/u.test(other.slice(key.length + 1));
+      })) return i+1;
       if (used.has(debt._id) || amount > debt.outstandingAmount || !lineSafe(debt.title)) return i+1;
       used.add(debt._id);
       const customer = await requireOwnedRow(ctx, orgId, "customers", debt.customerId);
