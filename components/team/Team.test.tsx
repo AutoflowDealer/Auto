@@ -18,8 +18,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const names = () => [...document.querySelectorAll("li a")].map((row) => plain(row.querySelector("bdi")?.textContent));
-const row = (name: string) => screen.getByRole("link", { name: new RegExp(name) });
+const names = () => [...document.querySelectorAll("tbody th a")].map((row) => plain(row.querySelector("bdi")?.textContent));
+const row = (name: string) => screen.getByRole("row", { name: new RegExp(name) });
 const nothingCounted = () => {
   expect(pageText()).not.toContain("only one");
   expect(pageText()).not.toMatch(/\d+ (person|people)/);
@@ -133,6 +133,21 @@ test("the window for adding someone reads the roles, and nothing about the plan:
 });
 
 describe("the list", () => {
+  test.each(["en", "ar"] as const)("the %s directory identifies columns and links each person to their membership", (locale) => {
+    server.locale = locale;
+    render(<TeamPage />);
+    const table = within(screen.getByRole("table", { name: locale === "ar" ? "الفريق" : "Team" }));
+    expect(table.getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(
+      locale === "ar" ? ["عضو الفريق", "آخر استخدام", "الدور"] : ["Team member", "Last used", "Role"],
+    );
+    expect(table.getAllByRole("rowheader")).toHaveLength(3);
+    for (const person of [rami, khaled, samer]) {
+      const member = table.getByRole("row", { name: new RegExp(person.userName) });
+      expect(within(member).getByRole("link").getAttribute("href")).toBe(`/org-a/team/${person._id}`);
+      expect(within(member).getAllByRole("cell")).toHaveLength(2);
+    }
+    expect(server.sent).toEqual([]);
+  });
   test("a deleted role comes first, under its own words, and is never the word the server sends", () => {
     const lost = person("huda", "Huda", role("r-gone", "UNKNOWN", []));
     team(rami, khaled, lost);

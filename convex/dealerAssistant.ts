@@ -145,7 +145,7 @@ export const send = action({
 function fieldValue(key: Field, command: string) {
   const answer = words(command);
   if (["price", "amount", "deposit", "months", "rate", "approval"].includes(key))
-    return /^\d+(?:\.\d{1,3})?$/.test(answer) ? Number(answer) : null;
+    return /^[0-9٠-٩]+(?:[.٫][0-9٠-٩]{1,3})?$/u.test(command.trim()) ? Number(answer.replace("٫", ".")) : null;
   if (key === "mode")
     return /^(cash|كاش|نقدي)$/.test(answer) ? "CASH" : /^(financed|تمويل|تقسيط)$/.test(answer) ? "FINANCED" : null;
   return command.trim();
@@ -214,14 +214,22 @@ export const confirm = mutation({
         }
         const batch = await batchPlan(ctx, args.orgId, row.message, ar, row, command);
         if (!batch || !("kind" in batch)) return unavailable();
-        if (batch.kind === "blocked") await ctx.db.patch(row._id, { conversation: { ...turn, state: "cancelled" } });
+        if (turn.state === "review" && batch.kind === "blocked") await ctx.db.patch(row._id, { conversation: { ...turn, state: "cancelled" } });
         return batch;
       }
       const intent = assistantIntent(row.message);
       if (row.status !== "ready" || !intent || !command || args.command.length > 100) return unavailable();
       await requireTenantAuth(ctx, args.orgId, capabilities[intent].permissions);
       const done: Reply = { kind: "done", text: receipts[intent][ar ? 1 : 0] };
-      if (turn.state === "done") return done;
+      const approve = ["confirm", "اعتمد", "تاكيد"].includes(command);
+      // A lost response can leave this review open in the browser. Recover
+      // its receipt only for another approval, never for a new instruction.
+      if (turn.state === "done") {
+        if (approve) return done;
+        return { kind:"blocked", text: ar
+          ? "انحفظ الطلب الأصلي. ما طبّقت الرسالة الجديدة ولا ألغيت الطلب. راجع السجل قبل أي طلب جديد."
+          : "The original request was saved. I didn’t apply the new message or cancel it. Check the register before starting another request." };
+      }
       if (turn.state === "cancelled") return unavailable();
       if (cancel) {
         await ctx.db.patch(row._id, {
@@ -229,7 +237,6 @@ export const confirm = mutation({
         });
         return { kind: "cancelled", text: ar ? "ألغيت الطلب." : "Cancelled." };
       }
-      const approve = ["confirm", "اعتمد", "تاكيد"].includes(command);
       const edit = correction(args.command, intent);
       if (!edit && /^(change|edit|عدل|غير)(?: |$)/u.test(command)) {
         await ctx.db.patch(row._id, {
@@ -243,6 +250,7 @@ export const confirm = mutation({
         };
       }
       const plan = await prepare(ctx, row);
+      if (edit && plan.kind === "blocked" && (intent === "deal" || intent === "quote")) return plan;
       const answer =
         edit ??
         (turn.state === "clarify" && plan.kind === "clarify" && plan.field === turn.snapshot && !approve
@@ -274,6 +282,20 @@ export const confirm = mutation({
               : "The value was unclear. I cancelled the old request. Start again with the corrected details.",
           };
         }
+        // Replacing a whole identity can remove an unrecognized term from
+        // dictation. Do not carry money over to the replacement target.
+        const previous = fields[answer.field];
+        const resetTerms = (intent === "quote" || intent === "deal") &&
+          ["customer", "company", "vehicle", "employee", "eligibility"].includes(answer.field) &&
+          typeof previous === "string" && words(previous) !== words(String(value)) &&
+          [fields.price, fields.deposit, fields.approval, fields.rate, fields.months].some(n => n != null);
+        if (resetTerms) {
+          delete fields.price;
+          delete fields.deposit;
+          delete fields.approval;
+          delete fields.rate;
+          delete fields.months;
+        }
         // New id per revision. A delayed confirmation for the old review cannot apply here.
         await ctx.db.patch(row._id, {
           conversation: { ...turn, state: "cancelled" },
@@ -292,7 +314,13 @@ export const confirm = mutation({
           proposalId: id,
         });
         const next = await privateRow(ctx, await requireOwnedRow(ctx, args.orgId, "aiAssistantProposals", id));
-        return await present(ctx, next, JSON.stringify({ ...fields, [answer.field]: value }));
+        const result = await present(ctx, next, JSON.stringify({ ...fields, [answer.field]: value }));
+        if (resetTerms && result.kind === "clarify") {
+          const notice = ar ? "تغيّر الطلب. أدخل المبالغ وشروط التمويل من جديد."
+            : "The sale details changed. Enter the amounts and any financing terms again.";
+          return { ...result, text: notice + "\n" + result.text };
+        }
+        return result;
       }
       if (!approve || turn.state !== "review" || plan.kind !== "review" || plan.snapshot !== turn.snapshot)
         return unavailable();

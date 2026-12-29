@@ -42,20 +42,20 @@ test("every runtime, model and license has a unique destination and a pinned dig
     "transformers-LICENSE.txt",
     "transformers.min.js",
     "whisper-LICENSE.txt",
-    "whisper-small/config.json",
-    "whisper-small/generation_config.json",
-    "whisper-small/onnx/decoder_model_merged_quantized.onnx",
-    "whisper-small/onnx/encoder_model_quantized.onnx",
-    "whisper-small/preprocessor_config.json",
-    "whisper-small/tokenizer.json",
-    "whisper-small/tokenizer_config.json",
+    "whisper-large-v3-turbo/config.json",
+    "whisper-large-v3-turbo/generation_config.json",
+    "whisper-large-v3-turbo/onnx/decoder_model_merged_q4.onnx",
+    "whisper-large-v3-turbo/onnx/encoder_model_q4.onnx",
+    "whisper-large-v3-turbo/preprocessor_config.json",
+    "whisper-large-v3-turbo/tokenizer.json",
+    "whisper-large-v3-turbo/tokenizer_config.json",
   ]);
   for (const { name, sha256: digest, url } of speechFiles) {
     expect(digest).toMatch(/^[a-f0-9]{64}$/);
     expect(new URL(url).protocol).toBe("https:");
-    expect(name).toMatch(/^(?:whisper-small\/(?:onnx\/)?)?[\w.-]+$/);
-    if (name.startsWith("whisper-small/")) {
-      expect(url).toBe("https://huggingface.co/Xenova/whisper-small/resolve/2d67713f236afa48a18992566e7647f6ca848e13/" + name.slice("whisper-small/".length));
+    expect(name).toMatch(/^(?:whisper-large-v3-turbo\/(?:onnx\/)?)?[\w.-]+$/);
+    if (name.startsWith("whisper-large-v3-turbo/")) {
+      expect(url).toBe("https://huggingface.co/onnx-community/whisper-large-v3-turbo/resolve/20ccdf3fb3c2a33b7f66a4da0ce50b4b1c2db0c0/" + name.slice("whisper-large-v3-turbo/".length));
     }
   }
 });

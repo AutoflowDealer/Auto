@@ -1,0 +1,39 @@
+{
+  "runtime": [
+    {
+      "sha256": "c46655e8a94afc45338d4cb2b840475f88e5012d524509916e505079c00bfa39",
+      "name": "ort-wasm-simd-threaded.jsep.wasm"
+    }
+  ],
+  "model": "whisper-large-v3-turbo",
+  "files": [
+    {
+      "sha256": "35cd83669f75bc2867f3b3a4461850392d5e308cd6ea951c3700539883c28df1",
+      "name": "config.json"
+    },
+    {
+      "sha256": "16f95291d2f47c944d3c2b19390bba7965666555c1ea2a0bdc850d1fab45612f",
+      "name": "generation_config.json"
+    },
+    {
+      "sha256": "8b933ac24074a24a1635084d06a4ed37e387ef22d980f184a5fc27418e9ceeb8",
+      "name": "onnx/decoder_model_merged_q4.onnx"
+    },
+    {
+      "sha256": "7e64b20dd7b556cb7a2c1c65d9fbf31af985323c006f993d2a9dd10083547d78",
+      "name": "onnx/encoder_model_q4.onnx"
+    },
+    {
+      "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+      "name": "preprocessor_config.json"
+    },
+    {
+      "sha256": "6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca",
+      "name": "tokenizer.json"
+    },
+    {
+      "sha256": "844b642c73a91359722f47b35705f7174686df33d252695d8572cf9ac03a6389",
+      "name": "tokenizer_config.json"
+    }
+  ]
+}

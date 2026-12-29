@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { chatExamples } from "./ChatSuggestions";
+import { chatExamples, greetingReply } from "./ChatSuggestions";
 import { activeSurface, applyScreenReview, screenCommand, type ScreenList, type ScreenReview } from "./screenCommands";
 import { useAction, useMutation } from "convex/react";
 import { useRouter } from "next/navigation";
@@ -19,7 +19,7 @@ import { appendDictation, deviceRecognizer, dictation, type Dictation } from "./
 import { useVoiceNoteRecorder, type RecordedVoiceNote } from "./useVoiceNoteRecorder";
 import { MAX_VOICE_NOTE_BYTES } from "./voiceNote";
 import { closeExpenseAssistant, useExpenseAssistantState } from "./expenseAssistantStore";
-type Entry = { id: number; user: boolean; text: string };
+type Entry = { id: number; user: boolean; text: string; editable: boolean };
 type Pending = {
   kind: "review" | "clarify";
   batch?: true;
@@ -90,7 +90,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       document.removeEventListener("transitionend", sync, true);
     };
   }, [screen]);
-  // Moving between the modal and a page portal remounts the composer.
+  // Moving between the chat and a page portal remounts the composer.
   // Wait for the previous focus scope to finish restoring focus.
   useEffect(() => {
     if (!screen) return;
@@ -127,8 +127,8 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
   useEffect(() => {
     if (entries.length) current.current?.scrollIntoView?.({ block: "nearest" });
   }, [entries]);
-  function append(user: boolean, value: string) {
-    const entry = { id: ++seq.current, user, text: value };
+  function append(user: boolean, value: string, editable = false) {
+    const entry = { id: ++seq.current, user, text: value, editable };
     setEntries((old) => [...old, entry].slice(-40));
   }
   const voiceError = l(
@@ -251,12 +251,12 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
   async function submit(input: string) {
     const message = input.trim();
     if (!message || message.length > 1000 || locked || inFlight.current) return;
-    setNote("");
     if (screen && ["move", "حرك", "حرّك"].includes(message.toLowerCase())) {
-      setAbove((old) => !old);
+      movePanel();
       setText("");
       return;
     }
+    setNote("");
     const cancelling = cancelsReview(message);
     if (!pending && sending.current && sending.current.message !== message) {
       if (cancelling) {
@@ -302,9 +302,9 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
         );
         return;
       }
-
       if (["chat", "محادثة", "المحادثة"].includes(local) && !activeSurface()) {
         setScreen(false);
+        append(false, l("Back in chat. What can I help with at your dealership?", "رجعنا للمحادثة. شو بدّك أساعدك فيه بالمعرض؟"));
         return;
       }
       if (!activeSurface() && /^(?:go to |روح على |انتقل إلى |انتقل الى |pages$|الصفحات$)/iu.test(message) && navigate(message)) return;
@@ -341,7 +341,7 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       });
       return;
     }
-    if (!pending && navigate(message)) return;
+    if (!pending && (greet(message) || navigate(message))) return;
     inFlight.current = true;
     setBusy(true);
     try {
@@ -354,13 +354,13 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
           })
         : await send({ orgId, message, ar, listing: listing.current, requestId:sending.current?.id });
       if (!alive.current) return;
-      if (!response) throw Error();
+      if (!response?.text?.trim()) throw Error();
       if (response.kind !== "processing") sending.current = null;
       listing.current = "listing" in response ? response.listing : undefined;
       setCancelOnly(false);
       uncertain.current = false;
       setPending("proposalId" in response ? response : null);
-      append(false, response.text);
+      append(false, response.text, !pending && response.kind === "blocked" && !("proposalId" in response));
     } catch (error) {
       if (alive.current) {
         if (pending && (cancelling || pending.kind === "clarify" || /^(change|edit|عدل|غير)(?: |$)/u.test(words(message)))) {
@@ -399,11 +399,19 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
       }
     } finally {
       inFlight.current = false;
-      if (alive.current) {
-        setBusy(false);
-        box.current?.focus();
-      }
+      // A reply is announced without interrupting a keyboard reader or
+      // moving focus away from the dashboard field they resumed editing.
+      if (alive.current) setBusy(false);
     }
   }
-  return { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, setAbove, surface, closePanel, busy, note, current, box, l, allowed, examples, recorder, listening, engine, recording, locked, record, submit };
+  function movePanel() {
+    setAbove(!above);
+    setNote(above ? l("Moved to the bottom.", "نقلت المحادثة لتحت.") : l("Moved to the top.", "نقلت المحادثة لفوق."));
+  }
+  function greet(message: string) {
+    const reply = greetingReply(message, l, examples);
+    if (reply) append(false, reply);
+    return !!reply;
+  }
+  return { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, movePanel, surface, closePanel, busy, note, current, box, l, allowed, examples, recorder, listening, engine, recording, locked, record, submit };
 }

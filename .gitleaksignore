@@ -73,3 +73,10 @@ fd8a246c18903c0928c0f34b68bc75be90f1184a:scripts/releaseTargetEntrypoints.test.t
 # that adds these two lines joins it at runtime; the historical blobs are still in the scanned PR range.
 e8d60b5b69a592a1035c06ae549538b2b9d9c96d:scripts/skillEnforcement/skillRecord.test.ts:stripe-access-token:81
 1e2a00ba63f8019f859788a80b224a8a8c51135f:scripts/skillEnforcement/skillRecord.test.ts:stripe-access-token:101
+#
+# SCRUM-1039. These two historical lines are the SHA-256 checksums of the
+# public tokenizer files, verified against both files in the pinned model.
+# The manifest now gives each checksum its own field. All other lines,
+# revisions and rules stay in scope for scanning.
+6b87d0b5e2aabfbb7eaf900d00ec60eceda4301e:lib/assistantSpeechAssets.json:generic-api-key:12
+6b87d0b5e2aabfbb7eaf900d00ec60eceda4301e:lib/assistantSpeechAssets.json:generic-api-key:13

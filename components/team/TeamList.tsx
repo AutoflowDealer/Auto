@@ -32,13 +32,13 @@ function Row({ orgId, me, person, now, said: { t } }: Readonly<{ orgId: string; 
   const lost = hasLostRole(person);
   const email = emailLine(person, t);
   return (
-    <li className="border-b">
-      <Link
-        href={`/${orgId}/team/${person._id}`}
-        className="flex min-h-[72px] items-center gap-3 rounded-lg px-1 py-3 transition-colors hover:bg-(--show-panel) focus-visible:outline-2 focus-visible:outline-(--show-accent-text) @min-[640px]:gap-4"
-      >
-        <Face name={nameOf(person, t)} />
-        <span className="grid min-w-0 flex-1 gap-x-5 gap-y-1 @min-[720px]:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_10rem] @min-[720px]:items-center">
+    <tr className="relative grid grid-cols-1 items-center gap-y-1 border-b hover:bg-(--show-panel) focus-within:bg-(--show-panel) @min-[720px]:table-row">
+      <th scope="row" className="min-w-0 pt-3 text-start font-normal @min-[720px]:py-3">
+        <Link
+          href={`/${orgId}/team/${person._id}`}
+          className="flex min-h-11 items-center gap-3 px-1 after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:outline-2 focus-visible:after:outline-(--show-accent-text) @min-[640px]:gap-4"
+        >
+          <Face name={nameOf(person, t)} />
           <span className="min-w-0">
             <span className="block font-extrabold">
               <bdi>{nameOf(person, t)}</bdi>{" "}
@@ -50,21 +50,25 @@ function Row({ orgId, me, person, now, said: { t } }: Readonly<{ orgId: string; 
               </span>
             )}
           </span>
-          <span className="min-w-0 text-[0.9375rem]">
-            <span className="block">
-              <Dot tone={lastUse.recent ? "good" : "idle"} />
-              {lastUse.text}
-            </span>
-            {person.excludeFromLeadAutoAssignment && <span className="block text-muted-foreground">{t("CrewNoLeads")}</span>}
-          </span>
-          <span className={cn("text-[0.9375rem]", lost ? "font-bold text-(--show-amber-text)" : "text-muted-foreground")}>
+        </Link>
+      </th>
+      <td className="col-start-1 min-w-0 ps-[60px] text-[0.9375rem] @min-[640px]:ps-16 @min-[720px]:px-3 @min-[720px]:py-3">
+        <span className="block">
+          <Dot tone={lastUse.recent ? "good" : "idle"} />
+          {lastUse.text}
+        </span>
+        {person.excludeFromLeadAutoAssignment && <span className="block text-muted-foreground">{t("CrewNoLeads")}</span>}
+      </td>
+      <td className="col-start-1 min-w-0 pb-3 ps-[60px] text-[0.9375rem] @min-[640px]:ps-16 @min-[720px]:py-3 @min-[720px]:ps-2">
+        <span className={cn("flex items-center gap-2", lost ? "font-bold text-(--show-amber-text)" : "text-muted-foreground")}>
+          <span className="min-w-0 flex-1">
             {lost && <Dot tone="amber" />}
             <bdi>{roleOf(person, t)}</bdi>
           </span>
+          <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground rtl:rotate-180" />
         </span>
-        <ChevronRight aria-hidden className="size-5 shrink-0 text-muted-foreground rtl:rotate-180" />
-      </Link>
-    </li>
+      </td>
+    </tr>
   );
 }
 
@@ -136,11 +140,22 @@ export function TeamList({ orgId, me, people, whole, said }: Readonly<{
           )}
         </div>
       )}
-      <ul className="border-t">
-        {sorted(matches, sort, t, locale).map((person) => (
-          <Row key={person._id} orgId={orgId} me={me} person={person} now={now} said={said} />
-        ))}
-      </ul>
+      {matches.length > 0 && (
+        <table aria-label={t("CrewTitle")} className="w-full table-fixed border-t text-start [overflow-wrap:anywhere]">
+          <thead className="sr-only @min-[720px]:not-sr-only">
+            <tr className="border-b text-start text-sm text-muted-foreground">
+              <th scope="col" className="w-[42%] px-1 py-2 text-start">{t("CrewMemberColumn")}</th>
+              <th scope="col" className="px-3 py-2 text-start">{t("CrewActivityColumn")}</th>
+              <th scope="col" className="w-44 py-2 ps-2 text-start">{t("CrewRole")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sorted(matches, sort, t, locale).map((person) => (
+              <Row key={person._id} orgId={orgId} me={me} person={person} now={now} said={said} />
+            ))}
+          </tbody>
+        </table>
+      )}
       <div role="status">
         {matches.length === 0 && <p className="py-5 text-[1.0625rem] font-bold">{t(whole ? "CrewNoMatch" : "CrewNoMatchYet")}</p>}
         {!whole && <p className="py-3 text-muted-foreground">{t("CrewReading")}</p>}

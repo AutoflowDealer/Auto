@@ -1,5 +1,5 @@
 import { assertMajorAmountRepresentable } from "../../utils/money";
-import { choose } from "./dealerLocal";
+import { choose, singleReviewProblem } from "./dealerLocal";
 import type { FunctionArgs } from "convex/server";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { MutationCtx } from "../../_generated/server";
@@ -13,7 +13,7 @@ import { calculateUnifiedMurabaha } from "../../../lib/financing";
 import { calendarDayNumber, decideExpenseOutput } from "./expenseProposal";
 import { dealershipToday } from "./expenseProposalRequest";
 import { capabilities, parseFields, type Field } from "./dealerFields";
-import { activeEmployee, assistantIntent, currencyMatches, listedAction, words } from "./assistantScope";
+import { activeEmployee, assistantIntent, currencyMatches, listedAction, saleEvidence, words } from "./assistantScope";
 
 type Row = Doc<"aiAssistantProposals">;
 type Choice =
@@ -66,10 +66,12 @@ export async function prepare(ctx: MutationCtx, row: Row): Promise<Choice> {
   const l = (en: string, ar: string) => (turn.ar ? ar : en);
   const ask = (field: Field, en: string, ar: string): Choice => ({ kind: "clarify", field, text: l(en, ar) });
   const block = (en: string, ar: string): Choice => ({ kind: "blocked", text: l(en, ar) });
+  const problem = await singleReviewProblem(ctx, row, intent, f);
+  if (problem) return problem;
   const review = (text: string, facts: unknown, execute: () => Promise<unknown>): Choice => ({
     kind: "review",
     text,
-    snapshot: JSON.stringify([1, text, facts]),
+    snapshot: JSON.stringify([intent === "expense" ? 2 : 1, text, facts]),
     execute,
   });
   const limit = () =>
@@ -252,7 +254,7 @@ export async function prepare(ctx: MutationCtx, row: Row): Promise<Choice> {
   const context = [name, carName(car), who].join(" · ");
   if (!f.mode || !["CASH", "FINANCED"].includes(f.mode)) return ask("mode", "Cash or financed?", "كاش أو تمويل؟");
   const financed = f.mode === "FINANCED";
-  if (!financed && /(?:approval|approved|موافق[ةه]|تمويل|اقساط|%|٪)/u.test(words(row.message)))
+  if (!financed && saleEvidence(row.message).financed)
     return ask(
       "mode",
       "Financing was mentioned. Choose financed or cancel.",
@@ -324,12 +326,12 @@ export async function prepare(ctx: MutationCtx, row: Row): Promise<Choice> {
     .query("orgCustomerStatuses")
     .withIndex("by_org", (q) => q.eq("orgId", orgId))
     .take(101);
-  const eligible = statuses.filter(
-    (s) => s.isActive && (!company.acceptedStatuses?.length || company.acceptedStatuses.includes(s._id)),
-  );
+  const active = statuses.filter(s => s.isActive);
+  const eligible = active.filter(s => !company.acceptedStatuses?.length || company.acceptedStatuses.includes(s._id));
   if (statuses.length > 100 || !eligible.length) return limit();
-  const status = choose(eligible, f.eligibility ?? "", (s) => s.label);
-  if (!status)
+  // Lender rules cannot disambiguate the customer's stated identity.
+  const status = choose(active, f.eligibility ?? "", (s) => s.label);
+  if (!status || !eligible.includes(status))
     return ask(
       "eligibility",
       "Customer eligibility? " +

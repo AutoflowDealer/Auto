@@ -37,6 +37,8 @@ const teamMessages = defineBilingualMessages({
   ],
 
   // The list
+  CrewMemberColumn: ["Team member", "عضو الفريق"],
+  CrewActivityColumn: ["Last used", "آخر استخدام"],
   CrewSearch: ["Search by name or email", "ابحث بالاسم أو الإيميل"],
   CrewAll: ["Everyone", "الكل"],
   CrewByRole: ["Show by role", "اعرض حسب الدور"],

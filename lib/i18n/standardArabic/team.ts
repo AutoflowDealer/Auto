@@ -2,6 +2,8 @@ import type { teamAr } from "../domains/team";
 
 export const teamStandard: Record<keyof typeof teamAr, string> = {
   CrewTitle: "الفريق",
+  CrewMemberColumn: "عضو الفريق",
+  CrewActivityColumn: "آخر استخدام",
   CrewNote: "من يعمل معك، وما الذي يمكن لكل شخص فعله",
   CrewAdd: "إضافة شخص جديد",
   CrewAddFirst: "إضافة أول شخص",

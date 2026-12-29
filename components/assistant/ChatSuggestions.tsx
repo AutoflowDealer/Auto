@@ -1,9 +1,16 @@
 "use client";
 
 import { ArrowUpLeft, ArrowUpRight, ListChecks, CarFront, UserRoundPlus, MessageSquareText } from "lucide-react";
+import { words } from "@/lib/assistantLanguage";
 
 type Translate = (english: string, arabic: string) => string;
 type Allowed = (permission: string) => boolean;
+
+export function greetingReply(message: string, l: Translate, examples: readonly string[]) {
+  if (!/^(?:hi|hello|hey|مرحبا|اهلا|هلا|السلام عليكم)[!.؟]?$/u.test(words(message))) return;
+  const intro = l("Hi! What would you like to do in AutoFlow? Try one of these.", "أهلاً! شو بدّك تعمل بأوتوفلو؟ جرّب واحد من هالطلبات.");
+  return [intro, ...examples.filter(example => !/\p{Nd}/u.test(example)).slice(0, 2)].join("\n");
+}
 
 function taskQuestionExample(visible: boolean, l: Translate) {
   return visible && l("What tasks do I have today?", "شو عندي مهام اليوم؟");
@@ -33,7 +40,7 @@ export function chatExamples(allowed: Allowed, l: Translate) {
     allowed("create:leads") &&
       allowed("view:customers") &&
       l("New lead Ali from Instagram", "فرصة جديدة لعلي من إنستغرام"),
-    allowed("create:expenses") && l("Pending expense 35 for fuel", "مصروف معلق ٣٥ بنزين"),
+    allowed("create:expenses") && l("Detailed expense form", "نموذج المصروف التفصيلي"),
     allowed("view:finance") && l("Collections summary", "ملخص التحصيل"),
     allowed("view:reports") && l("Lead conversion this month", "تحويل الفرص هذا الشهر"),
     allowed("view:reports") && allowed("view:cost_price") && l("Inventory value", "قيمة المخزون"),
@@ -54,8 +61,7 @@ export function ChatSuggestions({ ar, l, locked, started, allowed, suggested, su
   return (
     <div>
       {!started && !!suggested.length && (
-        <>
-          <p className="mb-1 text-sm font-bold text-muted-foreground">{l("Try a request", "جرّب طلب")}</p>
+        <div className="flex flex-wrap gap-1.5">
           {suggested.map((ex) => {
             const Icon =
               ex === l("My tasks", "مهامي")
@@ -69,24 +75,24 @@ export function ChatSuggestions({ ar, l, locked, started, allowed, suggested, su
               <button
                 type="button"
                 key={ex}
-                className="flex min-h-12 w-full items-center gap-3 border-b py-2 text-start font-semibold hover:text-(--show-accent-text) focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
+                className="inline-flex min-h-11 items-center gap-2 rounded-full border border-(--show-pill) px-3 py-1 text-start text-sm font-semibold hover:bg-(--show-panel) focus-visible:outline-2 focus-visible:outline-(--show-accent-text)"
                 disabled={locked}
                 onClick={() => {
                   choose(ex);
                 }}
               >
-                <Icon className="size-5 shrink-0 text-(--show-accent-text)" aria-hidden />
+                <Icon className="size-4 shrink-0 text-(--show-accent-text)" aria-hidden />
                 {ex}
                 <Arrow aria-hidden className="ms-auto size-4 shrink-0 text-muted-foreground" />
               </button>
             );
           })}
-        </>
+        </div>
       )}
-      <div className="flex flex-wrap justify-between gap-x-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 text-sm">
         <button
           type="button"
-          className="min-h-11 text-start text-[0.9375rem] font-bold text-(--show-accent-text)"
+          className="min-h-11 text-start font-semibold text-(--show-accent-text)"
           disabled={locked}
           onClick={() => void submit(l("Help", "مساعدة"))}
         >
@@ -94,7 +100,7 @@ export function ChatSuggestions({ ar, l, locked, started, allowed, suggested, su
         </button>
         <button
           type="button"
-          className="min-h-11 text-start text-[0.9375rem] font-bold underline decoration-(--show-pill) underline-offset-4"
+          className="min-h-11 text-start font-semibold"
           disabled={locked}
           onClick={() => void submit(l("Screen", "الشاشة"))}
         >
@@ -103,7 +109,7 @@ export function ChatSuggestions({ ar, l, locked, started, allowed, suggested, su
         {started && allowed("create:expenses") && (
           <button
             type="button"
-            className="min-h-11 text-start text-[0.9375rem] font-bold underline decoration-(--show-pill) underline-offset-4"
+            className="min-h-11 text-start font-semibold"
             disabled={locked}
             onClick={onExpenseForm}
           >

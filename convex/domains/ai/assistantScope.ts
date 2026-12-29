@@ -23,7 +23,74 @@ export function listedAction(input: string) {
   if (note)
     return { type: "notification" as const, index: Number(note[2]) - 1, archive: /^(archive|ارشف)$/u.test(note[1]) };
 }
+// Each numeric span, including its punctuation, must come from the same
+// source characters. The only supported digit conversion is ٠-٩ to 0-9.
+// Only call words on this closed alphabet when building the raw signature.
+function numberSpans(input: string) {
+  const spans = input.match(/[0-9٠-٩.,،٬٫%٪:+/=#-]+/gu) ?? [];
+  return spans.filter(span => /[0-9٠-٩]/u.test(span)).map(words).join(" ");
+}
+
+export function unsafeNumbers(input: string) {
+  const rest = input.replace(/[0-9٠-٩]/gu, "");
+  if (/\p{N}/u.test(rest) || /[0-9٠-٩]/u.test(rest.normalize("NFKC"))) return true;
+  if (!/[0-9٠-٩]/u.test(input)) return false;
+  // U+FE77 expands into tatweel and fatha, both stripped by words().
+  // Comparing whole spans also catches marks after decimal separators
+  // and lookalikes that normalization would turn into dots or commas.
+  return /[0-9٠-٩][\u0640\u064b-\u065f]/u.test(input.normalize("NFKC")) ||
+    numberSpans(input) !== numberSpans(words(input));
+}
+
+// Discovery may broaden a collision set. Only a unique, literal result
+// may be selected. Do not first discard names with unsupported notation:
+// that can silently redirect a request to a sibling.
+export function directoryKey(label: string) {
+  return words(label).replace(/[\p{P}\p{S}\p{C}\s]+/gu, " ").trim();
+}
+export function literalTarget(label: string) {
+  return unsafeNumbers(label) || /[\p{C}\p{Zl}\p{Zp}]/u.test(label) ? undefined : words(label);
+}
+export function notationHelp(ar: boolean) {
+  return {kind:"blocked" as const, text:ar
+    ? "اكتب المبالغ بأرقام عادية مثل ١٢ أو 12. لم يُحفظ أي بند."
+    : "Use plain digits such as 12 or ١٢ for amounts. No items saved."};
+}
+
+// Admission, assignee and entity slots, and confirmation must agree on
+// which words denote a mode or a financial field.
+export function saleMode(token: string) {
+  if (/^(?:cash|كاش|نقدي|نقدا|نقد)$/u.test(token)) return "CASH";
+  if (/^(?:finance|financed|financing|instal{1,2}ments?|تمويل|تقسيط|اقساط)$/u.test(token)) return "FINANCED";
+}
+export function saleEvidence(input: string) {
+  const tokens = words(input).split(/[^\p{L}%٪]+/u).map(token =>
+    token.replace(/^و(?=\p{Script=Arabic})/u, "").replace(/^(?:[بفل]?ال|لل)/u, ""));
+  const cash = tokens.some(token => saleMode(token) === "CASH");
+  const financed = tokens.some(token => saleMode(token) === "FINANCED" ||
+    /^(?:approval|approved|deposit|down|payment|months?|percent|دفع[ةه]|موافق[ةه]|شهر|اشهر|بالمية|نسب[ةه]|[%٪])$/u.test(token));
+  const monetary = cash || financed || tokens.some(token =>
+    /^(?:price|jod|dinars?|ب?سعر|خصم|مبلغ|دينار|دنانير)$/u.test(token));
+  return {cash, financed, monetary};
+}
+
+// Admission and extraction must consume exactly the same leading verb.
+// Otherwise adding "open" can put a second deal's price back in scope.
+const salesOpeners = [
+  ["deal", /^(?:(?:(?:create|prepare|new|save|add|start|open) (?:a )?)?(?:(cash|financed) )?deal|sold|بيعنا|بعنا|(?:افتح |ابدأ |ابدا |جهز |اعمل |سجل |اضف |انشئ )?صفق[ةه])\s+(?=\S)/u],
+  ["quote", /^(?:(?:(?:create|prepare|new|save|add) (?:a )?)?(?:(cash|financed) )?quote|(?:جهز |اعمل |سجل |اضف |انشئ )?عرض سعر)\s+(?=\S)/u],
+] as const;
+export function salesInstruction(input: string) {
+  const command = words(input).replace(/^(?:please |لو سمحت |بدي |ممكن )/u, "");
+  for (const [intent, pattern] of salesOpeners) {
+    const match = pattern.exec(command);
+    if (match) return { intent, mode: match[1], body: command.slice(match[0].length) };
+  }
+  return null;
+}
+
 export function assistantIntent(message: string) {
+  if (unsafeNumbers(message)) return null;
   const text = words(message);
   if (!text || text.length > 1000 || unrelated.test(text) || /[?؟]/u.test(text)) return null;
   const listed = listedAction(text);
@@ -60,30 +127,25 @@ export function assistantIntent(message: string) {
     )
   )
     return "task";
-  if (
-    /^(?:(?:(?:create|prepare|new|save|add|start|open) (?:a )?)?(?:(?:cash|financed) )?deal|sold|بيعنا|بعنا|(?:افتح |ابدأ |ابدا |جهز |اعمل |سجل |اضف |انشئ )?صفق[ةه])\s+\S/u.test(
-      command,
-    )
-  )
-    return "deal";
-  if (
-    /^(?:(?:(?:create|prepare|new|save|add) (?:a )?)?(?:(?:cash|financed) )?quote|(?:جهز |اعمل |سجل |اضف |انشئ )?عرض سعر)\s+\S/u.test(
-      command,
-    )
-  )
-    return "quote";
-  return null;
+  return salesInstruction(text)?.intent ?? null;
 }
 export type AssistantIntent = NonNullable<ReturnType<typeof assistantIntent>>;
 /** Only the closed, bilingual expense grammar is eligible for remote extraction.
  * Unknown tokens anywhere, including an extra clause, stop before key access.
  * Local free-text fields never use this path. */
 const bill =
-  /^(?:(?:paid|spent|expense|record an expense|pending expense|unpaid expense|دفعت|دفعنا|صرفت|صرفنا|مصروف(?: معلق| غير مدفوع)?|سجل مصروف|اضف مصروف|فاتور[ةه]) )?(\d{1,9}(?:\.\d{1,3})?)(?: (?:jod|dinars?|دينار|دنانير|لير[ةه]))? (?:for |على |ل)?(?:fuel|petrol|gasoline|parking|(?:office |showroom )?rent|electricity|water|advertising|marketing|cleaning|transport|maintenance|repairs?|spare parts|insurance|registration|licensing|detailing|internet|phone bill|office supplies|salaries|fees|utilities|بنزين|ديزل|موقف|مواقف|اصطفاف|ايجار(?: المكتب| المعرض)?|كهرباء|كهربا|ماء|مي|اعلان|اعلانات|تسويق|تنظيف|مواصلات|نقل|صيان[ةه]|تصليح|قطع غيار|تامين|تسجيل|ترخيص|غسيل|انترنت|هاتف|قرطاسي[ةه]|رواتب|رسوم)(?: (?:today|yesterday|tomorrow|اليوم|امس|مبارح|اول امبارح|\d{4}-\d{2}-\d{2}))?(?:[،,]? (?:cash|card|cheque|bank transfer|نقدا|كاش|بطاق[ةه]|شيك|حوال[ةه]))?\.?$/u;
+  /^(?:(?:paid|spent|expense|record an expense|pending expense|unpaid expense|دفعت|دفعنا|صرفت|صرفنا|مصروف(?: معلق| غير مدفوع)?|سجل مصروف|اضف مصروف|فاتور[ةه]) )?(\d{1,9}(?:\.\d{1,3})?)(?: (jod|dinars?|دينار|دنانير|لير[ةه]))? (for |على |ل)?(fuel|petrol|gasoline|parking|(?:office |showroom )?rent|electricity|water|advertising|marketing|cleaning|transport|maintenance|repairs?|spare parts|insurance|registration|licensing|detailing|internet|phone bill|office supplies|salaries|fees|utilities|بنزين|ديزل|موقف|مواقف|اصطفاف|ايجار(?: المكتب| المعرض)?|كهرباء|كهربا|ماء|مي|اعلان|اعلانات|تسويق|تنظيف|مواصلات|نقل|صيان[ةه]|تصليح|قطع غيار|تامين|تسجيل|ترخيص|غسيل|انترنت|هاتف|قرطاسي[ةه]|رواتب|رسوم)(?: (?:today|yesterday|tomorrow|اليوم|امس|مبارح|اول امبارح|\d{4}-\d{2}-\d{2}))?(?:[،,]? (?:cash|card|cheque|bank transfer|نقدا|كاش|بطاق[ةه]|شيك|حوال[ةه]))?\.?$/u;
+
+// A currency or price preposition disambiguates "3 for salaries". Without
+// one, accept only non-countable bills in both list and single-item intake.
+export function permitsBareAmount(title: string): boolean {
+  return /^(?:fuel|petrol|gasoline|diesel|parking|transport|maintenance|cleaning|detailing|(?:office |showroom )?rent|electricity|internet|water|licensing|بنزين|ديزل|اصطفاف|نقل|مواصلات|صيان[ةه]|تنظيف|غسيل|ايجار(?: المكتب| المعرض)?|كهرباء|كهربا|انترنت|ماء|مي|ترخيص)$/u.test(title);
+}
 export function billAmount(message: string): number | null {
   if (message.length > 200 || /[\p{C}]/u.test(message)) return null;
   const match = bill.exec(words(message));
-  return match && Number(match[1]) > 0 && assistantIntent(message) === "expense" ? Number(match[1]) : null;
+  if (!match || (!match[2] && !match[3] && !permitsBareAmount(match[4]))) return null;
+  return Number(match[1]) > 0 && assistantIntent(message) === "expense" ? Number(match[1]) : null;
 }
 export function permitsPaidExtraction(message: string): boolean {
   return billAmount(message) !== null;

@@ -5,16 +5,16 @@ import { internal } from "../../_generated/api";
 import { getOrgCurrency } from "../../accounting/workflowHooks";
 import { requireOwnedRow, requireTenantAuth } from "../../utils/tenancy";
 import { ANTHROPIC_DRAFT_MODEL } from "./anthropicAdapter";
-import { clauses } from "./dealerBatchInput";
+import { hasPaymentInstruction, inspectBatch } from "./dealerBatchInput";
 import { batchPlan, BATCH_MODEL, presentBatch } from "./dealerBatch";
-import { localFields } from "./dealerLocal";
+import { localFields, SALE_MODEL, saleHelp } from "./dealerLocal";
 import { authorizeQuestion, eligible, periodFollowUp, QUESTION_MODEL, questionCommand } from "./dealerLanguage";
 import { readSealedProviderKey } from "./keyStore";
 import { readRecords } from "./dealerReads";
 import { isAiDraftEnabledForOrg } from "./settings";
 import { dealershipToday, requestExpenseProposalForStaff, EXPENSE_PROPOSAL_EXPIRY_MS } from "./expenseProposalRequest";
 import { loadExpenseJobData, type ExpenseJob } from "./expenseProposalJob";
-import { activeEmployee, assistantIntent, currencyMatches, permitsPaidExtraction, words, type AssistantIntent } from "./assistantScope";
+import { activeEmployee, assistantIntent, currencyMatches, notationHelp, permitsPaidExtraction, unsafeNumbers, words, type AssistantIntent } from "./assistantScope";
 import { capabilities } from "./dealerFields";
 import { prepare } from "./dealerReview";
 
@@ -42,6 +42,42 @@ export function blocked(ar: boolean): Reply {
       : "I can help with AutoFlow operations available to you. Type “help” for examples.",
   };
 }
+// An amount-only note doesn't authorize a payment method, vehicle link or
+// pending expense. Quote the original words instead of interpreting an
+// uncertain number. These responses never create a confirmable proposal.
+function dictationFeedback(input: string, ar: boolean) {
+  if (/[\p{C}<>]/u.test(input)) return null;
+  const clean = words(input);
+  if (/^[سص]فق[ةه] جديد[ةه] لل(?:عميل|زبون) /u.test(clean) &&
+      /تمويل/u.test(clean) && /(?:دفعول|^سفق[ةه] )/u.test(clean)) {
+    return {
+      intent: "deal" as const,
+      text: ar
+        ? "هل تقصد فتح صفقة تمويل؟ راجع اسم العميل والسيارة ومبلغ الدفعة الأولى. اكتب «دفعة أولى» ثم المبلغ بالأرقام. لم تُفتح أي صفقة."
+        : "Did you mean a new financed deal? Check the customer and vehicle, then write “down payment” and the amount in digits. No deal opened.",
+    };
+  }
+  const expense = /(?:شاي|قهو[ةه]|تصليح|تصلح سيار|بنزين|تنظيف|\b(?:coffee|tea|repairs?|fuel|cleaning)\b)/u;
+  if (!expense.test(clean) || hasPaymentInstruction(input)) return null;
+  // A recognizer can miss the first currency altogether. A second explicit
+  // amount and two expense descriptions still warrant a correction prompt.
+  // Never infer digits or turn quoted text into an actionable list.
+  const lines = input.trim().replace(/\s+/gu, " ").split(/(?:[,،;؛] ?| )(?:and |و ?)?(?=[\p{L}\p{M}\p{N}]+ (?:دنانير|دينار|dinars?|jod) )/iu);
+  const hasAmount = /^[\p{L}\d]+ (?:دينار|دنانير|dinars?|jod)(?: |[,،])/u.test(clean);
+  const list = lines.length >= 2 && lines.length <= 10 && lines.every(line =>
+    line.length <= 140 && expense.test(words(line)));
+  if (!hasAmount && (!list || assistantIntent(input) ||
+      /^(?:paid|spent|receipt|received|collect|دفعت|صرفت|قبض|استلمت|سجل|اضف) /u.test(clean))) return null;
+  const details = list ? lines.map((line, i) => (i + 1) + ". «" + line.trim() + "»").join("\n") + "\n" : "";
+  const uncertain = hasAmount ? "" : (ar ? "المبلغ الأول غير واضح. اكتبه بالأرقام. " : "The first amount is unclear. Enter it in digits. ");
+  return {
+    intent: "expense" as const,
+    text: details + uncertain + (ar
+      ? "راجع المبلغ لكل بند وحدّد طريقة الدفع أو اذكر أنه معلّق. لربط التصليح بسيارة محدّدة استخدم نموذج المصروف التفصيلي. لم يُحفظ أي بند."
+      : "Check each amount and mark each item as paid with a method or pending. Use the detailed expense form to link a repair to a vehicle. No items saved."),
+  };
+}
+
 export async function privateRow(ctx: MutationCtx, row: Doc<"aiAssistantProposals">) {
   const orgId = row.orgId;
   const { user, membership, role } = await requireTenantAuth(ctx, orgId);
@@ -120,6 +156,7 @@ export async function replayReview(
   if (turn.state === "done") return {kind:"done", text:receipts[intent][ar ? 1 : 0]};
   if (turn.state !== "review" && turn.state !== "clarify") return blocked(ar);
   const plan = await prepare(ctx, current);
+  if (plan.kind === "blocked") return plan;
   if (plan.kind !== turn.state || (plan.kind === "review" ? plan.snapshot : plan.field) !== turn.snapshot)
     return blocked(ar);
   return { kind:plan.kind, proposalId:current._id, text:plan.text };
@@ -130,6 +167,7 @@ export async function beginReview(ctx: MutationCtx, args: {
 }): Promise<Start | Reply> {
   const { orgId, message, ar } = args;
   if (message.length > 1000) return blocked(ar);
+  if (unsafeNumbers(message)) return notationHelp(ar);
   if (args.requestId !== undefined) {
     if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(args.requestId)) return blocked(ar);
     const {user} = await requireTenantAuth(ctx, orgId);
@@ -152,7 +190,12 @@ export async function beginReview(ctx: MutationCtx, args: {
       }
       if (current.status !== "ready") return blocked(ar);
       if (current.model === BATCH_MODEL) {
-        if ((!bound.replayOf && clauses(message)?.join(";") !== current.message) || turn.state === "cancelled") return blocked(ar);
+        // A legacy reference stores the wording of the retry, which can
+        // differ from the original list. Check it before reusing that list.
+        const incoming = inspectBatch(message, ar);
+        if (!incoming || turn.state === "cancelled") return blocked(ar);
+        if (!bound.replayOf && incoming.parts.join(";") !== current.message) return blocked(ar);
+        if (incoming.problem && (bound.replayOf || turn.state !== "done")) return incoming.problem;
         const result = await batchPlan(ctx, orgId, current.message, ar, current);
         return result && "kind" in result ? result : blocked(ar);
       }
@@ -172,6 +215,12 @@ export async function beginReview(ctx: MutationCtx, args: {
     });
     await ctx.scheduler.runAt(original.requestedAt + reviewWindow, internal.dealerAssistant.clearReview, {proposalId});
   };
+  const feedback = dictationFeedback(message, ar);
+  if (feedback) {
+    const { membership, role, user } = await requireTenantAuth(ctx, orgId, capabilities[feedback.intent].permissions);
+    if (!activeEmployee(membership, role, user) || !(await isAiDraftEnabledForOrg(ctx, orgId))) return blocked(ar);
+    return { kind:"blocked", text:feedback.text };
+  }
   const question = eligible(message).length > 0;
   const batch = question ? null : await batchPlan(ctx, orgId, message, ar, undefined, undefined, remember);
   if (batch) {
@@ -265,10 +314,10 @@ export async function beginReview(ctx: MutationCtx, args: {
         model: "local",
         completedAt: Date.now(),
       });
-      return blocked(ar);
+      return intent === "quote" || intent === "deal" ? saleHelp(ar) : blocked(ar);
     }
     await ctx.db.patch(proposalId, {
-      model: "local",
+      model: intent === "quote" || intent === "deal" ? SALE_MODEL : "local",
       completedAt: Date.now(),
       conversation: {
         state: "reading",

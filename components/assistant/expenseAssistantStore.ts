@@ -4,9 +4,9 @@ import { useSyncExternalStore } from "react";
 
 /**
  * Open state of the expense assistant panel (SCRUM-1039). Same shape as the
- * feedback panel's store: there is no floating trigger (SCRUM-612), so the panel
- * is opened from the top bar on desktop or the menu drawer on phones, and the
- * panel itself is mounted once in the dashboard layout.
+ * feedback panel's store. The desktop launcher and narrow-screen menu row
+ * share one panel mounted in the dashboard layout. Keep the launcher off
+ * narrow screens so it cannot cover wizard controls (SCRUM-612).
  *
  * `returnFocusTo` is where focus goes when the panel closes: the element that
  * opened it, or, from the phone drawer (which is gone by then), the menu button.

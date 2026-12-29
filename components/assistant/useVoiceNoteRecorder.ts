@@ -15,6 +15,8 @@ export interface RecordedVoiceNote {
 }
 
 interface VoiceNoteRecorderOptions {
+  /** Only the on-device decoder can consume uncompressed microphone audio. */
+  localOnly?: boolean;
   onRecorded: (note: RecordedVoiceNote) => void;
   onError: (error: VoiceRecorderError) => void;
 }
@@ -49,20 +51,36 @@ function stopTracks(stream: MediaStream | null) {
   stream?.getTracks().forEach((track) => track.stop());
 }
 
+const localPcm = "audio/webm;codecs=pcm";
+
+function createRecorder(stream: MediaStream, pcm: boolean) {
+  if (pcm) {
+    try {
+      return { recorder: new MediaRecorder(stream, { mimeType: localPcm }), chosen: localPcm };
+    } catch {
+      // Support is a hint. Some encoders still refuse the granted stream.
+    }
+  }
+  const chosen = pickVoiceMimeType(type => MediaRecorder.isTypeSupported(type));
+  const options: MediaRecorderOptions = { audioBitsPerSecond: VOICE_AUDIO_BITS_PER_SECOND };
+  if (chosen) options.mimeType = chosen;
+  return { recorder: new MediaRecorder(stream, options), chosen };
+}
+
 /**
  * Recording mechanics for one voice note at a time (SCRUM-1039). Text, layout
  * and what happens to the note live in the assistant panel.
  *
  * - The microphone is requested only by `start`, which the panel calls from a click.
- * - The type is the first of `PREFERRED_VOICE_MIME_TYPES` the browser supports,
- *   at 32 kbps; the recording stops by itself at 60 s.
+ * - Local dictation prefers PCM to preserve quiet consonants in amounts.
+ *   The service and fallback use a supported 32 kbps format. Both stop at 60 s.
  * - Every track is stopped (MediaStreamTrack.stop) when recording stops, fails,
  *   is cancelled or the component unmounts, so the browser can release the
  *   microphone and turn its indicator off.
  * - A generation counter makes a cancelled recording inert: a microphone granted
  *   after `cancel` is released at once, and a late `stop` event hands nothing on.
  */
-export function useVoiceNoteRecorder({ onRecorded, onError }: VoiceNoteRecorderOptions): VoiceNoteRecorder {
+export function useVoiceNoteRecorder({ onRecorded, onError, localOnly = false }: VoiceNoteRecorderOptions): VoiceNoteRecorder {
   const [state, setState] = useState<VoiceRecorderState>("idle");
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
@@ -111,8 +129,14 @@ export function useVoiceNoteRecorder({ onRecorded, onError }: VoiceNoteRecorderO
     setState("starting");
 
     let granted: MediaStream;
+    let pcm: boolean;
     try {
-      granted = await navigator.mediaDevices.getUserMedia({ audio: true });
+      pcm = localOnly && MediaRecorder.isTypeSupported?.(localPcm) === true;
+      granted = await navigator.mediaDevices.getUserMedia({
+        audio: pcm ? {
+          channelCount: 1, sampleRate: 48_000, autoGainControl: false, echoCancellation: false, noiseSuppression: false,
+        } : true,
+      });
     } catch (error: unknown) {
       if (generation.current !== mine) return;
       busy.current = false;
@@ -128,11 +152,7 @@ export function useVoiceNoteRecorder({ onRecorded, onError }: VoiceNoteRecorderO
     stream.current = granted;
 
     try {
-      const chosen = pickVoiceMimeType((type) => MediaRecorder.isTypeSupported(type));
-      const options: MediaRecorderOptions = chosen
-        ? { mimeType: chosen, audioBitsPerSecond: VOICE_AUDIO_BITS_PER_SECOND }
-        : { audioBitsPerSecond: VOICE_AUDIO_BITS_PER_SECOND };
-      const next = new MediaRecorder(granted, options);
+      const { recorder: next, chosen } = createRecorder(granted, pcm);
       const chunks: Blob[] = [];
       next.ondataavailable = (event: BlobEvent) => {
         if (event.data && event.data.size > 0) chunks.push(event.data);
@@ -172,7 +192,7 @@ export function useVoiceNoteRecorder({ onRecorded, onError }: VoiceNoteRecorderO
       cancel();
       handlers.current.onError("unavailable");
     }
-  }, [cancel, clearTimers, stop]);
+  }, [cancel, clearTimers, localOnly, stop]);
 
   // Leaving the page (or the panel unmounting) while recording releases the microphone.
   useLayoutEffect(() => cancel, [cancel]);

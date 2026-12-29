@@ -2,11 +2,12 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import assets from "../lib/assistantSpeechAssets.json" with { type: "json" };
 
 const runtime = "https://unpkg.com/@huggingface/transformers@3.8.1";
-const model = "https://huggingface.co/Xenova/whisper-small/resolve/2d67713f236afa48a18992566e7647f6ca848e13";
-function modelFile(sha256, path) {
-  return { sha256, name: "whisper-small/" + path, url: model + "/" + path };
+const model = "https://huggingface.co/onnx-community/whisper-large-v3-turbo/resolve/20ccdf3fb3c2a33b7f66a4da0ce50b4b1c2db0c0";
+function modelFile({ name: path, sha256 }) {
+  return { sha256, name: assets.model + "/" + path, url: model + "/" + path };
 }
 
 export const speechFiles = [
@@ -20,11 +21,7 @@ export const speechFiles = [
     name: "ort-wasm-simd-threaded.jsep.mjs",
     url: runtime + "/dist/ort-wasm-simd-threaded.jsep.mjs",
   },
-  {
-    sha256: "c46655e8a94afc45338d4cb2b840475f88e5012d524509916e505079c00bfa39",
-    name: "ort-wasm-simd-threaded.jsep.wasm",
-    url: runtime + "/dist/ort-wasm-simd-threaded.jsep.wasm",
-  },
+  ...assets.runtime.map(({ name, sha256 }) => ({ name, sha256, url: runtime + "/dist/" + name })),
   {
     sha256: "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     name: "transformers-LICENSE.txt",
@@ -40,13 +37,7 @@ export const speechFiles = [
     name: "onnxruntime-LICENSE.txt",
     url: "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.22.0/LICENSE",
   },
-  modelFile("5a6429d21d7a3379dd0861b74510f9f7076f32b563bffc9fcb072482d55ab3be", "config.json"),
-  modelFile("0b7407a4e53a677f826e03c75d409e6f830663932bf43dda3b08c5efa2223279", "generation_config.json"),
-  modelFile("a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d", "preprocessor_config.json"),
-  modelFile("2a4c4281cf9f51ac6ccc406fdc711a087afe6530f671fa7b80953edc498275ce", "tokenizer_config.json"),
-  modelFile("27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566", "tokenizer.json"),
-  modelFile("fcfc6100dc7339e7507e10f8b274350be7c4f8d8b575f0293f94cc0e156d6d24", "onnx/decoder_model_merged_quantized.onnx"),
-  modelFile("969f5ac12974340386bf7a02ea6626003e5e2dee396ffc6ab0eec282bf55ba06", "onnx/encoder_model_quantized.onnx"),
+  ...assets.files.map(modelFile),
 ];
 
 function matches(bytes, digest) {
@@ -70,7 +61,9 @@ function retryAfterMs(value) {
 
 async function download(url, digest) {
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(90_000) });
+    // Allow the two large weights to finish on slower build connections.
+    const timeoutMs = url.endsWith(".onnx") ? 300_000 : 90_000;
+    const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) {
       const { status } = response;
       return {

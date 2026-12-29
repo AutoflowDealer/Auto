@@ -1,15 +1,18 @@
 "use client";
 
-import { Sparkles } from "lucide-react";
+import { MessageCircleMore, Sparkles, X } from "lucide-react";
+import { useEffect } from "react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
-import { barButton, drawerRow } from "@/components/layout/shellStyles";
+import { pageColours, mainButton } from "@/components/page-kit/styles";
+import { drawerRow } from "@/components/layout/shellStyles";
 import { cn } from "@/lib/utils";
-import { openExpenseAssistant } from "./expenseAssistantStore";
+import { closeExpenseAssistant, openExpenseAssistant, useExpenseAssistantState } from "./expenseAssistantStore";
 import { useExpenseAssistantAvailable } from "./useExpenseAssistantAvailable";
+import { prepareSpeech } from "./speechPreparation";
 
 interface ExpenseAssistantButtonProps {
-  /** "bar": icon button in the desktop top bar. "drawer": text row in the phone menu drawer. */
+  /** "bar": floating launcher owned by the desktop top bar. "drawer": text row in the phone menu drawer. */
   variant: "bar" | "drawer";
   /** The member's permissions, as the top bar already reads them. */
   permissions: readonly string[];
@@ -24,6 +27,10 @@ export function ExpenseAssistantButton({ variant, onOpen, returnFocusTo }: Expen
   const { t } = useLanguage();
   const { activeOrgId } = useOrg();
   const available = useExpenseAssistantAvailable(activeOrgId);
+  const { open: expanded } = useExpenseAssistantState();
+  useEffect(() => {
+    if (variant === "bar" && activeOrgId && available) return prepareSpeech();
+  }, [activeOrgId, available, variant]);
   if (!available) return null;
 
   const label = t("ExpenseAssistantOpen");
@@ -49,13 +56,15 @@ export function ExpenseAssistantButton({ variant, onOpen, returnFocusTo }: Expen
   return (
     <button
       type="button"
-      onClick={(event) => open(event.currentTarget)}
+      onClick={(event) => expanded ? closeExpenseAssistant() : open(event.currentTarget)}
       aria-haspopup="dialog"
-      aria-label={label}
-      title={label}
-      className={cn(barButton, "hidden md:inline-grid")}
+      data-autoflow-chat=""
+      aria-expanded={expanded}
+      aria-label={expanded ? `${t("WorkClose")} · ${label}` : label}
+      title={expanded ? t("WorkClose") : label}
+      className={cn(pageColours, mainButton, "fixed bottom-5 end-5 hidden size-14 p-0 shadow-lg md:inline-flex print:hidden")}
     >
-      <Sparkles className="size-[21px]" aria-hidden="true" />
+      {expanded ? <X className="size-7 text-white" aria-hidden /> : <MessageCircleMore className="size-7 text-white" aria-hidden />}
     </button>
   );
 }

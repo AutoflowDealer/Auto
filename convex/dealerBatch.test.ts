@@ -17,7 +17,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 const permissions = ["create:expenses", "view:expenses", "manage:finance", "view:finance", "view:sales"];
-const triple = "مصروف معلق ٣٥ بنزين، مصروف معلق ٢٠ صيانة و ١٠ تنظيف";
+const triple = "مصروف معلق ٣٥ بنزين، مصروف معلق ٢٠ صيانة ومصروف معلق ١٠ تنظيف";
 async function setup() {
   const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
   registerRateLimiter(t);
@@ -32,8 +32,10 @@ async function setup() {
   const net = stubNetwork(() => { throw Error("Unexpected remote call"); });
   const employee = t.withIdentity({ subject: d.subject });
   const send = (message: string) => employee.action(api.dealerAssistant.send, { orgId, message, ar: true });
-  async function review(message: string) {
-    const reply = await send(message);
+  const requestId = crypto.randomUUID();
+  const resend = (message: string) => employee.action(api.dealerAssistant.send, { orgId, ar:true, message, requestId });
+  async function review(message: string, request = send) {
+    const reply = await request(message);
     if (reply.kind !== "review") throw Error(reply.text);
     const confirm = (command = "اعتمد الكل") => employee.mutation(api.dealerAssistant.confirm, { orgId, proposalId: reply.proposalId, command });
     return { reply, confirm };
@@ -43,8 +45,168 @@ async function setup() {
     orgId, customerId: d.customerId, amount: 100, dueDate: Date.now(), title: "Installment 7",
     sourceType: "INTERNAL_INSTALLMENT", creditSystemKey: "MISCELLANEOUS_INCOME", idempotencyKey: crypto.randomUUID(),
   });
-  return { t, roleId, send, review, expenses, net, debt, d };
+  return { t, roleId, send, resend, review, expenses, net, debt, d };
 }
+
+test("quantities cannot become money or replay a monetary review or receipt", async () => {
+  const { t, review, resend, send, expenses, net } = await setup();
+  const mixed = await send("paid five fuel cash then paid three salaries cash");
+  expect(mixed.kind).toBe("blocked");
+  expect(mixed.text).toContain("المبلغ مع العملة");
+  expect(mixed.text).toContain("راجع البند 2");
+  const amount = "paid three jod salaries cash";
+  const quantity = "paid three salaries cash";
+  for (const message of [
+    quantity, "دفعت ثلاثة رواتب كاش", "paid one phone bill cash", "paid 3 salaries cash", "paid two repairs cash",
+    "paid five fuel cash then paid 3 spare parts cash", "paid five fuel cash then pending expense three fees",
+    "دفعت ٥ بنزين كاش ثم مصروف معلق ٣ إعلانات", "pending expense three salaries", "مصروف معلق ٣ رواتب",
+  ]) expect((await send(message)).kind, message).toBe("blocked");
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  const { confirm } = await review(amount, resend);
+  expect((await send(quantity)).kind).toBe("blocked");
+  expect((await resend(quantity)).kind).toBe("blocked");
+  expect(await expenses()).toHaveLength(0);
+  const receipt = await confirm("confirm all");
+  expect(receipt.kind).toBe("done");
+  expect((await send(quantity)).kind).toBe("blocked");
+  expect((await resend(quantity)).kind).toBe("blocked");
+  expect(await send("دفعت ثلاثة دنانير رواتب كاش")).toEqual(receipt);
+  expect(await send("paid 3 for salaries cash")).toEqual(receipt);
+  expect(await expenses()).toHaveLength(1);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
+test("marked fractions cannot alias an integer list even in a bound retry", async () => {
+  const { t, review, resend, expenses, send, net } = await setup();
+  const amount = "دفعت عشر دنانير تنظيف كاش";
+  const fraction = "دفعت عُشْر دنانير تنظيف كاش";
+  vi.setSystemTime(new Date("2026-12-27T20:59:00Z"));
+  for (const message of [fraction, "دفعت خُمُس دنانير بنزين كاش", "paid five fuel cash then مصروف معلق سُبع دنانير تنظيف", "دفعت تُسْع دنانير صيانة كاش"])
+    expect((await send(message)).kind, message).toBe("blocked");
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  const { confirm } = await review(amount, resend);
+  expect((await resend(fraction)).kind).toBe("blocked");
+  expect((await send(fraction)).kind).toBe("blocked");
+  const receipt = await confirm("confirm all");
+  expect(receipt.kind).toBe("done");
+  vi.setSystemTime(new Date("2026-12-27T21:02:00Z"));
+  expect((await send(fraction)).kind).toBe("blocked");
+  expect((await resend(fraction)).kind).toBe("blocked");
+  expect(await resend(amount)).toEqual(receipt);
+  expect(await expenses()).toHaveLength(1);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
+test("a stale confirmation never treats a different message as approval or cancels a receipt", async () => {
+  const { review, expenses, send, net } = await setup();
+  vi.setSystemTime(new Date("2026-12-27T20:59:00Z"));
+  const { confirm } = await review("paid twenty cleaning cash");
+  const receipt = await confirm();
+  expect(receipt.kind).toBe("done");
+  for (const when of ["20:59", "21:02"]) {
+    vi.setSystemTime(new Date("2026-12-27T" + when + ":00Z"));
+    for (const command of ["دفعت عُشْرَيْن تنظيف كاش", "دفعت عُشْرَهُ تنظيف كاش", "paid five fuel cash", "cancel"]) {
+      const result = await confirm(command);
+      expect(result.kind, command).toBe("blocked");
+      expect(result.text).toContain("القائمة الأصلية");
+      expect(result.text).not.toContain("JOD");
+    }
+    expect(await confirm("confirm all")).toEqual(receipt);
+    expect(await send("paid 20 cleaning cash")).toEqual(receipt);
+  }
+  expect(await expenses()).toHaveLength(1);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
+test("Arabic possessive fractions cannot reuse reviews or receipts across midnight", async () => {
+  const { review, send, expenses, net } = await setup();
+  vi.setSystemTime(new Date("2026-12-27T20:59:00Z"));
+  const { confirm } = await review("دفعت ١٠ على تنظيف كاش");
+  const fraction = "دفعت عُشْرَهُ على تنظيف كاش";
+  expect((await send(fraction)).kind).toBe("blocked");
+  expect(await expenses()).toHaveLength(0);
+  expect((await confirm()).kind).toBe("done");
+  vi.setSystemTime(new Date("2026-12-27T21:02:00Z"));
+  for (const message of [
+    fraction, "دفعت عشره على تنظيف كاش", "دفعت خُمُسه بنزين كاش",
+    "دفعت خمسة بنزين كاش ثم مصروف معلق سُبْعَهُ تنظيف", "paid 5 fuel cash then دفعت تسعه تنظيف كاش",
+  ]) expect((await send(message)).kind, message).toBe("blocked");
+  expect(await expenses()).toHaveLength(1);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
+test("Arabic dual fractions never replay an integer receipt", async () => {
+  const { review, send, expenses, net } = await setup();
+  const { confirm } = await review("دفعت ٢٠ على تنظيف كاش");
+  expect((await confirm()).kind).toBe("done");
+  for (const message of [
+    "دفعت عُشْرَيْن على تنظيف كاش", "دفعت عشرين على تنظيف كاش",
+    "دفعت خُمُسَيْن بنزين كاش", "paid 5 fuel cash then مصروف معلق خمسين تنظيف",
+    "مصروف معلق سُبْعَيْن تنظيف ثم دفعت ٥ بنزين كاش",
+  ]) expect((await send(message)).kind, message).toBe("blocked");
+  expect(await expenses()).toHaveLength(1);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
+test("spoken expenses share a numeric review, explicit confirmation and one receipt", async () => {
+  const { review, send, expenses, net } = await setup();
+  const spoken = "دفعت خمسة بنزين كاش ثم دفعت عشر دنانير تنظيف كاش ثم مصروف معلق ٢٠ صيانة";
+  const { reply, confirm } = await review(spoken);
+  for (const amount of [5, 10, 20]) expect(reply.text).toContain(" · " + amount + " JOD");
+  const numeric = "دفعت ٥ بنزين كاش ثم دفعت ١٠ تنظيف كاش ثم مصروف معلق ٢٠ صيانة";
+  expect(await send(numeric)).toEqual(reply);
+  expect((await confirm("confirm")).kind).toBe("review");
+  expect(await expenses()).toHaveLength(0);
+  const receipt = await confirm();
+  expect(receipt.kind).toBe("done");
+  expect(await confirm()).toEqual(receipt);
+  expect(await send("paid five fuel cash then paid ten cleaning cash then pending expense twenty maintenance")).toEqual(receipt);
+  expect(await send(numeric)).toEqual(receipt);
+  expect((await expenses()).map(e => e.amount).sort((a,b) => a-b)).toEqual([5,10,20]);
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("spoken expense review preserves request binding, cancellation and permission rechecks", async () => {
+  const { review, t, roleId, d, expenses, net } = await setup();
+  const employee = t.withIdentity({ subject: d.subject });
+  const args = { orgId:d.orgId, ar:false, requestId:crypto.randomUUID(), message:"paid ten cleaning cash" };
+  const reply = await employee.action(api.dealerAssistant.send, args);
+  if (reply.kind !== "review") throw Error(reply.text);
+  expect(await employee.action(api.dealerAssistant.send, args)).toEqual(reply);
+  const numeric = { ...args, message: "paid 10 cleaning cash" };
+  expect((await employee.action(api.dealerAssistant.send, numeric)).kind).toBe("blocked");
+  expect(await employee.action(api.dealerAssistant.send, { ...numeric, requestId:crypto.randomUUID() })).toEqual(reply);
+  const cancel = { orgId:d.orgId, proposalId:reply.proposalId, command:"cancel" };
+  expect((await employee.mutation(api.dealerAssistant.confirm, cancel)).kind).toBe("cancelled");
+  const { confirm } = await review("paid five fuel cash and paid ten cleaning cash");
+  await t.run(ctx => ctx.db.patch(roleId, { permissions:["view:expenses"] }));
+  await expect(confirm()).rejects.toThrow();
+  expect(await expenses()).toHaveLength(0);
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("a fraction, mixed denomination, ambiguous name or unsupported clause blocks the whole spoken list", async () => {
+  const { send, t, expenses, net } = await setup();
+  for (const clause of [
+    "دفعت عُشر دينار تنظيف كاش", "دفعت خُمس دينار تنظيف كاش", "دفعت سُبع دينار تنظيف كاش",
+    "دفعت تُسع دينار تنظيف كاش", "دفعت عشر تنظيف كاش", "paid twenty five cleaning cash",
+    "paid ten and a half cleaning cash", "paid five 6 cleaning cash", "paid five USD cleaning cash",
+    "paid zero cleaning cash", "paid ten cleaning", "paid five cleaning card Alpha and five fuel",
+    "paid 5 cleaning card Alpha and five fuel", "receive ten for Installment 7 cash", "write a poem", "5 fuel",
+  ]) expect((await send("paid nine rent cash then " + clause)).kind, clause).toBe("blocked");
+  expect(await expenses()).toHaveLength(0);
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("ambiguous Arabic amounts need the plural currency, with no duplicate bill across spellings", async () => {
+  const { review, send, expenses, net } = await setup();
+  const { reply } = await review("دفعت خمس دنانير بنزين كاش ثم دفعت سبع دنانير تنظيف كاش ثم دفعت تسع دنانير صيانة كاش");
+  expect(await send("دفعت ٥ بنزين كاش ثم دفعت ٧ تنظيف كاش ثم دفعت ٩ صيانة كاش")).toEqual(reply);
+  expect((await send("paid five fuel cash then paid 5 petrol cash")).kind).toBe("blocked");
+  expect(await expenses()).toHaveLength(0);
+  expect(net.anthropic).toHaveLength(0);
+});
 
 test("three reviewed items, one explicit confirmation, exact retry and repeat submission", async () => {
   const { review, send, expenses, net } = await setup();
@@ -59,6 +221,24 @@ test("three reviewed items, one explicit confirmation, exact retry and repeat su
   expect((await expenses()).map(e => e.amount).sort((a,b) => a-b)).toEqual([10,20,35]);
   expect(net.anthropic).toHaveLength(0);
 });
+test("a spoken expense and a numeric cash receipt share one exact review and one result", async () => {
+  const { review, send, expenses, debt, t, net } = await setup();
+  const id = await debt();
+  const numeric = "paid 5 fuel cash then receive 25 for Installment 7 cash";
+  const { reply, confirm } = await review("paid five fuel cash then receive 25 for Installment 7 cash");
+  expect(reply.text).toContain("Installment 7");
+  expect(await send(numeric)).toEqual(reply);
+  expect(await expenses()).toHaveLength(0);
+  expect((await t.run(ctx => ctx.db.get(id)))?.outstandingAmount).toBe(100);
+  const receipt = await confirm();
+  expect(receipt.kind).toBe("done");
+  expect(await send(numeric)).toEqual(receipt);
+  expect(await confirm()).toEqual(receipt);
+  expect(await expenses()).toMatchObject([{ amount:5, status:"PAID" }]);
+  expect((await t.run(ctx => ctx.db.get(id)))?.outstandingAmount).toBe(75);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
 test("mixed cash movement posts one payment and one paid expense", async () => {
   const { review, expenses, debt, t, net } = await setup();
   const id = await debt();
@@ -121,14 +301,18 @@ test("a real numbered deal can be read beside an expense without selling it", as
   await open.confirm("confirm");
   const deal = await t.run(ctx => ctx.db.query("financeApplications").first());
   if (!deal?.dealNumber) throw Error("No deal number");
-  const { reply, confirm } = await review("معلومات بخصوص صفقة " + deal.dealNumber + " ثم مصروف معلق ٢٥ صيانة");
+  const query = "معلومات بخصوص صفقة " + deal.dealNumber;
+  const { reply, confirm } = await review(query + " ثم مصروف معلق ٢٥ صيانة");
+  const spoken = await review(query + " ثم مصروف معلق ٢٥ صيانة ثم دفعت خمسة بنزين كاش");
+  expect(spoken.reply.text).toContain("Cust Omer");
+  expect((await spoken.confirm("cancel")).kind).toBe("cancelled");
   expect(reply.text).toContain("Cust Omer");
   expect(reply.text).toContain("PENDING_DOCS");
   expect((await confirm()).kind).toBe("done");
   expect(await expenses()).toHaveLength(1);
   expect(await t.run(ctx => ctx.db.query("sales").take(1))).toHaveLength(0);
   expect(net.anthropic).toHaveLength(0);
-});
+}, 30000);
 
 test("repeating the original or equivalent wording returns the stored original receipt", async () => {
   const { send, review, expenses } = await setup();
