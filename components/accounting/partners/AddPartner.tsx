@@ -14,7 +14,7 @@ import type { Said } from "../page/said";
 import { useOwnCurrency } from "../page/useOwnCurrency";
 import { useTypedAmount, type TypedAmount } from "../page/useTypedAmount";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
-import { begin, edited, lostAnother, NOTHING_KEPT, repeatsLost, stillTrue, toldNow, type Kept, type Told } from "./lateAnswer";
+import { begin, edited, lostAnother, NOTHING_KEPT, repeatsLost, stillTrue, toldNow, type Kept, type LostKeys, type Told } from "./lateAnswer";
 import { NO_WAY, PlaceFields, placeOf, Review, usePartnerBanks, type Way } from "./PlaceFields";
 import { useSending } from "./useSending";
 
@@ -35,13 +35,14 @@ type Props = Readonly<{
   draft: NewPartner;
   onDraft: (next: (before: NewPartner) => NewPartner) => void;
   command: CommandIdentity;
+  lostKeys: LostKeys;
   onClose: () => void;
 }>;
 
 /** Reads the currency while this window is open only. */
 export const AddPartner = (props: Props) => <AddPartnerIn {...props} own={useOwnCurrency(props.orgId)} />;
 
-function AddPartnerIn({ orgId, said, draft, onDraft, command, onClose, own }: Props & Readonly<{ own: Read<string> }>) {
+function AddPartnerIn({ orgId, said, draft, onDraft, command, lostKeys, onClose, own }: Props & Readonly<{ own: Read<string> }>) {
   const { t } = said;
   const addPartner = useMutation(api.partnerEquity.add);
   const [tried, setTried] = useState(false);
@@ -80,7 +81,7 @@ function AddPartnerIn({ orgId, said, draft, onDraft, command, onClose, own }: Pr
       return false;
     }
     const idempotencyKey = command.for(intent);
-    const answered = begin({ command, intent, key: idempotencyKey, told: reviewed, draft, onDraft }, NO_PARTNER);
+    const answered = begin({ command, lostKeys, intent, key: idempotencyKey, told: reviewed, onDraft }, NO_PARTNER);
     if (!answered) {
       setReviewed(null);
       return false;

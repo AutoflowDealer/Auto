@@ -11,7 +11,7 @@ import { Refusal } from "../page/DateField";
 import { minorMoney, type Minor } from "../page/minorMoney";
 import type { Said } from "../page/said";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
-import { begin, edited, lostAnother, NOTHING_KEPT, repeatsLost, stillTrue, toldNow, type Kept, type Told } from "./lateAnswer";
+import { begin, edited, lostAnother, NOTHING_KEPT, repeatsLost, stillTrue, toldNow, type Kept, type LostKeys, type Told } from "./lateAnswer";
 import type { MoneyKind } from "./PartnerRows";
 import { shareOf, type Partner, type PartnerPages } from "./partnersView";
 import { NO_WAY, PlaceFields, placeOf, Review, usePartnerBanks, type Way } from "./PlaceFields";
@@ -32,7 +32,7 @@ function shareNow(pages: PartnerPages, id: Partner["_id"]): Minor | "PartnersCan
   return (partner && shareOf(partner)) ?? "PartnersGone";
 }
 
-export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, command, onClose }: Readonly<{
+export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, command, lostKeys, onClose }: Readonly<{
   orgId: Id<"organizations">;
   said: Said;
   pages: PartnerPages;
@@ -42,6 +42,7 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
   draft: MoneyDraft;
   onDraft: (next: (now: MoneyDraft) => MoneyDraft) => void;
   command: CommandIdentity;
+  lostKeys: LostKeys;
   onClose: () => void;
 }>) {
   const { t } = said;
@@ -99,7 +100,7 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
     }
     const notes = draft.notes.trim() || undefined;
     const idempotencyKey = command.for(intent);
-    const answered = begin({ command, intent, key: idempotencyKey, told, draft, onDraft }, NO_MONEY);
+    const answered = begin({ command, lostKeys, intent, key: idempotencyKey, told, onDraft }, NO_MONEY);
     if (!answered) {
       setReview(null);
       return false;

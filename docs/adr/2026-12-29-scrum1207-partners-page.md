@@ -22,13 +22,15 @@ A movement was recorded from one form with a method chosen beforehand, and nothi
    which old settlements were refused: once the lost one was refused, the next is a new command. The keys and what was
    typed are kept above all the windows for as long as the page stays open. Opening another window loses neither, and
    neither does a right that is withdrawn and given back. Every command whose answer was lost is remembered until
-   an answer to it comes, so two of them can each be sent again with their own key.
+   the server says that it is recorded, so two of them can each be sent again with their own key. A refusal does not end
+   that, because it can come before the server looks at the key: the command is still said to be a repeat, with the
+   refusal beside it.
    A draft keeps the key it was last sent with, and any change to it drops that key. A success empties the draft only when
    that key is its own, so what was changed, typed again or sent as a new command since stays, also when it asks for the
-   same. An answer marks only its own command, and does not retire a key minted since. A refusal does not speak for a
-   send that came after it.
+   same. An answer marks only its own command, and does not retire a key minted since.
    A review belongs to the command it was written for: its key, and whether it was called a repeat. When either is
-   different, the window goes back to the figures and sends nothing. That is checked when it is drawn and at the press.
+   different, the window goes back to the figures and sends nothing. That is checked when it is drawn, and at the press
+   against what is known at that moment, also when the page has not been drawn again since the last answer.
    A settlement has no review, so its window says that a press is a repeat only while it is one.
    These rules are in `lateAnswer.ts` for all three windows. `everyOrder.test.ts` walks every order of their events, up to
    14 events for money and 11 for a settlement with at most four sends, against a server that replays by key.

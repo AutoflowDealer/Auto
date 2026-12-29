@@ -1,5 +1,6 @@
 /** Partner money whose answer was lost, or came after its window was closed and opened again (SCRUM-1207). */
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -105,6 +106,31 @@ test("two draws whose answers were lost are each sent again with their own key, 
   expect(sentTo(RECORD).map(({ amountMinor }) => amountMinor)).toEqual([60_000, 40_000, 60_000, 40_000]);
   expect([sixtyAgain, fortyAgain]).toEqual([sixty, forty]);
   expect(forty).not.toBe(sixty);
+});
+
+test("a refused repeat of a full draw is still a repeat once the right to record is given back", async () => {
+  shareIs(100_000);
+  const { changed } = await openPart("partners");
+  await toReview("100", "Took money out");
+  await loseAnswer();
+  changed(() => shareIs(0));
+  await toReview("100", "Took money out");
+  server.command.mockRejectedValueOnce(new ConvexError("You may not record this."));
+  press(dialog(), "Record it");
+  await within(dialog()).findByText("You may not record this.");
+  expect(words(dialog())).toContain("No answer came");
+  await pressNext("Change it");
+  expect(field(/How much/).value).toBe("100");
+  const before = server.permissions;
+  changed(() => { server.permissions = LOOKS_ONLY; });
+  await windowGone();
+  changed(() => { server.permissions = before; });
+  await toReview("100", "Took money out");
+  expect(words(dialog())).toContain("No answer came");
+  press(dialog(), "Record it");
+  await windowGone();
+  const [first, ...again] = keys(RECORD);
+  expect(again).toEqual([first, first]);
 });
 
 test("a movement that is recorded leaves another one whose answer was lost remembered", async () => {

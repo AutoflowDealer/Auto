@@ -2,7 +2,7 @@
  * The page's money windows. They stand apart from what was read, so an answer that changes the page does not take one
  * away. What was typed and the identity of a command whose answer was lost stay here, whichever window is open.
  */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Id } from "@/convex/_generated/dataModel";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import type { Said } from "../page/said";
@@ -27,8 +27,19 @@ export function PartnerWindows({ orgId, said, pages, settlement, opened, onClose
   const [drafts, setDrafts] = useState<Readonly<Record<string, MoneyDraft>>>({});
   const [settling, setSettling] = useState<SettlementDrafts>({});
   const command = useCommandIdentity();
+  const lostKeys = useRef(new Set<string>());
   if (opened?.kind === "add") {
-    return <AddPartner orgId={orgId} said={said} draft={added} onDraft={setAdded} command={command} onClose={() => onClose(opened)} />;
+    return (
+      <AddPartner
+        orgId={orgId}
+        said={said}
+        draft={added}
+        onDraft={setAdded}
+        command={command}
+        lostKeys={lostKeys}
+        onClose={() => onClose(opened)}
+      />
+    );
   }
   if (opened?.kind === "move") {
     const { partner, move } = opened;
@@ -44,6 +55,7 @@ export function PartnerWindows({ orgId, said, pages, settlement, opened, onClose
         draft={drafts[own] ?? NO_MONEY}
         onDraft={(next) => setDrafts((all) => ({ ...all, [own]: next(all[own] ?? NO_MONEY) }))}
         command={command}
+        lostKeys={lostKeys}
         onClose={() => onClose(opened)}
       />
     );
@@ -58,6 +70,7 @@ export function PartnerWindows({ orgId, said, pages, settlement, opened, onClose
       drafts={settling}
       onDrafts={setSettling}
       command={command}
+      lostKeys={lostKeys}
       onClose={() => onClose(opened)}
     />
   );

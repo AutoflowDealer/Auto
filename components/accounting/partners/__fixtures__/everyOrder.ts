@@ -2,7 +2,8 @@
  * Walks every order of a small set of events for one draft, and checks after each event what must always hold.
  *
  * The fake server records a key once and gives its first answer again after that. A lost answer counts as recorded, the
- * worse of the two cases, which nobody in front of the page can tell apart.
+ * worse of the two cases, which nobody in front of the page can tell apart. A refusal can come before the server looks at
+ * the key, for example when the right was withdrawn, so it says nothing about what was sent with that key before.
  */
 import type { CommandIdentity } from "@/hooks/useCommandIdentity";
 import type { Outcome } from "../useSending";
@@ -19,7 +20,15 @@ export type Rules<Draft extends Typed, Review> = Readonly<{
   stands: (review: Review, draft: Draft, command: CommandIdentity, intent: string) => boolean;
   /** Null when nothing may be sent. Otherwise it takes the answer, and says how the command went. */
   begin: (
-    sent: Readonly<{ command: CommandIdentity; intent: string; key: string; review: Review; draft: Draft; onDraft: (next: (now: Draft) => Draft) => void }>,
+    sent: Readonly<{
+      command: CommandIdentity;
+      /** Kept for the rules beside the draft. It is not drawn, so a press sees it as it is and not as it was. */
+      lostKeys: { current: Set<string> };
+      intent: string;
+      key: string;
+      review: Review;
+      onDraft: (next: (now: Draft) => Draft) => void;
+    }>,
   ) => ((outcome: Outcome) => Outcome) | null;
 }>;
 
@@ -31,7 +40,7 @@ export type Walk = Readonly<{
   sends: number;
 }>;
 
-type Attempt = { key: string; intent: string; nth: number; window: number; answer: (outcome: Outcome) => Outcome };
+type Attempt = { key: string; intent: string; window: number; answer: (outcome: Outcome) => Outcome };
 
 class World<Draft extends Typed, Review> {
   draft: Draft;
@@ -51,7 +60,8 @@ class World<Draft extends Typed, Review> {
   private readonly intents = new Map<string, string>();
   private readonly recorded = new Set<string>();
   private readonly learned = new Set<string>();
-  private readonly unanswered = new Map<string, number>();
+  private readonly unanswered = new Set<string>();
+  private readonly lostKeys = { current: new Set<string>() };
   private untouchedSince: string | null = null;
   readonly wrong: string[] = [];
 
@@ -122,26 +132,26 @@ class World<Draft extends Typed, Review> {
     }
     if (this.sent >= this.walk.sends) return;
     const key = command.for(intent);
-    const answer = rules.begin({ command, intent, key, review: review!, draft, onDraft: this.onDraft });
+    const answer = rules.begin({ command, lostKeys: this.lostKeys, intent, key, review: review!, onDraft: this.onDraft });
     if (answer === null) {
       this.review = null;
       return;
     }
     this.claim(!told || this.intents.get(key) === intent, `a: what was said to be a repeat goes as a new command${early ? ", pressed before the page was drawn again" : ""}`);
-    this.claim(early || told === this.isLost(key), "a: what was said about the command was not true at the press");
+    this.claim(told === this.isLost(key), "a: what was said about the command was not true at the press");
     this.claim(!this.learned.has(key), "a: a command that is known to be recorded is sent again");
     this.claim((this.intents.get(key) ?? intent) === intent, "d: one key stands for two intents");
     this.intents.set(key, intent);
     this.sent += 1;
     this.saving = true;
     this.untouchedSince = key;
-    this.attempts.push({ key, intent, nth: this.sent, window: this.window, answer });
+    this.attempts.push({ key, intent, window: this.window, answer });
   }
 
   private readonly isLost = (key: string) => this.unanswered.has(key);
 
   private answer(at: number, outcome: Outcome) {
-    const [{ key, nth, window, answer }] = this.attempts.splice(at, 1) as [Attempt];
+    const [{ key, window, answer }] = this.attempts.splice(at, 1) as [Attempt];
     const before = this.draft;
     const mine = window === this.window && this.saving;
     this.drawn = mine ? null : { draft: before, review: this.standing(before, this.review), told: this.told };
@@ -149,8 +159,7 @@ class World<Draft extends Typed, Review> {
     if (outcome === "done") this.learned.add(key);
     const known = this.learned.has(key);
     if (known) this.unanswered.delete(key);
-    else if (outcome === "lost") this.unanswered.set(key, Math.max(nth, this.unanswered.get(key) ?? 0));
-    else if ((this.unanswered.get(key) ?? Infinity) <= nth) this.unanswered.delete(key);
+    else if (outcome === "lost") this.unanswered.add(key);
 
     const said = answer(outcome);
     const { amount, notes } = this.draft;
@@ -172,7 +181,7 @@ class World<Draft extends Typed, Review> {
   }
 
   private always() {
-    for (const key of this.unanswered.keys()) {
+    for (const key of this.unanswered) {
       const intent = this.intents.get(key)!;
       this.claim(this.keys.get(intent) === key, "c: a lost command has lost its key");
       this.claim(this.rules.repeats(this.draft, intent), "c: a lost command is not offered as a repeat");
@@ -189,8 +198,8 @@ class World<Draft extends Typed, Review> {
     const names = new Map<string, string>();
     return JSON.stringify([
       this.draft, this.drawn, this.review, this.told, this.saving, this.refusals, this.sent, [...this.keys], [...this.intents],
-      [...this.recorded], [...this.learned], [...this.unanswered], this.untouchedSince,
-      this.attempts.map(({ key, intent, nth, window }) => [key, intent, nth, window === this.window]),
+      [...this.recorded], [...this.learned], [...this.unanswered], [...this.lostKeys.current], this.untouchedSince,
+      this.attempts.map(({ key, intent, window }) => [key, intent, window === this.window]),
     ]).replace(/\bk\d+\b/g, (key) => names.get(key) ?? (names.set(key, `k#${names.size}`), names.get(key)!));
   }
 }

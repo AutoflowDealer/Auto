@@ -11,7 +11,7 @@ import { Refusal } from "../page/DateField";
 import { minorMoney } from "../page/minorMoney";
 import type { Said } from "../page/said";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
-import { begin, edited, NOTHING_KEPT, repeatsLost, toldNow, type Kept } from "./lateAnswer";
+import { begin, edited, NOTHING_KEPT, repeatsLost, toldNow, type Kept, type LostKeys } from "./lateAnswer";
 import { monthText, SevenParts } from "./ShareableProfit";
 import { useSending } from "./useSending";
 import type { Opening, Plan, SettlementReads } from "./useSettlementReads";
@@ -33,11 +33,12 @@ function monthAfter(day: number, later: number): number {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + later, 1);
 }
 
-function Settle({ orgId, said, reads: { context, plans }, opening, draft, onDraft, command, onClose }: Shared & Readonly<{
+function Settle({ orgId, said, reads: { context, plans }, opening, draft, onDraft, command, lostKeys, onClose }: Shared & Readonly<{
   opening: Opening;
   draft: Draft;
   onDraft: (next: (typed: Draft) => Draft) => void;
   command: CommandIdentity;
+  lostKeys: LostKeys;
 }>) {
   const { t } = said;
   const prepare = useMutation(api.openingManagementSettlement.draftFromObservation);
@@ -54,7 +55,10 @@ function Settle({ orgId, said, reads: { context, plans }, opening, draft, onDraf
   // As the server keeps it, so that a space more or less is not another settlement.
   const supportingReference = draft.reference.trim();
   const proven = supportingReference !== "" && supportingReference.length <= LONGEST_REFERENCE;
-  const change = (part: Partial<Typed>) => onDraft((typed) => edited(typed, part));
+  function change(part: Partial<Typed>) {
+    hold(null);
+    onDraft((typed) => edited(typed, part));
+  }
   // With the old key the server repeats its first answer, also when that settlement was refused since. So a refusal starts a new command.
   const refused = plans.state === "ready" ? plans.data.filter(({ status }) => status === "REJECTED").map(({ _id }) => _id) : null;
   const intent = JSON.stringify([orgId, observationVersion, minor, firstEffectiveMonth, supportingReference, currency, refused]);
@@ -71,7 +75,7 @@ function Settle({ orgId, said, reads: { context, plans }, opening, draft, onDraf
     const now = context.data.postedOpening;
     if (now?.observationVersion !== observationVersion || now.currency !== currency) return hold("PartnersOldMoved");
     const idempotencyKey = command.for(intent);
-    const answered = begin({ command, intent, key: idempotencyKey, told: toldNow(draft, command, intent), draft, onDraft }, NO_DRAFT);
+    const answered = begin({ command, lostKeys, intent, key: idempotencyKey, told: toldNow(draft, command, intent), onDraft }, NO_DRAFT);
     if (!answered) return false;
     const outcome = answered(await send(
       () => prepare({
@@ -134,7 +138,8 @@ function Settle({ orgId, said, reads: { context, plans }, opening, draft, onDraf
           <p>{t("PartnersOldWhen")}</p>
         </div>
       )}
-      <Refusal>{refusal ?? (usedUp === "YES" && repeatsLost(draft, intent) ? t("PartnersLostAnswer") : null)}</Refusal>
+      <Refusal>{usedUp === "YES" && repeatsLost(draft, intent) ? t("PartnersLostAnswer") : null}</Refusal>
+      <Refusal>{refusal}</Refusal>
     </WorkDialog>
   );
 }
@@ -175,11 +180,12 @@ function Decide({ orgId, said, reads: { plans }, kind, plan, onClose }: Shared &
 }
 
 /** What was typed belongs to the opening it was typed under, so an answer about one never clears or sends another's. */
-export function SettlementWindows({ opened, drafts, onDrafts, command, ...shared }: Shared & Readonly<{
+export function SettlementWindows({ opened, drafts, onDrafts, command, lostKeys, ...shared }: Shared & Readonly<{
   opened: SettlementWindow;
   drafts: SettlementDrafts;
   onDrafts: (next: (all: SettlementDrafts) => SettlementDrafts) => void;
   command: CommandIdentity;
+  lostKeys: LostKeys;
 }>) {
   if (opened.kind !== "settle") return <Decide key={opened.plan._id} {...shared} kind={opened.kind} plan={opened.plan} />;
   const version = opened.opening.observationVersion;
@@ -191,6 +197,7 @@ export function SettlementWindows({ opened, drafts, onDrafts, command, ...shared
       draft={drafts[version] ?? NO_DRAFT}
       onDraft={(next) => onDrafts((all) => ({ ...all, [version]: next(all[version] ?? NO_DRAFT) }))}
       command={command}
+      lostKeys={lostKeys}
     />
   );
 }

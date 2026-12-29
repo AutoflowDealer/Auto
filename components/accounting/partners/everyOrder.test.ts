@@ -12,7 +12,7 @@ const rules: Rules<Draft, Told> = {
   repeats: repeatsLost,
   review: toldNow,
   stands: stillTrue,
-  begin: ({ review: told, ...sent }) => begin({ ...sent, told }, empty),
+  begin: ({ review, command, lostKeys, intent, key, onDraft }) => begin({ command, lostKeys, intent, key, told: review, onDraft }, empty),
 };
 
 test.each([

@@ -260,6 +260,20 @@ describe("recording one", () => {
     expect(words(dialog())).not.toContain("No answer came");
   });
 
+  test("a refused repeat is still said to be one, beside the refusal, until something is changed", async () => {
+    await openPart("partners");
+    await fill();
+    server.command.mockRejectedValueOnce(LOST);
+    send();
+    await within(dialog()).findByText(/No answer came/);
+    server.command.mockRejectedValueOnce(new ConvexError("You may not record this."));
+    send();
+    await within(dialog()).findByText("You may not record this.");
+    expect(words(dialog())).toContain("No answer came");
+    type(dialog(), /How much/, "7000");
+    expect(words(dialog())).not.toContain("You may not record this.");
+  });
+
   test("after a lost answer that was recorded and then refused, the same settlement goes as a new one", async () => {
     const { changed } = await openPart("partners");
     await fill();
