@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "file": "components/accounting/partners/ShareableProfit.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/accounting/partners/ShareableProfit.tsx",
+      "callSiteId": "components/accounting/partners/ShareableProfit.tsx:97:27",
+      "functionId": "openingManagementSettlement:report",
+      "contractPath": "throughDate",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "5f338cd5e0ecf9cb",
+      "multiplicity": 1,
+      "rationale": "Sends a state value set once, when the row is opened, to Math.max(Date.now(), plan.approvedAt ?? 0). Both are numbers of milliseconds, approvedAt being the server's own. The detector does not follow useState. The backend declares v.number() and refuses a time that is later than its own, so a browser whose clock is ahead gets a refusal, which the page shows as not read. The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 first review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/ShareableProfit.tsx\",\"ec1a0794f6f52c2b6cc3a7da6a2881659e5eba5c\"],[\"convex/openingManagementSettlement.ts\",\"ea26adc197c9d3029fb8c58d0d17242df687c1d6\"]]"
+    }
+  ]
+}
