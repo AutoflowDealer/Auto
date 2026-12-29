@@ -29,11 +29,14 @@ const Manual = dynamic(() => import("./manual/ManualPage").then((file) => file.M
 const Setup = dynamic(() => import("./AccountingSetupTab").then((file) => file.AccountingSetupTab), { loading: Loading });
 const Reports = dynamic(() => import("./FinancialReportsTab").then((file) => file.FinancialReportsTab), { loading: Loading });
 const Assets = dynamic(() => import("./assets/AssetsPage").then((file) => file.AssetsPage), { loading: Loading });
-const Prepaid = dynamic(() => import("./PrepaidExpensesTab").then((file) => file.PrepaidExpensesTab), { loading: Loading });
+const Prepaid = dynamic(() => import("./prepaid/PrepaidPage").then((file) => file.PrepaidPage), { loading: Loading });
 const Partners = dynamic(() => import("./PartnerEquityTab").then((file) => file.PartnerEquityTab), { loading: Loading });
 
 /** The redesigned pages are not here: each has a frame, a way back and a title of its own. */
-const SCREENS: Record<Exclude<Part, "dues" | "cheques" | "cash" | "drawer" | "match" | "journal" | "manual" | "assets">, () => ReactNode> = {
+const SCREENS: Record<
+  Exclude<Part, "dues" | "cheques" | "cash" | "drawer" | "match" | "journal" | "manual" | "assets" | "prepaid">,
+  () => ReactNode
+> = {
   payments: () => <Collections tab="payments" />,
   "payment-links": () => <Collections tab="paymentLinks" />,
   "collection-reports": () => <Collections tab="reports" />,
@@ -42,7 +45,6 @@ const SCREENS: Record<Exclude<Part, "dues" | "cheques" | "cash" | "drawer" | "ma
   close: () => <Setup view="close" />,
   setup: () => <Setup view="settings" />,
   statements: () => <Reports />,
-  prepaid: () => <Prepaid />,
   partners: () => <Partners />,
 };
 
@@ -59,6 +61,7 @@ export function AccountingPart({ part }: Readonly<{ part: Part }>) {
   if (part === "journal") return <Journal />;
   if (part === "manual") return <Manual />;
   if (part === "assets") return <Assets />;
+  if (part === "prepaid") return <Prepaid />;
   const fromDues = isDuesPart(part);
   return (
     // Setup is as wide as it was: a few cards spread over a wide screen are hard to read across.
