@@ -53,7 +53,7 @@ vi.mock("./manual/ManualPage", () => ({ ManualPage: () => <p>the manual page</p>
 vi.mock("./AccountingSetupTab", () => ({ AccountingSetupTab: ({ view }: { view?: string }) => <p>setup {view}</p> }));
 vi.mock("./FinancialReportsTab", () => ({ FinancialReportsTab: () => <p>reports</p> }));
 vi.mock("./FixedAssetsTab", () => ({ FixedAssetsTab: () => <p>assets</p> }));
-vi.mock("./PrepaidExpensesTab", () => ({ PrepaidExpensesTab: () => <p>prepaid</p> }));
+vi.mock("./prepaid/PrepaidPage", () => ({ PrepaidPage: () => <p>the prepaid page</p> }));
 vi.mock("./PartnerEquityTab", () => ({ PartnerEquityTab: () => <p>partners</p> }));
 
 /** Typed out, so a part that moves to another screen fails. */
@@ -63,11 +63,10 @@ const PARTS = [
   ["setup", "setup settings"],
   ["statements", "reports"],
   ["assets", "assets"],
-  ["prepaid", "prepaid"],
   ["partners", "partners"],
 ] as const;
 /** Redesigned pages. Each has a frame, a way back, a title and the mark of its own: its own test checks them. */
-const OWN_PAGES = ["dues", "cheques", "cash", "drawer", "journal", "manual"];
+const OWN_PAGES = ["dues", "cheques", "cash", "drawer", "journal", "manual", "prepaid"];
 /** Reached from the page of cash and banks, and back to it. */
 const FROM_CASH = [["match", "matching"]] as const;
 /** Reached from the page of money owed to us, and back to it. The tabs of the old Collections screen. */
