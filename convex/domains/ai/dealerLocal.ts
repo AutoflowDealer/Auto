@@ -2,6 +2,7 @@ import type { MutationCtx } from "../../_generated/server";
 import type { Id } from "../../_generated/dataModel";
 import type { Fields } from "./dealerFields";
 import { words, type AssistantIntent } from "./assistantScope";
+import { financingNarrative } from "./dealerBatchInput";
 import { dealershipToday } from "./expenseProposalRequest";
 
 // Free text remains inside AutoFlow. Only exact fields go on to normal record
@@ -65,14 +66,7 @@ async function task(ctx: MutationCtx, orgId: Id<"organizations">, input: string)
   return { title, date, employee: assignment?.[1] };
 }
 function normalizedNumbers(message: string) {
-  const input = words(message);
-  // Dictation can join the preposition to the amount. Only remove it inside
-  // a new deal's financing → payment in dinars → vehicle sequence. Keep the
-  // ordinary amount, ambiguity and review checks for the resulting field.
-  const fields = /^صفق[ةه] جديد[ةه] لل(?:عميل|زبون) /u.test(input)
-    ? input.replace(/(تمويل[,،]? و?دفع[ةه] )ل(?=(?:الفين|\d{1,9}) دينار[,،]? (?:السيار[ةه]|المركب[ةه]) )/gu, "$1")
-    : input;
-  return fields
+  return words(message)
     .replace(/(?<![\d,٬])\d{1,3}(?:[,٬]\d{3})+(?![\d,٬])/gu, (v) => v.replace(/[,٬]/gu, ""))
     .replace(/(?<=\d)[,٬،](?=\d)/gu, "~")
     .replace(/٫/gu, ".")
@@ -117,6 +111,8 @@ function mention(sentence: string, labels: string[]): string | undefined {
   return longest.length === 1 ? longest[0] : undefined;
 }
 async function deal(ctx: MutationCtx, orgId: Id<"organizations">, input: string): Promise<Fields | null> {
+  const narrative = financingNarrative(input);
+  if (narrative !== null) return narrative || null;
   const phrase =
     " " +
     normalizedNumbers(input)

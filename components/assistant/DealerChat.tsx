@@ -43,7 +43,7 @@ function ReplyText({ text }: Readonly<{ text: string }>) {
 function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readonly<Props>) {
   const chat = useDealerChat({ orgId, permissions, owner, voice, onExpenseForm });
   const { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, surface, closePanel, busy, current, box, l, allowed, examples, listening } = chat;
-  const { note, recorder, canCapture, transcribing, speechLanguage, setSpeechLanguage, allowService, recording, locked, record, readRecording, submit, movePanel } = useDealerVoice(chat, voice);
+  const { note, recorder, canReadFile, transcribing, speechLanguage, setSpeechLanguage, allowService, recording, locked, record, readRecording, submit, movePanel } = useDealerVoice(chat, voice);
   const audioFile = useRef<HTMLInputElement>(null);
   const fileLabel = l("Use saved recording on this device", "استخدام تسجيل محفوظ على هذا الجهاز");
   const recordLabel = recording ? l("Stop", "إيقاف") : l("Record", "سجّل");
@@ -124,7 +124,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
     if (speechLanguage === "service") {
       return l("Recordings go to your configured transcription server.", "التسجيلات تُرسل لخادم تحويل الصوت المخصّص للمعرض.");
     }
-    if (canCapture && !entries.length) {
+    if (canReadFile && !entries.length) {
       return l("On-device speech · About 784 MB after sign-in", "الإملاء على جهازك · حوالي ٧٨٤ ميغابايت بعد تسجيل الدخول");
     }
     return null;
@@ -215,7 +215,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
               }
             }}
           />
-          {canCapture && speechLanguage !== "service" && (
+          {canReadFile && speechLanguage !== "service" && (
             <>
               <input
                 hidden

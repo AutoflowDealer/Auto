@@ -5,7 +5,7 @@ import { internal } from "../../_generated/api";
 import { getOrgCurrency } from "../../accounting/workflowHooks";
 import { requireOwnedRow, requireTenantAuth } from "../../utils/tenancy";
 import { ANTHROPIC_DRAFT_MODEL } from "./anthropicAdapter";
-import { inspectBatch } from "./dealerBatchInput";
+import { hasPaymentInstruction, inspectBatch } from "./dealerBatchInput";
 import { batchPlan, BATCH_MODEL, presentBatch } from "./dealerBatch";
 import { localFields } from "./dealerLocal";
 import { authorizeQuestion, eligible, periodFollowUp, QUESTION_MODEL, questionCommand } from "./dealerLanguage";
@@ -58,7 +58,7 @@ function dictationFeedback(input: string, ar: boolean) {
     };
   }
   const expense = /(?:شاي|قهو[ةه]|تصليح|تصلح سيار|بنزين|تنظيف|\b(?:coffee|tea|repairs?|fuel|cleaning)\b)/u;
-  if (!expense.test(clean)) return null;
+  if (!expense.test(clean) || hasPaymentInstruction(input)) return null;
   // A recognizer can miss the first currency altogether. A second explicit
   // amount and two expense descriptions still warrant a correction prompt.
   // Never infer digits or turn quoted text into an actionable list.

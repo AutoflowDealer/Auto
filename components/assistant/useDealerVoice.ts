@@ -6,7 +6,7 @@ import { appendDictation } from "./deviceSpeech";
 import { useVoiceNoteRecorder } from "./useVoiceNoteRecorder";
 import { browserCanRecordVoice, MAX_VOICE_NOTE_BYTES } from "./voiceNote";
 import { localTranscript, UnsupportedChannels } from "./localVoice";
-import { canRecordLocally } from "./speechPreparation";
+import { canReadAudioFile, canRecordLocally } from "./speechPreparation";
 
 // A minute of 48 kHz stereo Float32 PCM is 23.04 MB before container
 // overhead. This limit is only for our own on-device microphone recording.
@@ -88,16 +88,17 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
     },
   });
   const canCapture = canRecordLocally();
+  const canReadFile = canReadAudioFile();
   const capturing = transcribing || recorder.state !== "idle";
   const locked = chat.locked || capturing;
   // A preference change only applies to the next clip. Native-only fallback
   // uses the language pack already checked by useDealerChat.
   const speechLanguage = capturing ? captureLanguage
-    : chosen ?? (canCapture || !chat.engine ? preferred ?? uiLanguage : uiLanguage);
+    : chosen ?? (canReadFile || !chat.engine ? preferred ?? uiLanguage : uiLanguage);
   // File selection is local only. Never pass a file to the service recorder,
   // even when server transcription is available to this employee.
   function readRecording(file: File) {
-    if (locked || !canCapture || speechLanguage === "service") return;
+    if (locked || !canReadFile || speechLanguage === "service") return;
     const audio = file.type ? file.type.startsWith("audio/") : /\.(?:m4a|mp3|ogg|wav|webm)$/iu.test(file.name);
     if (!audio || !file.size || file.size > MAX_VOICE_NOTE_BYTES) {
       setNote(l("Choose an audio recording up to 1 MB and one minute.", "اختر تسجيلًا صوتيًا حتى ميغابايت واحد ودقيقة واحدة."));
@@ -138,6 +139,6 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
     recorder: recorder.state === "idle" ? chat.recorder : recorder,
     recording: chat.recording || recorder.state === "recording",
     note: note || chat.note,
-    canCapture, speechLanguage, setSpeechLanguage: setChosen, allowService, locked, record, transcribing, submit,
+    canReadFile, speechLanguage, setSpeechLanguage: setChosen, allowService, locked, record, transcribing, submit,
   };
 }

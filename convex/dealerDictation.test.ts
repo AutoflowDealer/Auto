@@ -25,6 +25,56 @@ async function pendingList() {
 const jordanianList = "بدّي أسجّل مصروفين معلّقين، خمسة دنانير بنزين، وعشرة دنانير تنظيف.";
 const englishList = "I’d like to record two pending expenses, five dinars for fuel and ten dinars for cleaning.";
 
+test.each([
+  ["5 JOD fuel cash; 10 JOD rent cash", "٥ دينار بنزين كاش، ١٠ دينار إيجار كاش"],
+  ["٥ دينار بنزين كاش، ١٠ دينار إيجار كاش", "5 JOD fuel cash; 10 JOD rent cash"],
+])("explicit methods survive currency dictation and fresh and bound retries of %s", async (message, translation) => {
+  const { review, send, resend, expenses, t, roleId, net } = await pendingList();
+  const { reply, confirm } = await review(message, resend);
+  expect(await expenses()).toHaveLength(0);
+  // Identical visible terms keep the review. A translated title changes
+  // what would be saved, so only compare economic identity after commit.
+  expect(await send(message)).toEqual(reply);
+  expect(await resend(message)).toEqual(reply);
+  expect((await confirm("confirm")).kind).toBe("review");
+  expect(await expenses()).toHaveLength(0);
+  const done = await confirm();
+  expect(done.kind).toBe("done");
+  expect((await resend(message)).kind).toBe("done");
+  expect(await send(translation)).toEqual(done);
+  expect(await send(message)).toEqual(done);
+  expect((await send("5 JOD fuel cash; 10 JOD rent")).kind).toBe("blocked");
+  await t.run(ctx => ctx.db.patch(roleId, {permissions:[]}));
+  expect((await resend(message)).kind).toBe("blocked");
+  expect((await send(translation)).kind).toBe("blocked");
+  expect((await expenses()).map(row => row.amount).sort((a,b) => a-b)).toEqual([5, 10]);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
+test("changing the language replaces the visible cash review and invalidates the first confirmation", async () => {
+  const { review, expenses, net } = await pendingList();
+  const initial = await review("5 JOD fuel cash; 10 JOD rent cash");
+  const translated = await review("٥ دينار بنزين كاش، ١٠ دينار إيجار كاش");
+  expect(translated.reply.proposalId).not.toEqual(initial.reply.proposalId);
+  await expect(initial.confirm()).rejects.toThrow("Please review your request");
+  expect(await expenses()).toHaveLength(0);
+  expect((await translated.confirm()).kind).toBe("done");
+  expect(await expenses()).toHaveLength(2);
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("a single amount with cash reuses the explicit payment path and cannot infer missing methods", async () => {
+  const {review, send, expenses, net} = await pendingList();
+  const first = await review("5 JOD fuel cash");
+  expect((await send("5 JOD fuel")).kind).toBe("blocked");
+  expect((await send("5 JOD fuel cash; 10 JOD rent")).kind).toBe("blocked");
+  expect(await send("5 fuel cash")).toEqual(first.reply);
+  expect((await first.confirm()).kind).toBe("done");
+  expect((await send("دفعت ٥ بنزين كاش")).kind).toBe("done");
+  expect(await expenses()).toMatchObject([{amount:5,status:"PAID",paymentMethod:"CASH"}]);
+  expect(net.anthropic).toHaveLength(0);
+});
+
 test("a bare amount list cannot acquire a payment status, including on retry", async () => {
   const { send, resend, t, expenses, net } = await pendingList();
   for (const message of [
@@ -72,6 +122,33 @@ test("mass nouns keep their meaning before title aliases are resolved", async ()
   expect(net.anthropic).toHaveLength(0);
 });
 
+test.each(["ودفع ٥ بنزين كاش", "وصفقة ثانية بسعر ٢٥٠٠٠", "وعرض سعر ٢٥٠٠٠", "sold price 25000"])(
+  "a second operation cannot supply financial fields for a matching car, %s", async suffix => {
+    const { t, orgId, d, caller, net } = await setup({}, [...sales, "create:expenses"]);
+    await t.run(async ctx => {
+      await ctx.db.patch(d.customerId, {firstName:"أحمد",lastName:"محمد"});
+      await ctx.db.patch(d.vehicleId, {model:"نموذج"});
+      await ctx.db.insert("financeCompanies", { orgId, name:"الاختبار", isActive:true,
+        profitRate:7, maxTermMonths:60, gracePeriodMonths:0, adminFees:100 });
+    });
+    const clean = "صفقة جديدة للعميل أحمد محمد، الصفقة على شركة الاختبار للتمويل، دفعة أولى ألفين دينار، السيارة نموذج";
+    for (const base of [clean, clean.replaceAll("،", "")]) {
+      const message = base + " " + suffix;
+      expect((await caller.action(api.dealerAssistant.send, {orgId, ar:true, message})).kind).toBe("blocked");
+    }
+    expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+    const reply = await caller.action(api.dealerAssistant.send, {orgId, ar:true, message:clean});
+    if (reply.kind !== "clarify") throw new Error(reply.text);
+    const proposal = await t.run(ctx => ctx.db.get(reply.proposalId));
+    const fields = parseFields("deal", proposal?.conversation?.fields ?? "{}");
+    expect(fields).toMatchObject({mode:"FINANCED",deposit:2000,customer:"احمد محمد",vehicle:"نموذج"});
+    expect(fields.price).toBeUndefined();
+    expect(await t.run(ctx => ctx.db.query("financeApplications").first())).toBeNull();
+    expect(await t.run(ctx => ctx.db.query("quotes").first())).toBeNull();
+    expect(net.anthropic).toHaveLength(0);
+  },
+);
+
 test("a financing narrative cannot absorb an operation inside a field", async () => {
   const { t, orgId, caller, net } = await setup({}, [...sales, "create:expenses"]);
   const intro = "صفقة جديدة للعميل أحمد محمد، الصفقة على شركة الاختبار للتمويل، دفعة أولى ألفين دينار، السيارة موديل ";
@@ -79,6 +156,8 @@ test("a financing narrative cannot absorb an operation inside a field", async ()
     "ودفعنا ٥ بنزين كاش", "وصرفت ٥ بنزين", "واستلمت ٥", "وصرفنا ٥",
     "ومصروف معلق ٥ بنزين", "وسجل مصروف ٥", "ومعلومات صفقة ٥",
     "received 5 cash", "collected 5 cash", "unpaid expense 5 rent", "show deal 5",
+    "ودفع ٥ بنزين كاش", "ودفع٥ بنزين", "وبيعنا كورولا", "وبعنا نموذج", "ودفعتين ١٠", "وفاتورة ١٠", "وقبضنا ١٠",
+    "وعرض سعر ٢٥٠٠٠", "وصفقة ثانية بسعر ٢٥٠٠٠", "and price 2000", "quote price 25000", "sold for 10",
   ]) {
     for (const text of [intro, intro.replaceAll("،", "")]) {
       const message = text + other;
@@ -92,13 +171,14 @@ test("a financing narrative cannot absorb an operation inside a field", async ()
   expect(net.anthropic).toHaveLength(0);
 });
 
-test("a mixed financing instruction in an old clarification cannot become a new application", async () => {
+test.each(["ودفعنا ٥ بنزين كاش", "ودفع ٥ بنزين كاش", "وصفقة ثانية بسعر ٢٥٠٠٠", "وعرض سعر ٢٥٠٠٠"])(
+  "a mixed instruction in an old clarification cannot become a new application, %s", async suffix => {
   const { t, orgId, caller, net } = await setup({}, sales);
   const message = "صفقة جديدة للعميل أحمد محمد، الصفقة على شركة الاختبار للتمويل، دفعة أولى ألفين دينار، السيارة موديل";
   const args = { orgId, ar:true, message, requestId:crypto.randomUUID() };
   const first = await caller.action(api.dealerAssistant.send, args);
   if (first.kind !== "clarify") throw new Error(first.text);
-  const mixed = message + " ودفعنا ٥ بنزين كاش";
+  const mixed = message + " " + suffix;
   await t.run(ctx => ctx.db.patch(first.proposalId, {message:mixed}));
   expect((await caller.action(api.dealerAssistant.send, {...args, message:mixed})).kind).toBe("blocked");
   const amend = (command: string) => caller.mutation(api.dealerAssistant.confirm, {orgId, proposalId:first.proposalId, command});

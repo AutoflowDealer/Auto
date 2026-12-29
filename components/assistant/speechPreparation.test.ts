@@ -62,6 +62,17 @@ test("can resume after a failed asset and never persists an error page", async (
   expect(request).toHaveBeenCalledTimes(9);
 });
 
+test("local files can be prepared at sign-in on a device with no capture APIs", async () => {
+  vi.stubGlobal("navigator", {locks:{request:lock}});
+  vi.stubGlobal("MediaRecorder", undefined);
+  const stop = prepareSpeech();
+  await wait();
+  expect(open).toHaveBeenCalledWith("transformers-cache");
+  expect(request).toHaveBeenCalledTimes(8);
+  expect(access).not.toHaveBeenCalled();
+  stop?.();
+});
+
 test("an unsupported browser or unavailable storage leaves recording on its regular path", async () => {
   vi.stubGlobal("Worker", undefined);
   prepareSpeech();

@@ -4,8 +4,12 @@ import { browserCanRecordVoice } from "./voiceNote";
 const root = "/assistant-asr-v1/";
 let preparing: Promise<void> | undefined;
 
+export function canReadAudioFile(): boolean {
+  return typeof OfflineAudioContext === "function" && typeof Worker === "function";
+}
+
 export function canRecordLocally(): boolean {
-  return browserCanRecordVoice() && typeof OfflineAudioContext === "function" && typeof Worker === "function";
+  return canReadAudioFile() && browserCanRecordVoice();
 }
 
 // Match the versioned same-origin paths and Cache Storage used by our pinned
@@ -53,7 +57,7 @@ function settleOrAbort(work: Promise<void>, signal: AbortSignal) {
 
 /** The signed-in dashboard owns this transfer. It never asks for the microphone. */
 export function prepareSpeech() {
-  if (!canRecordLocally()) return;
+  if (!canReadAudioFile()) return;
   const controller = new AbortController();
   const stop = () => controller.abort();
   const timer = window.setTimeout(stop, 600_000);

@@ -141,16 +141,41 @@ function quantityFailure(parts: readonly string[], ar: boolean) {
   return null;
 }
 
-// Inspect each word, including an attached Arabic conjunction. Reuse all
-// movement verbs so a newly supported payment cannot become a car label.
-function mixedFinancingRequest(input: string): boolean {
-  const clean = words(input).replace(/^(?:بدي |لو سمحت |ممكن )/u, "");
-  if (!/^صفق[ةه] جديد[ةه] لل(?:عميل|زبون) /u.test(clean)) return false;
-  return clean.split(/[\s،,;؛.:]+/u).some(token => {
+// A vehicle label or a person's name cannot introduce another instruction.
+// Strip a joined Arabic conjunction for this check only, never for matching.
+function containsOperation(label: string, allowTerms = false) {
+  // A recognizer can attach a digit directly to a verb (ودفع٥).
+  return label.split(/[^\p{L}]+/u).some(token => {
     const verb = token.replace(/^و(?=\p{Script=Arabic})/u, "");
     return movement.test(verb + " ") ||
-      /^(?:صرفنا|قبضت|قبضنا|استلمنا|تحصيل|مصروف|مصاريف|معلومات|حالة|اعرض|سجل|اضف|افتح|اعمل|انشئ|ثم|expense|expenses|unpaid|pending|show|deal|quote|add|create|open|then|and)$/u.test(verb);
+      /^(?:صرفنا|قبضت|قبضنا|استلمنا|تحصيل|مصروف|مصاريف|معلومات|حالة|اعرض|سجل|اضف|افتح|اعمل|انشئ|ثم|expense|expenses|unpaid|pending|show|deal|quote|add|create|open|then|and)$/u.test(verb) ||
+      /^(?:دفع(?:تين|وا)?|فاتور[ةه]|بيعنا|بعنا|بيع|شراء|صفق[ةه]|عرض|sold|sell|sale|buy|invoice|refund|transfer|pay)$/u.test(verb) ||
+      (!allowTerms && /^(?:دفع[ةه]|ب?سعر|السعر|موافق[ةه]|دينار|دنانير|كاش|نقدا|نقدي|cash|jod|price|deposit|payment|approval|approved)$/u.test(verb));
   });
+}
+
+// null leaves ordinary commands on their existing path. false refuses a
+// mixed or incomplete narrative. Only the deposit field supplies money.
+// Keep each name whole for prepare() to resolve under the current permissions.
+export function financingNarrative(input: string) {
+  const clean = words(input).replace(/^(?:please |بدي |لو سمحت |ممكن )/u, "").replace(/[.]$/u, "");
+  const start = /^صفق[ةه] جديد[ةه] لل(?:عميل|زبون) (?:اسمه )?/u.exec(clean);
+  if (!start) return null;
+  const rest = clean.slice(start[0].length).replace(/[،,] ?/gu, ", ");
+  if (!/تمويل/u.test(rest) || !/شرك[ةه] /u.test(rest) || !/دفع[ةه] /u.test(rest)) {
+    return containsOperation(rest, true) ? false : null;
+  }
+  const customer = /^(\p{L}+(?: \p{L}+){1,4}?),? (?:الصفق[ةه] )?(?:على |مع )?شرك[ةه] /u.exec(rest);
+  if (!customer) return false;
+  const lender = /^(\p{L}+(?: \p{L}+){0,4}) لل?تمويل,? /u.exec(rest.slice(customer[0].length));
+  if (!lender) return false;
+  const last = rest.slice(customer[0].length + lender[0].length);
+  const terms = /^و?دفع[ةه] (?:اولى |ل)(الفين|\d{1,9}) دينار,? (?:السيار[ةه]|المركب[ةه]) ([\p{L}\d-]+(?: [\p{L}\d-]+){0,5})$/u.exec(last);
+  if (!terms || assistantIntent(input) !== "deal") return false;
+  const [, amount, vehicle] = terms;
+  if ([customer[1], lender[1], vehicle].some(name => name.length > 100 || containsOperation(name))) return false;
+  return { mode: "FINANCED" as const, customer: customer[1], company: lender[1], vehicle,
+    deposit: amount === "الفين" ? 2000 : Number(amount) };
 }
 
 // Recheck the source of an uncompleted single review, including edits.
@@ -159,23 +184,18 @@ export function singleReviewProblem(intent: AssistantIntent, message: string, ar
   if (intent === "expense" && !permitsPaidExtraction(message))
     return { kind:"blocked" as const, text:ar ? "اكتب المبلغ مع العملة وحاول مرة ثانية."
       : "Include the currency with the amount and try again." };
-  if (intent === "deal" && mixedFinancingRequest(message))
+  if (intent === "deal" && financingNarrative(message) === false)
     return { kind:"blocked" as const, text:ar ? "أرسل الصفقة بشكل منفصل عن باقي العمليات."
       : "Send the deal separately from other operations." };
   return null;
 }
 
-// Commas in one dictated deal can separate fields. Only consume a complete
-// known sequence. A second instruction must still reach whole-list checks.
-function isFinancingNarrative(input: string): boolean {
-  if (assistantIntent(input) !== "deal") return false;
-  const fields = words(input).replace(/[.]$/u, "").split(/[،,]/u).map(value => value.trim());
-  if (fields.length !== 4) return false;
-  const [customer, company, deposit, car] = fields;
-  return /^صفق[ةه] جديد[ةه] لل(?:عميل|زبون) (?:اسمه )?\p{L}+(?: \p{L}+){1,4}$/u.test(customer) &&
-    /^(?:الصفق[ةه] )?(?:على |مع )?شرك[ةه] \p{L}+(?: \p{L}+){0,4} لل?تمويل$/u.test(company) &&
-    /^و?دفع[ةه] (?:اولى |ل)(?:الفين|\d{1,9}) دينار$/u.test(deposit) &&
-    /^(?:السيار[ةه]|المركب[ةه]) [\p{L}\d-]+(?: [\p{L}\d-]+){0,5}$/u.test(car);
+// Give the canonical parser and receipt lookup priority over amount-only
+// dictation help whenever an item actually names a method or payment state.
+export function hasPaymentInstruction(message: string): boolean {
+  const parts = clauses(message) ?? [words(message).replace(/[.。]$/u, "")];
+  return parts.some(part => movement.test(part) || unpaid.test(part) ||
+    paymentPattern.test(part.replace(dayPattern, "").trim()));
 }
 
 // A shared "pending" heading is safe only when the stated count matches
@@ -204,13 +224,14 @@ function countedExpenses(clean: string): string[] | null {
 // Split only explicit separators and connectors followed by an operation.
 // A failure to parse even one clause rejects the whole request.
 export function clauses(input: string): string[] | null {
-  if (mixedFinancingRequest(input)) return [];
-  if (/[،,]/u.test(input) && isFinancingNarrative(input)) return null;
+  const narrative = financingNarrative(input);
+  if (narrative !== null) return narrative ? null : [];
   const clean = words(input.replace(/\r?\n/gu, ";")).replace(/[.。]$/u, "");
   // words() collapses every run of whitespace to one space.
   const counted = countedExpenses(clean);
   const parts = counted ?? clean.split(/(?:[;؛،]|,(?= )| then | ثم | (?:and |و ?)(?=(?:\d|قبض|استلم|صرف|دفعت|مصروف|معلومات|حالة |سجل |paid |spent |pending |unpaid |expense |receive|collect|deal info|show deal)))(?: ?(?:and |و(?=قبض|صرف|مصروف|دفعت|\d)|ثم ))?/u);
-  if (parts.length === 1 && !info.test(clean) && !movement.test(clean) && !ambiguousQuantity(clean)) return null;
+  const numericPayment = /^\d/u.test(clean) && paymentPattern.test(clean.replace(dayPattern, "").trim());
+  if (parts.length === 1 && !numericPayment && !info.test(clean) && !movement.test(clean) && !ambiguousQuantity(clean)) return null;
   const result = parts.map(s => s.trim().replace(/[.]$/u, ""));
   // Check original short forms before either caller compares canonical text.
   // A marked fraction (عُشْر) must never become an integer, even with دنانير.

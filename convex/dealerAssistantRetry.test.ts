@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { setup } from "../test-utils/dealerAssistantFixture";
 import { api, internal } from "./_generated/api";
 import { anthropicMessage, stubNetwork } from "../test-utils/aiDraftsFixture";
@@ -46,6 +46,11 @@ test("a completed single bill keeps its receipt without allowing a new ambiguous
   const confirmation = {orgId, proposalId:review.proposalId, command:"confirm"};
   const done = await caller.mutation(api.dealerAssistant.confirm, confirmation);
   expect(done.kind).toBe("done");
+  for (const command of ["cancel", "change amount to 7", "paid 7 fuel cash", "confirm all", "إلغاء"]) {
+    const response = await caller.mutation(api.dealerAssistant.confirm, {...confirmation, command});
+    expect(response.kind, command).toBe("blocked");
+    expect(response.text).toMatch(/original.*saved.*didn.t apply.*cancel/is);
+  }
   const message = "pending expense 3 fees";
   await t.run(ctx => ctx.db.patch(review.proposalId, {message}));
   const replay = () => caller.action(api.dealerAssistant.send, {...args, message});
@@ -143,6 +148,45 @@ test("a genuine legacy receipt remains available without admitting its bare coun
   expect(await send(explicit, crypto.randomUUID())).toEqual(receipt);
   expect(await t.run(ctx => ctx.db.query("expenses").collect())).toHaveLength(1);
 }, 30000);
+
+test.each(["quote", "deal"])("a lost %s receipt cannot acknowledge another instruction", async kind => {
+  const { t, d, orgId, role, caller, net } = await setup({}, [
+    "create:sales", "view:sales", "view:customers", "view:vehicles", "view:users",
+  ]);
+  await t.run(async ctx => {
+    await ctx.db.patch(d.customerId, {firstName:"أحمد",lastName:"محمد"});
+    await ctx.db.patch(d.vehicleId, {model:"كورولا",color:"أبيض"});
+    await ctx.db.patch(d.userId, {name:"خالد"});
+    await ctx.db.insert("orgCustomerStatuses", {orgId,label:"موظف",isActive:true,order:1});
+    await ctx.db.insert("financeCompanies", {orgId,name:"الاتحاد",isActive:true,
+      profitRate:7,maxTermMonths:60,gracePeriodMonths:0,adminFees:100});
+  });
+  const message = (kind === "quote" ? "جهز عرض سعر" : "بيعنا") +
+    " كورولا لأحمد محمد الموظف خالد تمويل الاتحاد الموافقة ١٥ ألف دفعة ألفين ٧٪ ٤٨ شهر موظف";
+  const first = await caller.action(api.dealerAssistant.send, {orgId,ar:true,message});
+  if (first.kind !== "clarify") throw Error(first.text);
+  const review = await caller.mutation(api.dealerAssistant.confirm, {orgId,proposalId:first.proposalId,command:"17000"});
+  if (review.kind !== "review") throw Error(review.text);
+  const confirm = (command:string) => caller.mutation(api.dealerAssistant.confirm, {orgId,proposalId:review.proposalId,command});
+  const saved = await confirm("اعتمد");
+  expect(saved.kind).toBe("done");
+  for (const command of ["إلغاء", "عدل السعر إلى ١٠", "افتح صفقة جديدة", "تأكيد الكل"]) {
+    const refused = await confirm(command);
+    expect(refused.kind,command).toBe("blocked");
+    expect(refused.text).toMatch(/الأصلي.*ما طبّقت.*ألغ/u);
+  }
+  expect(await confirm("confirm")).toEqual(saved);
+  const permissions = await t.run(async ctx => (await ctx.db.get(role))?.permissions);
+  await t.run(ctx => ctx.db.patch(role, {permissions:[]}));
+  await expect(confirm("إلغاء")).rejects.toThrow();
+  if (!permissions) throw Error("missing role");
+  await t.run(ctx => ctx.db.patch(role, {permissions}));
+  vi.setSystemTime(Date.now() + 600001);
+  await expect(confirm("اعتمد")).rejects.toThrow();
+  expect(await t.run(ctx => ctx.db.query("quotes").collect())).toHaveLength(1);
+  expect(await t.run(ctx => ctx.db.query("financeApplications").collect())).toHaveLength(kind === "deal" ? 1 : 0);
+  expect(net.anthropic).toHaveLength(0);
+});
 
 test("a repeated send recovers the same review and cannot be repurposed", async () => {
   const {caller, orgId, t} = await setup({});

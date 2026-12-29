@@ -301,6 +301,22 @@ test("a lost confirmation retains the same proposal and hides backend details", 
   expect(api.confirm.mock.calls[1]).toEqual(api.confirm.mock.calls[0]);
   expect(api.send).toHaveBeenCalledOnce();
 });
+test("a new command after a lost single confirmation shows the original outcome and clears the review", async () => {
+  const text = "The original request was saved. I didn’t apply the new message or cancel it.";
+  api.confirm.mockRejectedValueOnce(new Error("lost reply")).mockResolvedValueOnce({kind:"blocked",text});
+  type("Add task Call Omar");
+  await screen.findByText("Check Call Omar");
+  type("confirm");
+  await screen.findByText(/couldn’t verify/);
+  type("cancel");
+  await screen.findByText(text);
+  expect(api.confirm.mock.calls[1]?.[0]).toMatchObject({proposalId:"p1",command:"cancel"});
+  expect(screen.queryByText("Saved.")).toBeNull();
+  type("Add task Call Ali");
+  await waitFor(() => expect(api.send).toHaveBeenCalledTimes(2));
+  expect(api.confirm).toHaveBeenCalledTimes(2);
+});
+
 test("help and unknown page names are local and respect navigation permissions", () => {
   type("help");
   expect(screen.queryByText(/Add customer Ali/)).toBeNull();

@@ -133,11 +133,13 @@ test("a recorded Arabic command on an English screen stays editable until Send",
   expect(api.send.mock.calls[0][0].message).toBe("my tasks");
 });
 
-test("a saved voice note uses the selected local language without a microphone or an upload", async () => {
+test.each(["available", "no recorder", "no microphone", "neither"])(
+  "a saved voice note uses the selected local language without capture or an upload, %s", async mode => {
   const mic = vi.fn();
   const heard = vi.fn<(language: string, samples: Float32Array) => void>();
-  vi.stubGlobal("navigator", { ...navigator, mediaDevices: { getUserMedia: mic } });
-  vi.stubGlobal("MediaRecorder", class {});
+  const mediaDevices = mode === "no microphone" || mode === "neither" ? undefined : {getUserMedia:mic};
+  vi.stubGlobal("navigator", { ...navigator, mediaDevices });
+  vi.stubGlobal("MediaRecorder", mode === "no recorder" || mode === "neither" ? undefined : class {});
   vi.stubGlobal("OfflineAudioContext", class {
     async decodeAudioData() {
       return { duration: 2, numberOfChannels: 1, getChannelData: () => new Float32Array(32000).fill(0.1) };

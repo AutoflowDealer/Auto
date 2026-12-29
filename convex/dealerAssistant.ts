@@ -221,7 +221,15 @@ export const confirm = mutation({
       if (row.status !== "ready" || !intent || !command || args.command.length > 100) return unavailable();
       await requireTenantAuth(ctx, args.orgId, capabilities[intent].permissions);
       const done: Reply = { kind: "done", text: receipts[intent][ar ? 1 : 0] };
-      if (turn.state === "done") return done;
+      const approve = ["confirm", "اعتمد", "تاكيد"].includes(command);
+      // A lost response can leave this review open in the browser. Recover
+      // its receipt only for another approval, never for a new instruction.
+      if (turn.state === "done") {
+        if (approve) return done;
+        return { kind:"blocked", text: ar
+          ? "انحفظ الطلب الأصلي. ما طبّقت الرسالة الجديدة ولا ألغيت الطلب. راجع السجل قبل أي طلب جديد."
+          : "The original request was saved. I didn’t apply the new message or cancel it. Check the register before starting another request." };
+      }
       if (turn.state === "cancelled") return unavailable();
       if (cancel) {
         await ctx.db.patch(row._id, {
@@ -229,7 +237,6 @@ export const confirm = mutation({
         });
         return { kind: "cancelled", text: ar ? "ألغيت الطلب." : "Cancelled." };
       }
-      const approve = ["confirm", "اعتمد", "تاكيد"].includes(command);
       const edit = correction(args.command, intent);
       if (!edit && /^(change|edit|عدل|غير)(?: |$)/u.test(command)) {
         await ctx.db.patch(row._id, {
