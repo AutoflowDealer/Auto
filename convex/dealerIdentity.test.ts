@@ -2,6 +2,7 @@
 import { expect, test } from "vitest";
 import { setup } from "../test-utils/dealerAssistantFixture";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { choose } from "./domains/ai/dealerLocal";
 
 async function identitySetup() {
@@ -217,4 +218,119 @@ test("a punctuated method sibling appearing at confirmation stops the entire mix
   expect((await send(message,request)).kind).toBe("blocked");
   expect(await effects()).toEqual(before);
   expect(net.anthropic).toHaveLength(0);
+},30000);
+
+async function saleIdentity() {
+  const fixture=await identitySetup();
+  const {t,d,orgId,caller,net}=fixture;
+  await t.run(ctx=>ctx.db.patch(d.vehicleId,{model:"نموذج",vin:"123456789AB012345"}));
+  const sibling=(model:string)=>t.run(ctx=>ctx.db.insert("vehicles",{
+    orgId,make:"BYD",model,year:2025,mileage:1200,color:"Silver",fuelType:"Electric",
+    transmission:"Automatic",sellingPrice:25000,status:"AVAILABLE",
+  }));
+  const untouched=async()=>{
+    const effects=await t.run(async ctx=>[
+      await ctx.db.query("quotes").first(),await ctx.db.query("financeApplications").first(),
+      await ctx.db.query("vehicleCommitmentClaims").first(),await ctx.db.query("transactions").first(),
+      await ctx.db.query("journalEntries").first(),await ctx.db.query("expenses").first(),
+      await ctx.db.query("collectionPayments").first(),
+    ]);
+    expect(effects.every(value=>value===null)).toBe(true);
+    const cars=await t.run(ctx=>ctx.db.query("vehicles").collect());
+    expect(cars.every(c=>c.status==="AVAILABLE")).toBe(true);
+    expect(net.anthropic).toHaveLength(0);
+  };
+  const reply=(proposalId: Id<"aiAssistantProposals">,command:string) =>
+    caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId,command});
+  return {...fixture,sibling,untouched,reply};
+}
+
+test.each(["prepare cash quote","open cash deal","جهز عرض سعر كاش","افتح صفقة كاش"])(
+  "attached Arabic identity must be unique for %s",async start=>{
+    const {sibling,send,untouched}=await saleIdentity();
+    await sibling("النموذج.");
+    const message=start+" price 25000 for Cust Omer النموذج.";
+    expect((await send(message)).kind).not.toBe("review");
+    expect((await send(start+" price 25000 for Cust Omer car 012345")).kind).toBe("review");
+    await untouched();
+  },30000,
+);
+
+test.each(["prepare cash quote","open cash deal"])(
+  "new active sale sibling after %s review cannot authorize a vehicle",async start=>{
+    const {sibling,send,untouched,reply}=await saleIdentity();
+    const message=start+" price 25000 for Cust Omer النموذج.";
+    const id=crypto.randomUUID();
+    const original=await send(message,id);
+    if(original.kind!=="review") throw Error(original.text);
+    await sibling("النموذج.");
+    await expect(reply(original.proposalId,"confirm")).rejects.toThrow();
+    expect((await send(message,id)).kind).toBe("blocked");
+    expect((await reply(original.proposalId,"cancel")).kind).toBe("cancelled");
+    await untouched();
+  },30000,
+);
+
+test.each(["ل","ال"])("article collision on a customer starting with %s",async prefix=>{
+  const {t,d,orgId,send,untouched}=await saleIdentity();
+  await t.run(async ctx=>{
+    await ctx.db.patch(d.customerId,{firstName:"رامي",lastName:"عمر"});
+    await ctx.db.insert("customers",{orgId,firstName:prefix+"رامي",lastName:"عمر."});
+  });
+  expect((await send("جهز عرض سعر كاش السعر 25000 سيارة نموذج "+prefix+"رامي عمر.")).kind).not.toBe("review");
+  await untouched();
+},30000);
+
+test.each(["prepare financed quote","open financed deal"])(
+  "status collision before lender restrictions on %s",async start=>{
+    const {t,orgId,send,untouched,reply}=await saleIdentity();
+    await t.run(async ctx=>{
+      const status=await ctx.db.insert("orgCustomerStatuses",{orgId,label:"Worker",isActive:true,order:1});
+      await ctx.db.insert("financeCompanies",{orgId,name:"Lender",acceptedStatuses:[status],isActive:true,
+        profitRate:7,maxTermMonths:60,gracePeriodMonths:0,adminFees:100});
+    });
+    const message=start+" for Cust Omer car نموذج with Lender price 25500 deposit 2000 7% 48 months Worker.";
+    const request=crypto.randomUUID();
+    const first=await send(message,request);
+    if(first.kind!=="review") throw Error(first.text);
+    await t.run(ctx=>ctx.db.insert("orgCustomerStatuses",{orgId,label:"Worker.",isActive:true,order:2}));
+    expect((await send(message,request)).kind).toBe("blocked");
+    expect((await send(message)).kind).not.toBe("review");
+    await expect(reply(first.proposalId,"confirm")).rejects.toThrow();
+    await untouched();
+  },30000,
+);
+
+test("article collision on an active lender and eligibility",async()=>{
+  const {t,orgId,send,untouched}=await saleIdentity();
+  await t.run(async ctx=>{
+    await ctx.db.insert("orgCustomerStatuses",{orgId,label:"Worker",isActive:true,order:1});
+    for (const name of ["وفاء","الوفاء."]) await ctx.db.insert("financeCompanies",{
+      orgId,name,isActive:true,profitRate:7,maxTermMonths:60,gracePeriodMonths:0,adminFees:100,
+    });
+  });
+  const message="prepare financed quote for Cust Omer car نموذج price 25500 deposit 2000 7% 48 months Worker الوفاء.";
+  expect((await send(message)).kind).not.toBe("review");
+  await untouched();
+},30000);
+
+test("ambiguous corrected target stays unavailable through expiry and access loss",async()=>{
+  const {t,role,send,sibling,untouched,reply}=await saleIdentity();
+  const first=await send("prepare cash quote price 25000 for Cust Omer car 012345");
+  if(first.kind!=="review") throw Error(first.text);
+  await sibling("النموذج.");
+  const changed=await reply(first.proposalId,"change vehicle to نموذج");
+  if(changed.kind!=="clarify") throw Error(changed.text);
+  expect(changed.text).toMatch(/available car|سيارة متاحة/u);
+  await expect(reply(first.proposalId,"confirm")).rejects.toThrow();
+  const current=await t.run(ctx=>ctx.db.get(role));
+  if(!current) throw Error("Missing fixture role");
+  await t.run(ctx=>ctx.db.patch(role,{permissions:[]}));
+  await expect(reply(changed.proposalId,"012345")).rejects.toThrow();
+  await t.run(async ctx=>{
+    await ctx.db.patch(role,{permissions:current.permissions});
+    await ctx.db.patch(changed.proposalId,{requestedAt:Date.now()-601000});
+  });
+  await expect(reply(changed.proposalId,"012345")).rejects.toThrow();
+  await untouched();
 },30000);

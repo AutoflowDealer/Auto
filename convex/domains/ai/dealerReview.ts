@@ -326,12 +326,12 @@ export async function prepare(ctx: MutationCtx, row: Row): Promise<Choice> {
     .query("orgCustomerStatuses")
     .withIndex("by_org", (q) => q.eq("orgId", orgId))
     .take(101);
-  const eligible = statuses.filter(
-    (s) => s.isActive && (!company.acceptedStatuses?.length || company.acceptedStatuses.includes(s._id)),
-  );
+  const active = statuses.filter(s => s.isActive);
+  const eligible = active.filter(s => !company.acceptedStatuses?.length || company.acceptedStatuses.includes(s._id));
   if (statuses.length > 100 || !eligible.length) return limit();
-  const status = choose(eligible, f.eligibility ?? "", (s) => s.label);
-  if (!status)
+  // Lender rules cannot disambiguate the customer's stated identity.
+  const status = choose(active, f.eligibility ?? "", (s) => s.label);
+  if (!status || !eligible.includes(status))
     return ask(
       "eligibility",
       "Customer eligibility? " +

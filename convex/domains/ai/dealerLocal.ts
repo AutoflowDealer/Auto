@@ -173,6 +173,12 @@ function saleFields({ fields, groups }: SaleTerms, labels: Fields): Fields | nul
   if (!fields.mode && (fields.approval != null || fields.rate != null || fields.company)) fields.mode = "FINANCED";
   return fields;
 }
+// An Arabic prefix can also belong to the registered name. Use every
+// accepted reading both here and in the directory collision check.
+function readings(term: string) {
+  return [term, "ل" + term, "ال" + term];
+}
+
 // Select only a unique phrase actually spoken. The review layer subsequently
 // checks the matching row, scope and availability again on every revision.
 function mention(sentence: string, labels: string[]): string | undefined {
@@ -180,12 +186,7 @@ function mention(sentence: string, labels: string[]): string | undefined {
   for (const label of labels) {
     const term = words(label);
     if (!term || term.length > 100) continue;
-    if (
-      sentence.includes(" " + term + " ") ||
-      sentence.includes(" ل" + term + " ") ||
-      sentence.includes(" ال" + term + " ")
-    )
-      found.add(term);
+    if (readings(term).some(value => sentence.includes(" " + value + " "))) found.add(term);
   }
   const all = [...found];
   const longest = all.filter(
@@ -317,8 +318,8 @@ export function choose<T>(items: T[], term: string, label: (item: T) => string):
   const possible = directoryKey(term).split(" ");
   if (!termText || !possible[0]) return;
   const found = items.filter(item => {
-    const parts = directoryKey(label(item)).split(" ");
-    return possible.every(token => parts.includes(token));
+    const parts = new Set(directoryKey(label(item)).split(" ").flatMap(readings));
+    return possible.every(token => readings(token).some(value => parts.has(value)));
   });
   if (found.length !== 1) return;
   const literal = literalTarget(label(found[0]))?.split(" ");
