@@ -110,6 +110,15 @@ export function requestMatchesTerms(
   );
 }
 
+/** SCRUM-387. The requesting person cannot supply the second decision, even as owner. */
+export function independentPriceActor(requester: Id<"users">, actor?: Id<"users">): boolean {
+  return actor !== undefined && actor !== requester;
+}
+
+export function priceApproved(request: Doc<"profitApprovalRequests">): boolean {
+  return request.status === "APPROVED" && independentPriceActor(request.salespersonId, request.approvedBy);
+}
+
 /**
  * The org's requests on this vehicle recorded for exactly `terms`, newest
  * first. Rows written before SCRUM-260 carry no terms and never match.
@@ -159,7 +168,7 @@ export async function assertProfitApproved(
   if (!decision.required) return;
 
   const matching = await requestsForTerms(ctx, args.orgId, args.vehicle._id, decision);
-  if (!matching.some((request) => request.status === "APPROVED")) {
+  if (!matching.some(priceApproved)) {
     throw new ConvexError(
       `This ${args.subject} is below the minimum profit set for this vehicle and has not been approved at this price. Request approval before continuing.`
     );

@@ -2,13 +2,13 @@ import { v, ConvexError } from "convex/values";
 import { query } from "./_generated/server";
 import { mutation } from "./functions";
 import { Doc, Id } from "./_generated/dataModel";
-import { requireTenantAuth } from "./utils/tenancy";
-import { AppErrorCode, throwAppError } from "./utils/errors";
+import { requireOwnedRow, requireTenantAuth } from "./utils/tenancy";
+import { AppErrorCode, type AppErrorData, throwAppError } from "./utils/errors";
 import { PERMISSIONS } from "./utils/permissions";
 import { notifyManagers, notifyUser, getActorName } from "./utils/notifications";
 import { getOrgCurrency } from "./accounting/workflowHooks";
 import { fromMinorUnits } from "./utils/money";
-import { profitDecision, requestMatchesTerms, requestsForTerms } from "./utils/profitApproval";
+import { independentPriceActor, priceApproved, profitDecision, requestMatchesTerms, requestsForTerms } from "./utils/profitApproval";
 import { assertVehicleNotDeleted, isVehicleDeleted } from "./utils/vehicleLiveness";
 
 // Exported so requestProfitApprovalArgs.test.ts can assert it still matches
@@ -198,7 +198,8 @@ export const checkPendingApproval = query({
 
     // Sort by createdAt desc to get the most recent one
     requests.sort((a, b) => b.createdAt - a.createdAt);
-    return requests[0];
+    const latest = requests[0];
+    return latest.status === "APPROVED" && !priceApproved(latest) ? null : latest;
   },
 });
 
@@ -239,7 +240,7 @@ export const profitApprovalStatus = query({
     if (!decision.required || args.livenessOnly === true) return { status: "NOT_REQUIRED" as const, ...figures };
 
     const matching = await requestsForTerms(ctx, args.orgId, vehicle._id, decision);
-    if (matching.some((request) => request.status === "APPROVED")) {
+    if (matching.some(priceApproved)) {
       return { status: "APPROVED" as const, ...figures };
     }
     // The caller's newest request at exactly these terms. A superseded row was
@@ -259,13 +260,10 @@ export const respondToApproval = mutation({
     notes: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    // Only managers/owners should be able to respond to approval requests
-    const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.APPROVE_REQUESTS]); // Cache buster 2
-
-    const request = await ctx.db.get(args.requestId);
-    if (!request || request.orgId !== args.orgId) {
-      throw new ConvexError("Approval request not found in this organization.");
-    }
+    const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.APPROVE_REQUESTS]);
+    const request = await requireOwnedRow(
+      ctx, args.orgId, "profitApprovalRequests", args.requestId, "Approval request not found in this organization."
+    );
 
     if (request.status !== "PENDING") {
       throw new ConvexError("This approval request has already been resolved.");
@@ -288,6 +286,13 @@ export const respondToApproval = mutation({
         AppErrorCode.APPROVAL_VEHICLE_UNAVAILABLE,
         "This vehicle is no longer available in this dealership, so the request can't be approved. Reject it instead."
       );
+    }
+
+    if (args.status === "APPROVED" && !independentPriceActor(request.salespersonId, user._id)) {
+      throw new ConvexError<AppErrorData<"PRICE_APPROVAL_REQUIRES_OTHER">>({
+        code: "PRICE_APPROVAL_REQUIRES_OTHER",
+        message: "Someone else must approve the price you requested.",
+      });
     }
 
     await ctx.db.patch(args.requestId, {
@@ -425,10 +430,9 @@ export const cancelMyApproval = mutation({
   handler: async (ctx, args) => {
     const { user } = await requireTenantAuth(ctx, args.orgId, [PERMISSIONS.VIEW_VEHICLES]);
 
-    const request = await ctx.db.get(args.requestId);
-    if (!request || request.orgId !== args.orgId) {
-      throw new ConvexError("Approval request not found.");
-    }
+    const request = await requireOwnedRow(
+      ctx, args.orgId, "profitApprovalRequests", args.requestId, "Approval request not found."
+    );
     if (request.salespersonId !== user._id) {
       throw new ConvexError("You can only cancel your own approval requests.");
     }
@@ -487,7 +491,7 @@ export const listMyPendingApprovals = query({
     // Sorting a set already bounded to one salesperson's last seven days is
     // cheap; changing what the salesperson sees is not.
     const recent = recentInOrg
-      .filter(r => r.status !== "REJECTED")
+      .filter(r => r.status === "PENDING" || priceApproved(r))
       .sort((a, b) => a._creationTime - b._creationTime);
 
     const enriched = await Promise.all(recent.map(async (r) => {

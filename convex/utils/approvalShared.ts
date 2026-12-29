@@ -53,6 +53,7 @@ export const approvalDetails = {
   declarationVersion: v.optional(v.number()),
   /** Approving is refused right now (a pilot switch, the car is gone, no recorded currency). Refusing still works. */
   approvalBlocked: v.optional(v.boolean()),
+  ownPriceRequest: v.optional(v.boolean()),
 };
 export type ApprovalDetails = ObjectType<typeof approvalDetails>;
 type RequestDetails = ObjectType<typeof requestDetails>;
@@ -157,7 +158,7 @@ export function decidedReader<Row>(
         refused: answer.refused,
         details: async () => {
           // Nothing answered can still be decided.
-          const { approvalBlocked: _blocked, declarationVersion: _version, ...shown } = await details(env, row);
+          const { approvalBlocked: _blocked, ownPriceRequest: _own, declarationVersion: _version, ...shown } = await details(env, row);
           return { ...shown, decisionNote: answer.note };
         },
       });

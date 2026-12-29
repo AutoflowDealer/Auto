@@ -18,7 +18,7 @@ import { payForwardBeforeFinalize } from "../test-utils/financedDealFixture";
 import { expect, test, describe, vi } from "vitest";
 import schema from "./schema";
 import { api } from "./_generated/api";
-import { ALL_PERMISSIONS } from "./utils/permissions";
+import { seedOrg, financedQuote } from "../test-utils/profitApprovalFixture";
 
 // SCRUM-802 legacy-cash-lifecycle opt-out: this suite uses a cash completion only as a FIXTURE (it completes a cash sale, then collects or
 // cancels it, to test something else), so it runs with the SCRUM-802 pilot containment off. The containment
@@ -34,93 +34,47 @@ vi.mock("./rateLimit", () => ({
   checkTenantWriteLimit: vi.fn().mockResolvedValue({ ok: true, retryAfter: 0 }),
 }));
 
-async function seedOrg(t: any, seed: string, minimumProfit: number | undefined) {
-  const ids = await t.run(async (ctx: any) => {
-    const orgId = await ctx.db.insert("organizations", {
-      name: `Profit ${seed}`,
-      createdAt: Date.now(),
+describe("SCRUM-387 independent price approval", () => {
+  test("an owner cannot approve their own price, even as the only approver", async () => {
+    const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
+    const ids = await seedOrg(t, "only", 1000);
+    const { orgId, vehicleId, asOwner } = ids;
+    await t.run(async ctx => {
+      const other = await ctx.db.query("memberships").withIndex("by_org_user", q =>
+        q.eq("orgId", orgId).eq("userId", ids.approverId)).unique();
+      expect(other).toBeTruthy();
+      await ctx.db.delete(other!._id);
     });
-    const userId = await ctx.db.insert("users", {
-      clerkId: `profit_${seed}`,
-      email: `${seed}@profit.example.com`,
-      name: "Owner",
-    });
-    const roleId = await ctx.db.insert("roles", {
-      orgId,
-      name: "OWNER",
-      permissions: ALL_PERMISSIONS,
-      isSystemOwnerRole: true,
-    });
-    await ctx.db.insert("memberships", { orgId, userId, roleId });
-    // A second member so the maker-checker guard on application approval has a
-    // distinct actor to work with.
-    const approverId = await ctx.db.insert("users", {
-      clerkId: `profit_approver_${seed}`,
-      email: `${seed}-approver@profit.example.com`,
-      name: "Approver",
-    });
-    await ctx.db.insert("memberships", { orgId, userId: approverId, roleId });
-    const vehicleId = await ctx.db.insert("vehicles", {
-      orgId,
-      vin: `VIN-${seed}`,
-      make: "Toyota",
-      model: "Camry",
-      year: 2024,
-      color: "White",
-      fuelType: "Petrol",
-      transmission: "Automatic",
-      mileage: 100,
-      sellingPrice: 20000,
-      minimumProfit,
-      status: "AVAILABLE",
-    });
-    const customerId = await ctx.db.insert("customers", {
-      orgId,
-      firstName: "Sam",
-      lastName: "Buyer",
-      email: `${seed}-buyer@example.com`,
-    });
-    const customerStatusId = await ctx.db.insert("orgCustomerStatuses", {
-      orgId,
-      label: "Eligible",
-      isActive: true,
-      order: 1,
-    });
-    const companyId = await ctx.db.insert("financeCompanies", {
-      orgId,
-      name: "Finance Co",
-      profitRate: 5,
-      maxTermMonths: 72,
-      gracePeriodMonths: 3,
-      isActive: true,
-      // The quotation solver refuses a company with no LTV, and the application
-      // freezes the company rules at creation.
-      defaultLtvPercent: 100,
-      adminFees: 0,
-    });
-    return { orgId, userId, approverId, vehicleId, customerId, customerStatusId, companyId };
+    const requestId = await asOwner.mutation(api.approvals.requestProfitApproval, {orgId, vehicleId, salePrice: 20400});
+    const before = await t.run(ctx => ctx.db.get(requestId));
+    await expect(asOwner.mutation(api.approvals.respondToApproval, {orgId, requestId, status: "APPROVED"}))
+      .rejects.toMatchObject({data: {code: "PRICE_APPROVAL_REQUIRES_OTHER"}});
+    expect(await t.run(ctx => ctx.db.get(requestId))).toEqual(before);
+    await expect(asOwner.mutation(api.quotes.saveQuote, financedQuote(ids, 400))).rejects.toThrow(/below the minimum/i);
+    await asOwner.mutation(api.approvals.cancelMyApproval, {orgId, requestId});
+    expect((await t.run(ctx => ctx.db.get(requestId)))?.status).toBe("REJECTED");
   });
-  return {
-    ...ids,
-    asOwner: t.withIdentity({ subject: `profit_${seed}` }),
-    asApprover: t.withIdentity({ subject: `profit_approver_${seed}` }),
-  };
-}
 
-function financedQuote(ids: any, desiredProfit: number | undefined) {
-  return {
-    orgId: ids.orgId,
-    customerId: ids.customerId,
-    vehicleId: ids.vehicleId,
-    companyId: ids.companyId,
-    customerEligibilityStatusIds: [ids.customerStatusId],
-    mode: "CONFIGURED_FINANCE_COMPANY" as const,
-    vehiclePrice: 20000 + (desiredProfit ?? 0),
-    ...(desiredProfit === undefined ? {} : { desiredProfit }),
-    downPayment: 2000,
-    termMonths: 60,
-  };
-}
+  test.each(["self", "absent"])("old %s approval cannot authorize a new quote or be resumed", async actor => {
+    const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
+    const ids = await seedOrg(t, actor, 1000);
+    const {orgId, vehicleId, asOwner} = ids;
+    const terms = {orgId, vehicleId, salePrice: 20400};
+    const old = await asOwner.mutation(api.approvals.requestProfitApproval, terms);
+    await t.run(ctx => ctx.db.patch(old, {status: "APPROVED", approvedBy: actor === "self" ? ids.userId : undefined}));
+    const status = async () => (await asOwner.query(api.approvals.profitApprovalStatus, terms))?.status;
+    expect(await status()).toBe("REQUIRED");
+    expect(await asOwner.query(api.approvals.checkPendingApproval, {orgId, vehicleId})).toBeNull();
+    expect(await asOwner.query(api.approvals.listMyPendingApprovals, {orgId})).toEqual([]);
+    await expect(asOwner.mutation(api.quotes.saveQuote, financedQuote(ids, 400))).rejects.toThrow(/below the minimum/i);
+    const next = await asOwner.mutation(api.approvals.requestProfitApproval, terms);
+    expect(await status()).toBe("PENDING");
+    await ids.asApprover.mutation(api.approvals.respondToApproval, {orgId, requestId: next, status: "APPROVED"});
+    expect(await status()).toBe("APPROVED");
+    expect(await asOwner.mutation(api.quotes.saveQuote, financedQuote(ids, 400))).toBeTruthy();
+    expect((await t.run(ctx => ctx.db.get(old)))?.status).toBe("APPROVED");
+  });
+});
 
 describe("quotes.saveQuote enforces the minimum-profit approval", () => {
   test("rejects a financed quote below the vehicle's minimum profit", async () => {
@@ -212,28 +166,19 @@ describe("quotes.saveQuote enforces the minimum-profit approval", () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
     const ids = await seedOrg(t, "foreign", 1000);
 
-    // A stray APPROVED row carrying a different orgId must be ignored, even
-    // though it is recorded for exactly the terms being quoted.
-    await t.run(async (ctx: any) => {
-      const otherOrgId = await ctx.db.insert("organizations", {
-        name: "Other",
-        createdAt: Date.now(),
-      });
-      await ctx.db.insert("profitApprovalRequests", {
-        orgId: otherOrgId,
-        vehicleId: ids.vehicleId,
-        requestedProfit: 400,
-        minimumProfit: 1000,
-        salePriceMinor: 20_400_000,
-        listPriceMinor: 20_000_000,
-        minimumProfitMinor: 1_000_000,
-        currency: "JOD",
-        salespersonId: ids.userId,
-        status: "APPROVED",
-        createdAt: Date.now(),
-      });
+    const terms = { orgId: ids.orgId, vehicleId: ids.vehicleId, salePrice: 20400 };
+    const requestId = await ids.asOwner.mutation(api.approvals.requestProfitApproval, terms);
+    await ids.asApprover.mutation(api.approvals.respondToApproval, {
+      orgId: ids.orgId, requestId, status: "APPROVED",
     });
-
+    const status = async () => (await ids.asOwner.query(api.approvals.profitApprovalStatus, terms))?.status;
+    expect(await status()).toBe("APPROVED");
+    // Move only the grant. All terms and the two distinct actors stay identical.
+    await t.run(async ctx => {
+      const orgId = await ctx.db.insert("organizations", { name: "Other", createdAt: Date.now() });
+      await ctx.db.patch(requestId, { orgId });
+    });
+    expect(await status()).toBe("REQUIRED");
     await expect(
       ids.asOwner.mutation(api.quotes.saveQuote, financedQuote(ids, 400))
     ).rejects.toThrow(/below the minimum profit/i);
@@ -412,7 +357,7 @@ async function approveLegacyRequest(t: any, ids: any, requestedProfit: number) {
     orgId: ids.orgId,
     vehicleId: ids.vehicleId,
   });
-  await ids.asOwner.mutation(api.approvals.respondToApproval, {
+  await ids.asApprover.mutation(api.approvals.respondToApproval, {
     orgId: ids.orgId,
     requestId: pending._id,
     status: "APPROVED",
@@ -632,21 +577,21 @@ describe("SCRUM-260: every completion door enforces the rule on the persisted pr
     // is seeded as the legacy row it would now be. Completing it is refused first by the same
     // rule (a FINANCED sale needs the Deal's application); the price rule stays on finalizeDeal.
     const { idempotencyKey: _key, ...draftFields } = directFinancedSale(ids, 20400);
-    const saleId = await t.run((ctx: any) =>
+    const saleId = await t.run(ctx =>
       ctx.db.insert("sales", { ...draftFields, status: "PENDING", salespersonId: ids.userId })
     );
     await expectFinancedSaleRequiresDeal(
       ids.asOwner.mutation(api.sales.completeDraft, { orgId: ids.orgId, saleId, idempotencyKey: crypto.randomUUID() })
     );
-    const draft: any = await t.run((ctx: any) => ctx.db.get(saleId));
-    expect(draft.status).toBe("PENDING");
+    const draft = await t.run(ctx => ctx.db.get(saleId));
+    expect(draft?.status).toBe("PENDING");
   });
 
   test("sales.completeFromQuote gates a legacy quote with no mode, which is financed", async () => {
     const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
     const ids = await seedOrg(t, "legacymode", 1000);
 
-    const quoteId = await t.run((ctx: any) =>
+    const quoteId = await t.run(ctx =>
       ctx.db.insert("quotes", {
         orgId: ids.orgId,
         customerId: ids.customerId,
@@ -714,7 +659,7 @@ describe("SCRUM-260: approvals.profitApprovalStatus is the same verdict the muta
       orgId: ids.orgId, vehicleId: ids.vehicleId, salePrice: 20400,
     });
     expect((await status(20400))?.status).toBe("PENDING");
-    await ids.asOwner.mutation(api.approvals.respondToApproval, { orgId: ids.orgId, requestId, status: "APPROVED" });
+    await ids.asApprover.mutation(api.approvals.respondToApproval, { orgId: ids.orgId, requestId, status: "APPROVED" });
     expect((await status(20400))?.status).toBe("APPROVED");
     expect((await status(20500))?.status).toBe("REQUIRED");
     expect((await status(Number.NaN))?.status).toBe("INVALID");
