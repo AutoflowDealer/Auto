@@ -65,6 +65,14 @@ test("a completed single bill keeps its receipt without allowing a new ambiguous
   expect(net.anthropic).toHaveLength(1);
 });
 
+test("direction is checked before expense identity while bank names stay intact", async () => {
+  const { parseItem } = await import("./domains/ai/dealerBatchInput");
+  for (const raw of ["500 jod from office rent cash", "500 دينار من ايجار المكتب كاش", "paid yesterday 5 from fuel card first"]) {
+    expect(parseItem(raw,"JOD","2026-12-27")).toBeNull();
+  }
+  expect(parseItem("paid 5 fuel card from home","JOD","2026-12-27")).toMatchObject({bank:"from home"});
+});
+
 test.each([
   [false, "500 JOD from office rent cash", "paid five fuel cash then "],
   [true, "٥٠٠ دينار من إيجار المكتب كاش", "دفعت خمسة بنزين كاش ثم "],
