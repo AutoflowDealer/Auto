@@ -69,8 +69,8 @@
     }
   },
   "tierA": [
-    "components/accounting/FixedAssetsTab.pilotOff.test.tsx",
     "components/accounting/RefundApprovalQueueVisualFixture.test.tsx",
+    "components/accounting/assets/AssetsPage.pilotOff.test.tsx",
     "components/accounting/collections/HeldPaymentsVisualFixture.test.tsx",
     "components/accounting/setup/OpeningAllocationVisualFixture.test.tsx",
     "components/admin/support-inbox/keys.test.ts",

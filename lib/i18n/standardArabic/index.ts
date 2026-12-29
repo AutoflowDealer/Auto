@@ -1,6 +1,7 @@
 import { customersAr } from "../domains/customers";
 import { reportsAr } from "../domains/reports";
 import { salesRecordsAr } from "../domains/sales/salesRecords";
+import { accountingAssetsStandard } from "./accountingAssets";
 import { accountingCashStandard } from "./accountingCash";
 import { accountingChequesStandard } from "./accountingCheques";
 import { accountingDrawerStandard } from "./accountingDrawer";
@@ -125,6 +126,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...accountingDrawerStandard,
   ...accountingMatchStandard,
   ...accountingJournalStandard,
+  ...accountingAssetsStandard,
   ...aiAdminStandard,
   ...treasuryStandard,
   ...cashFlowStandard,

@@ -6,7 +6,7 @@ import { OrgProvider } from "@/components/providers/OrgProvider";
 import { forget } from "./booksServer";
 
 /** One accounting page through its real address, with its guard. */
-export async function openPart(part: "journal" | "manual") {
+export async function openPart(part: "journal" | "manual" | "assets") {
   const address = await AccountingPartPage({ params: Promise.resolve({ orgId: "org-a", part }) });
   const whole = () => (
     <OrgProvider>
