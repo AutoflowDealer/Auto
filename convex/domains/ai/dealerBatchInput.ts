@@ -124,6 +124,15 @@ export function inspectBatch(message: string, ar: boolean) {
   if (!parts.length || parts.length > 10 || /[\u202a-\u202e\u2066-\u2069]/u.test(message)) {
     return { parts: [], problem: failed(ar, parts.length) };
   }
+  // An account may itself end in a period. Ask before any canonical
+  // comparison, including recovery of a payment under a different spelling.
+  const stop = parts.findIndex(part => /[.。]$/u.test(part));
+  if (stop !== -1) {
+    const reply = failed(ar, parts.length, stop + 1);
+    const prompt = ar ? "احذف نقطة نهاية الجملة. إذا كانت النقطة جزءًا من اسم الحساب فاختره من النموذج."
+      : "Remove the sentence stop. If it belongs to the account name, select the account in the form.";
+    return { parts: [], problem: { ...reply, text: prompt + "\n" + reply.text } };
+  }
   const index = parts.findIndex(unclearDirection);
   if (index !== -1) {
     const reply = failed(ar, parts.length, index + 1);
@@ -239,13 +248,18 @@ export function clauses(input: string): string[] | null {
   // "deal info" and "deal status" start an information item in a list.
   const narrative = /^deal (?:info|status) /u.test(words(input)) ? null : financingNarrative(input);
   if (narrative !== null) return narrative ? null : [];
-  const clean = words(input.replace(/\r?\n/gu, ";")).replace(/[.。]$/u, "");
+  const literal = words(input.replace(/\r?\n/gu, ";"));
+  const clean = literal.replace(/[.。]$/u, "");
   // words() collapses every run of whitespace to one space.
   const counted = countedExpenses(clean);
-  const parts = counted ?? clean.split(/(?:[;؛،]|,(?= )| then | ثم | (?:and |و ?)(?=(?:\d|قبض|استلم|صرف|دفعت|مصروف|معلومات|حالة |سجل |paid |spent |pending |unpaid |expense |receive|collect|deal info|show deal)))(?: ?(?:and |و(?=قبض|صرف|مصروف|دفعت|\d)|ثم ))?/u);
+  const parts = counted ?? literal.split(/(?:[;؛،]|,(?= )| then | ثم | (?:and |و ?)(?=(?:\d|قبض|استلم|صرف|دفعت|مصروف|معلومات|حالة |سجل |paid |spent |pending |unpaid |expense |receive|collect|deal info|show deal)))(?: ?(?:and |و(?=قبض|صرف|مصروف|دفعت|\d)|ثم ))?/u);
   const numericPayment = /^\d/u.test(clean) && paymentPattern.test(clean.replace(dayPattern, "").trim());
   if (parts.length === 1 && !numericPayment && !info.test(clean) && !movement.test(clean) && !ambiguousQuantity(clean)) return null;
-  const result = parts.map(s => s.trim().replace(/[.]$/u, ""));
+  const result = parts.map(s => {
+    const text = s.trim();
+    const stem = text.replace(/[.。]$/u, "").trimEnd();
+    return paymentPattern.exec(stem)?.[2] ? text : stem;
+  });
   // Check original short forms before either caller compares canonical text.
   // A marked fraction (عُشْر) must never become an integer, even with دنانير.
   // [] rejects the entire list. null would fall through to single intents.

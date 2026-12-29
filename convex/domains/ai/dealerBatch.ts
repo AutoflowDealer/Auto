@@ -1,3 +1,4 @@
+import { stripCommandStops } from "../../../lib/assistantLanguage";
 import { api } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { MutationCtx } from "../../_generated/server";
@@ -60,8 +61,9 @@ async function build(ctx: MutationCtx, orgId: Org, items: Item[], ar: boolean, c
       const offered = type === "receipt"
         ? await ctx.runQuery(api.collections.listReceiptBankOptions, { orgId, currency })
         : await ctx.runQuery(api.expenses.listPaymentBankOptions, { orgId });
-      const matches = offered.banks.filter(b => words(b.name) === item.bank && b.currency === currency);
-      if (offered.truncated || matches.length !== 1 || !lineSafe(matches[0].name)) return i+1;
+      const matches = offered.banks.filter(b => b.currency === currency && stripCommandStops(words(b.name)) === item.bank);
+      if (offered.truncated || matches.length !== 1 ||
+          words(matches[0].name) !== item.bank || !lineSafe(matches[0].name)) return i+1;
       bankAccountId = matches[0]._id;
       name = matches[0].name;
     }

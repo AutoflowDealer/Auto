@@ -1,3 +1,4 @@
+import { stripCommandStops } from "../../../lib/assistantLanguage";
 import type { MutationCtx } from "../../_generated/server";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { Fields } from "./dealerFields";
@@ -65,23 +66,20 @@ async function task(ctx: MutationCtx, orgId: Id<"organizations">, input: string)
     return null;
   return { title, date, employee: assignment?.[1] };
 }
-function normalizedNumbers(message: string) {
-  return words(message)
-    .replace(/(?<![\d,٬])\d{1,3}(?:[,٬]\d{3})+(?![\d,٬])/gu, (v) => v.replace(/[,٬]/gu, ""))
-    .replace(/(?<=\d)[,٬،](?=\d)/gu, "~")
-    .replace(/٫/gu, ".")
-    .replace(/(?<!\S)الفين(?= |$)/gu, "2000")
-    .replace(/(?<![\d.~])(\d+)\s*(?:الف|thousand)(?=\s|$)/gu, (_, n: string) => String(Number(n) * 1000));
+// Convert grouped and spoken amounts only inside a labelled money field.
+// A car, customer or lender called "1,500" must not become record "1500".
+const moneyAfterLabel = /^(الفين|\d+ ?(?:الف|thousand)|(?:\d{1,3}(?:[,٬]\d{3})+|\d+)(?:[.٫]\d{1,3})?)(?: (?:jod|dinars?|دينار|دنانير))?(?= |$)/u;
+function normalizedNumbers(amount: string) {
+  if (amount === "الفين") return 2000;
+  const thousands = /^(\d+) ?(?:الف|thousand)$/u.exec(amount);
+  return thousands ? Number(thousands[1]) * 1000 : Number(amount.replace(/[,٬]/gu, "").replace("٫", "."));
 }
-// Each match starts exactly where the last field ended. In particular the
-// "سعر" in the command "عرض سعر" is never in the field stream. A model year,
-// phone, next vehicle or unmatched suffix cannot supply money to this sale.
 const financialFields = [
-  ["price", /^(?:price|السعر|ب?سعر(?: البيع)?)(?: is| هو)?(?: | ?[:=] ?)(\d+(?:\.\d{1,3})?)(?: (?:jod|dinars?|دينار|دنانير))?(?= |$)/u],
-  ["approval", /^(?:approval|approved|(?:ال)?موافق[ةه])(?: is| على| بقيم[ةه])?(?: | ?[:=] ?)(\d+(?:\.\d{1,3})?)(?: (?:jod|dinars?|دينار|دنانير))?(?= |$)/u],
-  ["deposit", /^(?:down payment|deposit|دفع[ةه](?: اولى)?)(?: | ?[:=] ?)(\d+(?:\.\d{1,3})?)(?: (?:jod|dinars?|دينار|دنانير))?(?= |$)/u],
+  ["price", /^(?:price|السعر|ب?سعر(?: البيع)?)(?: is| هو)?(?: | ?[:=] ?)/u],
+  ["approval", /^(?:approval|approved|(?:ال)?موافق[ةه])(?: is| على| بقيم[ةه])?(?: | ?[:=] ?)/u],
+  ["deposit", /^(?:down payment|deposit|دفع[ةه](?: اولى)?)(?: | ?[:=] ?)/u],
   ["months", /^(\d+) ?(?:months?|شهر|اشهر)(?= |$)/u],
-  ["rate", /^(\d+(?:\.\d{1,3})?) ?(?:%|٪|percent|بالمية)(?= |$)/u],
+  ["rate", /^(\d+(?:[.٫]\d{1,3})?) ?(?:%|٪|percent|بالمية)(?= |$)/u],
 ] as const;
 const identityFields = [
   ["customer", /^(?:for |customer |للعميل |للزبون |ل|ال)/u],
@@ -93,7 +91,12 @@ const identityFields = [
 function financialTerm(rest: string) {
   for (const [key, pattern] of financialFields) {
     const match = pattern.exec(rest);
-    if (match) return { key, value: Number(match[1]), length: match[0].length };
+    if (!match) continue;
+    const length = match[0].length;
+    if (key === "months" || key === "rate")
+      return { key, value: normalizedNumbers(match[1]), length };
+    const amount = moneyAfterLabel.exec(rest.slice(length));
+    if (amount) return { key, value: normalizedNumbers(amount[1]), length: length + amount[0].length };
   }
 }
 
@@ -196,7 +199,7 @@ async function deal(ctx: MutationCtx, orgId: Id<"organizations">, input: string)
   if (narrative !== null) return narrative || null;
   const instruction = salesInstruction(input);
   if (!instruction) return null;
-  const body = normalizedNumbers(instruction.body).replace(/\.$/u, "");
+  const body = instruction.body.replace(/\.$/u, "");
   if (instruction.intent === "quote" && /^\d/u.test(body)) return null;
   const bodyWithMode = (instruction.mode ? instruction.mode + " " : "") + body;
   const terms = saleTerms(bodyWithMode);
@@ -313,9 +316,14 @@ export async function localFields(
 export function choose<T>(items: T[], term: string, label: (item: T) => string): T | undefined {
   const tokens = words(term).split(" ").filter(Boolean);
   if (!tokens.length) return;
+  // Count both readings of a possible sentence stop. Never use the
+  // looser comparison to authorize a label that did not match literally.
+  const possible = tokens.map(stripCommandStops);
   const found = items.filter((item) => {
-    const parts = words(label(item)).split(" ");
-    return tokens.every((token) => parts.includes(token));
+    const parts = words(label(item)).split(" ").map(stripCommandStops);
+    return possible.every(token => token && parts.includes(token));
   });
-  return found.length === 1 ? found[0] : undefined;
+  if (found.length !== 1) return;
+  const literal = words(label(found[0])).split(" ");
+  return tokens.every(token => literal.includes(token)) ? found[0] : undefined;
 }
