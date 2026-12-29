@@ -7,12 +7,21 @@
  * caller refuses to interpret it otherwise.
  *
  * The page's new design (closePageEither.ts) marks its months with the server's own values instead: `status` is then
- * the stored one ("OPEN"), and `range` holds UTC days, "2026-09-01 - 2026-09-30", in any browser zone.
+ * the stored one, and `range` holds UTC days, "2026-09-01 - 2026-09-30", in any browser zone.
+ *
+ * Each page has its own word for an open period, so the reader of that page decides `isOpen`.
  */
-export type DisplayedPeriodRow = { label: string; status: string; range: string };
+export type DisplayedPeriodRow = { label: string; status: string; isOpen: boolean; range: string };
 
-/** The table's English word, and the stored status that the new design marks. */
-const OPEN_STATUSES: readonly string[] = ["Open", "OPEN"];
+/** A row of the present table: only its word "Open" is open. */
+export function tableRow(label: string, range: string, status: string): DisplayedPeriodRow {
+  return { label, status, isOpen: status === "Open", range };
+}
+
+/** A month that the new design marks: only the stored status "OPEN" is open. */
+export function markedMonth(label: string, range: string, status: string): DisplayedPeriodRow {
+  return { label, status, isOpen: status === "OPEN", range };
+}
 
 const DAY_MS = 86_400_000;
 
@@ -32,7 +41,7 @@ export function parseDisplayedRange(range: string): { startMs: number; endMs: nu
 export function openPeriodCovering(rows: readonly DisplayedPeriodRow[], instantMs: number): DisplayedPeriodRow | null {
   return (
     rows.find((row) => {
-      if (!OPEN_STATUSES.includes(row.status)) return false;
+      if (!row.isOpen) return false;
       const bounds = parseDisplayedRange(row.range);
       return bounds !== null && bounds.startMs <= instantMs && instantMs <= bounds.endMs;
     }) ?? null

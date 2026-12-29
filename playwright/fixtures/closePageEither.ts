@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import type { DisplayedPeriodRow } from "./periodCoverage";
+import { markedMonth, tableRow, type DisplayedPeriodRow } from "./periodCoverage";
 import type { UtcMonthPeriod } from "./utcMonthPeriod";
 
 /*
@@ -9,11 +9,15 @@ import type { UtcMonthPeriod } from "./utcMonthPeriod";
  *
  * present: a table under the heading "Accounting Periods", and a window "Create Accounting Period".
  * new:
- * - `#close-months` is on the page only once the server's months were read, also when there are none.
+ * - The heading "Close the month", and `data-accounting-page="close"` around the screen under it.
+ * - Inside that mark, `#close-months` is in the document only once the server's months were read, also when there are
+ *   none. It can then be empty, without height.
  * - In it, every month the server sent has one element with `data-month` ("2026-09": the year and the number the server
  *   holds), `data-state` (the server's own status, "OPEN"), and `data-from` and `data-to` (its first and last day in
- *   UTC, "2026-09-01"). Older months can be folded away, but they are in the document.
- * - "Set up a month" opens a window of the same name.
+ *   UTC, "2026-09-01"). Months that are not open can be folded away, but they are in the document. An open month is
+ *   never folded away, and shows the word "Open".
+ * - "Set up a month" opens a window of the same name. In it, "Open it now?" is a group of two radio buttons, "Yes" and
+ *   "No, only set it up".
  *
  * The words are written out: a branch's dictionary may have only one page's. The present way goes once the new page is
  * on main.
@@ -32,12 +36,33 @@ type PeriodSteps = Readonly<{
 
 const presentHeading = (page: Page): Locator => page.getByRole("heading", { name: "Accounting Periods", exact: true });
 const presentSection = (page: Page): Locator => presentHeading(page).locator("xpath=..");
-const newMonths = (page: Page): Locator => page.locator("#close-months");
+const NEW_MONTHS = '[data-accounting-page="close"] #close-months';
+const newMonths = (page: Page): Locator => page.locator(NEW_MONTHS);
+
+/** Which page is there, from one look at the document. Empty while it is neither. */
+function pageSeen(page: Page): Promise<"present" | "new" | ""> {
+  return page.evaluate((months) => {
+    const shows = (words: string) =>
+      Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, h6")).some(
+        (heading) => heading.textContent?.trim() === words && heading.checkVisibility({ visibilityProperty: true }),
+      );
+    if (shows("Close the month") && document.querySelector(months) !== null) return "new";
+    return shows("Accounting Periods") ? "present" : "";
+  }, NEW_MONTHS);
+}
 
 /** The steps of the page that is there. A page with neither fails here, and the error names both. */
 export async function periodStepsOf(page: Page): Promise<PeriodSteps> {
-  await presentHeading(page).or(newMonths(page)).waitFor({ state: "visible", timeout: 30_000 });
-  if (await newMonths(page).isVisible()) {
+  let seen = "" as Awaited<ReturnType<typeof pageSeen>>;
+  // Looked at again until it is one of them, also when the look fell in a navigation.
+  await expect(async () => {
+    seen = await pageSeen(page);
+    expect(
+      seen,
+      `Neither page is there: no heading "Accounting Periods", and no heading "Close the month" with ${NEW_MONTHS}.`,
+    ).not.toBe("");
+  }).toPass({ timeout: 30_000 });
+  if (seen === "new") {
     return {
       readRows: () => readNewMonths(page),
       openMark: (label) =>
@@ -52,16 +77,22 @@ export async function periodStepsOf(page: Page): Promise<PeriodSteps> {
   };
 }
 
-/** The months are marked in UTC days, so the browser's own zone does not matter. */
+/**
+ * The list and its months are read in one look, so a list that is away for a moment is waited for and never read as
+ * empty. The months are marked in UTC days, so the browser's own zone does not matter.
+ */
 async function readNewMonths(page: Page): Promise<DisplayedPeriodRow[]> {
-  await expect(newMonths(page)).toBeVisible({ timeout: 30_000 });
-  return newMonths(page).locator("[data-month]").evaluateAll((months) =>
-    months.map((month) => ({
-      label: month.getAttribute("data-month") ?? "",
-      status: month.getAttribute("data-state") ?? "",
-      range: `${month.getAttribute("data-from") ?? ""} - ${month.getAttribute("data-to") ?? ""}`,
-    })),
+  const months = await newMonths(page).evaluate(
+    (list) =>
+      Array.from(list.querySelectorAll("[data-month]"), (month) => ({
+        label: month.getAttribute("data-month") ?? "",
+        status: month.getAttribute("data-state") ?? "",
+        range: `${month.getAttribute("data-from") ?? ""} - ${month.getAttribute("data-to") ?? ""}`,
+      })),
+    undefined,
+    { timeout: 30_000 },
   );
+  return months.map((month) => markedMonth(month.label, month.range, month.status));
 }
 
 async function setUpOpenMonth(page: Page, period: UtcMonthPeriod): Promise<void> {
@@ -103,7 +134,7 @@ async function readPresentRows(page: Page): Promise<DisplayedPeriodRow[]> {
   const rows: DisplayedPeriodRow[] = [];
   for (const row of await presentSection(page).getByRole("row").all()) {
     const cells = (await row.getByRole("cell").allInnerTexts()).map((cell) => cell.replace(/\s+/g, " ").trim());
-    if (cells.length === 4) rows.push({ label: cells[0], range: cells[1], status: cells[2] });
+    if (cells.length === 4) rows.push(tableRow(cells[0], cells[1], cells[2]));
   }
   return rows;
 }
