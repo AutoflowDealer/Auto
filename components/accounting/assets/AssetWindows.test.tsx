@@ -152,7 +152,7 @@ test("another item can be started after a try that may have been saved", async (
 
 /** Sends an item and closes the window before the server answers. */
 async function closeWhileSending() {
-  let answer = { save: () => {}, fail: (error: Error) => void error };
+  let answer = { save: () => {}, fail: (error: Error): void => { throw error; } };
   server.command.mockReturnValueOnce(new Promise<void>((resolve, reject) => { answer = { save: resolve, fail: reject }; }));
   show(<AddAsset orgId={orgId} />);
   pressNamed(en.CapitalizeNewAsset);
