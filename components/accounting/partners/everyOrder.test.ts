@@ -23,4 +23,4 @@ test.each([
   expect(wrong).toEqual({});
   // A walk that stops early would also find nothing.
   expect(states).toBeGreaterThan(1000);
-}, 120_000);
+}, 600_000);

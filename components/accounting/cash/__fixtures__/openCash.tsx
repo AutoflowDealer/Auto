@@ -24,6 +24,8 @@ export async function openPart(part = "cash") {
     },
     { timeout: 50_000 },
   );
+  // A page can hand up what it read one step after it is first painted.
+  await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
   return {
     ...view,
     /** The server says something else now, and the page hears it. */
