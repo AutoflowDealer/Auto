@@ -11,7 +11,7 @@ import { Refusal } from "../page/DateField";
 import { minorMoney, type Minor } from "../page/minorMoney";
 import type { Said } from "../page/said";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
-import { afterAnswer, edited, NOTHING_KEPT, type Kept } from "./lateAnswer";
+import { begin, edited, lostAnother, NOTHING_KEPT, repeatsLost, stillTrue, toldNow, type Kept, type Told } from "./lateAnswer";
 import type { MoneyKind } from "./PartnerRows";
 import { shareOf, type Partner, type PartnerPages } from "./partnersView";
 import { NO_WAY, PlaceFields, placeOf, Review, usePartnerBanks, type Way } from "./PlaceFields";
@@ -48,17 +48,20 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
   const recordMovement = useMutation(api.partnerEquity.recordEquityMovement);
   const { currency } = partner;
   const [tried, setTried] = useState(false);
-  const [review, setReview] = useState<Readonly<{ share: Minor; revision: number }> | null>(null);
-  /** The share that the review was written from. Null while the figures are being typed, and when the draft is another by now. */
-  const reviewed = review?.revision === draft.revision ? review.share : null;
-  const setReviewed = (from: Minor | null) => setReview(from && { share: from, revision: draft.revision });
+  /** What the review said: the command, and the share it was written from. */
+  const [review, setReview] = useState<Readonly<{ told: Told; share: Minor }> | null>(null);
   const { refusal, send, hold } = useSending(t);
-  const change = (part: Partial<Pick<MoneyDraft, "amount" | "way" | "notes">>) => onDraft((now) => edited(now, part));
+  function change(part: Partial<Pick<MoneyDraft, "amount" | "way" | "notes">>) {
+    setReview(null);
+    onDraft((now) => edited(now, part));
+  }
   const { banks, retry } = usePartnerBanks(orgId, draft.way, kind);
   const minor = parseKnownCurrencyMinor(draft.amount, currency);
   const place = placeOf(draft.way, kind, banks, t);
   const intent = JSON.stringify([orgId, partner._id, kind, minor, draft.way.method, draft.way.bank, currency]);
-  const repeats = draft.lost.includes(intent);
+  const repeats = repeatsLost(draft, intent);
+  /** Null while the figures are being typed, and when the command is not the one that the review was written for. */
+  const reviewed = review && stillTrue(review.told, draft, command, intent) ? review : null;
   const share = shareNow(pages, partner._id);
   const words = WORDS[kind];
   const after = (from: Minor, amount: number): Minor => ({ minor: from.minor + (kind === "DRAW" ? -amount : amount), currency: from.currency });
@@ -77,34 +80,37 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
     // Its answer was lost, so the share may already count it: the server's own replay decides, not this list.
     if (typeof share === "string" && !repeats) return hold(share);
     if (amountError() || place === null) return false;
-    setReviewed(typeof share === "string" ? { minor: 0, currency } : share);
+    setReview({ told: toldNow(draft, command, intent), share: typeof share === "string" ? { minor: 0, currency } : share });
     return false;
   }
 
-  async function record(from: Minor): Promise<boolean> {
+  async function record({ told, share: from }: NonNullable<typeof review>): Promise<boolean> {
     const { method } = draft.way;
     if (minor === null || method === null || place === null) {
-      setReviewed(null);
+      setReview(null);
       return false;
     }
     if (!repeats) {
       if (typeof share === "string") return hold(share);
       if (share.minor !== from.minor || share.currency !== currency) {
-        setReviewed(amountError() || share.currency !== currency ? null : share);
+        setReview(amountError() || share.currency !== currency ? null : { told, share });
         return hold(share.currency === currency ? "PartnersMoved" : "PartnersGone");
       }
     }
     const notes = draft.notes.trim() || undefined;
     const idempotencyKey = command.for(intent);
-    const outcome = await send(
+    const answered = begin({ command, intent, key: idempotencyKey, told, draft, onDraft }, NO_MONEY);
+    if (!answered) {
+      setReview(null);
+      return false;
+    }
+    const outcome = answered(await send(
       () => recordMovement({
         idempotencyKey, orgId, partnerId: partner._id, type: kind, amountMinor: minor, paymentMethod: method, bankAccountId: place.bankAccountId, notes,
       }),
       words.done,
-    );
-    // A repeat was reviewed without its share, so once it is refused the review is written again.
-    if (outcome === "refused" && repeats) setReviewed(null);
-    onDraft(afterAnswer({ command, intent, key: idempotencyKey, outcome, revision: draft.revision }, NO_MONEY));
+    ));
+    if (outcome === "lost") setReview({ told: { key: idempotencyKey, repeats: true }, share: from });
     return outcome === "done";
   }
 
@@ -120,7 +126,7 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
         <Review
           said={said}
           onChange={() => {
-            setReviewed(null);
+            setReview(null);
             hold(null);
           }}
         >
@@ -135,13 +141,13 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
                 {interpolate(t(words.effect), {
                   amount: minorMoney(said, { minor, currency }),
                   place: `\u2068${place.name}\u2069`,
-                  share: minorMoney(said, after(reviewed, minor)),
+                  share: minorMoney(said, after(reviewed.share, minor)),
                 })}
               </p>
               <p>{t("PartnersNoUndo")}</p>
             </>
           )}
-          {draft.lost.some((one) => one !== intent) && <p className="text-(--show-amber-text)">{t("PartnersLostBefore")}</p>}
+          {lostAnother(draft, intent) && <p className="text-(--show-amber-text)">{t("PartnersLostBefore")}</p>}
         </Review>
       ) : (
         <>

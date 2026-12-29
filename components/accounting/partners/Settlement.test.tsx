@@ -216,6 +216,50 @@ describe("recording one", () => {
     expect(next!.idempotencyKey).not.toBe(first!.idempotencyKey);
   });
 
+  test("a first answer that comes late leaves the same settlement, sent again after a refusal, in its form", async () => {
+    const { changed } = await openPart("partners");
+    await fill();
+    const answers: ((how: "ok" | "lost") => void)[] = [];
+    const hold = () => server.command.mockImplementationOnce(() => new Promise((yes, no) => {
+      answers.push((how) => (how === "ok" ? yes("plan-1") : no(LOST)));
+    }));
+    hold();
+    send();
+    const before = server.permissions;
+    changed(() => { server.permissions = LOOKS_ONLY; });
+    await windowGone();
+    changed(() => { server.permissions = before; });
+    changed(() => { server.answers[PLANS] = [plan({ status: "REJECTED" }, 7_000_003)]; });
+    await openWindow(document.querySelector("main")!, "Record an old settlement");
+    hold();
+    send();
+    await waitFor(() => expect(sentTo(DRAFT)).toHaveLength(2));
+    answers[0]!("ok");
+    await waitFor(() => expect(state.toast.success).toHaveBeenCalledTimes(1));
+    answers[1]!("lost");
+    await within(dialog()).findByText(/No answer came/);
+    expect(within(dialog()).getByLabelText<HTMLInputElement>(/How much/).value).toBe("7000.003");
+    send();
+    await windowGone();
+    const [first, second, again] = sentTo(DRAFT);
+    expect(second!.idempotencyKey).not.toBe(first!.idempotencyKey);
+    expect(again).toEqual(second);
+  });
+
+  test("it is said to be a repeat only while sending it would be one", async () => {
+    const { changed } = await openPart("partners");
+    await fill();
+    server.command.mockRejectedValueOnce(LOST);
+    send();
+    await within(dialog()).findByText(/No answer came/);
+    type(dialog(), /How much/, "7000");
+    expect(words(dialog())).not.toContain("No answer came");
+    type(dialog(), /How much/, "7000.003");
+    expect(words(dialog())).toContain("No answer came");
+    changed(() => { server.answers[PLANS] = [plan({ status: "REJECTED" }, 7_000_003)]; });
+    expect(words(dialog())).not.toContain("No answer came");
+  });
+
   test("after a lost answer that was recorded and then refused, the same settlement goes as a new one", async () => {
     const { changed } = await openPart("partners");
     await fill();

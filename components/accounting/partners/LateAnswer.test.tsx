@@ -191,6 +191,55 @@ test("a review of a new partner that was opened again is not shown after a late 
   expect(sentTo(ADD)).toHaveLength(1);
 });
 
+test("a repeat that is reviewed again is not a review any more once the one under way is recorded", async () => {
+  const { changed } = await openPart("partners");
+  await toReview("60");
+  await loseAnswer();
+  await toReview("60");
+  const { ok } = await underWay("Record it", changed);
+  await toReview("60");
+  expect(words(dialog())).toContain("No answer came");
+  ok();
+  await settle();
+  expect(within(dialog()).queryByRole("button", { name: "Record it" })).toBeNull();
+  expect(field(/How much/).value).toBe("60");
+  press(dialog(), "Review");
+  await within(dialog()).findByText(/cannot be undone/);
+  expect(words(dialog())).not.toContain("No answer came");
+  expect(sentTo(RECORD)).toHaveLength(2);
+});
+
+test("a repeat of a new partner that is reviewed again is not a review any more once the one under way is recorded", async () => {
+  const { changed } = await openPart("partners");
+  const review = async () => {
+    await openWindow(document.body, "Add a partner");
+    type(dialog(), /^Name/, "");
+    type(dialog(), /^Name/, "Huda");
+    choose("No");
+    press(dialog(), "Review");
+    await within(dialog()).findByText(/without money/);
+  };
+  await review();
+  server.command.mockRejectedValueOnce(LOST);
+  press(dialog(), "Add the partner");
+  await within(dialog()).findByText(/No answer came/);
+  await within(dialog()).findByRole("button", { name: "Add the partner" });
+  press(dialog(), "Go back");
+  await windowGone();
+  await review();
+  const { ok } = await underWay("Add the partner", changed);
+  await review();
+  expect(words(dialog())).toContain("No answer came");
+  ok();
+  await settle();
+  expect(within(dialog()).queryByRole("button", { name: "Add the partner" })).toBeNull();
+  expect(field(/^Name/).value).toBe("Huda");
+  press(dialog(), "Review");
+  await within(dialog()).findByText(/without money/);
+  expect(words(dialog())).not.toContain("No answer came");
+  expect(sentTo(ADD)).toHaveLength(2);
+});
+
 test("once the first answer says it is recorded, a repeat under way whose answer is lost is not left to be sent as new", async () => {
   const { changed } = await openPart("partners");
   await toReview("60");
@@ -201,8 +250,9 @@ test("once the first answer says it is recorded, a repeat under way whose answer
   first.ok();
   await settle();
   repeat.lose();
-  await settle();
+  await windowGone();
   const [one, two] = keys(RECORD);
   expect(two).toBe(one);
+  await start("Put money in");
   expect(field(/How much/).value).toBe("");
 });

@@ -11,7 +11,7 @@ import { Refusal } from "../page/DateField";
 import { minorMoney } from "../page/minorMoney";
 import type { Said } from "../page/said";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
-import { afterAnswer, edited, NOTHING_KEPT, type Kept } from "./lateAnswer";
+import { begin, edited, NOTHING_KEPT, repeatsLost, toldNow, type Kept } from "./lateAnswer";
 import { monthText, SevenParts } from "./ShareableProfit";
 import { useSending } from "./useSending";
 import type { Opening, Plan, SettlementReads } from "./useSettlementReads";
@@ -55,6 +55,9 @@ function Settle({ orgId, said, reads: { context, plans }, opening, draft, onDraf
   const supportingReference = draft.reference.trim();
   const proven = supportingReference !== "" && supportingReference.length <= LONGEST_REFERENCE;
   const change = (part: Partial<Typed>) => onDraft((typed) => edited(typed, part));
+  // With the old key the server repeats its first answer, also when that settlement was refused since. So a refusal starts a new command.
+  const refused = plans.state === "ready" ? plans.data.filter(({ status }) => status === "REJECTED").map(({ _id }) => _id) : null;
+  const intent = JSON.stringify([orgId, observationVersion, minor, firstEffectiveMonth, supportingReference, currency, refused]);
   function monthError(): string | undefined {
     if (takesMonth) return undefined;
     return Number.isNaN(firstEffectiveMonth) ? t("PartnersOldNeedMonth") : interpolate(t("PartnersOldMonthEarly"), { month: monthText(said, earliest) });
@@ -67,19 +70,17 @@ function Settle({ orgId, said, reads: { context, plans }, opening, draft, onDraf
     if (context.state !== "ready" || plans.state !== "ready") return hold("PartnersOldCannotCheck");
     const now = context.data.postedOpening;
     if (now?.observationVersion !== observationVersion || now.currency !== currency) return hold("PartnersOldMoved");
-    // With the old key the server repeats its first answer, also when that settlement was refused since. So a refusal starts a new command.
-    const refused = plans.data.filter(({ status }) => status === "REJECTED").map(({ _id }) => _id);
-    const intent = JSON.stringify([orgId, observationVersion, minor, firstEffectiveMonth, supportingReference, currency, refused]);
     const idempotencyKey = command.for(intent);
-    const outcome = await send(
+    const answered = begin({ command, intent, key: idempotencyKey, told: toldNow(draft, command, intent), draft, onDraft }, NO_DRAFT);
+    if (!answered) return false;
+    const outcome = answered(await send(
       () => prepare({
         orgId, expectedOpeningVersion: observationVersion, totalMinor: minor, firstEffectiveMonth, supportingReference,
         classificationAttestation: "CONSUMED_BEFORE_OPENING_NOT_PREPAID_NOT_CAPITAL", expectedCurrency: currency, idempotencyKey,
       }),
       "PartnersOldSent",
-    );
-    onDraft(afterAnswer({ command, intent, key: idempotencyKey, outcome, revision: draft.revision }, NO_DRAFT));
-    return outcome === "lost" ? hold("PartnersLostAnswer") : outcome === "done";
+    ));
+    return outcome === "done";
   }
   return (
     <WorkDialog title={t("PartnersOldAdd")} note={t("PartnersOldAddNote")} ok={t("PartnersOldSend")} onSubmit={submit} onClose={onClose}>
@@ -133,7 +134,7 @@ function Settle({ orgId, said, reads: { context, plans }, opening, draft, onDraf
           <p>{t("PartnersOldWhen")}</p>
         </div>
       )}
-      <Refusal>{refusal}</Refusal>
+      <Refusal>{refusal ?? (usedUp === "YES" && repeatsLost(draft, intent) ? t("PartnersLostAnswer") : null)}</Refusal>
     </WorkDialog>
   );
 }
