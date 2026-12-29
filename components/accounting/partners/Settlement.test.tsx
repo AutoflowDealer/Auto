@@ -184,6 +184,38 @@ describe("recording one", () => {
     expect(within(dialog()).getByLabelText<HTMLInputElement>(/What proves it/).value).toBe(" File 12 ");
   });
 
+  test.each(["another answer about the costs", "the same again after a refusal"])("a success that comes late leaves what was typed since: %s", async (what) => {
+    const { changed } = await openPart("partners");
+    await fill();
+    let answer = (_: unknown) => {};
+    server.command.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    send();
+    const before = server.permissions;
+    changed(() => { server.permissions = LOOKS_ONLY; });
+    await windowGone();
+    changed(() => { server.permissions = before; });
+    const refused = what.startsWith("the same");
+    if (refused) changed(() => { server.answers[PLANS] = [plan({ status: "REJECTED" }, 7_000_003)]; });
+    await openWindow(document.querySelector("main")!, "Record an old settlement");
+    if (refused) {
+      type(dialog(), /How much/, "");
+      type(dialog(), /How much/, "7000.003");
+    } else {
+      fireEvent.click(within(dialog()).getByLabelText("No"));
+    }
+    answer("plan-1");
+    await waitFor(() => expect(state.toast.success).toHaveBeenCalledTimes(1));
+    await act(async () => { await Promise.resolve(); });
+    expect(within(dialog()).getByLabelText<HTMLInputElement>(/How much/).value).toBe("7000.003");
+    expect(within(dialog()).getByLabelText<HTMLInputElement>(refused ? "Yes" : "No").checked).toBe(true);
+    if (!refused) return;
+    send();
+    await windowGone();
+    const [first, next] = sentTo(DRAFT);
+    expect(next).toEqual({ ...first, idempotencyKey: expect.any(String) });
+    expect(next!.idempotencyKey).not.toBe(first!.idempotencyKey);
+  });
+
   test("after a lost answer that was recorded and then refused, the same settlement goes as a new one", async () => {
     const { changed } = await openPart("partners");
     await fill();

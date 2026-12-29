@@ -14,21 +14,20 @@ import type { Said } from "../page/said";
 import { useOwnCurrency } from "../page/useOwnCurrency";
 import { useTypedAmount, type TypedAmount } from "../page/useTypedAmount";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
-import { afterAnswer } from "./lateAnswer";
+import { afterAnswer, edited, NOTHING_KEPT, type Kept } from "./lateAnswer";
 import { NO_WAY, PlaceFields, placeOf, Review, usePartnerBanks, type Way } from "./PlaceFields";
 import { useSending } from "./useSending";
 
-export type NewPartner = Readonly<{
+type Typed = Readonly<{
   name: string;
   /** Whether money comes with the partner. Null until it is answered. */
   now: "YES" | "NO" | null;
   amount: TypedAmount;
   way: Way;
   notes: string;
-  /** The partner whose answer was lost. */
-  lost: string | null;
 }>;
-export const NO_PARTNER: NewPartner = { name: "", now: null, amount: { text: "" }, way: NO_WAY, notes: "", lost: null };
+type NewPartner = Kept & Typed;
+export const NO_PARTNER: NewPartner = { ...NOTHING_KEPT, name: "", now: null, amount: { text: "" }, way: NO_WAY, notes: "" };
 
 type Props = Readonly<{
   orgId: Id<"organizations">;
@@ -46,10 +45,12 @@ function AddPartnerIn({ orgId, said, draft, onDraft, command, onClose, own }: Pr
   const { t } = said;
   const addPartner = useMutation(api.partnerEquity.add);
   const [tried, setTried] = useState(false);
-  const [reviewing, setReviewing] = useState(false);
+  /** The revision that the review was written for. Another draft is not reviewed yet. */
+  const [reviewed, setReviewed] = useState<number | null>(null);
+  const reviewing = reviewed === draft.revision;
   const { refusal, send, hold } = useSending(t);
   const currency = own.state === "ready" ? own.data : null;
-  const change = (part: Partial<NewPartner>) => onDraft((before) => ({ ...before, ...part }));
+  const change = (part: Partial<Typed>) => onDraft((before) => edited(before, part));
   const { write, stands, changed } = useTypedAmount(t, draft.amount, (amount) => change({ amount }), currency);
   const paying = draft.now === "YES";
   const { banks, retry } = usePartnerBanks(orgId, paying ? draft.way : NO_WAY, "CONTRIBUTION");
@@ -60,22 +61,19 @@ function AddPartnerIn({ orgId, said, draft, onDraft, command, onClose, own }: Pr
     ? { minor, currency, method: draft.way.method, place }
     : null;
   const complete = partnerName !== "" && draft.now !== null && (!paying || money !== null);
-  // `now` is part of it: money that is not written in full yet is not the same as no money.
-  const intentOf = ({ name, now, amount, way }: NewPartner) =>
-    JSON.stringify([orgId, name.trim(), now, now === "YES" && currency !== null && [parseKnownCurrencyMinor(amount.text, currency), way.method, way.bank, currency]]);
-  const intent = intentOf(draft);
-  const repeats = draft.lost === intent;
+  const intent = JSON.stringify([orgId, partnerName, money && [money.minor, money.method, money.place.bankAccountId ?? null, money.currency]]);
+  const repeats = draft.lost.includes(intent);
 
   async function submit(): Promise<boolean> {
     setTried(true);
     hold(null);
     const amountStands = !paying || stands();
     if (!complete || !amountStands) {
-      setReviewing(false);
+      setReviewed(null);
       return false;
     }
     if (!reviewing) {
-      setReviewing(true);
+      setReviewed(draft.revision);
       return false;
     }
     const idempotencyKey = command.for(intent);
@@ -86,7 +84,7 @@ function AddPartnerIn({ orgId, said, draft, onDraft, command, onClose, own }: Pr
       }),
       "PartnersAddDone",
     );
-    onDraft(afterAnswer({ command, intent, key: idempotencyKey, outcome }, intentOf, NO_PARTNER));
+    onDraft(afterAnswer({ command, intent, key: idempotencyKey, outcome, revision: draft.revision }, NO_PARTNER));
     return outcome === "done";
   }
 
@@ -97,7 +95,7 @@ function AddPartnerIn({ orgId, said, draft, onDraft, command, onClose, own }: Pr
         <Review
           said={said}
           onChange={() => {
-            setReviewing(false);
+            setReviewed(null);
             hold(null);
           }}
         >
@@ -108,7 +106,7 @@ function AddPartnerIn({ orgId, said, draft, onDraft, command, onClose, own }: Pr
           )}
           {!repeats && <p>{t(money ? "PartnersNoUndo" : "PartnersAddNoUndo")}</p>}
           {repeats && <p role="alert">{t("PartnersLostAnswer")}</p>}
-          {draft.lost && !repeats && <p className="text-(--show-amber-text)">{t("PartnersLostBefore")}</p>}
+          {draft.lost.some((one) => one !== intent) && <p className="text-(--show-amber-text)">{t("PartnersLostBefore")}</p>}
         </Review>
       ) : (
         <>

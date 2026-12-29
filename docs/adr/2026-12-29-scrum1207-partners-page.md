@@ -21,8 +21,11 @@ A movement was recorded from one form with a method chosen beforehand, and nothi
    leaves them out as well. For an old settlement it is its opening, amount, first month and trimmed reference, and
    which old settlements were refused: once the lost one was refused, the next is a new command. The keys and what was
    typed are kept above all the windows for as long as the page stays open. Opening another window loses neither, and
-   neither does a right that is withdrawn and given back. An answer that comes after its window went speaks only for its
-   own attempt: it does not clear or replace what was typed since, and it does not retire a key minted since.
+   neither does a right that is withdrawn and given back. Every command whose answer was lost is remembered until
+   an answer to it comes, so two of them can each be sent again with their own key.
+   Every change to a draft gives it a new revision, and so does emptying it. A success empties only the revision that was
+   sent, so what was changed or typed again since stays, also when it asks for the same. An answer marks only its own
+   command, and does not retire a key minted since. A review is shown only for the revision it was written for.
 6. Before partner money or a new partner is recorded, a second step says what is recorded and that there is no undo. For
    money it also says the amount, the place and the new share by the latest figure the page has.
 7. When the button is pressed, the share in the review is compared with the newest list of partners that the page has

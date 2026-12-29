@@ -11,20 +11,14 @@ import { Refusal } from "../page/DateField";
 import { minorMoney, type Minor } from "../page/minorMoney";
 import type { Said } from "../page/said";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
-import { afterAnswer } from "./lateAnswer";
+import { afterAnswer, edited, NOTHING_KEPT, type Kept } from "./lateAnswer";
 import type { MoneyKind } from "./PartnerRows";
 import { shareOf, type Partner, type PartnerPages } from "./partnersView";
 import { NO_WAY, PlaceFields, placeOf, Review, usePartnerBanks, type Way } from "./PlaceFields";
 import { useSending } from "./useSending";
 
-export type MoneyDraft = Readonly<{
-  amount: string;
-  way: Way;
-  notes: string;
-  /** The movement whose answer was lost. Sending it again uses the same key, so it is not recorded twice. */
-  lost: string | null;
-}>;
-export const NO_MONEY: MoneyDraft = { amount: "", way: NO_WAY, notes: "", lost: null };
+export type MoneyDraft = Kept & Readonly<{ amount: string; way: Way; notes: string }>;
+export const NO_MONEY: MoneyDraft = { ...NOTHING_KEPT, amount: "", way: NO_WAY, notes: "" };
 
 const WORDS = {
   CONTRIBUTION: { title: "PartnersPutTitle", effect: "PartnersPutEffect", ok: "PartnersPutDo", done: "PartnersPutDone" },
@@ -54,17 +48,17 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
   const recordMovement = useMutation(api.partnerEquity.recordEquityMovement);
   const { currency } = partner;
   const [tried, setTried] = useState(false);
-  /** The share that the review was written from. Null while the figures are being typed. */
-  const [reviewed, setReviewed] = useState<Minor | null>(null);
+  const [review, setReview] = useState<Readonly<{ share: Minor; revision: number }> | null>(null);
+  /** The share that the review was written from. Null while the figures are being typed, and when the draft is another by now. */
+  const reviewed = review?.revision === draft.revision ? review.share : null;
+  const setReviewed = (from: Minor | null) => setReview(from && { share: from, revision: draft.revision });
   const { refusal, send, hold } = useSending(t);
-  const change = (part: Partial<MoneyDraft>) => onDraft((now) => ({ ...now, ...part }));
+  const change = (part: Partial<Pick<MoneyDraft, "amount" | "way" | "notes">>) => onDraft((now) => edited(now, part));
   const { banks, retry } = usePartnerBanks(orgId, draft.way, kind);
   const minor = parseKnownCurrencyMinor(draft.amount, currency);
   const place = placeOf(draft.way, kind, banks, t);
-  const intentOf = ({ amount, way }: MoneyDraft) =>
-    JSON.stringify([orgId, partner._id, kind, parseKnownCurrencyMinor(amount, currency), way.method, way.bank, currency]);
-  const intent = intentOf(draft);
-  const repeats = draft.lost === intent;
+  const intent = JSON.stringify([orgId, partner._id, kind, minor, draft.way.method, draft.way.bank, currency]);
+  const repeats = draft.lost.includes(intent);
   const share = shareNow(pages, partner._id);
   const words = WORDS[kind];
   const after = (from: Minor, amount: number): Minor => ({ minor: from.minor + (kind === "DRAW" ? -amount : amount), currency: from.currency });
@@ -77,7 +71,7 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
   }
 
   /** From the figures to the review. Always false: the window stays open. */
-  function review(): false {
+  function toReview(): false {
     setTried(true);
     hold(null);
     // Its answer was lost, so the share may already count it: the server's own replay decides, not this list.
@@ -110,7 +104,7 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
     );
     // A repeat was reviewed without its share, so once it is refused the review is written again.
     if (outcome === "refused" && repeats) setReviewed(null);
-    onDraft(afterAnswer({ command, intent, key: idempotencyKey, outcome }, intentOf, NO_MONEY));
+    onDraft(afterAnswer({ command, intent, key: idempotencyKey, outcome, revision: draft.revision }, NO_MONEY));
     return outcome === "done";
   }
 
@@ -119,7 +113,7 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
     <WorkDialog
       title={interpolate(t(words.title), { name })}
       ok={t(reviewed ? words.ok : "PartnersReview")}
-      onSubmit={async () => (reviewed ? record(reviewed) : review())}
+      onSubmit={async () => (reviewed ? record(reviewed) : toReview())}
       onClose={onClose}
     >
       {reviewed && minor !== null && place ? (
@@ -145,9 +139,9 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
                 })}
               </p>
               <p>{t("PartnersNoUndo")}</p>
-              {draft.lost && <p className="text-(--show-amber-text)">{t("PartnersLostBefore")}</p>}
             </>
           )}
+          {draft.lost.some((one) => one !== intent) && <p className="text-(--show-amber-text)">{t("PartnersLostBefore")}</p>}
         </Review>
       ) : (
         <>

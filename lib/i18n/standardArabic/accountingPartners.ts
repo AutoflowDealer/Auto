@@ -81,7 +81,7 @@ export const accountingPartnersStandard: Record<keyof typeof accountingPartnersA
   PartnersGone: "لا يمكن تسجيل شيء لهذا الشريك الآن. أغلق النافذة وراجعه من جديد.",
   PartnersCannotCheck: "تعذّر علينا التحقق من الحصة الآن، لذا لم يُسجّل شيء. أعد المحاولة.",
   PartnersLostAnswer: "لم يصلنا رد، لذا لا نعرف هل سُجّل المبلغ. اضغط مرة أخرى دون تغيير أي شيء: لن يُسجّل مرتين.",
-  PartnersLostBefore: "لم يصلنا رد على المحاولة الأخيرة. راجع الحركات قبل أن تسجّل شيئًا آخر.",
+  PartnersLostBefore: "لم يصلنا رد على محاولة سابقة. راجع الحركات قبل أن تسجّل شيئًا آخر.",
 
   // A new partner
   PartnersName: "الاسم",

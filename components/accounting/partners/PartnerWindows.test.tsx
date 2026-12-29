@@ -313,7 +313,7 @@ test("after a lost answer, other notes are still the same movement and another a
   press(dialog(), "Change it");
   type(dialog(), /How much/, "7");
   review();
-  expect(words(dialog())).toContain("The last try got no answer. Look at the movements before you record something else.");
+  expect(words(dialog())).toContain("An earlier try got no answer. Look at the movements before you record something else.");
   await pressNext("Record it");
   await windowGone();
   const keys = sentTo(RECORD).map((one) => one.idempotencyKey);
@@ -437,7 +437,7 @@ test("an answer that is lost late does not bring the old draft back, and its key
   type(dialog(), /How much/, "316.854");
   review();
   await within(dialog()).findByText(/No answer came/);
-  record();
+  await pressNext("Record it");
   await windowGone();
   const [first, again] = sentTo(RECORD);
   expect(again).toEqual(first);

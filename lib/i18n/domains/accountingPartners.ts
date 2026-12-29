@@ -112,8 +112,8 @@ const accountingPartnersMessages = defineBilingualMessages({
     "ما وصلنا جواب، فمش عارفين إذا انسجّل. اكبس كمان مرة بدون ما تغيّر إشي: ما بينسجّل مرتين.",
   ],
   PartnersLostBefore: [
-    "The last try got no answer. Look at the movements before you record something else.",
-    "آخر محاولة ما وصل جوابها. شوف الحركات قبل ما تسجّل إشي ثاني.",
+    "An earlier try got no answer. Look at the movements before you record something else.",
+    "في محاولة قبل هاي ما وصل جوابها. شوف الحركات قبل ما تسجّل إشي ثاني.",
   ],
 
   // A new partner

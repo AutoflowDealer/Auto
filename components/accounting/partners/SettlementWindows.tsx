@@ -11,17 +11,18 @@ import { Refusal } from "../page/DateField";
 import { minorMoney } from "../page/minorMoney";
 import type { Said } from "../page/said";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
-import { speaksForKey } from "./lateAnswer";
+import { afterAnswer, edited, NOTHING_KEPT, type Kept } from "./lateAnswer";
 import { monthText, SevenParts } from "./ShareableProfit";
 import { useSending } from "./useSending";
 import type { Opening, Plan, SettlementReads } from "./useSettlementReads";
 
 export type SettlementWindow = Readonly<{ kind: "settle"; opening: Opening } | { kind: "approve" | "refuse"; plan: Plan }>;
 type Shared = Readonly<{ orgId: Id<"organizations">; said: Said; reads: SettlementReads; onClose: () => void }>;
-type Draft = Readonly<{ amount: string; month: string; reference: string; usedUp: "YES" | "NO" | null }>;
+type Typed = Readonly<{ amount: string; month: string; reference: string; usedUp: "YES" | "NO" | null }>;
+type Draft = Kept & Typed;
 /** What was typed under each opening. The owner of every money window keeps it, so that another window does not lose it. */
 export type SettlementDrafts = Readonly<Record<string, Draft>>;
-const NO_DRAFT: Draft ={ amount: "", month: "", reference: "", usedUp: null };
+const NO_DRAFT: Draft = { ...NOTHING_KEPT, amount: "", month: "", reference: "", usedUp: null };
 const LONGEST_REFERENCE = 200;
 
 /** A typed month as its first day at midnight UTC. Not a number for any other text, which a browser without a month picker lets through. */
@@ -53,8 +54,7 @@ function Settle({ orgId, said, reads: { context, plans }, opening, draft, onDraf
   // As the server keeps it, so that a space more or less is not another settlement.
   const supportingReference = draft.reference.trim();
   const proven = supportingReference !== "" && supportingReference.length <= LONGEST_REFERENCE;
-  const change = (part: Partial<Draft>) => onDraft((typed) => ({ ...typed, ...part }));
-  const settlementOf = ({ amount, month, reference }: Draft) => JSON.stringify([parseKnownCurrencyMinor(amount, currency), month, reference.trim()]);
+  const change = (part: Partial<Typed>) => onDraft((typed) => edited(typed, part));
   function monthError(): string | undefined {
     if (takesMonth) return undefined;
     return Number.isNaN(firstEffectiveMonth) ? t("PartnersOldNeedMonth") : interpolate(t("PartnersOldMonthEarly"), { month: monthText(said, earliest) });
@@ -78,14 +78,8 @@ function Settle({ orgId, said, reads: { context, plans }, opening, draft, onDraf
       }),
       "PartnersOldSent",
     );
-    if (outcome === "lost") return hold("PartnersLostAnswer");
-    if (outcome === "refused") return false;
-    if (speaksForKey({ command, intent, key: idempotencyKey })) {
-      command.retire(intent);
-      const sent = settlementOf(draft);
-      onDraft((typed) => (settlementOf(typed) === sent ? NO_DRAFT : typed));
-    }
-    return true;
+    onDraft(afterAnswer({ command, intent, key: idempotencyKey, outcome, revision: draft.revision }, NO_DRAFT));
+    return outcome === "lost" ? hold("PartnersLostAnswer") : outcome === "done";
   }
   return (
     <WorkDialog title={t("PartnersOldAdd")} note={t("PartnersOldAddNote")} ok={t("PartnersOldSend")} onSubmit={submit} onClose={onClose}>
