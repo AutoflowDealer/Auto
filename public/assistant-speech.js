@@ -9,7 +9,7 @@ env.backends.onnx.wasm.wasmPaths = base;
 env.backends.onnx.wasm.numThreads = 1;
 env.backends.onnx.wasm.proxy = false;
 
-async function usePreparedRuntime() {
+async function loadPreparedRuntime() {
   try {
     const cache = await caches.open("transformers-cache");
     const wasm = await cache.match(base + "ort-wasm-simd-threaded.jsep.wasm");
@@ -38,7 +38,7 @@ async function loadRecognizer() {
 self.onmessage = async ({ data }) => {
   try {
     if (!(data.samples instanceof Float32Array) || !["ar", "en"].includes(data.language)) throw new Error("Invalid recording input");
-    await usePreparedRuntime();
+    await loadPreparedRuntime();
     const recognize = await loadRecognizer();
     self.postMessage({ kind: "ready" });
     const result = await recognize(data.samples, {

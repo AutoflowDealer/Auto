@@ -1,10 +1,104 @@
 // @vitest-environment node
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { setup } from "../test-utils/dealerAssistantFixture";
 import { api } from "./_generated/api";
 import { parseFields } from "./domains/ai/dealerFields";
 
 const sales = ["create:sales", "view:sales", "view:customers", "view:vehicles"];
+
+async function pendingList() {
+  const { t, orgId, role: roleId, caller, net } = await setup({}, ["create:expenses", "view:expenses"]);
+  const requestId = crypto.randomUUID();
+  const send = (message: string) => caller.action(api.dealerAssistant.send, { orgId, ar: true, message });
+  const resend = (message: string) => caller.action(api.dealerAssistant.send, { orgId, ar: true, message, requestId });
+  async function review(message: string, request = send) {
+    const reply = await request(message);
+    if (reply.kind !== "review") throw new Error(reply.text);
+    const confirm = (command = "اعتمد الكل") =>
+      caller.mutation(api.dealerAssistant.confirm, { orgId, proposalId: reply.proposalId, command });
+    return { reply, confirm };
+  }
+  const expenses = () => t.run(ctx => ctx.db.query("expenses").collect());
+  return { t, roleId, review, expenses, net, send, resend };
+}
+
+const jordanianList = "بدّي أسجّل مصروفين معلّقين، خمسة دنانير بنزين، وعشرة دنانير تنظيف.";
+const englishList = "I’d like to record two pending expenses, five dinars for fuel and ten dinars for cleaning.";
+
+test("a spoken count describes the whole pending list, never a bill", async () => {
+  const { review, resend, send, expenses, net } = await pendingList();
+  const { reply, confirm: stale } = await review(jordanianList, resend);
+  for (const term of ["5 JOD", "10 JOD", "بنزين", "تنظيف"]) expect(reply.text).toContain(term);
+  expect(await resend(jordanianList)).toEqual(reply);
+  expect(await send("مصروف معلق ٥ بنزين ومصروف معلق ١٠ تنظيف")).toEqual(reply);
+  // A translated title changes the visible snapshot. Invalidate the old
+  // confirmation and keep a single current review.
+  const { reply: translated, confirm } = await review(englishList);
+  expect(translated.proposalId).not.toBe(reply.proposalId);
+  await expect(stale()).rejects.toThrow("Please review your request");
+  expect(await send("pending expense five fuel and pending expense ten cleaning")).toEqual(translated);
+  expect((await confirm("confirm")).kind).toBe("review");
+  expect(await expenses()).toHaveLength(0);
+  const receipt = await confirm("confirm all");
+  expect(receipt.kind).toBe("done");
+  expect(await confirm()).toEqual(receipt);
+  expect(await send(englishList)).toEqual(receipt);
+  expect((await send(englishList.replace("two", "three"))).kind).toBe("blocked");
+  expect((await resend(jordanianList.replace("عشرة", "عُشر"))).kind).toBe("blocked");
+  expect(await send("بدي أسجل مصروفين معلقين خمس دنانير بنزين وعشر دنانير تنظيف")).toEqual(receipt);
+  expect((await expenses()).map(e => e.amount).sort((a,b) => a-b)).toEqual([5,10]);
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("a counted list keeps cancellation and the employee permission recheck", async () => {
+  const { roleId, review, t, expenses, net } = await pendingList();
+  const first = await review("Please add three pending expenses: 5 JOD for fuel, ten dinars for cleaning, and 8 dinars for maintenance.");
+  expect((await first.confirm("cancel")).kind).toBe("cancelled");
+  const second = await review("سجل ثلاث مصاريف معلقة، خمسة دنانير بنزين وعشرة دنانير تنظيف و٨ دنانير صيانة");
+  expect(second.reply.proposalId).not.toBe(first.reply.proposalId);
+  await t.run(ctx => ctx.db.patch(roleId, { permissions: ["view:expenses"] }));
+  await expect(second.confirm()).rejects.toThrow();
+  expect(await expenses()).toHaveLength(0);
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("an incomplete retry never replays a receipt and an expired spoken list cannot post", async () => {
+  const { review, resend, expenses, net } = await pendingList();
+  const { confirm } = await review(englishList, resend);
+  expect((await confirm()).kind).toBe("done");
+  expect((await resend(englishList.replace("two", "three"))).kind).toBe("blocked");
+  const next = await review(jordanianList.replace("خمسة", "تسعة"));
+  vi.setSystemTime(new Date("2026-12-27T12:00:00Z"));
+  await expect(next.confirm()).rejects.toThrow();
+  expect(await expenses()).toHaveLength(2);
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("a missing, extra, unrelated or ambiguous spoken item blocks the entire counted list locally", async () => {
+  const { send, t, expenses, net } = await pendingList();
+  for (const message of [
+    "record two pending expenses five dinars for fuel",
+    "two pending expenses, five dinars for fuel and ten dinars for cleaning and eight dinars for rent",
+    "two pending expenses: five dinars for fuel and write a poem",
+    "two pending expenses, five dinars for fuel and ten dollars for cleaning",
+    "two pending expenses five dinars for fuel and ten dinars cleaning cash",
+    "two pending expenses, five dinars for fuel, and five dinars for petrol",
+    "two pending expenses, five dinars for fuel and three salaries",
+    "two pending expenses five and a half dinars fuel and ten dinars cleaning",
+    "two pending expenses five dinars fuel and ten dinars cleaning,",
+    "بدي اسجل مصروفين معلقين خمسة دنانير بنزين",
+    "مصروفين معلقين، خمسة دنانير بنزين وعُشر دنانير تنظيف",
+    "مصروفين معلقين، خُمس دينار بنزين وعشرة دنانير تنظيف",
+    "مصروفين معلقين، خمسة دنانير بنزين، وعشرة دنانير تنظيف وقبض ٥",
+  ]) {
+    const reply = await send(message);
+    expect(reply.kind, message).toBe("blocked");
+    expect(reply.text, message).toContain("لم يُحفظ أي بند");
+  }
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  expect(await expenses()).toHaveLength(0);
+  expect(net.anthropic).toHaveLength(0);
+});
 
 test("unstated payment status gets item-specific feedback, without inventing a payment or a vehicle link", async () => {
   const { t, caller, orgId, net } = await setup({}, ["create:expenses"]);

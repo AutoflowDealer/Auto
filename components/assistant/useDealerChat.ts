@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { chatExamples } from "./ChatSuggestions";
+import { chatExamples, greetingReply } from "./ChatSuggestions";
 import { activeSurface, applyScreenReview, screenCommand, type ScreenList, type ScreenReview } from "./screenCommands";
 import { useAction, useMutation } from "convex/react";
 import { useRouter } from "next/navigation";
@@ -409,10 +409,9 @@ export function useDealerChat({ orgId, permissions, owner, voice, onExpenseForm 
     setNote(above ? l("Moved to the bottom.", "نقلت المحادثة لتحت.") : l("Moved to the top.", "نقلت المحادثة لفوق."));
   }
   function greet(message: string) {
-    if (!/^(?:hi|hello|hey|مرحبا|اهلا|هلا|السلام عليكم)[!.؟]?$/u.test(words(message))) return false;
-    const intro = l("Hi! What would you like to do in AutoFlow? Try one of these.", "أهلاً! شو بدّك تعمل بأوتوفلو؟ جرّب واحد من هالطلبات.");
-    append(false, [intro, ...examples.filter(example => !/\p{Nd}/u.test(example)).slice(0, 2)].join("\n"));
-    return true;
+    const reply = greetingReply(message, l, examples);
+    if (reply) append(false, reply);
+    return !!reply;
   }
   return { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, movePanel, surface, closePanel, busy, note, current, box, l, allowed, examples, recorder, listening, engine, recording, locked, record, submit };
 }

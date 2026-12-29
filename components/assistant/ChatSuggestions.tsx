@@ -1,9 +1,16 @@
 "use client";
 
 import { ArrowUpLeft, ArrowUpRight, ListChecks, CarFront, UserRoundPlus, MessageSquareText } from "lucide-react";
+import { words } from "@/lib/assistantLanguage";
 
 type Translate = (english: string, arabic: string) => string;
 type Allowed = (permission: string) => boolean;
+
+export function greetingReply(message: string, l: Translate, examples: readonly string[]) {
+  if (!/^(?:hi|hello|hey|مرحبا|اهلا|هلا|السلام عليكم)[!.؟]?$/u.test(words(message))) return;
+  const intro = l("Hi! What would you like to do in AutoFlow? Try one of these.", "أهلاً! شو بدّك تعمل بأوتوفلو؟ جرّب واحد من هالطلبات.");
+  return [intro, ...examples.filter(example => !/\p{Nd}/u.test(example)).slice(0, 2)].join("\n");
+}
 
 function taskQuestionExample(visible: boolean, l: Translate) {
   return visible && l("What tasks do I have today?", "شو عندي مهام اليوم؟");
