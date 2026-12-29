@@ -63,7 +63,7 @@ function Partners({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
       </div>
       {/* Around what was read, without the title: the role audit must not accept the title as the page. */}
       <div data-accounting-page="partners" className="space-y-7">
-        <SettlementWaiting reads={settlement} said={said} onDecide={manages ? (plan, kind) => open({ kind, plan }) : undefined} />
+        <SettlementWaiting reads={settlement} said={said} onRetry={retry} onDecide={manages ? (plan, kind) => open({ kind, plan }) : undefined} />
         <PartnersNow pages={pages} said={said}>{starts && add(decides ? outlineButton : mainButton)}</PartnersNow>
         <PartnerRows orgId={orgId} pages={pages} said={said} onMove={manages ? (partner, move) => open({ kind: "move", partner, move }) : undefined} />
         <ClosedRows>

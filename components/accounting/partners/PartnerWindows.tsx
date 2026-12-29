@@ -10,7 +10,7 @@ import { AddPartner, NO_PARTNER } from "./AddPartner";
 import { MoveMoney, NO_MONEY, type MoneyDraft } from "./MoveMoney";
 import type { MoneyKind } from "./PartnerRows";
 import type { Partner, PartnerPages } from "./partnersView";
-import { SettlementWindows, type SettlementWindow } from "./SettlementWindows";
+import { SettlementWindows, type SettlementDrafts, type SettlementWindow } from "./SettlementWindows";
 import type { SettlementReads } from "./useSettlementReads";
 
 export type PartnersWindow = Readonly<{ kind: "add" } | { kind: "move"; partner: Partner; move: MoneyKind }> | SettlementWindow;
@@ -25,6 +25,7 @@ export function PartnerWindows({ orgId, said, pages, settlement, opened, onClose
 }>) {
   const [added, setAdded] = useState(NO_PARTNER);
   const [drafts, setDrafts] = useState<Readonly<Record<string, MoneyDraft>>>({});
+  const [settling, setSettling] = useState<SettlementDrafts>({});
   const command = useCommandIdentity();
   if (opened?.kind === "add") {
     return <AddPartner orgId={orgId} said={said} draft={added} onDraft={setAdded} command={command} onClose={() => onClose(opened)} />;
@@ -47,5 +48,17 @@ export function PartnerWindows({ orgId, said, pages, settlement, opened, onClose
       />
     );
   }
-  return <SettlementWindows orgId={orgId} said={said} reads={settlement} opened={opened} onClose={onClose} />;
+  if (!opened) return null;
+  return (
+    <SettlementWindows
+      orgId={orgId}
+      said={said}
+      reads={settlement}
+      opened={opened}
+      drafts={settling}
+      onDrafts={setSettling}
+      command={command}
+      onClose={() => onClose(opened)}
+    />
+  );
 }

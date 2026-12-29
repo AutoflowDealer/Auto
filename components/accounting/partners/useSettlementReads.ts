@@ -28,10 +28,10 @@ export function useSettlementReads(orgId: Id<"organizations">): { reads: Settlem
   }, [orgId, letGo]);
   const answers: Record<string, unknown> = useQueries(queries);
   useReportedFailure("accounting-partners-settlement", answers);
-  return {
-    reads: { context: answerOf<Answers, "context">(answers, "context"), plans: answerOf<Answers, "plans">(answers, "plans") },
-    retry: () => askAgain(setLetGo, ["context", "plans"]),
-  };
+  const reads: SettlementReads = { context: answerOf<Answers, "context">(answers, "context"), plans: answerOf<Answers, "plans">(answers, "plans") };
+  const failed = (["context", "plans"] as const).filter((name) => reads[name].state === "failed");
+  // Only what failed is asked again, so a waiting settlement stays on the page while we find out who is looking.
+  return { reads, retry: () => askAgain(setLetGo, failed) };
 }
 
 /** The one settlement that counts. The server keeps one at most: a refused one leaves room for another. */

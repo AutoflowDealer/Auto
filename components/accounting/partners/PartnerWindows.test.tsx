@@ -60,7 +60,7 @@ afterEach(() => {
 test("money put in is reviewed first, then sent once with nothing added", async () => {
   await openPart("partners");
   await toReview();
-  expect(words(dialog())).toContain("316.854 JOD goes into the cash box and the share becomes 75,316.854 JOD. It is not profit.");
+  expect(words(dialog())).toContain("316.854 JOD goes into the cash box. By our latest figure the share becomes 75,316.854 JOD. It is not profit.");
   expect(words(dialog())).toContain("It cannot be undone from this page, so check the figure.");
   expect(sentTo(RECORD)).toEqual([]);
   record();
@@ -106,7 +106,7 @@ test("money taken out lowers the share, and is sent as a draw with its notes", a
   choose("Cash");
   type(dialog(), /Notes/, "  For rent ");
   review();
-  expect(words(dialog())).toContain("500 JOD leaves the cash box and the share becomes 74,500 JOD. It is not an expense, so profit does not change.");
+  expect(words(dialog())).toContain("500 JOD leaves the cash box. By our latest figure the share becomes 74,500 JOD. It is not an expense, so profit does not change.");
   await pressNext("Record it");
   await windowGone();
   expect(sentTo(RECORD)[0]).toMatchObject({ type: "DRAW", amountMinor: 500_000, notes: "For rent" });
@@ -170,7 +170,7 @@ test("a bank is chosen by hand, named in the review, sent, and dropped when the 
   expect(within(dialog()).getByLabelText<HTMLSelectElement>(/which bank account/i).value).toBe("");
   type(dialog(), /which bank account/i, MAIN);
   review();
-  expect(words(dialog())).toContain("10 JOD goes into Main account and the share becomes");
+  expect(words(dialog())).toContain("10 JOD goes into Main account. By our latest figure the share becomes");
   await pressNext("Record it");
   await windowGone();
   expect(sentTo(RECORD)[0]).toMatchObject({ paymentMethod: "CARD", bankAccountId: MAIN });
@@ -372,6 +372,7 @@ test("a new partner without money", async () => {
   choose("No");
   review();
   expect(words(dialog())).toContain("Huda is added without money.");
+  expect(words(dialog())).toContain("It cannot be undone from this page, so check the name.");
   await pressNext("Add the partner");
   await windowGone();
   expect(sentTo(ADD)).toEqual([{

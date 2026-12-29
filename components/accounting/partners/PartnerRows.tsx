@@ -96,7 +96,9 @@ function Row({ orgId, partner, said, onMove }: Readonly<{
     </button>
   );
   return (
+    // One at a time: an open row reads the whole history of its partner.
     <ClosedRow
+      group="partners"
       line={
         <MoneyLine name={name} state={share ? null : { tone: "waiting", words: t("PartnersNotCertain") }}>
           {share ? <MinorAmount amount={share} said={said} /> : <span className="font-semibold text-muted-foreground">{t("PartnersUnknown")}</span>}

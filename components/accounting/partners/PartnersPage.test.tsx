@@ -1,5 +1,5 @@
 /** What the partners page says, and what it does not say until it knows (SCRUM-1207). */
-import { cleanup, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { PARTNER_PROFIT_DISTRIBUTION_UNAVAILABLE } from "@/convex/utils/partnerDistributionContainment";
 
@@ -131,6 +131,28 @@ describe("one partner", () => {
     expect(words(row)).toMatch(/Before these movements ?70,000 JOD/);
     expect(words(row)).toMatch(/In now ?75,000 JOD/);
     expect(buttons(row)).toEqual(["Put money in", "Took money out"]);
+  });
+
+  test("profit shared out in the past was added to the share, as the server counts it", async () => {
+    server.answers[PARTNERS] = [partner({ balanceMinor: 150_000 }), rana()];
+    server.answers[HISTORY] = [tx("PROFIT_DISTRIBUTION", 50_000, 5), tx("CONTRIBUTION", 80_000, 3)];
+    await openPart("partners");
+    const row = words(openRow("Sami"));
+    expect(row).toMatch(/Share of profit.*5 December.*Cash ?50 JOD/);
+    expect(row).toMatch(/Before these movements ?20 JOD/);
+  });
+
+  test("the rows are one group, so the browser keeps one history open at a time", async () => {
+    await openPart("partners");
+    const rowOf = (name: string) => lineOf(name).closest("details")!;
+    expect([rowOf("Sami").getAttribute("name"), rowOf("Rana").getAttribute("name")]).toEqual(["partners", "partners"]);
+    openRow("Sami");
+    expect(words(rowOf("Sami"))).toContain("Before these movements");
+    openRow("Rana");
+    // Chromium closes the first row and says so. jsdom does not close it, so the test does.
+    rowOf("Sami").open = false;
+    fireEvent(rowOf("Sami"), new Event("toggle"));
+    expect(words(rowOf("Sami"))).not.toContain("Before these movements");
   });
 
   test.each([

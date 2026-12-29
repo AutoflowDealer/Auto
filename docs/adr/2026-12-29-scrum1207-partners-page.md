@@ -14,13 +14,23 @@ A movement was recorded from one form with a method chosen beforehand, and nothi
    `VERIFIED`. Any other share is said in words, never as a figure, and never as part of a sum.
 2. A sum is said only when every partner was read, every share is verified, and all are in one currency.
 3. A share that is not verified offers no movement.
-4. A command sends exactly what the old screen sent, to the same function.
-5. A command whose answer was lost is sent again with the same key while its partner, direction, amount, method and bank
-   are the same. Notes are left out of that identity, because the server leaves them out as well.
-6. Before anything is recorded, a second step says the amount, the place, the new share, and that there is no undo.
-7. When the button is pressed the partner is read again. If the share changed, is not verified any more or cannot be
-   read, nothing is sent and the window says so.
+4. A command sends what the old screen sent, to the same function. The one difference is the reference of an old
+   settlement: it goes without spaces at its ends, as the server keeps it.
+5. A command whose answer was lost is sent again with the same key while what it asks for is the same and the page stays
+   open. For a movement that is its partner, direction, amount, method and bank. Notes are left out, because the server
+   leaves them out as well. For an old settlement it is its opening, amount, first month and trimmed reference. The keys
+   and what was typed are kept above all the windows, so opening another window loses neither.
+6. Before partner money or a new partner is recorded, a second step says what is recorded and that there is no undo. For
+   money it also says the amount, the place and the new share by the latest figure the page has.
+7. When the button is pressed, the share in the review is compared with the newest list of partners that the page has
+   received. If that list shows another share, a share that is not verified, or no answer, nothing is sent and the window
+   says so. A movement by another person that has not reached the page yet is not noticed. The server takes no expected
+   share, so the new share in the review is not a promise.
 8. The settlement from before the opening is shown as a view of management only. Its preparer is not offered its approval.
+   Until the page knows who is looking, it offers no approval and does not say that somebody else is awaited.
+9. The seven parts and their months are shown to everyone who sees the settlement that waits. The page does not promise
+   that each is taken off in its own month: on approval the server moves a part whose month has passed or is closed to a
+   later open one.
 
 ## Who sees what
 
@@ -39,7 +49,12 @@ The server decides every action again.
   safe integer.
 - **Movements are read when a row is opened.** `listTransactions` reads every movement of a partner, so reading it for each
   closed row would cost a full history each time the page opens. The closed row has no "last movement" for that reason.
-- **"Before these movements"** is the verified share less the movements, and is shown only when all were read in one currency.
+  The partner rows are one group, so opening one closes the other, and at most one history is read at a time.
+- **"Before these movements"** is the verified share less the movements, and is shown only when all were read in one
+  currency. As on the server, only money taken out lowers a share: profit shared out in the past raised it.
+- **The report of profit** is asked for up to the time its row is opened, and never up to a time before the approval. That
+  time stays while the row is open. The day shown is the one in the server's answer.
+- **The first month** of an old settlement is any month from the opening's own, which is what the server takes.
 - **Nothing is chosen for anyone**: not the method, not the bank, not whether a new partner puts money in.
 - **After an answer that was lost**, the same command may be sent again although the share changed, since the change can be
   that command itself. The server gives back its first result for the same key.
@@ -56,6 +71,10 @@ The server decides every action again.
 - A movement carries no expected currency, because the server's command has no such argument. The page checks its own.
 - A last movement in the closed row, and a name for the bank of a past movement: the list does not send them.
 - Changing or removing a partner: the old screen had neither.
+- An expected share in the command, so that the server itself refuses a stale review. It needs a server change (SCRUM-1300).
+- After a lost answer, a second movement that is meant to be the same as the first cannot be told from a repeat. It goes
+  with the same key, and the server gives back the first result.
+- A bank account that is closed after a lost answer cannot be chosen again, so that command cannot be repeated as it was.
 
 ## Five ways this could be wrong, and the test that catches each
 

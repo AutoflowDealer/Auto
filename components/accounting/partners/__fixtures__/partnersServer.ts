@@ -56,13 +56,20 @@ export const plan = (more: Partial<Plan> = {}, totalMinor = 7_000_000): Plan => 
   supportingReference: "File 12", classificationAttestation: "CONSUMED_BEFORE_OPENING_NOT_PREPAID_NOT_CAPITAL",
   installments: managementInstallments(totalMinor, NOVEMBER), createdBy: "someone", createdAt: NOW, resetGeneration: 0, ...more,
 }) as Plan;
-export const report = (totalMinor = 7_000_000): Report => ({
-  currency: "JOD", throughDate: NOW, openingDate: START, officialNetIncomeMinor: 9_500_000, recognisedMinor: 2_000_000, managementProfitMinor: 7_500_000,
-  installments: managementInstallments(totalMinor, NOVEMBER).map((row, index) => ({
-    ...row, recognitionMonth: row.effectiveMonth, recognition: index < 2 ? "RECOGNISED" as const : "SCHEDULED" as const,
-  })),
-  basis: "NATIVE_GL_INCOME_STATEMENT", distributionAvailable: false,
-});
+/** As convex/openingManagementSettlement.ts `report`: a part counts once it was approved and its month has come, by the time asked about. */
+export function report({ throughDate = NOW }: { throughDate?: number } = {}, approvedAt = START, totalMinor = 7_000_000): Report {
+  const approvedIn = new Date(approvedAt);
+  const installments = managementInstallments(totalMinor, NOVEMBER).map((row) => {
+    const recognitionMonth = Math.max(row.effectiveMonth, Date.UTC(approvedIn.getUTCFullYear(), approvedIn.getUTCMonth(), 1));
+    const counts = approvedAt <= throughDate && recognitionMonth <= throughDate;
+    return { ...row, recognitionMonth, recognition: counts ? "RECOGNISED" as const : "SCHEDULED" as const };
+  });
+  const recognisedMinor = installments.reduce((sum, row) => sum + (row.recognition === "RECOGNISED" ? row.amountMinor : 0), 0);
+  return {
+    currency: "JOD", throughDate, openingDate: START, officialNetIncomeMinor: 9_500_000, recognisedMinor,
+    managementProfitMinor: 9_500_000 - recognisedMinor, installments, basis: "NATIVE_GL_INCOME_STATEMENT", distributionAvailable: false,
+  };
+}
 
 /** What the page asked for when it asked for more partners. */
 export const loadMore = vi.fn<(count: number) => void>();
@@ -91,7 +98,7 @@ export function usualDay() {
     [BANKS]: { banks: [{ _id: MAIN, name: "Main account", currency: "JOD" }], truncated: false },
     [CONTEXT]: openingOf(),
     [PLANS]: [],
-    [REPORT]: report(),
+    [REPORT]: (asked: { throughDate?: number }) => report(asked),
   });
   forget();
 }

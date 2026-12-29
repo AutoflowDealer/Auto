@@ -98,7 +98,15 @@ const LOOKS: Record<string, Look> = {
   "window-add": { then: () => { add(); choose(0); } },
   "window-add-review": { then: async () => { add(); write(0, say("Huda", "هدى")); choose(0); write(1, "2000"); choose(2); await next(); } },
   "window-add-no-currency": { set: () => { server.permissions = BOOKKEEPER; server.answers[OWN_CURRENCY] = new Error("synthetic"); }, then: () => { add(); choose(0); } },
-  "window-settle": { then: () => { settle(); write(0, "7000"); choose(1); } },
+  "old-parts": { set: () => { server.permissions = LOOKS_ONLY; server.answers[PLANS] = [waiting()]; }, then: () => openRow(-1) },
+  "old-who": { set: () => { server.answers[PLANS] = [waiting()]; server.answers[CONTEXT] = new Error("synthetic"); } },
+  "old-refused": { set: () => { server.answers[PLANS] = [waiting({ status: "REJECTED" })]; }, then: () => openRow(-1) },
+  "window-settle": { then: () => { settle(); write(0, "7000"); write(1, "2026-11"); write(2, say("File 12", "ملف 12")); choose(0); } },
+  "window-settle-early": { then: async () => {
+    settle(); write(0, "7000"); write(1, "2026-10"); choose(1); press("[role=dialog] button[type=submit]");
+    await waitFor(() => expect(document.querySelector("[role=dialog] [role=alert]")).toBeTruthy());
+  } },
+  "window-add-empty": { then: async () => { add(); write(0, say("Huda", "هدى")); choose(1); await next(); } },
   "window-approve": { set: () => { server.answers[PLANS] = [waiting()]; }, then: () => press(`${PAGE} button[aria-haspopup=dialog]`) },
   "window-refuse": { set: () => { server.answers[PLANS] = [waiting()]; }, then: () => press(`${PAGE} button[aria-haspopup=dialog]`, 1) },
 };

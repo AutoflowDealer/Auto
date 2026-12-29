@@ -1,36 +1,34 @@
 /** Recording an old settlement, and the decision of somebody else about it. */
 import { useState } from "react";
 import { useMutation } from "convex/react";
-import { ChoiceField, SelectField, TextField } from "@/components/tasks/TaskFields";
+import { ChoiceField, control, Field, TextField } from "@/components/tasks/TaskFields";
 import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { useCommandIdentity, type CommandIdentity } from "@/hooks/useCommandIdentity";
+import type { CommandIdentity } from "@/hooks/useCommandIdentity";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { Refusal } from "../page/DateField";
-import { MinorAmount } from "../page/MoneyLine";
 import { minorMoney } from "../page/minorMoney";
-import { todayKey, type Said } from "../page/said";
+import type { Said } from "../page/said";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
-import { monthText } from "./ShareableProfit";
+import { monthText, SevenParts } from "./ShareableProfit";
 import { useSending } from "./useSending";
 import type { Opening, Plan, SettlementReads } from "./useSettlementReads";
 
 export type SettlementWindow = Readonly<{ kind: "settle"; opening: Opening } | { kind: "approve" | "refuse"; plan: Plan }>;
 type Shared = Readonly<{ orgId: Id<"organizations">; said: Said; reads: SettlementReads; onClose: () => void }>;
 type Draft = Readonly<{ amount: string; month: string; reference: string; usedUp: "YES" | "NO" | null }>;
-const NO_DRAFT: Draft = { amount: "", month: "", reference: "", usedUp: null };
+/** What was typed under each opening. The owner of every money window keeps it, so that another window does not lose it. */
+export type SettlementDrafts = Readonly<Record<string, Draft>>;
+const NO_DRAFT: Draft ={ amount: "", month: "", reference: "", usedUp: null };
 const LONGEST_REFERENCE = 200;
 
-/** Every month from the opening's own, which is the earliest the server takes, to a year from now. */
-function monthsFrom(opening: Opening, said: Said): (readonly [string, string])[] {
-  const start = new Date(opening.asOfDate);
-  const end = new Date(todayKey(said.today));
-  const count = (end.getUTCFullYear() - start.getUTCFullYear()) * 12 + end.getUTCMonth() - start.getUTCMonth() + 13;
-  return Array.from({ length: Math.max(count, 1) }, (_, index) => {
-    const month = Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + index, 1);
-    return [String(month), monthText(said, month)] as const;
-  });
+/** A typed month as its first day at midnight UTC, or null. A browser without a month picker lets anything be typed. */
+const monthOf = (typed: string) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(typed) ? Date.parse(`${typed}-01T00:00:00.000Z`) : null);
+/** The month that is `later` months after the one a day is in. */
+function monthAfter(day: number, later: number): number {
+  const date = new Date(day);
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + later, 1);
 }
 
 function Settle({ orgId, said, reads: { context }, opening, draft, onDraft, command, onClose }: Shared & Readonly<{
@@ -44,21 +42,28 @@ function Settle({ orgId, said, reads: { context }, opening, draft, onDraft, comm
   const [tried, setTried] = useState(false);
   const { refusal, send, hold } = useSending(t);
   const { currency, observationVersion } = opening;
-  const { usedUp, reference: supportingReference } = draft;
+  const { usedUp } = draft;
   const minor = parseKnownCurrencyMinor(draft.amount, currency);
-  const months = monthsFrom(opening, said);
-  const month = months.find(([value]) => value === draft.month);
-  const proven = supportingReference.trim() !== "" && supportingReference.length <= LONGEST_REFERENCE;
+  // The server refuses a month before the opening's own, and no later one.
+  const earliest = monthAfter(opening.asOfDate, 0);
+  const typedMonth = monthOf(draft.month);
+  const firstEffectiveMonth = typedMonth !== null && typedMonth >= earliest ? typedMonth : null;
+  // As the server keeps it, so that a space more or less is not another settlement.
+  const supportingReference = draft.reference.trim();
+  const proven = supportingReference !== "" && supportingReference.length <= LONGEST_REFERENCE;
   const change = (part: Partial<Draft>) => onDraft({ ...draft, ...part });
+  function monthError(): string | undefined {
+    if (firstEffectiveMonth !== null) return undefined;
+    return typedMonth === null ? t("PartnersOldNeedMonth") : interpolate(t("PartnersOldMonthEarly"), { month: monthText(said, earliest) });
+  }
 
   async function submit(): Promise<boolean> {
     setTried(true);
     hold(null);
-    if (!minor || !month || !proven || usedUp !== "YES") return false;
+    if (!minor || firstEffectiveMonth === null || !proven || usedUp !== "YES") return false;
     if (context.state !== "ready") return hold("PartnersOldCannotCheck");
     const now = context.data.postedOpening;
     if (now?.observationVersion !== observationVersion || now.currency !== currency) return hold("PartnersOldMoved");
-    const firstEffectiveMonth = Number(month[0]);
     const intent = JSON.stringify([orgId, observationVersion, minor, firstEffectiveMonth, supportingReference, currency]);
     const idempotencyKey = command.for(intent);
     const outcome = await send(
@@ -83,18 +88,26 @@ function Settle({ orgId, said, reads: { context }, opening, draft, onDraft, comm
         value={draft.amount}
         onChange={(amount) => change({ amount })}
       />
-      <SelectField
-        label={t("PartnersOldFirst")}
-        value={draft.month}
-        onChange={(value) => change({ month: value })}
-        options={[["", t("PartnersOldChooseMonth")], ...months]}
-        error={tried && !month ? t("PartnersOldNeedMonth") : undefined}
-      />
+      <Field label={t("PartnersOldFirst")} error={tried ? monthError() : undefined}>
+        {(wired) => (
+          <input
+            {...wired}
+            type="month"
+            required
+            min={new Date(earliest).toISOString().slice(0, 7)}
+            // Seen only where the browser has no month picker.
+            placeholder="2026-12"
+            value={draft.month}
+            onChange={(event) => change({ month: event.target.value })}
+            className={control}
+          />
+        )}
+      </Field>
       <TextField
         wide
         label={t("PartnersOldReference")}
         hint={t("PartnersOldReferenceHint")}
-        value={supportingReference}
+        value={draft.reference}
         onChange={(reference) => change({ reference })}
         error={tried && !proven ? t("PartnersOldNeedReference") : undefined}
       />
@@ -106,10 +119,17 @@ function Settle({ orgId, said, reads: { context }, opening, draft, onDraft, comm
         options={[["YES", t("PartnersYes")], ["NO", t("PartnersNo")]] as const}
         error={usedUp === "NO" ? t("PartnersOldAttestNo") : tried && usedUp === null ? t("PartnersNeedAnswer") : undefined}
       />
-      {minor !== null && minor > 0 && month && usedUp === "YES" && (
-        <p className="font-semibold sm:col-span-full">
-          {interpolate(t("PartnersOldEffect"), { amount: minorMoney(said, { minor, currency }), month: month[1] })}
-        </p>
+      {minor !== null && minor > 0 && firstEffectiveMonth !== null && usedUp === "YES" && (
+        <div className="space-y-2 sm:col-span-full">
+          <p className="font-semibold">
+            {interpolate(t("PartnersOldEffect"), {
+              amount: minorMoney(said, { minor, currency }),
+              month: monthText(said, firstEffectiveMonth),
+              last: monthText(said, monthAfter(firstEffectiveMonth, 6)),
+            })}
+          </p>
+          <p>{t("PartnersOldWhen")}</p>
+        </div>
       )}
       <Refusal>{refusal}</Refusal>
     </WorkDialog>
@@ -145,28 +165,20 @@ function Decide({ orgId, said, reads: { plans }, kind, plan, onClose }: Shared &
       onSubmit={submit}
       onClose={onClose}
     >
-      {approves && (
-        <ul className="sm:col-span-full">
-          {plan.installments.map(({ sequence, effectiveMonth, amountMinor }) => (
-            <li key={sequence} className="flex flex-wrap items-baseline justify-between gap-x-4 border-t py-1.5 first:border-t-0">
-              <span>{interpolate(t("PartnersOldPart"), { number: sequence, month: monthText(said, effectiveMonth) })}</span>{" "}
-              <span className="ms-auto text-end font-bold"><MinorAmount amount={{ minor: amountMinor, currency: plan.currency }} said={said} /></span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {approves && <div className="sm:col-span-full"><SevenParts plan={plan} said={said} /></div>}
       <Refusal>{refusal}</Refusal>
     </WorkDialog>
   );
 }
 
 /** What was typed belongs to the opening it was typed under, so an answer about one never clears or sends another's. */
-export function SettlementWindows({ opened, ...shared }: Omit<Shared, "onClose"> & Readonly<{ opened: SettlementWindow | null; onClose: (window: SettlementWindow) => void }>) {
-  const [drafts, setDrafts] = useState<Readonly<Record<string, Draft>>>({});
-  const command = useCommandIdentity();
-  if (!opened) return null;
-  const onClose = () => shared.onClose(opened);
-  if (opened.kind !== "settle") return <Decide key={opened.plan._id} {...shared} kind={opened.kind} plan={opened.plan} onClose={onClose} />;
+export function SettlementWindows({ opened, drafts, onDrafts, command, ...shared }: Shared & Readonly<{
+  opened: SettlementWindow;
+  drafts: SettlementDrafts;
+  onDrafts: (next: (all: SettlementDrafts) => SettlementDrafts) => void;
+  command: CommandIdentity;
+}>) {
+  if (opened.kind !== "settle") return <Decide key={opened.plan._id} {...shared} kind={opened.kind} plan={opened.plan} />;
   const version = opened.opening.observationVersion;
   return (
     <Settle
@@ -174,9 +186,8 @@ export function SettlementWindows({ opened, ...shared }: Omit<Shared, "onClose">
       {...shared}
       opening={opened.opening}
       draft={drafts[version] ?? NO_DRAFT}
-      onDraft={(draft) => setDrafts((all) => ({ ...all, [version]: draft }))}
+      onDraft={(draft) => onDrafts((all) => ({ ...all, [version]: draft }))}
       command={command}
-      onClose={onClose}
     />
   );
 }

@@ -17,11 +17,12 @@ vi.mock("next/navigation", () => ({
 
 import { ACCOUNTANT, askedFor, LOOKS_ONLY, NOW, sentTo, server } from "../cash/__fixtures__/cashServer";
 import { headline, openPart, openRow, openWindow, page, press, type, windowGone, words } from "../cash/__fixtures__/openCash";
-import { APPROVE, CONTEXT, DRAFT, openingOf, plan, PLANS, REFUSE, REPORT, usualDay } from "./__fixtures__/partnersServer";
+import { APPROVE, CONTEXT, DRAFT, openingOf, plan, PLANS, REFUSE, report, REPORT, usualDay } from "./__fixtures__/partnersServer";
 
 const LOST = new Error("[CONVEX M(openingManagementSettlement:draftFromObservation)] [Request ID: 1] Server Error");
 const NOVEMBER = Date.UTC(2026, 10, 1);
 const ROW = "Profit that could be shared";
+const WHEN = "After approval each part counts in its own month. A part whose month has passed or is closed counts in a later month that is open in the books.";
 const dialog = () => screen.getByRole("dialog");
 const waiting = () => document.getElementById("settlement-status")?.closest("section") ?? null;
 const without = (permission: string) => ACCOUNTANT.filter((one) => one !== permission);
@@ -29,7 +30,7 @@ const without = (permission: string) => ACCOUNTANT.filter((one) => one !== permi
 async function fill(amount = "7000.003", reference = " File 12 ") {
   await openWindow(openRow(ROW), "Record an old settlement");
   type(dialog(), /How much/, amount);
-  type(dialog(), /The first month/, String(NOVEMBER));
+  type(dialog(), /The first month/, "2026-11");
   type(dialog(), /What proves it/, reference);
   fireEvent.click(within(dialog()).getByLabelText("Yes"));
 }
@@ -54,11 +55,13 @@ describe("recording one", () => {
   test("sends exactly what was typed, for the opening it was typed under", async () => {
     await openPart("partners");
     await fill();
-    expect(words(dialog())).toContain("7,000.003 JOD is taken off over seven months from November 2026, after somebody else approves it.");
+    expect(words(dialog())).toContain(
+      `7,000.003 JOD is split into seven parts, one for each month from November 2026 to May 2027. Somebody else has to approve it.${WHEN}`,
+    );
     send();
     await windowGone();
     expect(sentTo(DRAFT)).toEqual([{
-      orgId: "org-a", expectedOpeningVersion: "v1", totalMinor: 7_000_003, firstEffectiveMonth: NOVEMBER, supportingReference: " File 12 ",
+      orgId: "org-a", expectedOpeningVersion: "v1", totalMinor: 7_000_003, firstEffectiveMonth: NOVEMBER, supportingReference: "File 12",
       classificationAttestation: "CONSUMED_BEFORE_OPENING_NOT_PREPAID_NOT_CAPITAL", expectedCurrency: "JOD", idempotencyKey: expect.stringMatching(/.+/),
     }]);
   });
@@ -74,9 +77,54 @@ describe("recording one", () => {
 
   test("the first month is not before the opening's month", async () => {
     await openPart("partners");
-    await openWindow(openRow(ROW), "Record an old settlement");
-    const months = [...within(dialog()).getByLabelText<HTMLSelectElement>(/The first month/).options].map(({ value }) => value);
-    expect(months.slice(0, 2)).toEqual(["", String(NOVEMBER)]);
+    await fill();
+    expect(within(dialog()).getByLabelText(/The first month/).getAttribute("min")).toBe("2026-11");
+    type(dialog(), /The first month/, "2026-10");
+    send();
+    await within(dialog()).findByText("Choose November 2026 or a later month. The opening was in it.");
+    expect(sentTo(DRAFT)).toEqual([]);
+  });
+
+  test("the first month may be years ahead, as the server takes it", async () => {
+    await openPart("partners");
+    await fill();
+    type(dialog(), /The first month/, "2029-08");
+    expect(words(dialog())).toContain("from August 2029 to February 2030");
+    send();
+    await windowGone();
+    expect(sentTo(DRAFT)[0]).toMatchObject({ firstEffectiveMonth: Date.UTC(2029, 7, 1) });
+  });
+
+  test("spaces around the proof do not make another settlement of it after a lost answer", async () => {
+    await openPart("partners");
+    await fill("7000.003", "File 12 ");
+    server.command.mockRejectedValueOnce(LOST);
+    send();
+    await within(dialog()).findByText(/No answer came/);
+    type(dialog(), /What proves it/, "File 12");
+    send();
+    await windowGone();
+    const [first, again] = sentTo(DRAFT);
+    expect(again).toEqual(first);
+  });
+
+  test("a lost answer keeps the key and what was typed, through another window and back", async () => {
+    await openPart("partners");
+    await fill();
+    server.command.mockRejectedValueOnce(LOST);
+    send();
+    await within(dialog()).findByText(/No answer came/);
+    press(dialog(), "Go back");
+    await windowGone();
+    await openWindow(document.querySelector("main")!, "Add a partner");
+    press(dialog(), "Go back");
+    await windowGone();
+    await openWindow(document.querySelector("main")!, "Record an old settlement");
+    expect(within(dialog()).getByLabelText<HTMLInputElement>(/How much/).value).toBe("7000.003");
+    send();
+    await windowGone();
+    const [first, again] = sentTo(DRAFT);
+    expect(again).toEqual(first);
   });
 
   test("costs that were not used up before the opening are not recorded", async () => {
@@ -152,7 +200,10 @@ describe("recording one", () => {
   test("one that was refused leaves room for another", async () => {
     server.answers[PLANS] = [plan({ status: "REJECTED" })];
     await openPart("partners");
-    expect(within(openRow(ROW)).getAllByRole("button").map(words)).toEqual(["Record an old settlement"]);
+    const row = openRow(ROW);
+    expect(within(row).getAllByRole("button").map(words)).toEqual(["Record an old settlement"]);
+    expect(words(row)).toContain("No old settlement is in force. The last one was refused.");
+    expect(words(row)).not.toContain("No old settlement is recorded.");
   });
 });
 
@@ -185,9 +236,10 @@ describe("one that waits", () => {
     expect(headline("settlement-status")).toBe("An old settlement of 7,000.003 JOD is waiting.");
     await openWindow(waiting()!, "Approve");
     const said = words(dialog());
-    expect(said.match(/Month \d/g)).toHaveLength(7);
+    expect(said.match(/Part \d/g)).toHaveLength(7);
     expect(said.match(/1,000 JOD/g)).toHaveLength(6);
-    expect(said).toMatch(/Month 7: May 2027 ?1,000\.003 JOD/);
+    expect(said).toMatch(/Part 7: May 2027 ?1,000\.003 JOD/);
+    expect(said).toContain(WHEN);
     expect(said).toContain("On paper only: it does not change the books or move cash");
     press(dialog(), "Approve");
     await windowGone();
@@ -211,18 +263,37 @@ describe("one that waits", () => {
     expect(words(waiting())).toContain("You recorded it, so somebody else approves it.");
   });
 
-  test("before the server says who is looking, approving is not offered", async () => {
-    server.answers[PLANS] = [plan({ createdBy: "me" as never })];
+  test("until the server says who is looking, approving is not offered and nobody else is said to be awaited", async () => {
+    server.answers[PLANS] = [plan()];
     server.answers[CONTEXT] = undefined;
-    await openPart("partners");
-    expect(within(waiting()!).queryByRole("button", { name: "Approve" })).toBeNull();
+    const { changed } = await openPart("partners");
+    const names = () => within(waiting()!).getAllByRole("button").map(words);
+    expect(words(waiting())).toContain("Waiting for approval");
+    expect(words(waiting())).toContain("Checking who recorded it");
+    expect(words(waiting())).not.toContain("somebody else");
+    expect(names()).toEqual(["Refuse"]);
+    changed(() => { server.answers[CONTEXT] = new Error("offline"); });
+    expect(words(waiting())).toContain("We could not check who recorded it, so it cannot be approved now.");
+    expect(words(waiting())).not.toContain("somebody else");
+    expect(names()).toEqual(["Refuse", "Try again"]);
+    server.answers[CONTEXT] = openingOf();
+    press(waiting()!, "Try again");
+    expect(words(waiting())).toContain("An old settlement");
+    await waitFor(() => expect(names()).toEqual(["Approve", "Refuse"]));
+    expect(words(waiting())).toContain("Your decision");
   });
 
-  test("someone who only looks sees it, and decides nothing", async () => {
+  test("someone who only looks sees its seven parts, and decides nothing", async () => {
     server.permissions = LOOKS_ONLY;
-    server.answers[PLANS] = [plan()];
+    server.answers[PLANS] = [plan({}, 7_000_003)];
     await openPart("partners");
     expect(within(waiting()!).queryAllByRole("button")).toEqual([]);
+    const row = openRow(ROW);
+    expect(words(row).match(/Part \d/g)).toHaveLength(7);
+    expect(words(row)).toMatch(/Part 1: November 2026 ?1,000 JOD/);
+    expect(words(row)).toMatch(/Part 7: May 2027 ?1,000\.003 JOD/);
+    expect(words(row)).toContain(WHEN);
+    expect(within(row).queryAllByRole("button")).toEqual([]);
   });
 
   test.each([
@@ -264,8 +335,40 @@ describe("one that is approved", () => {
     expect(waiting()).toBeNull();
   });
 
+  test("is read up to the time its row is opened, not the time the page was, and that time stays while it is open", async () => {
+    const at = (hour: number) => Date.UTC(2026, 11, 24, hour);
+    server.answers[PLANS] = [plan()];
+    const { changed } = await openPart("partners");
+    vi.setSystemTime(at(10));
+    changed(() => {
+      server.answers[PLANS] = [plan({ status: "APPROVED", approvedAt: at(10) })];
+      server.answers[REPORT] = (asked: { throughDate?: number }) => report(asked, at(10));
+    });
+    vi.setSystemTime(at(11));
+    const row = openRow(ROW);
+    expect(words(row)).toMatch(/Taken off for old costs ?2,000 JOD/);
+    vi.setSystemTime(at(12));
+    changed(() => undefined);
+    expect(new Set(askedFor(REPORT).map((asked) => asked.throughDate))).toEqual(new Set([at(11)]));
+  });
+
+  test("names the day up to which the server counted, not the page's today", async () => {
+    server.answers[PLANS] = [plan({ status: "APPROVED" })];
+    server.answers[REPORT] = report({ throughDate: Date.UTC(2026, 11, 20, 9) });
+    await openPart("partners");
+    expect(words(openRow(ROW))).toContain("From 9 November to 20 December.");
+  });
+
+  test("a clock that is behind the server's still counts the approval", async () => {
+    const approvedAt = NOW + 60_000;
+    server.answers[PLANS] = [plan({ status: "APPROVED", approvedAt })];
+    server.answers[REPORT] = (asked: { throughDate?: number }) => report(asked, approvedAt);
+    await openPart("partners");
+    expect(words(openRow(ROW))).toMatch(/Taken off for old costs ?2,000 JOD/);
+  });
+
   test.each([
-    ["en", "Profit that could be shared"],
+    ["en","Profit that could be shared"],
     ["ar", "الربح اللي ممكن يتوزع"],
   ] as const)("is not read for someone who may not see costs (%s)", async (locale, name) => {
     state.locale = locale;

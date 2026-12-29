@@ -62,8 +62,8 @@ export function headline(pages: PartnerPages, said: Said): Headline {
   return { sentence: below ? "PartnersAllBelow" : "PartnersAllIn", values: { amount }, summed: !below };
 }
 
-/** What a movement did to the share. */
-export const signed = ({ type, amountMinor }: Movement) => (type === "CONTRIBUTION" ? amountMinor : -amountMinor);
+/** What a movement did to the share. Only money taken out lowers it, as convex/utils/partnerMovementRecord.ts counts. */
+export const signed = ({ type, amountMinor }: Movement) => (type === "DRAW" ? -amountMinor : amountMinor);
 
 /**
  * What the partner had before the movements that are listed: the first-day balance. Null when it cannot be said: the

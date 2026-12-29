@@ -99,15 +99,11 @@ function AddPartnerIn({ orgId, said, draft, onDraft, command, onClose, own }: Pr
           }}
         >
           {money ? (
-            <>
-              <p>
-                {interpolate(t("PartnersAddEffect"), { amount: minorMoney(said, money), place: `\u2068${money.place.name}\u2069`, name })}
-              </p>
-              {!repeats && <p>{t("PartnersNoUndo")}</p>}
-            </>
+            <p>{interpolate(t("PartnersAddEffect"), { amount: minorMoney(said, money), place: `\u2068${money.place.name}\u2069`, name })}</p>
           ) : (
             <p>{interpolate(t("PartnersAddEmpty"), { name })}</p>
           )}
+          {!repeats && <p>{t(money ? "PartnersNoUndo" : "PartnersAddNoUndo")}</p>}
           {repeats && <p role="alert">{t("PartnersLostAnswer")}</p>}
           {draft.lost && !repeats && <p className="text-(--show-amber-text)">{t("PartnersLostBefore")}</p>}
         </Review>
