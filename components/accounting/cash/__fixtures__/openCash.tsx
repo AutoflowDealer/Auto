@@ -44,12 +44,16 @@ export const page = () => document.querySelector<HTMLElement>("[data-accounting-
 export const headline = (id = "cash-status") => words(document.getElementById(id));
 export const panel = (id = "cash-status") => document.getElementById(id)!.closest("section")!;
 
-/** The line of a place, a transfer or a day, by its name. */
-export function lineOf(name: string): HTMLElement {
+function around(name: string, place: string): HTMLElement {
   const line = [...document.querySelectorAll<HTMLElement>("[data-line-name]")].find((one) => words(one) === name);
-  if (!line) throw new Error(`No line ${name}`);
-  return line.closest<HTMLElement>("summary, a, div")!;
+  const found = line?.closest<HTMLElement>(place);
+  if (!found) throw new Error(`No line ${name}`);
+  return found;
 }
+/** The line of a place, a transfer or a day, by its name. */
+export const lineOf = (name: string) => around(name, "summary, a, div");
+/** The whole item of a list that has this name, with its buttons. */
+export const rowOf = (name: string) => around(name, "li");
 /** Opens a closed row by its name or title. The browser says that a row was opened; jsdom does not do it by itself. */
 export function openRow(name: string): HTMLElement {
   const row = [...document.querySelectorAll("details")].find((one) => {

@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "file": "components/accounting/match/UploadStatement.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/accounting/match/UploadStatement.tsx",
+      "callSiteId": "components/accounting/match/UploadStatement.tsx:175:31",
+      "functionId": "bankReconciliation:uploadStatementLines",
+      "contractPath": "rows[*]",
+      "kind": "SHAPE_UNKNOWN",
+      "cause": "value is `any` where the backend declares object: undeclared keys could hide inside it",
+      "fingerprint": "a6e98521f57d84d2",
+      "multiplicity": 1,
+      "rationale": "Sends the lines that readLines in statementFile.ts builds as object literals of exactly three keys: statementDate, a time that is not NaN; description, a string; amountMinor, a safe integer, rounded to the currency's smallest unit. A row without a readable day or amount, or with an amount beyond a safe integer, is left out before. The backend declares an object of the same three keys, a number, a string and a number, and refuses any other key. The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 third review 2026-12-28, after nothing is read until the three columns are chosen (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/match/UploadStatement.tsx\",\"69362b5a10d2cd5cb2f05359b1bd757beee10d8f\"],[\"convex/bankReconciliation.ts\",\"17e5eaf96e935ba8686d107ac008d396e928aa12\"]]"
+    }
+  ]
+}

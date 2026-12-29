@@ -23,7 +23,6 @@ export type AccountingPart = (typeof ACCOUNTING_GROUPS)[AccountingGroup][number]
 const PARTS: readonly string[] = [...Object.values(ACCOUNTING_GROUPS).flat(), ...DUES_PARTS, ...CASH_PARTS];
 
 export const isDuesPart = (part: AccountingPart): part is DuesPart => DUES_PARTS.some((one) => one === part);
-export const isCashPart = (part: AccountingPart): part is CashPart => CASH_PARTS.some((one) => one === part);
 
 export const isAccountingPart = (value: string): value is AccountingPart => PARTS.includes(value);
 

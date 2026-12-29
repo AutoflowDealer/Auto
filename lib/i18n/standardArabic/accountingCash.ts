@@ -132,9 +132,6 @@ export const accountingCashStandard: Record<keyof typeof accountingCashAr, strin
   CashPageAddDo: "إضافة الحساب",
 
   // The page of matching, reached from the bank's line
-  Books_match: "مطابقة كشف البنك",
-  Books_match_hint: "يجب أن يكون لكل سطر في كشف البنك حركة لدينا",
   BooksBackCash: "العودة إلى الصندوق والبنوك",
-  CashPageNoTarget: "لم يُختر حساب لمطابقة الكشف بعد.",
   CashPageChooseTarget: "اختيار حساب من صفحة الصندوق والبنوك",
 };
