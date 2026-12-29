@@ -3,7 +3,7 @@ import { parseMajorToMinor } from "../../../lib/financeFeeTemplateForm";
 import { parseDealNumberQuery } from "../../utils/dealNumberFormat";
 import { supportedCurrencyScale } from "../../utils/money";
 import { calendarDayNumber } from "./expenseProposal";
-import { type AssistantIntent, assistantIntent, permitsBareAmount, permitsPaidExtraction, words } from "./assistantScope";
+import { type AssistantIntent, assistantIntent, permitsBareAmount, permitsPaidExtraction, salesInstruction, words } from "./assistantScope";
 
 // Each synonym group represents one bill description. Keep water and
 // electricity distinct even though both are utilities.
@@ -70,7 +70,8 @@ export function allowedInSpokenList(part: string, item: Item): boolean {
   // numeric forms only where the target cannot absorb a second operation.
   if (item.type === "info") return true;
   if (item.type === "receipt") return item.method === "CASH" && /^\p{L}+(?: \d+)?$/u.test(item.title);
-  if (!explicitExpensePrefix(part)) return false;
+  // parseItem already requires an explicit method for every paid row and
+  // an unpaid marker for pending ones. A numeric sibling needs no verb.
   return item.type === "pending" || (item.type === "paid" && item.method === "CASH");
 }
 
@@ -146,7 +147,7 @@ function quantityFailure(parts: readonly string[], ar: boolean) {
 function containsOperation(label: string, allowTerms = false) {
   // A recognizer can attach a digit directly to a verb (ودفع٥).
   return label.split(/[^\p{L}]+/u).some(token => {
-    const verb = token.replace(/^و(?=\p{Script=Arabic})/u, "");
+    const verb = token.replace(/^و(?=\p{Script=Arabic})/u, "").replace(/^ال(?=صفق[ةه]$|عرض$|مصروف$)/u, "");
     return movement.test(verb + " ") ||
       /^(?:صرفنا|قبضت|قبضنا|استلمنا|تحصيل|مصروف|مصاريف|معلومات|حالة|اعرض|سجل|اضف|افتح|اعمل|انشئ|ثم|expense|expenses|unpaid|pending|show|deal|quote|add|create|open|then|and)$/u.test(verb) ||
       /^(?:دفع(?:تين|وا)?|فاتور[ةه]|بيعنا|بعنا|بيع|شراء|صفق[ةه]|عرض|sold|sell|sale|buy|invoice|refund|transfer|pay)$/u.test(verb) ||
@@ -158,13 +159,16 @@ function containsOperation(label: string, allowTerms = false) {
 // mixed or incomplete narrative. Only the deposit field supplies money.
 // Keep each name whole for prepare() to resolve under the current permissions.
 export function financingNarrative(input: string) {
-  const clean = words(input).replace(/^(?:please |بدي |لو سمحت |ممكن )/u, "").replace(/[.]$/u, "");
-  const start = /^صفق[ةه] جديد[ةه] لل(?:عميل|زبون) (?:اسمه )?/u.exec(clean);
-  if (!start) return null;
-  const rest = clean.slice(start[0].length).replace(/[،,] ?/gu, ", ");
-  if (!/تمويل/u.test(rest) || !/شرك[ةه] /u.test(rest) || !/دفع[ةه] /u.test(rest)) {
-    return containsOperation(rest, true) ? false : null;
+  const sale = salesInstruction(input);
+  if (!sale) return null;
+  const body = sale.body.replace(/[.]$/u, "");
+  const start = /^جديد[ةه] لل(?:عميل|زبون) (?:اسمه )?/u.exec(body);
+  if (sale.intent !== "deal" || !start || !/تمويل/u.test(body) || !/شرك[ةه] /u.test(body) || !/دفع[ةه] /u.test(body)) {
+    // Ordinary quotes and deals also use the price scanner. A second
+    // instruction cannot be passed down as part of the first one.
+    return containsOperation(body, true) ? false : null;
   }
+  const rest = body.slice(start[0].length).replace(/[،,] ?/gu, ", ");
   const customer = /^(\p{L}+(?: \p{L}+){1,4}?),? (?:الصفق[ةه] )?(?:على |مع )?شرك[ةه] /u.exec(rest);
   if (!customer) return false;
   const lender = /^(\p{L}+(?: \p{L}+){0,4}) لل?تمويل,? /u.exec(rest.slice(customer[0].length));
@@ -184,7 +188,7 @@ export function singleReviewProblem(intent: AssistantIntent, message: string, ar
   if (intent === "expense" && !permitsPaidExtraction(message))
     return { kind:"blocked" as const, text:ar ? "اكتب المبلغ مع العملة وحاول مرة ثانية."
       : "Include the currency with the amount and try again." };
-  if (intent === "deal" && financingNarrative(message) === false)
+  if ((intent === "deal" || intent === "quote") && financingNarrative(message) === false)
     return { kind:"blocked" as const, text:ar ? "أرسل الصفقة بشكل منفصل عن باقي العمليات."
       : "Send the deal separately from other operations." };
   return null;
@@ -209,7 +213,8 @@ function countedExpenses(clean: string): string[] | null {
     : spokenAmounts.get(count) ?? beforePluralDinars.get(count) ?? (/^(?:[2-9]|10)$/u.test(count) ? Number(count) : 0);
   if (!Number.isInteger(expected) || expected < 2 || expected > 10) return [];
   const body = clean.slice(header[0].length).trim().replace(/^[:,،;؛] ?/u, "");
-  const entries = body.split(/(?:[,،;؛] ?(?:and |و ?)?| and | و ?)/u);
+  // The first و in واحد is part of the number, not a conjunction.
+  const entries = body.split(/(?:[,،;؛] ?(?:and |و(?!احد ) ?)?| and | و(?!احد ) ?)/u);
   if (entries.length !== expected) return [];
   const parts: string[] = [];
   for (const entry of entries) {
@@ -224,7 +229,8 @@ function countedExpenses(clean: string): string[] | null {
 // Split only explicit separators and connectors followed by an operation.
 // A failure to parse even one clause rejects the whole request.
 export function clauses(input: string): string[] | null {
-  const narrative = financingNarrative(input);
+  // "deal info" and "deal status" start an information item in a list.
+  const narrative = /^deal (?:info|status) /u.test(words(input)) ? null : financingNarrative(input);
   if (narrative !== null) return narrative ? null : [];
   const clean = words(input.replace(/\r?\n/gu, ";")).replace(/[.。]$/u, "");
   // words() collapses every run of whitespace to one space.

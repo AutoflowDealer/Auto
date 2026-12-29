@@ -23,6 +23,21 @@ export function listedAction(input: string) {
   if (note)
     return { type: "notification" as const, index: Number(note[2]) - 1, archive: /^(archive|ارشف)$/u.test(note[1]) };
 }
+// Admission and extraction must consume exactly the same leading verb.
+// Otherwise adding "open" can put a second deal's price back in scope.
+const salesOpeners = [
+  ["deal", /^(?:(?:(?:create|prepare|new|save|add|start|open) (?:a )?)?(?:(?:cash|financed) )?deal|sold|بيعنا|بعنا|(?:افتح |ابدأ |ابدا |جهز |اعمل |سجل |اضف |انشئ )?صفق[ةه])\s+(?=\S)/u],
+  ["quote", /^(?:(?:(?:create|prepare|new|save|add) (?:a )?)?(?:(?:cash|financed) )?quote|(?:جهز |اعمل |سجل |اضف |انشئ )?عرض سعر)\s+(?=\S)/u],
+] as const;
+export function salesInstruction(input: string) {
+  const command = words(input).replace(/^(?:please |لو سمحت |بدي |ممكن )/u, "");
+  for (const [intent, pattern] of salesOpeners) {
+    const match = pattern.exec(command);
+    if (match) return { intent, body: command.slice(match[0].length) };
+  }
+  return null;
+}
+
 export function assistantIntent(message: string) {
   const text = words(message);
   if (!text || text.length > 1000 || unrelated.test(text) || /[?؟]/u.test(text)) return null;
@@ -60,19 +75,7 @@ export function assistantIntent(message: string) {
     )
   )
     return "task";
-  if (
-    /^(?:(?:(?:create|prepare|new|save|add|start|open) (?:a )?)?(?:(?:cash|financed) )?deal|sold|بيعنا|بعنا|(?:افتح |ابدأ |ابدا |جهز |اعمل |سجل |اضف |انشئ )?صفق[ةه])\s+\S/u.test(
-      command,
-    )
-  )
-    return "deal";
-  if (
-    /^(?:(?:(?:create|prepare|new|save|add) (?:a )?)?(?:(?:cash|financed) )?quote|(?:جهز |اعمل |سجل |اضف |انشئ )?عرض سعر)\s+\S/u.test(
-      command,
-    )
-  )
-    return "quote";
-  return null;
+  return salesInstruction(text)?.intent ?? null;
 }
 export type AssistantIntent = NonNullable<ReturnType<typeof assistantIntent>>;
 /** Only the closed, bilingual expense grammar is eligible for remote extraction.

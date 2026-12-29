@@ -63,6 +63,41 @@ test("changing the language replaces the visible cash review and invalidates the
   expect(net.anthropic).toHaveLength(0);
 });
 
+test.each([
+  ["paid five fuel cash then 10 JOD rent cash", "paid 5 fuel cash then 10 JOD rent cash"],
+  ["دفعت خمسة بنزين كاش ثم ١٠ دينار إيجار كاش", "دفعت ٥ بنزين كاش ثم ١٠ دينار إيجار كاش"],
+])("each numeric cash item has its own method in a mixed spoken list, %s", async (spoken, digits) => {
+  const { review, send, resend, expenses, net } = await pendingList();
+  const cancel = await review(digits);
+  expect((await cancel.confirm("cancel")).kind).toBe("cancelled");
+  const {reply, confirm} = await review(spoken, resend);
+  expect(await send(digits)).toEqual(reply);
+  expect(await expenses()).toHaveLength(0);
+  const saved = await confirm();
+  expect(saved.kind).toBe("done");
+  expect(await send(digits)).toEqual(saved);
+  expect(await resend(spoken)).toEqual(saved);
+  expect((await send(spoken.replace(/ (?:cash|كاش)$/u,""))).kind).toBe("blocked");
+  expect((await expenses()).map(x => x.amount).sort((a,b)=>a-b)).toEqual([5,10]);
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("the first letter of واحد belongs to the amount after punctuation", async () => {
+  const {review,send,expenses,net} = await pendingList();
+  const first = "مصروفين معلقين، خمسة دنانير بنزين";
+  const message = first + "، واحد دينار تنظيف";
+  const {reply,confirm} = await review(message);
+  for (const second of ["، وواحد", "، و واحد", " وواحد", " و واحد", "، ١", "، و١"]) {
+    expect(await send(first + second + " دينار تنظيف"),second).toEqual(reply);
+  }
+  expect((await send(first + "، أحد دينار تنظيف")).kind).toBe("blocked");
+  const saved = await confirm();
+  expect(saved.kind).toBe("done");
+  expect(await send(first + "، وواحد دينار تنظيف")).toEqual(saved);
+  expect((await expenses()).map(x => x.amount).sort((a,b)=>a-b)).toEqual([1,5]);
+  expect(net.anthropic).toHaveLength(0);
+});
+
 test("a single amount with cash reuses the explicit payment path and cannot infer missing methods", async () => {
   const {review, send, expenses, net} = await pendingList();
   const first = await review("5 JOD fuel cash");
@@ -149,6 +184,36 @@ test.each(["ودفع ٥ بنزين كاش", "وصفقة ثانية بسعر ٢٥
   },
 );
 
+test("all recognized deal and quote openers reject secondary instructions before extraction", async () => {
+  const { t, orgId, d, caller, net } = await setup({}, sales);
+  const name = "صفقة جديدة للعميل أحمد محمد الصفقة على شركة الاختبار للتمويل دفعة أولى ألفين دينار السيارة نموذج";
+  const send = (message:string) => caller.action(api.dealerAssistant.send,{orgId,message,ar:true});
+  await t.run(async ctx => {
+    await ctx.db.patch(d.customerId,{firstName:"أحمد",lastName:"محمد"});
+    await ctx.db.patch(d.vehicleId,{model:"نموذج"});
+  });
+  for (const verb of ["افتح", "ابدأ", "جهز", "اعمل", "سجّل", "أضف", "أنشئ", "بدي افتح", "لو سمحت افتح", "ممكن افتح"]) {
+    const message = verb + " " + name;
+    expect((await send(message+" وعرض سعر ٢٥٠٠٠")).kind, verb).toBe("blocked");
+    expect((await send(message+" ودفع٥ بنزين")).kind, verb).toBe("blocked");
+  }
+  for (const start of ["prepare cash quote", "please create a deal", "sold", "new quote", "open a deal", "save financed deal"]) {
+    expect((await send(start + " for Cust Omer Qin L and start another deal price 25000")).kind, start).toBe("blocked");
+  }
+  for (const start of ["بعنا", "بيعنا", "عرض سعر", "اعمل عرض سعر", "جهز صفقة"]) {
+    expect((await send(start+" نموذج لأحمد محمد وصفقة ثانية بسعر ٢٥٠٠٠")).kind, start).toBe("blocked");
+  }
+  expect(await t.run(ctx=>ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  const control = await send("افتح " + name);
+  if (control.kind !== "clarify") throw Error(control.text);
+  const row = await t.run(ctx => ctx.db.get(control.proposalId));
+  const terms = parseFields("deal",row?.conversation?.fields ?? "{}");
+  expect(terms).toMatchObject({mode:"FINANCED",deposit:2000,vehicle:"نموذج"});
+  expect(terms.price).toBeUndefined();
+  expect(await t.run(ctx=>ctx.db.query("quotes").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+});
+
 test("a financing narrative cannot absorb an operation inside a field", async () => {
   const { t, orgId, caller, net } = await setup({}, [...sales, "create:expenses"]);
   const intro = "صفقة جديدة للعميل أحمد محمد، الصفقة على شركة الاختبار للتمويل، دفعة أولى ألفين دينار، السيارة موديل ";
@@ -178,7 +243,7 @@ test.each(["ودفعنا ٥ بنزين كاش", "ودفع ٥ بنزين كاش",
   const args = { orgId, ar:true, message, requestId:crypto.randomUUID() };
   const first = await caller.action(api.dealerAssistant.send, args);
   if (first.kind !== "clarify") throw new Error(first.text);
-  const mixed = message + " " + suffix;
+  const mixed = suffix.startsWith("وعرض") ? "افتح " + message.replaceAll("،","") + " " + suffix : message + " " + suffix;
   await t.run(ctx => ctx.db.patch(first.proposalId, {message:mixed}));
   expect((await caller.action(api.dealerAssistant.send, {...args, message:mixed})).kind).toBe("blocked");
   const amend = (command: string) => caller.mutation(api.dealerAssistant.confirm, {orgId, proposalId:first.proposalId, command});

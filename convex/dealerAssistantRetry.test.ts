@@ -188,6 +188,21 @@ test.each(["quote", "deal"])("a lost %s receipt cannot acknowledge another instr
   expect(net.anthropic).toHaveLength(0);
 });
 
+test("a legacy mixed quote cannot confirm a price spoken for the next deal", async () => {
+  const {t,caller,orgId,net} = await setup({}, ["view:sales","view:customers","view:vehicles"]);
+  const args = {orgId,ar:false,message:"prepare cash quote for Cust Omer Qin L price 25000",requestId:crypto.randomUUID()};
+  const review = await caller.action(api.dealerAssistant.send,args);
+  if (review.kind!=="review") throw Error(review.text);
+  const message = "prepare cash quote for Cust Omer Qin L and start another deal price 25000";
+  await t.run(ctx=>ctx.db.patch(review.proposalId,{message}));
+  expect((await caller.action(api.dealerAssistant.send,{...args,message})).kind).toBe("blocked");
+  const respond = (command:string) => caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:review.proposalId,command});
+  await expect(respond("confirm")).rejects.toThrow();
+  expect((await respond("change price to 24000")).kind).toBe("blocked");
+  expect(await t.run(ctx=>ctx.db.query("quotes").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+});
+
 test("a repeated send recovers the same review and cannot be repurposed", async () => {
   const {caller, orgId, t} = await setup({});
   const args = {orgId, ar:false, message:"add task Call Ali tomorrow", requestId:crypto.randomUUID()};
