@@ -5,7 +5,7 @@
     {
       "surface": "web",
       "file": "components/accounting/partners/MoveMoney.tsx",
-      "callSiteId": "components/accounting/partners/MoveMoney.tsx:108:13",
+      "callSiteId": "components/accounting/partners/MoveMoney.tsx:109:13",
       "functionId": "partnerEquity:recordEquityMovement",
       "contractPath": "bankAccountId",
       "kind": "TYPE_UNKNOWN",
@@ -15,12 +15,12 @@
       "rationale": "Sends place.bankAccountId, which is undefined when the way of paying needs no bank, else the _id of the row chosen by hand in partnerEquity.listBankOptions, whose rows are bankAccounts rows. The detector stops because the rows come out of useQueries, whose result has no type. The backend declares v.optional(v.id(\"bankAccounts\")) and then checks the organization, the currency and whether the account is open. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 fourth review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/MoveMoney.tsx\",\"b07dd097a42bb0cb392dd504d0986f3c0173949b\"],[\"convex/partnerEquity.ts\",\"f8062091cba88c2d2197d3665c040c72357e071e\"]]"
+      "renewal": "SCRUM-1207 fifth review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/MoveMoney.tsx\",\"cf6151772bd1635892fac711d3eb3f22db3d983a\"],[\"convex/partnerEquity.ts\",\"f8062091cba88c2d2197d3665c040c72357e071e\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/partners/MoveMoney.tsx",
-      "callSiteId": "components/accounting/partners/MoveMoney.tsx:108:13",
+      "callSiteId": "components/accounting/partners/MoveMoney.tsx:109:13",
       "functionId": "partnerEquity:recordEquityMovement",
       "contractPath": "idempotencyKey",
       "kind": "TYPE_UNKNOWN",
@@ -30,7 +30,7 @@
       "rationale": "Sends what command.for(intent) returns: a string made from a random UUID, minted once for one intent and kept until the server says it succeeded or the page is closed. The detector does not follow the function's result. The backend declares v.string() and refuses an empty key. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 fourth review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/MoveMoney.tsx\",\"b07dd097a42bb0cb392dd504d0986f3c0173949b\"],[\"convex/partnerEquity.ts\",\"f8062091cba88c2d2197d3665c040c72357e071e\"]]"
+      "renewal": "SCRUM-1207 fifth review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/MoveMoney.tsx\",\"cf6151772bd1635892fac711d3eb3f22db3d983a\"],[\"convex/partnerEquity.ts\",\"f8062091cba88c2d2197d3665c040c72357e071e\"]]"
     }
   ]
 }
