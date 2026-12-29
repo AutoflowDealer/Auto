@@ -7,6 +7,7 @@ import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { Fact, facts, MinorAmount, MoneyLine } from "../page/MoneyLine";
 import type { Said } from "../page/said";
+import type { Held } from "./correction";
 import { CostDetails } from "./CostDetails";
 import { booked, differences, isUnchecked, monthOf, nameOf, saidSums, standingOf } from "./prepaidView";
 import { rowId } from "./PrepaidNow";
@@ -16,8 +17,7 @@ type Shared = Readonly<{
   orgId: Id<"organizations">;
   said: Said;
   manages: boolean;
-  /** The costs with a correction that had no clear answer. */
-  unanswered: ReadonlySet<string>;
+  held: Held;
   onCorrect: (row: Schedule) => void;
 }>;
 
@@ -45,7 +45,7 @@ function Months({ done, all }: Readonly<{ done: number; all: number }>) {
   );
 }
 
-function Cost({ row, unanswered, ...shared }:Shared & Readonly<{ row: Schedule }>) {
+function Cost({ row, held, ...shared }: Shared &Readonly<{ row: Schedule }>) {
   const { said } = shared;
   const { t } = said;
   const standing = standingOf(row);
@@ -77,7 +77,7 @@ function Cost({ row, unanswered, ...shared }:Shared & Readonly<{ row: Schedule }
           </MoneyLine>
         }
       >
-        <CostDetails row={row} unanswered={unanswered.has(row._id)} {...shared} />
+        <CostDetails row={row} held={held.get(row._id)} {...shared} />
       </ClosedRow>
     </li>
   );

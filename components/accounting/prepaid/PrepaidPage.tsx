@@ -13,7 +13,7 @@ import type { Said } from "../page/said";
 import { useDealership, zoneShown } from "../page/useDealership";
 import { useOpenWindow } from "../page/useOpenWindow";
 import { useAsOf } from "../useAsOf";
-import { NEW_DRAFT, type Drafts } from "./correction";
+import { heldIn, NEW_DRAFT, type Drafts } from "./correction";
 import { ClosedParts, Costs, CostsReading } from "./Costs";
 import { PrepaidNow } from "./PrepaidNow";
 import { PrepaidWindows, type PrepaidWindow } from "./PrepaidWindows";
@@ -44,12 +44,12 @@ function Prepaid({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   // For an answer that comes later than what is drawn now.
   const shown = useRef(allowed);
   useEffect(() => { shown.current = allowed; }, [allowed]);
-  // Here and not in the window, so that the page can say which correction had no answer.
+  // Here and not in the window, so that the page can say which correction has no answer.
   const [drafts, setDrafts] = useState<Drafts>({});
-  const unanswered = new Set(Object.keys(drafts).filter((id) => drafts[id]?.sent?.underWay === false));
-  const view = prepaidView(reads, said, { me, manages, unanswered });
+  const held = heldIn(drafts);
+  const view = prepaidView(reads, said, { me, manages, held });
   const read = view.headline !== "reading" && view.headline !== "unread";
-  const forCosts = { orgId, said, manages, unanswered, onCorrect: (row: Schedule) => open({ kind: "correct", row }) };
+  const forCosts = { orgId, said, manages, held, onCorrect: (row: Schedule) => open({ kind: "correct", row }) };
 
   return (
     <PageFrame className="space-y-7 pb-10">

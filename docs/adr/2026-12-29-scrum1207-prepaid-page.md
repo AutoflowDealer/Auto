@@ -15,9 +15,10 @@ was missing, had failed or waited for a decision, nor who had to act. A person h
 3. An amount is in whole minor units of its cost's own currency. Sums are exact, and currencies are never added.
 4. A total names what it leaves out. A read that is loading or failed is never zero, "none" or "nothing is needed".
 5. While the page stays open, a correction that was sent is held until it has a clear answer. While the answer is awaited,
-   nothing else is sent for that cost. When no clear answer comes, it can only go out again exactly as it was sent, with
-   the same retry identity. Another correction of that cost starts only when the person asks for one, after a line that
-   says what to check. Leaving or reloading the page ends this.
+   no other correction of that cost is sent. When no clear answer comes, it can only go out again exactly as it was sent,
+   with the same retry identity. Another correction of that cost starts only when the person asks for one, after a line
+   that says what to check. Leaving or reloading the page ends this. Counting a failed month again, sending to the books
+   and deciding a waiting request are separate commands and stay available: the server decides each on its own.
 6. A window checks the newest answer when its button is pressed. If what it showed has changed, or cannot be read,
    nothing is sent and it says so. Only a correction that is sent again skips this check: the server decides on that one.
 
@@ -39,8 +40,8 @@ The server decides every action again. The page only leaves out buttons that can
 - **Whose turn it is** stands over it: the reader's when they can act, the accountant's for someone who only looks, and
   somebody else's when every waiting correction is the reader's own.
 - **"Nothing was needed when we last read the figures"** is said only to someone for whom the costs, the waiting
-  corrections and the comparison were all read, with nothing unavailable, unanswered, on its way or different from the
-  books. It speaks of the last read because the server's answer has no date: the page cannot know whether a new month
+  corrections and the comparison were all read, with nothing unavailable, unanswered, awaited, on its way or different
+  from the books. It speaks of the last read because the server's answer has no date: the page cannot know whether a new month
   began since, nor whether anything was ever counted.
 - **A share that is on its way to the books** is a line, not a headline: nobody has to act yet. Its row can send it again.
 - **The missing amount is what the server says is due less what it counted**, also for a cost whose last try failed. The month is not named, because the server
@@ -66,8 +67,10 @@ The server decides every action again. The page only leaves out buttons that can
   list on the page stops it: the first may have been recorded, and then the cost is already smaller. If it was recorded
   by the same command, the server gives back its stored answer before it looks at the limits.
 - **A window closes when the right to manage is withdrawn**, also during a send, and does not come back by itself. When the
-  right is given back before the answer, the cost shows what is under way, with no button that sends. The late answer
-  changes only the correction it belongs to, and does not close a window that was opened since.
+  right is given back before the answer, the top says that the correction was sent and is not answered yet, and the page is
+  not called calm. The cost opens what was sent, with no button that sends, also when it finished meanwhile. The late
+  answer changes only the correction it belongs to, and does not close a window that was opened since. That window then
+  shows the cost as it is now.
 - **A write-off is not sent again when the person's role has changed** between owner and not owner since it was sent. It
   would go out as the other command, where its identity is unknown. The window says so and asks to look at the
   corrections first; starting a new one stays possible. A refund or a new term alone is the same command for everyone.

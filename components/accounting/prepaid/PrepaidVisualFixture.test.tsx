@@ -149,6 +149,7 @@ const LOOKS: Record<string, Look> = {
   "window-unanswered": { then: () => loseOne() },
   // Opened again while the first window still waits for its answer.
   "window-waits": { then: async () => { await loseOne(() => new Promise(() => {})); press(TOP); correcting(); } },
+  "under-way": { then: async () => { await loseOne(() => new Promise(() => {})); press(TOP); press('[role="dialog"] form button[type="button"]'); } },
   "window-role": { then: loseWriteOff },
   unanswered: { then: async () => { await loseOne(); goBack(); } },
 };

@@ -85,6 +85,12 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
   const [sending, setSending] = useState<"first" | "again" | null>(null);
   // The first try keeps showing the form it was written in, until no clear answer comes.
   const sent = sending === "first" ? null : draft.sent;
+  // What was sent gives way to an empty form, or to one that is written again: it starts from the cost as it is now.
+  const [showedSent, setShowedSent] = useState(sent !== null);
+  if (showedSent !== (sent !== null)) {
+    setShowedSent(sent !== null);
+    if (sent === null) setRow(now ?? row);
+  }
   // One key for each cost, kept until a correction of it is recorded or a new one is started.
   const intent = `prepaid-correct:${scheduleId}`;
   const has = (part: Part) => draft.parts.includes(part);
@@ -210,7 +216,6 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
     onDraft(() => NEW_DRAFT);
     setTried(false);
     setRefusal(null);
-    setRow(now ?? opened);
   }
 
   const title = interpolate(t("AheadFixTitle"), { name: apart(nameOf(said, row)) });

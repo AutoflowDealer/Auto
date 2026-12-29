@@ -226,4 +226,6 @@ export const accountingPrepaidStandard: Record<keyof typeof accountingPrepaidAr,
   AheadSentNew: "بدء تصحيح جديد",
   AheadSeeUnanswered: "عرض التصحيح الذي لم يصل رد عليه",
   AheadUnanswered: "لم يصل رد على تصحيحك لمصروف {name}. افتح هذا المصروف وتحقق منه.",
+  AheadSeeUnderWay: "عرض التصحيح الذي أرسلته",
+  AheadUnderWay: "أُرسل تصحيحك لمصروف {name}، ولم يصل الرد بعد.",
 };

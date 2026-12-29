@@ -409,25 +409,73 @@ describe("a lost answer", () => {
 
 describe("the right to correct is withdrawn while an answer is awaited", () => {
   const WAITING = "We sent this correction, and its answer has not come yet.";
-  /** Sends a new term, loses the right before the answer, gets it back and opens the same cost again. */
-  async function reopened() {
+  const SEE_IT = /^(See the correction you sent|Money came back)/;
+  const top = () => document.getElementById("prepaid-status")!.closest("section")!;
+  /** Sends a new term, loses the right before the answer and gets it back. */
+  async function givenBack() {
     let answer: { with: (value: unknown) => void; fail: (why: Error) => void } | undefined;
     server.command.mockImplementationOnce(() => new Promise((resolve, reject) => { answer = { with: resolve, fail: reject }; }));
     const view = await opened(TERM);
     type(view.dialog, /How many months/, "18");
     type(view.dialog, /^Why/, "Longer");
     send(view.dialog);
-    // The usual send shows the form it was written in until the answer comes.
+    // The usual send shows the form it was written in until the answer comes, and nothing is called lost.
     expect(within(view.dialog).getAllByRole("textbox").length).toBeGreaterThan(0);
     expect(words(view.dialog)).not.toContain(WAITING);
+    expect(words(top())).not.toContain("did not arrive");
     view.changed(() => { server.permissions = LOOKS_ONLY; });
     await windowGone();
+    expect(words(top())).not.toContain("its answer has not come yet");
     view.changed(() => { server.permissions = ACCOUNTANT; });
     // It does not come back by itself.
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    const dialog = await window();
-    return { ...view, dialog, answers: (value: unknown) => act(async () => answer!.with(value)), fails: (why: Error) => act(async () => answer!.fail(why)) };
+    return { ...view, answers: (value: unknown) => act(async () => answer!.with(value)), fails: (why: Error) => act(async () => answer!.fail(why)) };
   }
+  async function reopened() {
+    const view = await givenBack();
+    return { ...view, dialog: await openWindow(openRow("Showroom insurance"), SEE_IT) };
+  }
+
+  test("the page is not calm until the answer comes, and does not call it lost", async () => {
+    const { answers } = await givenBack();
+    expect(words(top())).not.toContain("Nothing was needed");
+    expect(words(top())).toContain("Your correction of Showroom insurance was sent, and its answer has not come yet.");
+    expect(words(top())).not.toContain("did not arrive");
+    await answers({ status: "APPLIED", correctionId: "correction-2", requestId: null });
+    expect(words(top())).toContain("Nothing was needed");
+    expect(words(top())).not.toContain("has not come yet");
+  });
+
+  test("a cost that finished meanwhile still opens what is awaited", async () => {
+    const { changed } = await givenBack();
+    changed(() => { server.answers[COSTS] = [cost({ status: "FULLY_AMORTIZED", recognizedMinor: 700_000, totalMinor: 700_000 }), subscription()]; });
+    openRow("Finished earlier");
+    const dialog = await openWindow(openRow("Showroom insurance"), SEE_IT);
+    expect(words(dialog)).toContain(WAITING);
+    expect([...dialog.querySelectorAll("button")].map((one) => one.type)).not.toContain("submit");
+  });
+
+  test("after a late answer the window shows the cost as it is now", async () => {
+    const { dialog, changed, answers } = await reopened();
+    changed(() => { server.answers[COSTS] = [cost({ termMonths: 18 }), subscription()]; });
+    await answers({ status: "APPLIED", correctionId: "correction-2", requestId: null });
+    expect(words(dialog)).toContain("500 JOD left · 7 of 18 months counted");
+  });
+
+  test("a refusal in the window that sent it does not change the figures under what is written", async () => {
+    let refuse: ((why: Error) => void) | undefined;
+    server.command.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    const { dialog, changed } = await opened(TERM);
+    type(dialog, /How many months/, "18");
+    type(dialog, /^Why/, "Longer");
+    send(dialog);
+    changed(() => { server.answers[COSTS] = [cost({ monthsRecognized: 8 }), subscription()]; });
+    await act(async () => refuse!(new ConvexError("Accounting period 2026-12 is closed.")));
+    expect(words(dialog)).toContain("7 of 12 months counted");
+    send(dialog);
+    expect(await said(dialog)).toContain("8 of 12 months are counted");
+    expect(sentTo(CORRECT)).toHaveLength(1);
+  });
 
   test("the same cost shows what was sent, and nothing can be sent until the answer comes", async () => {
     const { dialog, fails } = await reopened();

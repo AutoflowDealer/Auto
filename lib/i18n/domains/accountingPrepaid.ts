@@ -271,6 +271,11 @@ const accountingPrepaidMessages = defineBilingualMessages({
     "The answer to your correction of {name} did not arrive. Open this cost to check it.",
     "ما وصل رد على تصحيحك لمصروف {name}. افتح هالمصروف وتأكد منه.",
   ],
+  AheadSeeUnderWay: ["See the correction you sent", "شوف التصحيح اللي بعته"],
+  AheadUnderWay: [
+    "Your correction of {name} was sent, and its answer has not come yet.",
+    "تصحيحك لمصروف {name} انبعت، ولسا ما إجا الرد.",
+  ],
 });
 
 export const accountingPrepaidEn = accountingPrepaidMessages.en;

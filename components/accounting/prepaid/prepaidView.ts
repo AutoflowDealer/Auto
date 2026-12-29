@@ -4,6 +4,7 @@ import { getErrorMessage } from "@/lib/errors";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { listed, minorMoney, type Minor } from "../page/minorMoney";
 import { dayText, todayKey, type Said } from "../page/said";
+import type { Held } from "./correction";
 import type { PrepaidReads, Request, Schedule } from "./usePrepaidReads";
 
 export const nameOf = ({ t }: Said, { sourceTitle, expenseTitle }: Pick<Schedule, "sourceTitle" | "expenseTitle">) =>
@@ -129,11 +130,11 @@ function brokenLines(said: Said, row: Schedule): Line[] {
 const plain = (text: string, values: Readonly<Record<string, string | number>>) => interpolate(text.replace(/[[\]]/g, ""), values);
 
 /** `me` is the reader, and `manages` whether they may act: whoever only looks is told whose turn it is. */
-export function prepaidView(reads: PrepaidReads, said: Said, { me, manages, unanswered }: Readonly<{
+export function prepaidView(reads: PrepaidReads, said: Said, { me, manages, held }: Readonly<{
   me: string | undefined;
   manages: boolean;
-  /** The costs with a correction of this reader that had no clear answer. */
-  unanswered: ReadonlySet<string>;
+  /** This reader's own corrections. */
+  held: Held;
 }>): PrepaidView {
   const { t } = said;
   const all = reads.schedules.state === "ready" ? reads.schedules.data : [];
@@ -174,9 +175,10 @@ export function prepaidView(reads: PrepaidReads, said: Said, { me, manages, unan
 
   const lines: Line[] = [
     // Only for someone who can open the correction.
-    ...all.filter(({ _id }) => manages && unanswered.has(_id)).map((row) => (
-      { key: `unanswered-${row._id}`, words: interpolate(t("AheadUnanswered"), { name: apart(nameOf(said, row)) }) }
-    )),
+    ...all.filter(({ _id }) => manages && held.has(_id)).map((row) => ({
+      key: `held-${row._id}`,
+      words: interpolate(t(held.get(row._id) === "underWay" ? "AheadUnderWay" : "AheadUnanswered"), { name: apart(nameOf(said, row)) }),
+    })),
     ...(broken.length === 1 ? brokenLines(said, broken[0]!) : []),
     ...waits.slice(headline === "waits" ? 1 : 0).map((words, index) => ({ key: `waits-${index}`, words: plain(words, {}) })),
     ...(due.length > 0 && headline !== "missing" ? [{ key: "missing", words: plain(missingSentence.sentence, missingSentence.values) }] : []),

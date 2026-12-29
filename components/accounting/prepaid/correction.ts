@@ -50,6 +50,12 @@ export type Sent = Readonly<{
 export type Drafts = Readonly<Record<string, Draft>>;
 export type ChangeDraft = (change: (now: Draft) => Draft) => void;
 
+/** Each cost with a correction that was sent and has no clear answer: whether one may still come. */
+export type Held = ReadonlyMap<string, "underWay" | "unanswered">;
+export const heldIn = (drafts: Drafts): Held => new Map(
+  Object.entries(drafts).flatMap(([id, { sent }]) => (sent ? [[id, sent.underWay ? "underWay" : "unanswered"] as const] : [])),
+);
+
 /** The same write-off would go out as something else now, so its key would not stop a second one. */
 export const roleChanged = ({ args, asOwner }: Sent, isOwner: boolean): boolean => args.writeOffMinor > 0 && asOwner !== isOwner;
 

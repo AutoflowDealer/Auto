@@ -76,14 +76,16 @@ function History({ orgId, row, said }: Row) {
 const openingLook =
   "[&>span]:text-[0.9375rem] [&_button]:h-auto [&_button]:min-h-11 [&_button]:max-w-full [&_button]:rounded-full [&_button]:px-5 [&_button]:py-2 [&_button]:text-base [&_button]:whitespace-normal [&_button]:font-bold [&_dl]:text-[0.9375rem] [&_output]:text-[0.9375rem] [&_p]:text-[0.9375rem]";
 
-export function CostDetails({ orgId, row, said, manages, unanswered, onCorrect }: Row & Readonly<{
+const CORRECT_WORDS = { underWay: "AheadSeeUnderWay", unanswered: "AheadSeeUnanswered" } as const;
+
+export function CostDetails({ orgId, row, said, manages, held, onCorrect }: Row & Readonly<{
   manages: boolean;
-  /** A correction of it had no clear answer. Its window opens whatever became of the cost. */
-  unanswered: boolean;
+  /** Set while a correction of it was sent and has no clear answer. Its window opens whatever became of the cost. */
+  held: "underWay" | "unanswered" | undefined;
   onCorrect: (row: Schedule) => void;
 }>) {
   const { t } = said;
-  const correctWords = t(unanswered ? "AheadSeeUnanswered" : "AheadCorrect");
+  const correctWords = t(held ? CORRECT_WORDS[held] : "AheadCorrect");
   const amount = (minor: number) => <MinorAmount amount={{ minor, currency: row.currency }} said={said} />;
   const stuck = row.pendingMinor > 0 || row.failedMinor > 0 || row.pendingCorrectionMinor > 0 || row.failedCorrectionMinor > 0;
   const corrects = row.status === "ACTIVE" && row.correctionAllowed;
@@ -107,7 +109,7 @@ export function CostDetails({ orgId, row, said, manages, unanswered, onCorrect }
       <div className="flex flex-wrap items-start gap-2.5 empty:hidden">
         {manages && row.openFailureCount > 0 && <TryAgain orgId={orgId} row={row} what="months" said={said} />}
         {manages && stuck && <TryAgain orgId={orgId} row={row} what="books" said={said} />}
-        {manages && (corrects || unanswered) && (
+        {manages && (corrects || held) && (
           <button
             type="button"
             aria-haspopup="dialog"
