@@ -5,7 +5,7 @@
     {
       "surface": "web",
       "file": "components/accounting/partners/AddPartner.tsx",
-      "callSiteId": "components/accounting/partners/AddPartner.tsx:81:13",
+      "callSiteId": "components/accounting/partners/AddPartner.tsx:89:13",
       "functionId": "partnerEquity:add",
       "contractPath": "bankAccountId",
       "kind": "TYPE_UNKNOWN",
@@ -15,12 +15,12 @@
       "rationale": "Sends money?.place.bankAccountId, which is undefined when the way of paying needs no bank, else the _id of the row chosen by hand in partnerEquity.listBankOptions, whose rows are bankAccounts rows. The detector stops because the rows come out of useQueries, whose result has no type. The backend declares v.optional(v.id(\"bankAccounts\")) and then checks the organization, the currency and whether the account is open. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 third review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/AddPartner.tsx\",\"5bc00bc1e332deba4f9829aad07c9b3389791768\"],[\"convex/partnerEquity.ts\",\"f8062091cba88c2d2197d3665c040c72357e071e\"]]"
+      "renewal": "SCRUM-1207 fourth review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/AddPartner.tsx\",\"c39bfbf0f547b06085b1bab60ea35b174b8efbdb\"],[\"convex/partnerEquity.ts\",\"f8062091cba88c2d2197d3665c040c72357e071e\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/partners/AddPartner.tsx",
-      "callSiteId": "components/accounting/partners/AddPartner.tsx:81:13",
+      "callSiteId": "components/accounting/partners/AddPartner.tsx:89:13",
       "functionId": "partnerEquity:add",
       "contractPath": "idempotencyKey",
       "kind": "TYPE_UNKNOWN",
@@ -30,12 +30,12 @@
       "rationale": "Sends what command.for(intent) returns: a string made from a random UUID, minted once for one intent and kept until the server says it succeeded or the page is closed. The detector does not follow the function's result. The backend declares v.string() and refuses an empty key. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 third review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/AddPartner.tsx\",\"5bc00bc1e332deba4f9829aad07c9b3389791768\"],[\"convex/partnerEquity.ts\",\"f8062091cba88c2d2197d3665c040c72357e071e\"]]"
+      "renewal": "SCRUM-1207 fourth review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/AddPartner.tsx\",\"c39bfbf0f547b06085b1bab60ea35b174b8efbdb\"],[\"convex/partnerEquity.ts\",\"f8062091cba88c2d2197d3665c040c72357e071e\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/partners/AddPartner.tsx",
-      "callSiteId": "components/accounting/partners/AddPartner.tsx:81:13",
+      "callSiteId": "components/accounting/partners/AddPartner.tsx:89:13",
       "functionId": "partnerEquity:add",
       "contractPath": "openingContributionMinor",
       "kind": "TYPE_UNKNOWN",
@@ -45,12 +45,12 @@
       "rationale": "Sends money?.minor: undefined when no money is put in with the partner, else the whole number above zero that parseKnownCurrencyMinor read from the typed amount in the organization's currency. A text that is not such an amount ends the press before the call. The backend declares v.optional(v.number()) and refuses what is not a safe whole number. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 third review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/AddPartner.tsx\",\"5bc00bc1e332deba4f9829aad07c9b3389791768\"],[\"convex/partnerEquity.ts\",\"f8062091cba88c2d2197d3665c040c72357e071e\"]]"
+      "renewal": "SCRUM-1207 fourth review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/AddPartner.tsx\",\"c39bfbf0f547b06085b1bab60ea35b174b8efbdb\"],[\"convex/partnerEquity.ts\",\"f8062091cba88c2d2197d3665c040c72357e071e\"]]"
     },
     {
       "surface": "web",
       "file": "components/accounting/partners/AddPartner.tsx",
-      "callSiteId": "components/accounting/partners/AddPartner.tsx:81:13",
+      "callSiteId": "components/accounting/partners/AddPartner.tsx:89:13",
       "functionId": "partnerEquity:add",
       "contractPath": "paymentMethod",
       "kind": "TYPE_UNKNOWN",
@@ -60,7 +60,7 @@
       "rationale": "Sends money?.method: undefined when no money is put in with the partner, else one of CASH, BANK_TRANSFER, CHEQUE and CARD, the four that the window offers. The backend declares an optional union of the same four. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 third review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/AddPartner.tsx\",\"5bc00bc1e332deba4f9829aad07c9b3389791768\"],[\"convex/partnerEquity.ts\",\"f8062091cba88c2d2197d3665c040c72357e071e\"]]"
+      "renewal": "SCRUM-1207 fourth review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/AddPartner.tsx\",\"c39bfbf0f547b06085b1bab60ea35b174b8efbdb\"],[\"convex/partnerEquity.ts\",\"f8062091cba88c2d2197d3665c040c72357e071e\"]]"
     }
   ]
 }
