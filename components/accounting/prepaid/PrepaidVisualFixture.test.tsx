@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { capture, drawInBars, saidByPage } from "../cash/__fixtures__/bars";
 import {
-  ACCOUNTANT, calmDay, COMPARED, compared, correction, CORRECTIONS, cost, COSTS, counted, does, failure, FAILURES, LOOKS_ONLY, NOW, request, REQUESTS,
+  ACCOUNTANT, calmDay, COMPARED, compared, correction, CORRECTIONS, cost, COSTS, counted, does, failure, FAILURES, LOOKS_ONLY, NOW, REFUND_BANKS, request, REQUESTS,
   RUN, server, subscription,
 } from "./__fixtures__/prepaidServer";
 
@@ -45,6 +45,7 @@ function sample() {
   calmDay();
   server.permissions = ACCOUNTANT;
   server.answers[COSTS] = [insurance(), software(), rent()];
+  server.answers[REFUND_BANKS] = { banks: [{ _id: "bank-main", name: say("Main account", "الحساب الرئيسي"), currency: "JOD" }], truncated: false };
   server.answers[CORRECTIONS] = [correction({ reason: say("Two months were returned", "رجعولنا شهرين"), reference: "88-41" })];
 }
 const behind = () => insurance({ recognizedMinor: 600_000, monthsRecognized: 6, dueMinor: 700_000, lastRecognizedYearMonth: "2026-11" });
@@ -60,6 +61,20 @@ const press = (place: string, nth = 0) => fireEvent.click(document.querySelector
 const correcting = () => { open(0); press('main details button[aria-haspopup="dialog"]'); };
 const TOP = 'section:has(#prepaid-status) button';
 const SEND = '[role="dialog"] button[type="submit"]';
+const PART = '[role="dialog"] input[type="checkbox"]';
+/** Sends a refund whose answer never comes. */
+async function loseOne() {
+  correcting();
+  press(PART);
+  const [amount, tax] = document.querySelectorAll<HTMLInputElement>('[role="dialog"] input[inputmode="decimal"]');
+  fireEvent.change(amount!, { target: { value: "126.4" } });
+  fireEvent.change(tax!, { target: { value: "20.224" } });
+  press('[role="dialog"] input[value="BANK_TRANSFER"]');
+  fireEvent.change(document.querySelector('[role="dialog"] select')!, { target: { value: "bank-main" } });
+  fireEvent.change(document.querySelector('[role="dialog"] textarea')!, { target: { value: say("Two months were returned", "رجعولنا شهرين") } });
+  server.command.mockRejectedValueOnce(new Error("synthetic"));
+  await act(async () => { press(SEND); });
+}
 
 type Look = Readonly<{ set?: () => void; then?: () => void | Promise<void> }>;
 const LOOKS: Record<string, Look> = {
@@ -81,6 +96,8 @@ const LOOKS: Record<string, Look> = {
   "reads-failed": { set: () => { for (const read of [REQUESTS, COMPARED, CORRECTIONS]) server.answers[read] = new Error("synthetic"); }, then: () => open(0) },
   loading: { set: () => { for (const read of [COSTS, REQUESTS, COMPARED]) server.answers[read] = undefined; } },
   none: { set: () => { server.answers[COSTS] = []; server.answers[COMPARED] = { currencies: [], byCurrency: {}, isReconciled: true }; } },
+  "none-different": { set: () => { server.answers[COSTS] = []; server.answers[COMPARED] = compared(0, 19_500); } },
+  stopped: { set: () => { server.answers[COSTS] = [insurance({ status: "CANCELLED" }), rent()]; }, then: () => open(0) },
   finished: { set: () => { server.answers[COSTS] = [rent()]; }, then: () => open(0) },
   different: { set: () => { server.answers[COMPARED] = compared(800_000, 780_500); }, then: openLast },
   view: { set: () => { server.permissions = LOOKS_ONLY; server.answers[COSTS] = [broken(), software()]; }, then: () => open(1) },
@@ -98,14 +115,24 @@ const LOOKS: Record<string, Look> = {
     then: async () => { press(TOP); await act(async () => { press(SEND); }); },
   },
   "window-approve": { set: () => { server.answers[REQUESTS] = [asked()]; }, then: () => press("[data-request] button") },
-  "window-correct": { then: () => { correcting(); press('[role="dialog"] [aria-pressed]'); } },
+  "window-correct": { then: () => { correcting(); press(PART); } },
   "window-correct-all": {
     then: () => {
       correcting();
-      for (const nth of [0, 1, 2]) press('[role="dialog"] [aria-pressed]', nth);
+      for (const nth of [0, 1, 2]) press(PART, nth);
       press(SEND);
     },
   },
+  "window-changed": {
+    then: () => {
+      correcting();
+      server.answers[COSTS] = [insurance({ recognizedMinor: 800_000, monthsRecognized: 8 }), software(), rent()];
+      press(PART, 2);
+      press(SEND);
+    },
+  },
+  "window-unanswered": { then: () => loseOne() },
+  unanswered: { then: async () => { await loseOne(); press('[role="dialog"] form button[type="button"]', 1); } },
 };
 
 beforeAll(() => {

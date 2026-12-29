@@ -3,13 +3,16 @@ import { counted, monthName } from "@/components/dashboard/showroom/wording";
 import { getErrorMessage } from "@/lib/errors";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { listed, minorMoney, type Minor } from "../page/minorMoney";
-import type { Said } from "../page/said";
+import { dayText, todayKey, type Said } from "../page/said";
 import type { PrepaidReads, Request, Schedule } from "./usePrepaidReads";
 
 export const nameOf = ({ t }: Said, { sourceTitle, expenseTitle }: Pick<Schedule, "sourceTitle" | "expenseTitle">) =>
   sourceTitle || expenseTitle || t("GeneralExpense");
 /** A stored name inside a sentence, apart from the sentence's direction. */
 export const apart = (name: string) => `\u2068${name}\u2069`;
+
+/** The dealership's day of a moment, with its year when that is not this one. */
+export const dayOf = (said: Said, at: number) => dayText(said, todayKey({ asOf: at, timeZone: said.today.timeZone }));
 
 /** "January 2026", from the server's "2026-01". */
 export function monthOf({ locale }: Said, key: string): string {
@@ -80,7 +83,7 @@ export const differences = (sides: readonly Booked[]): Minor[] =>
 
 /** What the top sentence is about: the first of these that is true. */
 export type Headline = "reading" | "unread" | "none" | "broken" | "waits" | "missing" | "left";
-export type Line = Readonly<{ key: string; words: string; ask?: "count" | "books" | "requests" }>;
+export type Line = Readonly<{ key: string; words: string; ask?: "books" | "requests" }>;
 export type PrepaidView = Readonly<{
   headline: Headline;
   sentence: string;
@@ -93,18 +96,22 @@ export type PrepaidView = Readonly<{
   rows: readonly Schedule[];
   finished: readonly Schedule[];
   broken: readonly Schedule[];
-  /** Every cost with a share that should have been counted, and those of them that did not fail. */
+  /** Every cost with a share that should have been counted, also when the last try failed. */
   due: readonly Schedule[];
-  missing: readonly Schedule[];
   requests: readonly Request[];
 }>;
 
 /** `behind`: a share is due and not counted, so what is left is not all for the coming months. */
-function leftSentence(said: Said, active: readonly Schedule[], unchecked: number, behind: boolean) {
-  const known = active.flatMap(({ remainingMinor, currency }) => (remainingMinor === null ? [] : [{ minor: remainingMinor, currency }]));
-  if (unchecked > 0 && known.length === 0) return { sentence: said.t("AheadLeftUnknown"), values: {} };
+function leftSentence(said: Said, all: readonly Schedule[], behind: boolean) {
+  const unchecked = all.filter(isUnchecked).length;
+  const known = all.flatMap(({ status, remainingMinor, currency }) =>
+    status !== "ACTIVE" || remainingMinor === null ? [] : [{ minor: remainingMinor, currency }]);
   const amount = saidSums(said, known);
-  if (!amount) return { sentence: said.t(unchecked > 0 ? "AheadLeftUnknown" : "AheadAllCounted"), values: {} };
+  if (!amount) {
+    // What a stopped cost had left came back or was written off: it was not counted.
+    const none = all.some(({ status }) => status === "CANCELLED") ? "AheadNoneLeft" : "AheadAllCounted";
+    return { sentence: said.t(unchecked > 0 ? "AheadLeftUnknown" : none), values: {} };
+  }
   const key = behind ? "AheadLeft" : "AheadComing";
   return { sentence: said.t(unchecked > 0 ? `${key}Part` : key), values: { amount } };
 }
@@ -123,51 +130,60 @@ function brokenLines(said: Said, row: Schedule): Line[] {
 const plain = (text: string, values: Readonly<Record<string, string | number>>) => interpolate(text.replace(/[[\]]/g, ""), values);
 
 /** `me` is the reader, and `manages` whether they may act: whoever only looks is told whose turn it is. */
-export function prepaidView(reads: PrepaidReads, said: Said, { me, manages }: Readonly<{ me: string | undefined; manages: boolean }>): PrepaidView {
+export function prepaidView(reads: PrepaidReads, said: Said, { me, manages, unanswered }: Readonly<{
+  me: string | undefined;
+  manages: boolean;
+  /** The costs with a correction of this reader that had no clear answer. */
+  unanswered: ReadonlySet<string>;
+}>): PrepaidView {
   const { t } = said;
   const all = reads.schedules.state === "ready" ? reads.schedules.data : [];
   const requests = reads.requests.state === "ready" ? reads.requests.data : [];
-  const active = all.filter(({ status }) => status === "ACTIVE");
   const broken = all.filter(hasFailed);
   const due = all.filter((row) => missingOf(row) > 0);
-  const missing = due.filter(({ openFailureCount }) => openFailureCount === 0);
   const queued = all.filter(isQueued);
   const unchecked = all.filter(isUnchecked);
   const mine = requests.filter(({ requestedBy }) => requestedBy === me).length;
   const others = requests.length - mine;
-  const base = { rows: all.filter((row) => !isFinished(row)), finished: all.filter(isFinished), broken, due, missing, requests, calm: false, values: {}, turn: null, note: null };
+  const base = { rows: all.filter((row) => !isFinished(row)), finished: all.filter(isFinished), broken, due, requests, calm: false, values: {}, turn: null, note: null };
 
   const requestLines: Line[] = reads.requests.state === "failed" ? [{ key: "requests", words: t("AheadRequestsUnread"), ask: "requests" }] : [];
   if (reads.schedules.state === "loading" || (reads.schedules.state === "ready" && reads.requests.state === "loading")) {
     return { ...base, headline: "reading", sentence: t("AheadReading"), lines: [] };
   }
   if (reads.schedules.state !== "ready") return { ...base, headline: "unread", sentence: t("AheadUnread"), lines: requestLines };
-  if (all.length === 0) return { ...base, headline: "none", sentence: t("AheadNone"), note: t("AheadNoneNote"), lines: requestLines };
+  const differ = differences(booked(reads) ?? []);
+  const bookLines: Line[] = [
+    ...(differ.length > 0 ? [{ key: "differ", words: plain(t("AheadBooksDiffer"), { amount: saidSums(said, differ) }) }] : []),
+    ...(reads.books.state === "failed" ? [{ key: "books-unread", words: t("AheadBooksUnread"), ask: "books" as const }] : []),
+  ];
+  if (all.length === 0) {
+    return { ...base, headline: "none", sentence: t("AheadNone"), note: t("AheadNoneNote"), lines: [...bookLines, ...requestLines] };
+  }
 
   const act = t(manages ? "AheadNeedsYou" : "AheadAccountantsTurn");
-  const missed = saidSums(said, missing.map((row) => ({ minor: missingOf(row), currency: row.currency })));
-  const missingSentence = missing.length === 1
-    ? { sentence: t("AheadMissingOne"), values: { amount: missed, name: apart(nameOf(said, missing[0]!)) } }
-    : { sentence: counted(said, "AheadMissing", missing.length, { amount: "{amount}" }), values: { amount: missed } };
-  const left = leftSentence(said, active, unchecked.length, due.length > 0);
+  const missed = saidSums(said, due.map((row) => ({ minor: missingOf(row), currency: row.currency })));
+  const missingSentence = due.length === 1
+    ? { sentence: t("AheadMissingOne"), values: { amount: missed, name: apart(nameOf(said, due[0]!)) } }
+    : { sentence: counted(said, "AheadMissing", due.length, { amount: "{amount}" }), values: { amount: missed } };
+  const left = leftSentence(said, all, due.length > 0);
   const waits = [
     ...(others > 0 ? [counted(said, "AheadYours", others)] : []),
     ...(mine > 0 ? [counted(said, "AheadTheirs", mine)] : []),
   ];
-  const headline: Headline = broken.length > 0 ? "broken" : waits.length > 0 ? "waits" : missing.length > 0 ? "missing" : "left";
-  const differ = differences(booked(reads) ?? []);
+  const headline: Headline = broken.length > 0 ? "broken" : waits.length > 0 ? "waits" : due.length > 0 ? "missing" : "left";
 
   const lines: Line[] = [
+    ...all.filter(({ _id }) => unanswered.has(_id)).map((row) => (
+      { key: `unanswered-${row._id}`, words: interpolate(t("AheadUnanswered"), { name: apart(nameOf(said, row)) }) }
+    )),
     ...(broken.length === 1 ? brokenLines(said, broken[0]!) : []),
     ...waits.slice(headline === "waits" ? 1 : 0).map((words, index) => ({ key: `waits-${index}`, words: plain(words, {}) })),
-    ...(missing.length > 0 && headline !== "missing"
-      ? [{ key: "missing", words: plain(missingSentence.sentence, missingSentence.values), ...(manages ? { ask: "count" as const } : {}) }]
-      : []),
+    ...(due.length > 0 && headline !== "missing" ? [{ key: "missing", words: plain(missingSentence.sentence, missingSentence.values) }] : []),
     ...(queued.length > 0 ? [{ key: "queued", words: counted(said, "AheadQueued", queued.length) }] : []),
     ...(headline !== "left" ? [{ key: "left", words: plain(left.sentence, left.values) }] : []),
     ...(unchecked.length > 0 ? [{ key: "unchecked", words: counted(said, "AheadUnchecked", unchecked.length) }] : []),
-    ...(differ.length > 0 ? [{ key: "differ", words: plain(t("AheadBooksDiffer"), { amount: saidSums(said, differ) }) }] : []),
-    ...(reads.books.state === "failed" ? [{ key: "books-unread", words: t("AheadBooksUnread"), ask: "books" as const }] : []),
+    ...bookLines,
     ...requestLines,
   ];
   const whole = { ...base, headline, lines };

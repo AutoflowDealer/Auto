@@ -1,5 +1,5 @@
 /** What the page of costs paid in advance says first, and what each cost shows (SCRUM-1207). */
-import { cleanup, waitFor, within } from "@testing-library/react";
+import { act, cleanup, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -53,8 +53,35 @@ describe("the sentence at the top", () => {
   test("says what is left when nothing is missing, and that nothing is needed", async () => {
     await open();
     expect(headline()).toBe("The remaining 800 JOD will be counted month by month in the coming months.");
-    expect(words(panel())).toContain("Nothing is needed now");
+    // As of the last count: the server's answer does not say which month it was worked out in.
+    expect(words(panel())).toContain("Nothing was needed at the last count");
+    expect(button(panel(), "Check for months that are due")).toBeTruthy();
     expect(lines()).toEqual([]);
+  });
+
+  test("a stopped cost is not called counted", async () => {
+    server.answers[COSTS] = [cost({ status: "CANCELLED" }), subscription({ status: "FULLY_AMORTIZED", recognizedMinor: 600_000, monthsRecognized: 6 })];
+    const view = await open();
+    expect(headline()).toBe("Nothing is left to be counted.");
+    view.changed(() => { server.answers[COSTS] = [subscription({ status: "FULLY_AMORTIZED", recognizedMinor: 600_000, monthsRecognized: 6 })]; });
+    expect(headline()).toBe("Everything paid in advance has been counted.");
+  });
+
+  test("a difference from the books is said without its sign, as what nobody explained", async () => {
+    server.answers[COMPARED] = compared(800_000, 830_500, 50_000);
+    await open();
+    expect(lines()).toEqual(["There is an unexplained difference of 19.500 JOD between the books and this page."]);
+    expect(words(panel())).not.toContain("Nothing was needed");
+  });
+
+  test("with no cost at all, a difference from the books or a failed comparison is still said", async () => {
+    server.answers[COSTS] = [];
+    server.answers[COMPARED] = compared(0, 19_500);
+    const view = await open();
+    expect(headline()).toBe("Nothing paid in advance");
+    expect(lines()).toEqual(["There is an unexplained difference of 19.500 JOD between the books and this page."]);
+    view.changed(() => { server.answers[COMPARED] = new Error("down"); });
+    expect(lines().join()).toContain("We could not compare this page with the books.");
   });
 
   test("a missing share comes before what is left, with the amount and the cost", async () => {
@@ -83,8 +110,15 @@ describe("the sentence at the top", () => {
     await open();
     expect(headline()).toBe("Showroom insurance needs another try.");
     expect(lines()).toEqual([
-      "Not every month that is due could be counted.", "One correction needs your decision.", "900 JOD is still to be counted.",
+      "Not every month that is due could be counted.", "One correction needs your decision.",
+      "100 JOD of Showroom insurance should have been counted by now.", "900 JOD is still to be counted.",
     ]);
+  });
+
+  test("the missing amount takes in the share of a cost that failed", async () => {
+    server.answers[COSTS] = [failed(), subscription({ dueMinor: 400_000 })];
+    await open();
+    expect(lines()).toContain("200 JOD of 2 costs should have been counted by now.");
   });
 
   test("an amount that did not enter the books is said apart from a month that was not counted", async () => {
@@ -105,13 +139,13 @@ describe("the sentence at the top", () => {
       server.answers[name] = new Error("down");
       await open();
       expect(lines().join()).toContain(line);
-      expect(words(panel())).not.toContain("Nothing is needed now");
+      expect(words(panel())).not.toContain("Nothing was needed");
       cleanup();
     }
     calmDay();
     server.answers[COMPARED] = undefined;
     await open();
-    expect(words(panel())).not.toContain("Nothing is needed now");
+    expect(words(panel())).not.toContain("Nothing was needed");
   });
 
   test("a failed list is never an empty one", async () => {
@@ -127,7 +161,7 @@ describe("the sentence at the top", () => {
     await open();
     expect(headline()).toBe("In the costs we could check, the remaining 300 JOD will be counted month by month in the coming months.");
     expect(lines()).toContain("We could not check one cost, so it is not in the total.");
-    expect(words(panel())).not.toContain("Nothing is needed now");
+    expect(words(panel())).not.toContain("Nothing was needed");
     const row = openRow("Showroom insurance");
     expect(words(row)).toContain("We could not check it");
     expect(button(row, /Money came back/)).toBeNull();
@@ -152,7 +186,7 @@ describe("one cost", () => {
   test("shows the months counted and left, and what is left of a stopped one is not shown", async () => {
     server.answers[COSTS] = [cost(), subscription({ status: "CANCELLED" })];
     await open();
-    expect(words(lineOf("Showroom insurance"))).toMatch(/Sample Insurance ?7 of 12 months counted · from June 2026.*Counted up to date.*500 JOD left/);
+    expect(words(lineOf("Showroom insurance"))).toMatch(/Sample Insurance ?7 of 12 months counted · from June 2026.*Up to date at the last count.*500 JOD left/);
     expect(headline()).toBe("The remaining 500 JOD will be counted month by month in the coming months.");
     openRow("Finished earlier");
     expect(words(lineOf("System subscription"))).toContain("Stopped");
@@ -189,6 +223,22 @@ describe("one cost", () => {
     expect(said).not.toContain("Written off");
   });
 
+  test("a correction from another year says its year", async () => {
+    server.answers[CORRECTIONS] = [correction({ createdAt: Date.UTC(2025, 10, 9, 9) })];
+    await open();
+    openRow("Showroom insurance");
+    expect(words(document.querySelector("[data-correction]"))).toContain("9 November 2025");
+  });
+
+  test("only one is open at a time, also among those that finished", async () => {
+    server.answers[COSTS] = [cost(), subscription(), cost({ _id: "cost-3" as never, expenseTitle: "Yard rent", status: "FULLY_AMORTIZED", recognizedMinor: 1_200_000 })];
+    await open();
+    openRow("Finished earlier");
+    // The browser closes the others of the same name.
+    const named = [...document.querySelectorAll("details")].filter((row) => row.getAttribute("name") === "prepaid");
+    expect(named.map((row) => words(row.querySelector("[data-line-name]")))).toEqual(["Showroom insurance", "System subscription", "Yard rent"]);
+  });
+
   test("one from before the system keeps its own notes and is not corrected here", async () => {
     server.answers[COSTS] = [cost({ sourceKind: "OPENING" }), subscription()];
     await open();
@@ -211,6 +261,26 @@ describe("another try", () => {
     expect(sentTo(RETRY)).toEqual([{ orgId: "org-a", scheduleId: "cost-1" }]);
     done({ monthsPosted: 2 });
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("2 months were counted."));
+  });
+
+  test("the button at the top and the one in the row send one try between them", async () => {
+    server.answers[COSTS] = [failed({ failedMinor: 100_000 })];
+    let done: (answer: unknown) => void = () => {};
+    server.command.mockImplementation(() => new Promise((resolve) => { done = resolve; }));
+    await open();
+    const row = openRow("Showroom insurance");
+    const [top, inRow] = [panel(), row].map((place) => within(place).getByRole("button", { name: /^Try again/ }));
+    act(() => {
+      top!.click();
+      inRow!.click();
+    });
+    expect(sentTo(RETRY)).toHaveLength(1);
+    expect([top, inRow].map(words)).toEqual(["Trying…", "Trying…"]);
+    // Another command for the same cost is not held up.
+    press(row, /^Send it to the books again/);
+    expect(sentTo(REDRIVE)).toHaveLength(1);
+    server.command.mockImplementation(async () => ({ monthsPosted: 1 }));
+    done({ monthsPosted: 1 });
   });
 
   test("a refusal is said in words, beside the button", async () => {
@@ -249,7 +319,7 @@ describe("the comparison with the books", () => {
   test.each([
     [compared(800_000), "Yes, the same figure"],
     [compared(800_000, 850_000, 50_000), "Yes, with the entries written by hand"],
-    [compared(800_000, 780_500), "No, there is a difference of 19.500 JOD"],
+    [compared(800_000, 780_500), "No, there is an unexplained difference of 19.500 JOD"],
     [{ currencies: [], byCurrency: {}, isReconciled: true }, "There is nothing to compare yet"],
     [new Error("down"), "We could not compare this page with the books."],
     [undefined, "Comparing with the books"],

@@ -157,6 +157,22 @@ describe("deciding a correction", () => {
     expect(server.sent).toEqual([]);
   });
 
+  test.each([["Approve", undefined], ["Refuse", new Error("down")]])("%s: while the waiting corrections cannot be read, nothing is sent", async (button, answer) => {
+    server.answers[REQUESTS] = [request()];
+    const view = await open();
+    const dialog = await openWindow(card(), new RegExp(`^${button}`));
+    view.changed(() => { server.answers[REQUESTS] = answer; });
+    press(dialog, button);
+    expect(await said(dialog)).toBe("We could not check whether this correction is still waiting. We sent nothing. Try again in a moment.");
+    expect(server.sent).toEqual([]);
+  });
+
+  test("the day of a request from another year is said with its year", async () => {
+    server.answers[REQUESTS] = [request({ createdAt: Date.UTC(2025, 11, 22, 9) })];
+    await open();
+    expect(words(card())).toContain("on 22 December 2025");
+  });
+
   test("the server's refusal stays in the window", async () => {
     server.answers[REQUESTS] = [request()];
     server.command.mockRejectedValue(new ConvexError("This request has already been decided."));

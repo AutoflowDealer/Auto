@@ -24,7 +24,7 @@ export function PrepaidNow({ view, orgId, said, manages, opensExpenses, onCount,
   onAskAgain: (names: readonly ReadName[]) => void;
 }>) {
   const { t } = said;
-  const { headline, lines, broken, due, missing } = view;
+  const { headline, lines, broken, due } = view;
   const [first] = broken;
   // With nothing due it is only a check: what the server says is due can be behind when a month begins.
   const countButton = (look: string) => (
@@ -47,7 +47,7 @@ export function PrepaidNow({ view, orgId, said, manages, opensExpenses, onCount,
           {lines.map(({ key, words, ask }) => (
             <li key={key} className="flex flex-wrap items-center gap-x-4">
               <span>{words}</span>
-              {ask && ask !== "count" && (
+              {ask && (
                 <button type="button" onClick={() => onAskAgain([ask])} className={quietAction}>{t("WorkRetry")}</button>
               )}
             </li>
@@ -67,7 +67,7 @@ export function PrepaidNow({ view, orgId, said, manages, opensExpenses, onCount,
         {manages && first && broken.length > 1 && (
           <button type="button" onClick={() => openRow(document.getElementById(rowId(first._id)))} className={mainButton}>{t("AheadOpenFirst")}</button>
         )}
-        {canCount && countButton(headline === "missing" ? mainButton : missing.length > 0 ? outlineButton : quietAction)}
+        {canCount && countButton(headline === "missing" ? mainButton : due.length > 0 ? outlineButton : quietAction)}
       </div>
     </StatusPanel>
   );

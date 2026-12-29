@@ -1,5 +1,5 @@
 /** No amount of this page or its windows loses a decimal, with a stored symbol that is not a currency code (SCRUM-1207). */
-import { cleanup, within } from "@testing-library/react";
+import { cleanup, fireEvent, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ locale: "en" as "en" | "ar" }));
@@ -53,8 +53,7 @@ test("the limits that a correction names are exact too", async () => {
   state.locale = "en";
   await openPart("prepaid");
   const dialog = await openWindow(openRow("Showroom insurance"), /^Money came back/);
-  press(dialog, "Money came back");
-  press(dialog, "It is no longer useful");
+  for (const part of ["Money came back", "It is no longer useful"]) fireEvent.click(within(dialog).getByText(part));
   type(dialog, /How much tax/, "316.855");
   type(dialog, /How much to write off/, "316.855");
   press(dialog, "Send it for approval");

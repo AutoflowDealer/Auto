@@ -12,7 +12,14 @@ import { booked, differences, isUnchecked, monthOf, nameOf, saidSums, standingOf
 import { rowId } from "./PrepaidNow";
 import type { PrepaidReads, Schedule } from "./usePrepaidReads";
 
-type Shared = Readonly<{ orgId: Id<"organizations">; said: Said; manages: boolean; onCorrect: (row: Schedule) => void }>;
+type Shared = Readonly<{
+  orgId: Id<"organizations">;
+  said: Said;
+  manages: boolean;
+  /** The costs with a correction that had no clear answer. */
+  unanswered: ReadonlySet<string>;
+  onCorrect: (row: Schedule) => void;
+}>;
 
 /** More months than this do not fit side by side on a phone. */
 const MOST_BARS = 24;
@@ -25,26 +32,27 @@ function Months({ done, all }: Readonly<{ done: number; all: number }>) {
   if (all > MOST_BARS) {
     return (
       <span aria-hidden className="mt-1.5 block h-3.5 max-w-sm overflow-hidden rounded-[5px] bg-(--show-idle)">
-        <span className={cn("block h-full", DONE)}style={{ width: `${(Math.min(done, all) / all) * 100}%` }} />
+        <span className={cn("block h-full", DONE)} style={{ width: `${(Math.min(done, all) / all) * 100}%` }} />
       </span>
     );
   }
   return (
     <span aria-hidden className="mt-1.5 flex max-w-sm gap-1">
       {Array.from({ length: all }, (_, month) => (
-        <span key={month} className={cn("h-3.5 min-w-0 flex-1 rounded-[5px]", month < done ? DONE :"bg-(--show-idle)")} />
+        <span key={month} className={cn("h-3.5 min-w-0 flex-1 rounded-[5px]", month < done ? DONE : "bg-(--show-idle)")} />
       ))}
     </span>
   );
 }
 
-function Cost({ row, ...shared }: Shared & Readonly<{ row: Schedule }>) {
+function Cost({ row, unanswered, ...shared }:Shared & Readonly<{ row: Schedule }>) {
   const { said } = shared;
   const { t } = said;
   const standing = standingOf(row);
   return (
     <li id={rowId(row._id)}>
       <ClosedRow
+        group="prepaid"
         line={
           <MoneyLine
             name={nameOf(said, row)}
@@ -69,7 +77,7 @@ function Cost({ row, ...shared }: Shared & Readonly<{ row: Schedule }>) {
           </MoneyLine>
         }
       >
-        <CostDetails row={row} {...shared} />
+        <CostDetails row={row} unanswered={unanswered.has(row._id)} {...shared} />
       </ClosedRow>
     </li>
   );

@@ -1,6 +1,6 @@
 /**
  * The page's windows. They stand apart from what was read, so an answer that changes a list does not take one away.
- * A correction as it was typed and the identity of its command stay here, whichever window is open.
+ * The identity of each correction's command stays here, whichever window is open.
  */
 import { useState, type ReactNode } from "react";
 import { useAction, useMutation } from "convex/react";
@@ -16,9 +16,9 @@ import { Refusal } from "../page/DateField";
 import { MinorAmount } from "../page/MoneyLine";
 import type { Said } from "../page/said";
 import { CorrectCost } from "./CorrectCost";
-import { NEW_DRAFT, type Draft } from "./correction";
+import { NEW_DRAFT, type Draft, type Drafts } from "./correction";
 import { apart, missingOf, nameOf, whyBlocked, whyFailed } from "./prepaidView";
-import { costOf, RequestFacts } from "./Requests";
+import { CorrectionFacts, costOf } from "./Requests";
 import type { PrepaidReads, Request, Schedule } from "./usePrepaidReads";
 
 type Result = FunctionReturnType<typeof api.prepaidExpenses.runAmortizationNow>;
@@ -122,8 +122,11 @@ function Decide({ orgId, said, reads, request, approves, me, onClose }: Shared &
   const refusing = own ? "AheadTakeBack" : "AheadRefuse";
   async function decide(): Promise<boolean> {
     setRefusal(null);
-    // While the list cannot be read, the server decides.
-    if (reads.requests.state === "ready" && !reads.requests.data.some(({ _id }) => _id === request._id)) {
+    if (reads.requests.state !== "ready") {
+      setRefusal(t("AheadDecideUnread"));
+      return false;
+    }
+    if (!reads.requests.data.some(({ _id }) => _id === request._id)) {
       setRefusal(t("AheadGone"));
       return false;
     }
@@ -150,22 +153,23 @@ function Decide({ orgId, said, reads, request, approves, me, onClose }: Shared &
       onSubmit={decide}
       onClose={onClose}
     >
-      <div className="sm:col-span-full"><RequestFacts request={request} said={said} /></div>
+      <div className="sm:col-span-full"><CorrectionFacts of={request} said={said} /></div>
       <Refusal>{refusal}</Refusal>
     </WorkDialog>
   );
 }
 
-export function PrepaidWindows({ opened, due, me, isOwner, onResult, onClose, ...rest }: Omit<Shared, "onClose"> & Readonly<{
+export function PrepaidWindows({ opened, due, me, isOwner, drafts, onDraft, onResult, onClose, ...rest }: Omit<Shared, "onClose"> & Readonly<{
   opened: PrepaidWindow | null;
   due: readonly Schedule[];
   me: string | undefined;
   isOwner: boolean;
+  drafts: Drafts;
+  onDraft: (id: string, draft: Draft) => void;
   onResult: (from: PrepaidWindow, result: Result) => void;
   onClose: (window: PrepaidWindow | null) => void;
 }>) {
   const command = useCommandIdentity();
-  const [drafts, setDrafts] = useState<Readonly<Record<string, Draft>>>({});
   const shared = { ...rest, onClose: () => onClose(opened) };
   switch (opened?.kind) {
     case "count":
@@ -184,7 +188,7 @@ export function PrepaidWindows({ opened, due, me, isOwner, onResult, onClose, ..
           row={opened.row}
           isOwner={isOwner}
           draft={drafts[id] ?? NEW_DRAFT}
-          onDraft={(draft) => setDrafts((all) => ({ ...all, [id]: draft ?? NEW_DRAFT }))}
+          onDraft={(draft) => onDraft(id, draft ?? NEW_DRAFT)}
           command={command}
         />
       );

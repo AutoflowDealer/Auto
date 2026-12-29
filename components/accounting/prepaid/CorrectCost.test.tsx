@@ -1,5 +1,5 @@
 /** Correcting one cost: exactly what is sent, what stops it, and what survives a lost answer (SCRUM-1207). */
-import { act, cleanup, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -37,20 +37,23 @@ afterEach(() => {
 });
 
 const lost = new Error("[CONVEX M(prepaidExpenses:correctSchedule)] [Request ID: 1] Server Error");
-const reused = new ConvexError("Idempotency key reused with different request content. Use a new key for a different operation.");
+const NO_ANSWER = "We sent this correction, but no clear answer came back. It may already be recorded.";
+const AGAIN = "Send the same again";
+const SEE = /^See the correction that had no answer/;
 const window = (name = "Showroom insurance") => openWindow(openRow(name), /^Money came back or the term changed/);
 async function opened(...parts: string[]) {
   const view = await openPart("prepaid");
   const dialog = await window();
-  for (const part of parts) press(dialog, part);
+  for (const part of parts) choose(dialog, part);
   return { ...view, dialog };
 }
+/** Ticks what happened, or takes the tick off again. */
+const choose = (dialog: HTMLElement, part: string) => fireEvent.click(within(dialog).getByText(part));
 const BACK = "Money came back";
 const USELESS = "It is no longer useful";
 const TERM = "The term changed";
 const send = (dialog: HTMLElement) => press(dialog, "Record the correction");
 const alerts = (dialog: HTMLElement) => within(dialog).getAllByRole("alert").map(words);
-const keys = () => sentTo(CORRECT).map(({ idempotencyKey }) => idempotencyKey);
 /** A correction with nothing in it but its key: each test adds what it sends. */
 const EMPTY = {
   orgId: "org-a", scheduleId: "cost-1", refundMinor: 0, refundTaxMinor: undefined, refundPaymentMethod: undefined, refundBankAccountId: undefined,
@@ -125,7 +128,7 @@ describe("what is sent", () => {
   test("a part that was taken off again is not sent", async () => {
     const { dialog } = await opened(BACK, TERM);
     type(dialog, /How much came back/, "100");
-    press(dialog, BACK);
+    choose(dialog, BACK);
     type(dialog, /How many months/, "18");
     type(dialog, /^Why/, "Longer");
     expect(within(dialog).queryByLabelText(/^When/)).toBeNull();
@@ -156,7 +159,7 @@ describe("what stops it", () => {
     const { dialog } = await opened();
     send(dialog);
     await waitFor(() => expect(alerts(dialog)).toEqual(["Choose what happened.", "Write why."]));
-    press(dialog, BACK);
+    choose(dialog, BACK);
     expect(alerts(dialog)).toEqual(["Write an amount above zero.", "Choose where it went.", "Write why."]);
     expect(server.sent).toEqual([]);
   });
@@ -205,6 +208,44 @@ describe("what stops it", () => {
     expect(server.sent).toEqual([]);
   });
 
+  test.each([
+    ["what is left", { recognizedMinor: 800_000 }, "Now 400 JOD is left, and 7 of 12 months are counted."],
+    ["the counted months", { monthsRecognized: 8 }, "Now 500 JOD is left, and 8 of 12 months are counted."],
+    ["the term", { termMonths: 14 }, "Now 500 JOD is left, and 7 of 14 months are counted."],
+  ])("a change of %s while the window is open is shown before anything is sent", async (_, more, now) => {
+    const { dialog, changed } = await opened(TERM);
+    expect(words(dialog)).toContain("500 JOD left · 7 of 12 months counted");
+    type(dialog, /How many months/, "18");
+    type(dialog, /^Why/, "Longer");
+    changed(() => { server.answers[COSTS] = [cost(more), subscription()]; });
+    send(dialog);
+    expect(await said(dialog)).toContain(now);
+    expect(server.sent).toEqual([]);
+    send(dialog);
+    await windowGone();
+    expect(sentTo(CORRECT)).toHaveLength(1);
+  });
+
+  test("while what is left cannot be read, nothing is sent", async () => {
+    for (const answer of [undefined, new Error("down")]) {
+      const { dialog, changed } = await opened(TERM);
+      type(dialog, /How many months/, "18");
+      type(dialog, /^Why/, "Longer");
+      changed(() => { server.answers[COSTS] = answer; });
+      send(dialog);
+      expect(await said(dialog)).toBe("We could not check what is left of this cost. We sent nothing. Try again in a moment.");
+      expect(server.sent).toEqual([]);
+      cleanup();
+      calmDay();
+    }
+  });
+
+  test("the keyboard goes to the question that has no answer", async () => {
+    const { dialog } = await opened();
+    send(dialog);
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole("checkbox", { name: BACK })));
+  });
+
   test("a limit that is not known is left to the server", async () => {
     server.answers[MOST_TAX] = new Error("down");
     const { dialog } = await opened(BACK);
@@ -222,42 +263,100 @@ describe("a lost answer", () => {
     within(dialog).getByRole("radio", { name: "Cash" }).click();
     type(dialog, /^Why/, "Returned");
     send(dialog);
-    expect(await said(dialog)).toBe("An unexpected error occurred. Please try again later.");
+    expect(await said(dialog)).toBe(NO_ANSWER);
     return view;
   }
 
-  test("a lost answer keeps its key and what was typed", async () => {
+  test("it cannot be changed: a refund goes out again as it was, with no write-off added", async () => {
     const { dialog, changed } = await losesOne();
+    expect(within(dialog).queryAllByRole("textbox")).toEqual([]);
+    expect(within(dialog).queryByText(USELESS)).toBeNull();
+    for (const part of ["500 JOD", "Cash", "Returned"]) expect(words(dialog)).toContain(part);
     // It was recorded after all, so the cost has nothing left: sent again, the server answers from the same key.
     changed(() => { server.answers[COSTS] = [cost({ status: "FULLY_AMORTIZED", recognizedMinor: 700_000, totalMinor: 700_000 }), subscription()]; });
-    send(dialog);
+    press(dialog, AGAIN);
     await windowGone();
     const [first, second] = sentTo(CORRECT);
     expect(second).toEqual(first);
+    expect(first).toEqual({ ...EMPTY, refundMinor: 500_000, refundTaxMinor: 0, refundPaymentMethod: "CASH", reason: "Returned" });
   });
 
-  test("closing the window and opening another cost's keeps it too", async () => {
+  test("a bank account closed meanwhile does not stop the same one from going out again", async () => {
+    server.command.mockRejectedValueOnce(lost);
+    const { dialog, changed } = await opened(BACK);
+    type(dialog, /How much came back/, "100");
+    within(dialog).getByRole("radio", { name: "Bank Transfer" }).click();
+    type(dialog, /Which bank account/, "bank-main");
+    type(dialog, /^Why/, "Returned");
+    send(dialog);
+    await waitFor(() => expect(sentTo(CORRECT)).toHaveLength(1));
+    await waitFor(() => expect(alerts(dialog)).toHaveLength(1));
+    changed(() => {
+      server.answers[REFUND_BANKS] = { banks: [], truncated: false };
+      server.answers[COSTS] = undefined;
+    });
+    expect(words(dialog)).toContain("Main account");
+    press(dialog, AGAIN);
+    await windowGone();
+    const [first, second] = sentTo(CORRECT);
+    expect(second).toEqual(first);
+    expect(second).toMatchObject({ refundBankAccountId: "bank-main" });
+  });
+
+  test("it stays through going back and another cost's window, and the page is not calm meanwhile", async () => {
     const { dialog } = await losesOne();
     press(dialog, "Go back");
-    press(await window("System subscription"), "Go back");
-    const again = await window();
-    expect(within(again).getByLabelText<HTMLInputElement>(/How much came back/).value).toBe("500");
-    send(again);
     await windowGone();
-    expect(new Set(keys()).size).toBe(1);
+    const top = document.getElementById("prepaid-status")!.closest("section")!;
+    expect(words(top)).toContain("The answer to your correction of Showroom insurance did not arrive.");
+    expect(words(top)).not.toContain("Nothing was needed");
+    press(await window("System subscription"), "Go back");
+    press(await openWindow(openRow("Showroom insurance"), SEE), AGAIN);
+    await windowGone();
+    expect(sentTo(CORRECT)[1]).toEqual(sentTo(CORRECT)[0]);
+    expect(words(top)).not.toContain("did not arrive");
   });
 
-  test("a key that was used says that the earlier correction was recorded", async () => {
+  test("a cost that finished meanwhile still opens it", async () => {
+    const { dialog, changed } = await losesOne();
+    press(dialog, "Go back");
+    await windowGone();
+    changed(() => { server.answers[COSTS] = [cost({ status: "FULLY_AMORTIZED", recognizedMinor: 700_000, totalMinor: 700_000 }), subscription()]; });
+    openRow("Finished earlier");
+    press(await openWindow(openRow("Showroom insurance"), SEE), AGAIN);
+    await windowGone();
+    expect(sentTo(CORRECT)[1]).toEqual(sentTo(CORRECT)[0]);
+  });
+
+  test("a try that is refused or lost again changes nothing of it", async () => {
     const { dialog } = await losesOne();
-    type(dialog, /How much came back/, "400");
-    server.command.mockRejectedValueOnce(reused);
-    send(dialog);
-    await waitFor(() => expect(alerts(dialog)[0]).toMatch(/^The first correction you sent was recorded\./));
-    // What the person sends after reading that is a new correction, with a key of its own.
+    for (const answer of [lost, new ConvexError("Accounting period 2026-12 is closed.")]) {
+      server.command.mockRejectedValueOnce(answer);
+      press(dialog, AGAIN);
+      await waitFor(() => expect(alerts(dialog)).toHaveLength(2));
+      await waitFor(() => expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: AGAIN }).disabled).toBe(false));
+    }
+    expect(alerts(dialog)[1]).toContain("2026-12");
+    press(dialog, AGAIN);
+    await windowGone();
+    const [first, ...others] = sentTo(CORRECT);
+    expect(others).toEqual([first, first, first]);
+  });
+
+  test("starting a new one comes after a line that says what to check, is empty, and has a key of its own", async () => {
+    const { dialog } = await losesOne();
+    const text = words(dialog);
+    expect(text).toContain("first look at the corrections of this cost and at those waiting for a decision");
+    expect(text.indexOf("first look at")).toBeLessThan(text.indexOf("Start a new one"));
+    press(dialog, "Start a new one");
+    expect(sentTo(CORRECT)).toHaveLength(1);
+    choose(dialog, TERM);
+    type(dialog, /How many months/, "18");
+    type(dialog, /^Why/, "Longer");
     send(dialog);
     await windowGone();
-    const [first, second, third] = keys();
-    expect(second).toBe(first);
-    expect(third).not.toBe(first);
+    const [first, second] = sentTo(CORRECT);
+    expect(second).toEqual({ ...EMPTY, newTermMonths: 18, reason: "Longer" });
+    expect(second?.idempotencyKey).not.toBe(first?.idempotencyKey);
   });
 });

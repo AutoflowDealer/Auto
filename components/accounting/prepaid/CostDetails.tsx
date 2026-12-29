@@ -2,7 +2,6 @@
 import { useMemo } from "react";
 import { useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { dayAndMonth } from "@/components/dashboard/showroom/wording";
 import { outlineButton } from "@/components/page-kit/styles";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -11,7 +10,7 @@ import { answerOf } from "../page/answers";
 import { Fact, facts, MinorAmount } from "../page/MoneyLine";
 import type { Said } from "../page/said";
 import { OpeningPrepaidRowNotes } from "../prepaidReclassification/OpeningPrepaidReclassification";
-import { apart, isUnchecked, monthOf, nameOf, whyFailed } from "./prepaidView";
+import { apart, dayOf, isUnchecked, monthOf, nameOf, whyFailed } from "./prepaidView";
 import { TryAgain } from "./TryAgain";
 import type { Schedule } from "./usePrepaidReads";
 
@@ -43,7 +42,7 @@ function Failures({ orgId, row, said }: Row) {
 }
 
 function History({ orgId, row, said }: Row) {
-  const { t, locale, today } = said;
+  const { t } = said;
   const scheduleId = row._id;
   const queries = useMemo((): RequestForQueries => ({ corrections: { query: api.prepaidExpenses.listCorrections, args: { orgId, scheduleId } } }), [orgId, scheduleId]);
   const read = answerOf<Answers, "corrections">(useQueries(queries), "corrections");
@@ -56,7 +55,7 @@ function History({ orgId, row, said }: Row) {
       {read.state === "ready" && read.data.length === 0 && <p className="text-muted-foreground">{t("AheadHistoryNone")}</p>}
       {read.state === "ready" && read.data.map((one) => (
         <div key={one._id} data-correction={one._id} className="border-s-2 ps-4">
-          <p className="mb-1 font-semibold">{dayAndMonth(locale, one.createdAt, today.timeZone, "long")}</p>
+          <p className="mb-1 font-semibold">{dayOf(said, one.createdAt)}</p>
           <dl className={facts}>
             {one.refundMinor > 0 && <Fact name={t("AheadCameBack")}>{amount(one.refundMinor)}</Fact>}
             {(one.refundTaxMinor ?? 0) > 0 && <Fact name={t("AheadItsTax")}>{amount(one.refundTaxMinor ?? 0)}</Fact>}
@@ -77,8 +76,14 @@ function History({ orgId, row, said }: Row) {
 const openingLook =
   "[&>span]:text-[0.9375rem] [&_button]:h-auto [&_button]:min-h-11 [&_button]:max-w-full [&_button]:rounded-full [&_button]:px-5 [&_button]:py-2 [&_button]:text-base [&_button]:whitespace-normal [&_button]:font-bold [&_dl]:text-[0.9375rem] [&_output]:text-[0.9375rem] [&_p]:text-[0.9375rem]";
 
-export function CostDetails({ orgId, row, said, manages, onCorrect }: Row & Readonly<{ manages: boolean; onCorrect: (row: Schedule) => void }>) {
+export function CostDetails({ orgId, row, said, manages, unanswered, onCorrect }: Row & Readonly<{
+  manages: boolean;
+  /** A correction of it had no clear answer. Its window opens whatever became of the cost. */
+  unanswered: boolean;
+  onCorrect: (row: Schedule) => void;
+}>) {
   const { t } = said;
+  const correctWords = t(unanswered ? "AheadSeeUnanswered" : "AheadCorrect");
   const amount = (minor: number) => <MinorAmount amount={{ minor, currency: row.currency }} said={said} />;
   const stuck = row.pendingMinor > 0 || row.failedMinor > 0 || row.pendingCorrectionMinor > 0 || row.failedCorrectionMinor > 0;
   const corrects = row.status === "ACTIVE" && row.correctionAllowed;
@@ -102,15 +107,15 @@ export function CostDetails({ orgId, row, said, manages, onCorrect }: Row & Read
       <div className="flex flex-wrap items-start gap-2.5 empty:hidden">
         {manages && row.openFailureCount > 0 && <TryAgain orgId={orgId} row={row} what="months" said={said} />}
         {manages && stuck && <TryAgain orgId={orgId} row={row} what="books" said={said} />}
-        {manages && corrects && (
+        {manages && (corrects || unanswered) && (
           <button
             type="button"
             aria-haspopup="dialog"
-            aria-label={`${t("AheadCorrect")}: ${apart(nameOf(said, row))}`}
+            aria-label={`${correctWords}: ${apart(nameOf(said, row))}`}
             onClick={() => onCorrect(row)}
             className={outlineButton}
           >
-            {t("AheadCorrect")}
+            {correctWords}
           </button>
         )}
       </div>

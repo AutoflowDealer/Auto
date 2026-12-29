@@ -1,18 +1,21 @@
 /** The corrections that wait for a decision, one card each. */
-import { dayAndMonth } from "@/components/dashboard/showroom/wording";
 import { mainButton, outlineButton, panel } from "@/components/page-kit/styles";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { cn } from "@/lib/utils";
 import { Fact, facts, MinorAmount } from "../page/MoneyLine";
 import { quietAction } from "../page/parts";
 import { dayText, type Said } from "../page/said";
-import { apart } from "./prepaidView";
+import { apart, dayOf } from "./prepaidView";
 import type { Request } from "./usePrepaidReads";
 
 export const costOf = ({ t }: Said, { expenseTitle }: Request) => expenseTitle || t("GeneralExpense");
 
-/** Everything the server records if it is approved. */
-export function RequestFacts({ request, said }: Readonly<{ request: Request; said: Said }>) {
+/** `bank` is its name: the server sends only the account's id with a request, so a request shows none. */
+type Correction = Readonly<{ currency: string; bank?: string }> &
+  Pick<Request, "refundMinor" | "refundTaxMinor" | "refundPaymentMethod" | "writeOffMinor" | "newTermMonths" | "reference" | "accountingDate" | "reason">;
+
+/** Everything the server records with one correction. */
+export function CorrectionFacts({ of: request, said }: Readonly<{ of: Correction; said: Said }>) {
   const { t } = said;
   const { currency, refundMinor = 0, refundTaxMinor = 0, writeOffMinor = 0 } = request;
   return (
@@ -20,6 +23,7 @@ export function RequestFacts({ request, said }: Readonly<{ request: Request; sai
       {refundMinor > 0 && <Fact name={t("AheadCameBack")}><MinorAmount amount={{ minor: refundMinor, currency }} said={said} /></Fact>}
       {refundTaxMinor > 0 && <Fact name={t("AheadItsTax")}><MinorAmount amount={{ minor: refundTaxMinor, currency }} said={said} /></Fact>}
       {refundMinor > 0 && request.refundPaymentMethod && <Fact name={t("AheadMethod")}>{t(`PaymentMethod_${request.refundPaymentMethod}`)}</Fact>}
+      {request.bank && <Fact name={t("AheadBank")}><bdi>{request.bank}</bdi></Fact>}
       {writeOffMinor > 0 && <Fact name={t("AheadWrittenOff")}><MinorAmount amount={{ minor: writeOffMinor, currency }} said={said} /></Fact>}
       {request.newTermMonths !== undefined && <Fact name={t("AheadTerm")}>{request.newTermMonths}</Fact>}
       {request.reference && <Fact name={t("AheadReference")}><bdi>{request.reference}</bdi></Fact>}
@@ -38,7 +42,7 @@ export function Requests({ requests, me, leads, said, onApprove, onRefuse }: Rea
   onApprove: (request: Request) => void;
   onRefuse: (request: Request) => void;
 }>) {
-  const { t, locale, today } = said;
+  const { t } = said;
   if (requests.length === 0) return null;
   const first = requests.find(({ requestedBy }) => requestedBy !== me)?._id;
   return (
@@ -50,7 +54,7 @@ export function Requests({ requests, me, leads, said, onApprove, onRefuse }: Rea
           const name = costOf(said, request);
           const asked = interpolate(t("AheadAsked"), {
             name: apart(request.requestedByName || "—"),
-            day: apart(dayAndMonth(locale, request.createdAt, today.timeZone, "long")),
+            day: dayOf(said, request.createdAt),
           });
           return (
             <li key={request._id} data-request={request._id} className={cn(panel, "space-y-4 px-[18px] py-5 [overflow-wrap:anywhere] @min-[640px]:px-8")}>
@@ -58,7 +62,7 @@ export function Requests({ requests, me, leads, said, onApprove, onRefuse }: Rea
                 <h3 className="text-[1.0625rem] font-extrabold"><bdi>{name}</bdi></h3>
                 <p className="text-[0.9375rem] text-muted-foreground">{own ? t("AheadOwn") : asked}</p>
               </div>
-              <RequestFacts request={request} said={said} />
+              <CorrectionFacts of={request} said={said} />
               <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
                 {!own && (
                   <button

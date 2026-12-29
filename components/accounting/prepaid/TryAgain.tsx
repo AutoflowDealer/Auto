@@ -1,5 +1,5 @@
 /** Another try for one cost: counting its months, or sending what was counted to the books. */
-import { useRef, useState } from "react";
+import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation } from "convex/react";
 import { counted } from "@/components/dashboard/showroom/wording";
 import { mainButton, outlineButton } from "@/components/page-kit/styles";
@@ -15,6 +15,35 @@ import type { Schedule } from "./usePrepaidReads";
 
 export type Try = "months" | "books";
 
+type Tries = Readonly<{
+  running: ReadonlySet<string>;
+  /** Whether it may start: false while the same one has no answer yet. */
+  start: (key: string) => boolean;
+  end: (key: string) => void;
+}>;
+const TriesContext = createContext<Tries | null>(null);
+
+/** The same cost has a button at the top and one in its row. Around both, so that one try of a kind runs at a time. */
+export function OneTryEach({ children }: Readonly<{ children: ReactNode }>) {
+  const [running, setRunning] = useState<ReadonlySet<string>>(new Set());
+  // `running` reaches a second press only once the page is drawn again; this reaches it at once.
+  const busy = useRef(new Set<string>());
+  const tries = useMemo((): Tries => ({
+    running,
+    start(key) {
+      if (busy.current.has(key)) return false;
+      busy.current.add(key);
+      setRunning(new Set(busy.current));
+      return true;
+    },
+    end(key) {
+      busy.current.delete(key);
+      setRunning(new Set(busy.current));
+    },
+  }), [running]);
+  return <TriesContext value={tries}>{children}</TriesContext>;
+}
+
 export function TryAgain({ orgId, row, what, said, main }: Readonly<{
   orgId: Id<"organizations">;
   row: Schedule;
@@ -26,10 +55,12 @@ export function TryAgain({ orgId, row, what, said, main }: Readonly<{
   const { t } = said;
   const countAgain = useMutation(api.prepaidExpenses.retryAmortizationFailure);
   const sendAgain = useMutation(api.prepaidExpenses.redriveScheduleEvents);
-  const [trying, setTrying] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
-  // `trying` reaches a second press only once the page is drawn again; this reaches it at once.
-  const busy = useRef(false);
+  const tries = useContext(TriesContext);
+  if (!tries) throw new Error("TryAgain needs OneTryEach around it");
+  const { running, start, end } = tries;
+  const key = `${row._id}:${what}`;
+  const trying = running.has(key);
 
   async function send(): Promise<string> {
     if (what === "months") {
@@ -42,17 +73,14 @@ export function TryAgain({ orgId, row, what, said, main }: Readonly<{
     return t(alreadyInFlight > 0 ? "AheadInFlight" : "AheadNothingToSend");
   }
   async function press() {
-    if (busy.current) return;
-    busy.current = true;
-    setTrying(true);
+    if (!start(key)) return;
     setRefusal(null);
     try {
       toast.success(await send());
     } catch (error) {
       setRefusal(whyFailed(said, getErrorMessage(error)));
     } finally {
-      busy.current = false;
-      setTrying(false);
+      end(key);
     }
   }
   const words = t(what === "months" ? "AheadTry" : "AheadSendAgain");

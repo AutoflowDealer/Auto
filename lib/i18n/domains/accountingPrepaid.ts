@@ -19,7 +19,7 @@ const accountingPrepaidMessages = defineBilingualMessages({
   AheadAccountantsTurn: ["The accountant's turn", "الدور على المحاسب"],
   AheadYourDecision: ["Your decision", "القرار إلك"],
   AheadOthersTurn: ["Someone else's turn", "الدور على غيرك"],
-  AheadCalm: ["Nothing is needed now", "ما في شي مطلوب هلأ"],
+  AheadCalm: ["Nothing was needed at the last count", "آخر مرة حسبنا، ما كان في شي مطلوب"],
   AheadBrokenOne: ["[{name}] needs another try.", "[{name}] بدّه محاولة ثانية."],
   AheadBroken_two: ["[Two costs] need another try.", "[مصروفين] بدهم محاولة ثانية."],
   AheadBroken_few: ["[{n} costs] need another try.", "[{n} مصاريف] بدها محاولة ثانية."],
@@ -51,6 +51,8 @@ const accountingPrepaidMessages = defineBilingualMessages({
   ],
   AheadLeftUnknown: ["We could not check [what is still to be counted].", "ما قدرنا نتأكد [شو ضل ما انحسب]."],
   AheadAllCounted: ["Everything paid in advance [has been counted].", "كل شي دفعناه مقدّم [انحسب]."],
+  // With a stopped cost among them: what it had left came back or was written off.
+  AheadNoneLeft: ["[Nothing is left] to be counted.", "[ما ضل شي] لازم ينحسب."],
 
   // Lines under it
   AheadQueued_one: ["One cost has an amount that has not entered the books yet.", "في مصروف منه مبلغ لسا ما دخل الدفاتر."],
@@ -61,7 +63,7 @@ const accountingPrepaidMessages = defineBilingualMessages({
   AheadUnchecked_two: ["We could not check two costs, so they are not in the total.", "في مصروفين ما قدرنا نتأكد منهم، فمش محسوبين بالمجموع."],
   AheadUnchecked_few: ["We could not check {n} costs, so they are not in the total.", "في {n} مصاريف ما قدرنا نتأكد منها، فمش محسوبة بالمجموع."],
   AheadUnchecked_other: ["We could not check {n} costs, so they are not in the total.", "في {n} مصروف ما قدرنا نتأكد منهم، فمش محسوبين بالمجموع."],
-  AheadBooksDiffer: ["The books and this page differ by {amount}.", "بين الدفاتر وهالصفحة فرق {amount}."],
+  AheadBooksDiffer: ["There is an unexplained difference of {amount} between the books and this page.", "بين الدفاتر وهالصفحة فرق {amount} مش معروف سببه."],
   AheadBooksUnread: ["We could not compare this page with the books.", "ما قدرنا نقارن هالصفحة مع الدفاتر."],
   AheadRequestsUnread: ["We could not check whether a correction is waiting for a decision.", "ما قدرنا نشوف إذا في تصحيح ناطر قرار."],
   AheadCount: ["Count now", "احسبها هلأ"],
@@ -84,7 +86,7 @@ const accountingPrepaidMessages = defineBilingualMessages({
   AheadIsDue: ["Some months are not counted yet", "في شهور لازم تنحسب"],
   AheadIsStopped: ["Stopped", "توقّف"],
   AheadIsFinished: ["All counted", "انحسب كله"],
-  AheadIsCurrent: ["Counted up to date", "محسوب لليوم"],
+  AheadIsCurrent: ["Up to date at the last count", "محسوب لحد آخر مرة حسبنا"],
   AheadTotal: ["The whole amount", "المبلغ كله"],
   AheadDone: ["Counted", "انحسب"],
   AheadRemains: ["Left", "باقي"],
@@ -115,6 +117,7 @@ const accountingPrepaidMessages = defineBilingualMessages({
   AheadCameBack: ["Money that came back", "المبلغ اللي رجع"],
   AheadItsTax: ["Its tax", "ضريبته"],
   AheadMethod: ["Where it went", "وين نزل"],
+  AheadBank: ["Bank account", "حساب البنك"],
   AheadWrittenOff: ["Written off", "انشطب"],
   AheadTerm: ["Months in all", "عدد الشهور"],
   AheadTermChanged: ["{from}, now {to}", "كانت {from}، وصارت {to}"],
@@ -138,6 +141,10 @@ const accountingPrepaidMessages = defineBilingualMessages({
   AheadRefused: ["The correction was refused.", "انرفض التصحيح."],
   AheadTakenBack: ["Your correction was taken back.", "انسحب طلب التصحيح."],
   AheadGone: ["This correction is no longer waiting. We sent nothing.", "هالتصحيح ما عاد ناطر قرار. ما بعتنا شي."],
+  AheadDecideUnread: [
+    "We could not check whether this correction is still waiting. We sent nothing. Try again in a moment.",
+    "ما قدرنا نتأكد إذا هالتصحيح لسا ناطر قرار. ما بعتنا شي. جرّب كمان شوي.",
+  ],
 
   // Closed rows
   AheadFinished: ["Finished earlier", "خلصت قبل"],
@@ -149,12 +156,12 @@ const accountingPrepaidMessages = defineBilingualMessages({
   AheadBooksReading: ["Comparing with the books", "عم نقارن مع الدفاتر"],
   AheadBooksYes: ["Yes, the same figure", "آه، نفس الرقم"],
   AheadBooksByHand: ["Yes, with the entries written by hand", "آه، مع القيود المكتوبة باليد"],
-  AheadBooksNo: ["No, there is a difference of {amount}", "لا، في فرق {amount}"],
+  AheadBooksNo: ["No, there is an unexplained difference of {amount}", "لا، في فرق {amount} مش معروف سببه"],
   AheadBooksNothing: ["There is nothing to compare yet", "لسا ما في شي نقارنه"],
   AheadThisPage: ["This page", "مجموع هالصفحة"],
   AheadThatAccount: ["Its account in the books", "حسابها بالدفاتر"],
   AheadByHand: ["Entries written by hand", "قيود مكتوبة باليد"],
-  AheadDifference: ["Difference left", "الفرق الباقي"],
+  AheadDifference: ["Unexplained difference", "فرق مش معروف سببه"],
 
   // The window that counts
   AheadCountTitle: ["Count the months that are due?", "نحسب الشهور اللي إجا وقتها؟"],
@@ -235,9 +242,31 @@ const accountingPrepaidMessages = defineBilingualMessages({
   AheadFixDone: ["The correction was recorded.", "تسجّل التصحيح."],
   AheadFixSent: ["The correction was sent for approval.", "انبعت التصحيح للموافقة."],
   AheadFixMoved: ["This cost can no longer be corrected. We sent nothing.", "هالمصروف ما عاد يتصحح. ما بعتنا شي."],
-  AheadFixUsed: [
-    "The first correction you sent was recorded. Check it among this cost's corrections, or those waiting for a decision, before you send this one.",
-    "أول تصحيح بعته تسجّل. شوفه بين تصحيحات هالمصروف أو اللي ناطرة قرار، قبل ما تبعت هاد.",
+  AheadFixUnread: [
+    "We could not check what is left of this cost. We sent nothing. Try again in a moment.",
+    "ما قدرنا نتأكد شو باقي من هالمصروف. ما بعتنا شي. جرّب كمان شوي.",
+  ],
+  AheadFixChanged: [
+    "This cost changed after you opened this window, so we sent nothing. Now {amount} is left, and {done} of {term} months are counted. Check the correction, then press again.",
+    "هالمصروف تغيّر بعد ما فتحت هالنافذة، فما بعتنا شي. هلأ باقي {amount}، وعدد الشهور المحسوبة {done} من أصل {term}. راجع التصحيح واضغط مرة ثانية.",
+  ],
+
+  // A correction that was sent and had no clear answer
+  AheadSentNoAnswer: [
+    "We sent this correction, but no clear answer came back. It may already be recorded.",
+    "بعتنا هالتصحيح، بس ما إجانا رد واضح. ممكن يكون تسجّل.",
+  ],
+  AheadSentAgain: ["Send the same again", "ابعت نفسه مرة ثانية"],
+  AheadSentOnce: ["Sending the same again does not record it twice.", "إذا بعت نفسه مرة ثانية ما بيتسجّل مرتين."],
+  AheadSentCheck: [
+    "Before a new one, first look at the corrections of this cost and at those waiting for a decision. If this one is there, do not write it again.",
+    "قبل ما تبدأ واحد جديد، شوف تصحيحات هالمصروف واللي ناطرة قرار. إذا هاد موجود، لا تكتبه مرة ثانية.",
+  ],
+  AheadSentNew: ["Start a new one", "ابدأ تصحيح جديد"],
+  AheadSeeUnanswered: ["See the correction that had no answer", "شوف التصحيح اللي ما إجا عليه رد"],
+  AheadUnanswered: [
+    "The answer to your correction of {name} did not arrive. Open this cost to check it.",
+    "ما وصل رد على تصحيحك لمصروف {name}. افتح هالمصروف وتأكد منه.",
   ],
 });
 

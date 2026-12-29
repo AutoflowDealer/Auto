@@ -1,4 +1,6 @@
 /** A correction while someone writes it: what it comes to, and what still stops it from being sent. */
+import type { FunctionArgs } from "convex/server";
+import type { api } from "@/convex/_generated/api";
 import { dateInputToUtcMs } from "@/lib/dateInput";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { minorMoney } from "../page/minorMoney";
@@ -23,12 +25,21 @@ export type Draft = Readonly<{
   /** Null until someone picks a day other than today. */
   day: string | null;
   reason: string;
-  /** An earlier try had no clear answer, so the cost may already hold this very correction. */
-  unclear: boolean;
+  /** What went out and had no clear answer. Until it has one, only this very correction can be sent again. */
+  sent: Sent | null;
 }>;
 export const NEW_DRAFT: Draft = {
-  parts: [], refund: "", tax: "", method: null, bank: "", reference: "", writeOff: "", months: "", day: null, reason: "", unclear: false,
+  parts: [], refund: "", tax: "", method: null, bank: "", reference: "", writeOff: "", months: "", day: null, reason: "", sent: null,
 };
+
+/** One correction exactly as it was sent, its key with it. The currency and the bank's name are only for showing it. */
+export type Sent = Readonly<{
+  args: Readonly<FunctionArgs<typeof api.prepaidExpenses.correctSchedule>>;
+  currency: string;
+  bank: string | undefined;
+}>;
+/** What someone was writing about each cost, and what had no answer. It lives as long as the page is open. */
+export type Drafts = Readonly<Record<string, Draft>>;
 
 const LONGEST_REFERENCE = 100;
 const MOST_MONTHS = 600;
@@ -38,6 +49,10 @@ function monthsOf(typed: string): number | null {
   const months = /^\d{1,3}$/.test(plain) ? Number(plain) : 0;
   return months >= 1 && months <= MOST_MONTHS ? months : null;
 }
+
+/** Whether what the window showed of a cost when it was opened is no longer so. */
+export const hasMoved = (shown: Schedule, now: Schedule) =>
+  shown.remainingMinor !== now.remainingMinor || shown.termMonths !== now.termMonths || shown.monthsRecognized !== now.monthsRecognized;
 
 /** The figures in minor units. Null where something is written that is not one. A part that is not chosen is zero. */
 export function figuresOf(draft: Draft, currency: string) {
@@ -55,10 +70,7 @@ export const hasDay = ({ parts }: Draft) => parts.includes("refund") || parts.in
 
 type Errors = Partial<Record<"parts" | "refund" | "tax" | "method" | "bank" | "reference" | "writeOff" | "months" | "day" | "reason", string>>;
 
-/**
- * `mostTax` is null while it is not known: the server decides then. After a try without a clear answer the limits are
- * left to the server too, because the row may already be smaller by this correction.
- */
+/** `row` is the cost as the window shows it. `mostTax` is null while it is not known: the server decides then. */
 export function errorsOf(said: Said, draft: Draft, { row, mostTax, today, bankChosen }: Readonly<{
   row: Schedule;
   mostTax: number | null;
@@ -80,7 +92,6 @@ export function errorsOf(said: Said, draft: Draft, { row, mostTax, today, bankCh
   if (figures.months === null) errors.months = t("AheadFixNeedMonths");
   if (hasDay(draft) && draft.day !== null && !(Number.isSafeInteger(dateInputToUtcMs(draft.day)) && draft.day <= today)) errors.day = t("AheadFixNeedDay");
   if (!draft.reason.trim()) errors.reason = t("AheadFixNeedWhy");
-  if (draft.unclear) return errors;
 
   const taken = (figures.refund ?? 0) + (figures.writeOff ?? 0);
   if (row.remainingMinor !== null && taken > row.remainingMinor) {

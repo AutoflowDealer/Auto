@@ -1,8 +1,8 @@
 /** The window that corrects one cost: money came back, a part is no longer useful, or the term changed. Any of the three together. */
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useMutation, useQueries, type RequestForQueries } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { outlineButton } from "@/components/page-kit/styles";
+import { counted } from "@/components/dashboard/showroom/wording";
 import { ChoiceField, NoteField, SelectField, TextField } from "@/components/tasks/TaskFields";
 import { WorkDialog } from "@/components/tasks/WorkDialog";
 import { toast } from "@/components/ui/sonner";
@@ -10,15 +10,16 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { CommandIdentity } from "@/hooks/useCommandIdentity";
 import { dateInputToUtcMs, todayDateInput } from "@/lib/dateInput";
-import { getErrorMessage, getLocalizedErrorMessage, isConvexError } from "@/lib/errors";
+import { getLocalizedErrorMessage, isConvexError } from "@/lib/errors";
 import { interpolate } from "@/lib/i18n/interpolate";
-import { cn } from "@/lib/utils";
 import { answerOf } from "../page/answers";
 import { DateField, Refusal } from "../page/DateField";
 import { minorMoney } from "../page/minorMoney";
+import { MinorAmount } from "../page/MoneyLine";
 import type { Said } from "../page/said";
-import { errorsOf, figuresOf, hasDay, METHODS, needsBank, type Draft, type Part } from "./correction";
+import { errorsOf, figuresOf, hasDay, hasMoved, METHODS, needsBank, type Draft, type Part, type Sent } from "./correction";
 import { apart, nameOf, rowNow } from "./prepaidView";
+import { SentCorrection } from "./SentCorrection";
 import type { PrepaidReads, Schedule } from "./usePrepaidReads";
 
 type Answers = {
@@ -26,8 +27,35 @@ type Answers = {
   banks: FunctionReturnType<typeof api.prepaidExpenses.listRefundBankOptions>;
 };
 const PARTS: readonly (readonly [Part, string])[] = [["refund", "AheadFixBack"], ["writeOff", "AheadFixUseless"], ["term", "AheadFixTerm"]];
-/** convex/utils/idempotency.ts: the key was already used for a correction that says something else. */
-const isUsed = (error: unknown) => getErrorMessage(error).startsWith("Idempotency key reused");
+
+/** What happened, in any combination. Said to be invalid when none is chosen, so the keyboard reaches it. */
+function WhatHappened({ said, chosen, error, onToggle }: Readonly<{
+  said: Said;
+  chosen: readonly Part[];
+  error: string | undefined;
+  onToggle: (part: Part) => void;
+}>) {
+  const { t } = said;
+  const id = useId();
+  return (
+    <fieldset aria-describedby={`${id}-hint${error ? ` ${id}-error` : ""}`} className="min-w-0 sm:col-span-full">
+      <legend className="mb-1.5 font-bold">{t("AheadFixWhat")}</legend>
+      <div className="flex flex-wrap gap-2">
+        {PARTS.map(([part, words]) => (
+          <label
+            key={part}
+            className="flex min-h-11 cursor-pointer items-center justify-center rounded-xl border border-input px-4 py-2 text-center font-semibold transition-colors hover:border-foreground has-checked:border-foreground has-checked:bg-foreground has-checked:text-(--show-page) has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-(--show-accent-text)"
+          >
+            <input type="checkbox" checked={chosen.includes(part)} onChange={() => onToggle(part)} className="sr-only" {...(error ? { "aria-invalid": true } : {})} />
+            {t(words)}
+          </label>
+        ))}
+      </div>
+      <p id={`${id}-hint`} className="mt-1 text-[0.9375rem] text-muted-foreground">{t("AheadFixWhatHint")}</p>
+      {error && <p id={`${id}-error`} role="alert" className="mt-1 text-[0.9375rem] font-bold text-(--show-accent-text)">{error}</p>}
+    </fieldset>
+  );
+}
 
 export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, onDraft, command, onClose }: Readonly<{
   orgId: Id<"organizations">;
@@ -37,7 +65,7 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
   /** The owner's write-off is recorded at once; anyone else's waits for a decision. */
   isOwner: boolean;
   draft: Draft;
-  /** Null once it was sent. */
+  /** Null once it was recorded, or for a new one. */
   onDraft: (draft: Draft | null) => void;
   command: CommandIdentity;
   onClose: () => void;
@@ -48,11 +76,15 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
   const [tried, setTried] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const now = rowNow(reads, opened._id);
-  const row = now ?? opened;
+  // What the window shows. It changes only together with a line that says so, never under someone who is typing.
+  const [row, setRow] = useState(now ?? opened);
   const scheduleId = opened._id;
+  const { sent } = draft;
+  // One key for each cost, kept until a correction of it is recorded or a new one is started.
+  const intent = `prepaid-correct:${scheduleId}`;
   const has = (part: Part) => draft.parts.includes(part);
-  const asksTax = has("refund");
-  const asksBank = needsBank(draft);
+  const asksTax = !sent && has("refund");
+  const asksBank = !sent && needsBank(draft);
   const queries = useMemo((): RequestForQueries => ({
     ...(asksTax ? { mostTax: { query: api.prepaidExpenses.getRemainingRefundableTaxMinor, args: { orgId, scheduleId } } } : {}),
     ...(asksBank ? { banks: { query: api.prepaidExpenses.listRefundBankOptions, args: { orgId, scheduleId } } } : {}),
@@ -80,50 +112,38 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
     return choices.length === 0 ? t("AheadFixNoBank") : undefined;
   }
 
-  async function send(): Promise<boolean> {
-    setTried(true);
-    setRefusal(null);
-    if (Object.keys(errors).length > 0) return false;
-    // After a try without a clear answer the change may be this correction itself: the server knows, by its key.
-    if (!draft.unclear && (now === null || row.status !== "ACTIVE" || !row.correctionAllowed)) {
-      setRefusal(t("AheadFixMoved"));
-      return false;
-    }
-    const refundMinor = figures.refund ?? 0;
-    const writeOffMinor = figures.writeOff ?? 0;
-    const refunds = refundMinor > 0;
-    // One key for each cost, kept until a correction of it is recorded, whatever is changed in the window meanwhile.
-    const intent = `prepaid-correct:${scheduleId}`;
-    const idempotencyKey = command.for(intent);
-    if (typeof idempotencyKey !== "string") return false;
+  function hold(why: string): boolean {
+    setRefusal(why);
+    return false;
+  }
+
+  /** Sends exactly this, and keeps exactly this when no clear answer comes back. */
+  async function record(correction: Sent): Promise<boolean> {
+    const { args } = correction;
     let status: "APPLIED" | "PENDING";
     try {
       const done = await correct({
-        orgId,
-        scheduleId,
-        refundMinor,
-        refundTaxMinor: refunds ? (figures.tax ?? 0) : undefined,
-        refundPaymentMethod: refunds ? (draft.method ?? undefined) : undefined,
-        refundBankAccountId: asksBank ? bank?._id : undefined,
-        reference: refunds ? draft.reference.trim() || undefined : undefined,
-        writeOffMinor,
-        newTermMonths: figures.months ?? undefined,
-        reason: draft.reason.trim(),
-        accountingDate: hasDay(draft) && draft.day && draft.day !== today ? dateInputToUtcMs(draft.day) : undefined,
-        idempotencyKey,
+        orgId: args.orgId,
+        scheduleId: args.scheduleId,
+        refundMinor: args.refundMinor,
+        refundTaxMinor: args.refundTaxMinor,
+        refundPaymentMethod: args.refundPaymentMethod,
+        refundBankAccountId: args.refundBankAccountId,
+        reference: args.reference,
+        writeOffMinor: args.writeOffMinor,
+        newTermMonths: args.newTermMonths,
+        reason: args.reason,
+        accountingDate: args.accountingDate,
+        idempotencyKey: args.idempotencyKey,
       });
       status = done.status;
     } catch (failure) {
-      if (isUsed(failure)) {
-        command.retire(intent);
-        change({ unclear: false });
-        setRefusal(t("AheadFixUsed"));
+      // Only the server's own refusal of a first try says that nothing was recorded.
+      if (!sent && !isConvexError(failure)) {
+        change({ sent: correction });
         return false;
       }
-      // Only the server's own refusal says that nothing was recorded.
-      if (!isConvexError(failure)) change({ unclear: true });
-      setRefusal(getLocalizedErrorMessage(failure, t));
-      return false;
+      return hold(getLocalizedErrorMessage(failure, t));
     }
     command.retire(intent);
     onDraft(null);
@@ -131,31 +151,79 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
     return true;
   }
 
+  async function send(): Promise<boolean> {
+    setRefusal(null);
+    // The change since may be this correction itself: only the server knows, by its key.
+    if (sent) return record(sent);
+    setTried(true);
+    if (now === null || (now && (now.status !== "ACTIVE" || !now.correctionAllowed))) return hold(t("AheadFixMoved"));
+    if (now === undefined) return hold(t("AheadFixUnread"));
+    if (hasMoved(row, now)) {
+      if (now.remainingMinor === null) return hold(t("AheadFixUnread"));
+      setRow(now);
+      return hold(interpolate(t("AheadFixChanged"), {
+        amount: minorMoney(said, { minor: now.remainingMinor, currency: now.currency }),
+        done: now.monthsRecognized,
+        term: now.termMonths,
+      }));
+    }
+    if (Object.keys(errors).length > 0) return false;
+    const refundMinor = figures.refund ?? 0;
+    const refunds = refundMinor > 0;
+    return record({
+      args: {
+        orgId,
+        scheduleId,
+        refundMinor,
+        refundTaxMinor: refunds ? (figures.tax ?? 0) : undefined,
+        refundPaymentMethod: refunds ? (draft.method ?? undefined) : undefined,
+        refundBankAccountId: asksBank ? bank?._id : undefined,
+        reference: refunds ? draft.reference.trim() || undefined : undefined,
+        writeOffMinor: figures.writeOff ?? 0,
+        newTermMonths: figures.months ?? undefined,
+        reason: draft.reason.trim(),
+        accountingDate: hasDay(draft) && draft.day && draft.day !== today ? dateInputToUtcMs(draft.day) : undefined,
+        idempotencyKey: command.for(intent),
+      },
+      currency: row.currency,
+      bank: asksBank ? bank?.name : undefined,
+    });
+  }
+
+  function startNew() {
+    command.retire(intent);
+    onDraft(null);
+    setTried(false);
+    setRefusal(null);
+    setRow(now ?? opened);
+  }
+
+  const title = interpolate(t("AheadFixTitle"), { name: apart(nameOf(said, row)) });
+  if (sent) {
+    return (
+      <WorkDialog title={title} ok={t("AheadSentAgain")} onSubmit={send} onClose={onClose}>
+        <SentCorrection sent={sent} said={said} onNew={startNew} />
+        <Refusal>{refusal}</Refusal>
+      </WorkDialog>
+    );
+  }
+
   return (
     <WorkDialog
-      title={interpolate(t("AheadFixTitle"), { name: apart(nameOf(said, row)) })}
+      title={title}
+      about={
+        <p className="font-semibold">
+          {row.remainingMinor !== null && (
+            <><MinorAmount amount={{ minor: row.remainingMinor, currency: row.currency }} said={said} /> {t("AheadLeftSmall")}{" · "}</>
+          )}
+          {counted(said, "AheadMonths", row.termMonths, { done: row.monthsRecognized })}
+        </p>
+      }
       ok={t(waits ? "AheadFixAsk" : "AheadFixDo")}
       onSubmit={send}
       onClose={onClose}
     >
-      <div role="group" aria-label={t("AheadFixWhat")} className="sm:col-span-full">
-        <p className="mb-1.5 font-bold">{t("AheadFixWhat")}</p>
-        <div className="flex flex-wrap gap-2">
-          {PARTS.map(([part, words]) => (
-            <button
-              key={part}
-              type="button"
-              aria-pressed={has(part)}
-              onClick={() => toggle(part)}
-              className={cn(outlineButton, "rounded-xl px-4 aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-(--show-page)")}
-            >
-              {t(words)}
-            </button>
-          ))}
-        </div>
-        <p className="mt-1 text-[0.9375rem] text-muted-foreground">{t("AheadFixWhatHint")}</p>
-        {error.parts && <p role="alert" className="mt-1 text-[0.9375rem] font-bold text-(--show-accent-text)">{error.parts}</p>}
-      </div>
+      <WhatHappened said={said} chosen={draft.parts} error={error.parts} onToggle={toggle} />
       {has("refund") && (
         <>
           <TextField inputMode="decimal" label={t("AheadFixHowMuch")} hint={t("AheadFixHowMuchHint")} error={error.refund} value={draft.refund} onChange={(refund) => change({ refund })} />
