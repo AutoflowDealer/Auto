@@ -39,8 +39,11 @@ The server decides every action again. The page only leaves out buttons that can
 - **A share that is on its way to the books** is a line, not a headline: nobody has to act yet. Its row can send it again.
 - **The missing amount is what the server says is due less what it counted.** The month is not named, because the server
   names months only for a failure.
-- **"Count now" stays for whoever manages, also when nothing seems due.** The server works out what is due in a cached
-  read, which can be behind when a month begins. The command itself uses the server's present time.
+- **"Count now" is offered when a share is due.** With nothing due the same command is a quiet "Check for months that
+  are due". It stays because the server works out what is due in a cached read, which can be behind when a month begins:
+  a monthly run that stops at a cost can leave no new record. The command itself uses the server's present time.
+- **With nothing due, what is left is said to be for the coming months**, so that it does not read as late work.
+- **The strip of counted months is green**, the colour of what is done on the other pages.
 - **The window for a correction** has three buttons (money came back, no longer useful, the term changed) that can be
   combined, as before. A part that is closed is not sent.
 - **The amount that came back is without its tax**, and the tax is a second amount, because the server takes them so.
@@ -49,7 +52,7 @@ The server decides every action again. The page only leaves out buttons that can
   then says that and drops the identity, so that the person can check before sending again.
 - **After a lost answer the page's own limits are not applied to the next try.** The first may have been recorded, and
   then the amount left is already smaller. The server replays the stored answer before it checks the limits.
-- **What the server totals is called "to be counted in all"**, not "we paid": a refund or a write-off lowers it.
+- **What the server totals is called "the whole amount"**, not "we paid": a refund or a write-off lowers it.
 - **The part that moves an opening balance to a staff advance** is the same component as before, in the open row.
 
 ## Left out, and why

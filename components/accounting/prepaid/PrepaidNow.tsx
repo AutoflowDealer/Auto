@@ -24,10 +24,11 @@ export function PrepaidNow({ view, orgId, said, manages, opensExpenses, onCount,
   onAskAgain: (names: readonly ReadName[]) => void;
 }>) {
   const { t } = said;
-  const { headline, lines, broken, missing } = view;
+  const { headline, lines, broken, due, missing } = view;
   const [first] = broken;
+  // With nothing due it is only a check: what the server says is due can be behind when a month begins.
   const countButton = (look: string) => (
-    <button type="button" aria-haspopup="dialog" onClick={onCount} className={look}>{t("AheadCount")}</button>
+    <button type="button" aria-haspopup="dialog" onClick={onCount} className={look}>{t(due.length > 0 ? "AheadCount" : "AheadCheck")}</button>
   );
   const canCount = manages && view.rows.some(({ status }) => status === "ACTIVE");
   return (

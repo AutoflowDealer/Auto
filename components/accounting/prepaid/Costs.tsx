@@ -17,19 +17,22 @@ type Shared = Readonly<{ orgId: Id<"organizations">; said: Said; manages: boolea
 /** More months than this do not fit side by side on a phone. */
 const MOST_BARS = 24;
 
+/** Green is what is done, as on the other pages. */
+const DONE = "bg-[#2c664c] dark:bg-[#93d3b2]";
+
 /** The months counted and left, for the eye: the words beside it say the same. */
 function Months({ done, all }: Readonly<{ done: number; all: number }>) {
   if (all > MOST_BARS) {
     return (
       <span aria-hidden className="mt-1.5 block h-3.5 max-w-sm overflow-hidden rounded-[5px] bg-(--show-idle)">
-        <span className="block h-full bg-(--show-accent)" style={{ width: `${(Math.min(done, all) / all) * 100}%` }} />
+        <span className={cn("block h-full", DONE)}style={{ width: `${(Math.min(done, all) / all) * 100}%` }} />
       </span>
     );
   }
   return (
     <span aria-hidden className="mt-1.5 flex max-w-sm gap-1">
       {Array.from({ length: all }, (_, month) => (
-        <span key={month} className={cn("h-3.5 min-w-0 flex-1 rounded-[5px]", month < done ? "bg-(--show-accent)" : "bg-(--show-idle)")} />
+        <span key={month} className={cn("h-3.5 min-w-0 flex-1 rounded-[5px]", month < done ? DONE :"bg-(--show-idle)")} />
       ))}
     </span>
   );

@@ -93,7 +93,7 @@ function Prepaid({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
           said={said}
           reads={reads}
           opened={opened}
-          missing={view.missing}
+          due={view.due}
           me={me}
           isOwner={isOwner}
           onResult={(from, result) => {

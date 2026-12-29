@@ -39,12 +39,14 @@ function Named({ name, children }: Readonly<{ name: string; children: ReactNode 
   );
 }
 
-function Count({ orgId, said, missing, onResult, onClose }: Omit<Shared, "reads"> & Readonly<{
-  missing: readonly Schedule[];
+function Count({ orgId, said, due, onResult, onClose }: Omit<Shared, "reads"> & Readonly<{
+  due: readonly Schedule[];
   /** Not every cost was counted, so what happened to each is shown. */
   onResult: (result: Result) => void;
 }>) {
   const { t } = said;
+  // As it was opened: counting takes the rows away before the answer closes the window.
+  const [checks] = useState(due.length === 0);
   const run = useAction(api.prepaidExpenses.runAmortizationNow);
   const [refusal, setRefusal] = useState<string | null>(null);
   async function count(): Promise<boolean> {
@@ -65,10 +67,16 @@ function Count({ orgId, said, missing, onResult, onClose }: Omit<Shared, "reads"
     return true;
   }
   return (
-    <WorkDialog title={t("AheadCountTitle")} note={t("AheadCountNote")} ok={t("AheadCountDo")} onSubmit={count} onClose={onClose}>
-      {missing.length > 0 ? (
+    <WorkDialog
+      title={t(checks ? "AheadCheckTitle" : "AheadCountTitle")}
+      note={t("AheadCountNote")}
+      ok={t(checks ? "AheadCheckDo" : "AheadCountDo")}
+      onSubmit={count}
+      onClose={onClose}
+    >
+      {due.length > 0 ? (
         <ul className="space-y-1.5 sm:col-span-full">
-          {missing.map((row) => (
+          {due.map((row) => (
             <Named key={row._id} name={nameOf(said, row)}>
               <MinorAmount amount={{ minor: missingOf(row), currency: row.currency }} said={said} />
             </Named>
@@ -148,9 +156,9 @@ function Decide({ orgId, said, reads, request, approves, me, onClose }: Shared &
   );
 }
 
-export function PrepaidWindows({ opened, missing, me, isOwner, onResult, onClose, ...rest }: Omit<Shared, "onClose"> & Readonly<{
+export function PrepaidWindows({ opened, due, me, isOwner, onResult, onClose, ...rest }: Omit<Shared, "onClose"> & Readonly<{
   opened: PrepaidWindow | null;
-  missing: readonly Schedule[];
+  due: readonly Schedule[];
   me: string | undefined;
   isOwner: boolean;
   onResult: (from: PrepaidWindow, result: Result) => void;
@@ -161,7 +169,7 @@ export function PrepaidWindows({ opened, missing, me, isOwner, onResult, onClose
   const shared = { ...rest, onClose: () => onClose(opened) };
   switch (opened?.kind) {
     case "count":
-      return <Count {...shared} missing={missing} onResult={(result) => onResult(opened, result)} />;
+      return <Count {...shared} due={due} onResult={(result) => onResult(opened, result)} />;
     case "results":
       return <Results said={rest.said} result={opened.result} onClose={shared.onClose} />;
     case "approve":

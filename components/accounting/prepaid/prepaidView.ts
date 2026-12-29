@@ -93,16 +93,20 @@ export type PrepaidView = Readonly<{
   rows: readonly Schedule[];
   finished: readonly Schedule[];
   broken: readonly Schedule[];
+  /** Every cost with a share that should have been counted, and those of them that did not fail. */
+  due: readonly Schedule[];
   missing: readonly Schedule[];
   requests: readonly Request[];
 }>;
 
-function leftSentence(said: Said, active: readonly Schedule[], unchecked: number) {
+/** `behind`: a share is due and not counted, so what is left is not all for the coming months. */
+function leftSentence(said: Said, active: readonly Schedule[], unchecked: number, behind: boolean) {
   const known = active.flatMap(({ remainingMinor, currency }) => (remainingMinor === null ? [] : [{ minor: remainingMinor, currency }]));
   if (unchecked > 0 && known.length === 0) return { sentence: said.t("AheadLeftUnknown"), values: {} };
   const amount = saidSums(said, known);
   if (!amount) return { sentence: said.t(unchecked > 0 ? "AheadLeftUnknown" : "AheadAllCounted"), values: {} };
-  return { sentence: said.t(unchecked > 0 ? "AheadLeftPart" : "AheadLeft"), values: { amount } };
+  const key = behind ? "AheadLeft" : "AheadComing";
+  return { sentence: said.t(unchecked > 0 ? `${key}Part` : key), values: { amount } };
 }
 
 function brokenLines(said: Said, row: Schedule): Line[] {
@@ -125,12 +129,13 @@ export function prepaidView(reads: PrepaidReads, said: Said, { me, manages }: Re
   const requests = reads.requests.state === "ready" ? reads.requests.data : [];
   const active = all.filter(({ status }) => status === "ACTIVE");
   const broken = all.filter(hasFailed);
-  const missing = all.filter((row) => missingOf(row) > 0 && row.openFailureCount === 0);
+  const due = all.filter((row) => missingOf(row) > 0);
+  const missing = due.filter(({ openFailureCount }) => openFailureCount === 0);
   const queued = all.filter(isQueued);
   const unchecked = all.filter(isUnchecked);
   const mine = requests.filter(({ requestedBy }) => requestedBy === me).length;
   const others = requests.length - mine;
-  const base = { rows: all.filter((row) => !isFinished(row)), finished: all.filter(isFinished), broken, missing, requests, calm: false, values: {}, turn: null, note: null };
+  const base = { rows: all.filter((row) => !isFinished(row)), finished: all.filter(isFinished), broken, due, missing, requests, calm: false, values: {}, turn: null, note: null };
 
   const requestLines: Line[] = reads.requests.state === "failed" ? [{ key: "requests", words: t("AheadRequestsUnread"), ask: "requests" }] : [];
   if (reads.schedules.state === "loading" || (reads.schedules.state === "ready" && reads.requests.state === "loading")) {
@@ -144,7 +149,7 @@ export function prepaidView(reads: PrepaidReads, said: Said, { me, manages }: Re
   const missingSentence = missing.length === 1
     ? { sentence: t("AheadMissingOne"), values: { amount: missed, name: apart(nameOf(said, missing[0]!)) } }
     : { sentence: counted(said, "AheadMissing", missing.length, { amount: "{amount}" }), values: { amount: missed } };
-  const left = leftSentence(said, active, unchecked.length);
+  const left = leftSentence(said, active, unchecked.length, due.length > 0);
   const waits = [
     ...(others > 0 ? [counted(said, "AheadYours", others)] : []),
     ...(mine > 0 ? [counted(said, "AheadTheirs", mine)] : []),

@@ -44,6 +44,11 @@ const accountingPrepaidMessages = defineBilingualMessages({
   AheadMissingNote: ["Until it is counted, profit looks higher than it is.", "قبل ما تنحسب، الربح بيبيّن أعلى من الصحيح."],
   AheadLeft: ["[{amount}] is still to be counted.", "ضل [{amount}] ما انحسبت لسا."],
   AheadLeftPart: ["In the costs we could check, [{amount}] is still to be counted.", "بالمصاريف اللي قدرنا نتأكد منها، ضل [{amount}] ما انحسبت لسا."],
+  AheadComing: ["The remaining [{amount}] will be counted month by month in the coming months.", "باقي [{amount}] بتنحسب بالأشهر الجاي."],
+  AheadComingPart: [
+    "In the costs we could check, the remaining [{amount}] will be counted month by month in the coming months.",
+    "بالمصاريف اللي قدرنا نتأكد منها، باقي [{amount}] بتنحسب بالأشهر الجاي.",
+  ],
   AheadLeftUnknown: ["We could not check [what is still to be counted].", "ما قدرنا نتأكد [شو ضل ما انحسب]."],
   AheadAllCounted: ["Everything paid in advance [has been counted].", "كل شي دفعناه مقدّم [انحسب]."],
 
@@ -60,6 +65,7 @@ const accountingPrepaidMessages = defineBilingualMessages({
   AheadBooksUnread: ["We could not compare this page with the books.", "ما قدرنا نقارن هالصفحة مع الدفاتر."],
   AheadRequestsUnread: ["We could not check whether a correction is waiting for a decision.", "ما قدرنا نشوف إذا في تصحيح ناطر قرار."],
   AheadCount: ["Count now", "احسبها هلأ"],
+  AheadCheck: ["Check for months that are due", "تأكد إذا في شهر إجا وقته"],
   AheadTry: ["Try again", "جرّب مرة ثانية"],
   AheadTrying: ["Trying…", "عم نجرّب…"],
   AheadOpenFirst: ["Open the first one", "افتح أول واحد"],
@@ -79,7 +85,7 @@ const accountingPrepaidMessages = defineBilingualMessages({
   AheadIsStopped: ["Stopped", "توقّف"],
   AheadIsFinished: ["All counted", "انحسب كله"],
   AheadIsCurrent: ["Counted up to date", "محسوب لليوم"],
-  AheadTotal: ["To be counted in all", "المطلوب ينحسب كله"],
+  AheadTotal: ["The whole amount", "المبلغ كله"],
   AheadDone: ["Counted", "انحسب"],
   AheadRemains: ["Left", "باقي"],
   AheadInBooks: ["Entered the books", "دخل الدفاتر"],
@@ -153,8 +159,13 @@ const accountingPrepaidMessages = defineBilingualMessages({
   // The window that counts
   AheadCountTitle: ["Count the months that are due?", "نحسب الشهور اللي إجا وقتها؟"],
   AheadCountNote: ["No cash moves. Each month's share becomes an expense of that month.", "ما بيطلع كاش. حصة كل شهر بتصير مصروف على شهرها."],
-  AheadCountUnsure: ["Nothing seems due here. We check every cost again.", "ما مبيّن شي لازم ينحسب. بنتأكد من كل المصاريف مرة ثانية."],
+  AheadCountUnsure: [
+    "Nothing seems due. We check every cost again, and count a month if its time has come.",
+    "ما مبيّن شي لازم ينحسب. بنتأكد من كل المصاريف مرة ثانية، وإذا في شهر إجا وقته بنحسبه.",
+  ],
   AheadCountDo: ["Count", "احسبها"],
+  AheadCheckTitle: ["Check for months that are due?", "نتأكد إذا في شهر إجا وقته؟"],
+  AheadCheckDo: ["Check", "تأكد"],
   AheadSaidCounted_one: ["One month was counted.", "انحسب شهر واحد."],
   AheadSaidCounted_two: ["Two months were counted.", "انحسب شهرين."],
   AheadSaidCounted_few: ["{n} months were counted.", "انحسبت {n} شهور."],

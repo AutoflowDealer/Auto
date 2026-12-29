@@ -42,9 +42,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("counting now", () => {
-  const due = () => { server.answers[COSTS] = [cost({ recognizedMinor: 600_000, monthsRecognized: 6, dueMinor: 700_000 }), subscription()]; };
+const due = (more = {}) => {
+  server.answers[COSTS] = [cost({ recognizedMinor: 600_000, monthsRecognized: 6, dueMinor: 700_000, ...more }), subscription()];
+};
 
+describe("counting now", () => {
   test("names what is due, sends the one command, and says how many months were counted", async () => {
     due();
     does[RUN] = counted({ posted: [{ scheduleId: "cost-1" as never, title: "Showroom insurance", monthsPosted: 2 }], upToDateCount: 1 });
@@ -73,12 +75,21 @@ describe("counting now", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
-  test("with nothing due it can still be asked for, and says that nothing was", async () => {
+  test("with nothing due it is only a check, and says that nothing was", async () => {
+    await open();
+    expect(within(panel("prepaid-status")).queryByRole("button", { name: "Count now" })).toBeNull();
+    const dialog = await openWindow(panel("prepaid-status"), "Check for months that are due");
+    expect(words(dialog)).toContain("Nothing seems due.");
+    press(dialog, "Check");
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("There was nothing more to count."));
+    expect(sentTo(RUN)).toEqual([{ orgId: "org-a" }]);
+  });
+
+  test("a month that failed is named as due in the window too", async () => {
+    due({ openFailureCount: 1 });
     await open();
     const dialog = await openWindow(panel("prepaid-status"), "Count now");
-    expect(words(dialog)).toContain("Nothing seems due here.");
-    press(dialog, "Count");
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("There was nothing more to count."));
+    expect(words(dialog.querySelector("li"))).toBe("Showroom insurance100 JOD");
   });
 });
 
@@ -89,6 +100,7 @@ describe("one press", () => {
     ["refusing", card, /^Refuse/, "Refuse", REJECT],
   ];
   test.each(windows)("sends one command when %s, also when the button is pressed again before the answer", async (_, place, opens, button, command) => {
+    due();
     server.answers[REQUESTS] = [request()];
     await open();
     const dialog = await openWindow(place(), opens);

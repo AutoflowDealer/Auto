@@ -52,7 +52,7 @@ const failed = (more = {}) => cost({ openFailureCount: 2, dueMinor: 700_000, rec
 describe("the sentence at the top", () => {
   test("says what is left when nothing is missing, and that nothing is needed", async () => {
     await open();
-    expect(headline()).toBe("800 JOD is still to be counted.");
+    expect(headline()).toBe("The remaining 800 JOD will be counted month by month in the coming months.");
     expect(words(panel())).toContain("Nothing is needed now");
     expect(lines()).toEqual([]);
   });
@@ -125,7 +125,7 @@ describe("the sentence at the top", () => {
   test("a cost that could not be checked is left out of the total in words", async () => {
     server.answers[COSTS] = [cost({ sourceKind: "UNAVAILABLE" }), subscription()];
     await open();
-    expect(headline()).toBe("In the costs we could check, 300 JOD is still to be counted.");
+    expect(headline()).toBe("In the costs we could check, the remaining 300 JOD will be counted month by month in the coming months.");
     expect(lines()).toContain("We could not check one cost, so it is not in the total.");
     expect(words(panel())).not.toContain("Nothing is needed now");
     const row = openRow("Showroom insurance");
@@ -136,7 +136,7 @@ describe("the sentence at the top", () => {
   test("two currencies are never added", async () => {
     server.answers[COSTS] = [cost(), subscription({ currency: "USD", totalMinor: 60_000, recognizedMinor: 30_000 })];
     await open();
-    expect(headline()).toBe("500 JOD and 300 USD is still to be counted.");
+    expect(headline()).toBe("The remaining 500 JOD and 300 USD will be counted month by month in the coming months.");
   });
 
   test("no cost at all leads to the expenses", async () => {
@@ -153,7 +153,7 @@ describe("one cost", () => {
     server.answers[COSTS] = [cost(), subscription({ status: "CANCELLED" })];
     await open();
     expect(words(lineOf("Showroom insurance"))).toMatch(/Sample Insurance ?7 of 12 months counted · from June 2026.*Counted up to date.*500 JOD left/);
-    expect(headline()).toBe("500 JOD is still to be counted.");
+    expect(headline()).toBe("The remaining 500 JOD will be counted month by month in the coming months.");
     openRow("Finished earlier");
     expect(words(lineOf("System subscription"))).toContain("Stopped");
     expect(words(lineOf("System subscription"))).not.toContain("JOD");

@@ -85,6 +85,7 @@ const LOOKS: Record<string, Look> = {
   different: { set: () => { server.answers[COMPARED] = compared(800_000, 780_500); }, then: openLast },
   view: { set: () => { server.permissions = LOOKS_ONLY; server.answers[COSTS] = [broken(), software()]; }, then: () => open(1) },
   "window-count": { set: () => { server.answers[COSTS] = [behind(), software()]; }, then: () => press(TOP) },
+  "window-check": { then: () => press(TOP) },
   "window-results": {
     set: () => {
       server.answers[COSTS] = [behind(), software()];
