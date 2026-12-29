@@ -30,7 +30,6 @@
     "apps/mobile/src/features/workspace/modules/vehicles.tsx": 1267,
     "apps/mobile/src/features/workspace/modules/website.tsx": 769,
     "apps/mobile/src/features/workspace/salesWizard/SalesWizardScreen.tsx": 2619,
-    "components/accounting/FixedAssetsTab.tsx": 921,
     "components/accounting/PartnerEquityTab.tsx": 816,
     "components/accounting/collections/PaymentLinksPanel.tsx": 731,
     "components/accounting/setup/OpeningAllocationEditor.tsx": 942,
@@ -143,11 +142,6 @@
     {
       "rule": "components-no-convex-utils",
       "from": "components/accounting/FinancialReportsTab.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/accounting/FixedAssetsTab.tsx",
       "to": "convex/utils/permissions"
     },
     {

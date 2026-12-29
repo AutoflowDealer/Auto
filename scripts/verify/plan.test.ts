@@ -23,7 +23,7 @@ const routes = (result: ReturnType<typeof plan>) => [...new Set(result.cells.map
 describe("verify plan", () => {
   test("a change inside one screen's sources selects that screen in every role, language and viewport", () => {
     // A file only one screen imports: `CostAccessNote` is also on the Reports screen.
-    const result = plan("components/accounting/FixedAssetsTab.tsx");
+    const result = plan("components/accounting/assets/AssetsPage.tsx");
     expect(result.scope).toBe("SELECTED");
     expect(routes(result)).toEqual(["/[orgId]/accounting"]);
     expect(result.cells).toHaveLength(6 * 2 * 2);
@@ -126,7 +126,7 @@ describe("verify plan", () => {
     const shared = plan("components/vehicles/a.tsx");
     expect(routes(shared)).toEqual(["/[orgId]/vehicles"]);
     expect(shared.notExercised).toContain(left);
-    expect(plan("components/accounting/FixedAssetsTab.tsx").notExercised).not.toContain(left);
+    expect(plan("components/accounting/assets/AssetsPage.tsx").notExercised).not.toContain(left);
   });
 
   test("documentation no test reads is not applicable", () => {

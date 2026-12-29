@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "file": "components/accounting/assets/AddAssetWindow.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/accounting/assets/AddAssetWindow.tsx",
+      "callSiteId": "components/accounting/assets/AddAssetWindow.tsx:123:15",
+      "functionId": "fixedAssets:capitalize",
+      "contractPath": "bankAccountId",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (id) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "eba9851517e7658f",
+      "multiplicity": 1,
+      "rationale": "Capitalization bankAccountId uses bank?._id from the bank-options lookup. Native optional bankAccounts ID permits absent value; retain server-result identity/namespace proof debt, not a proven invalid transmission.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 review 2026-12-29 (orchestrating Claude Code session, source review; not an owner attestation, not an independent review seat): the call moved here from FixedAssetsTab.tsx with this argument built as before; it is the _id of the chosen bank or undefined, and the server declares an optional bankAccounts id. evidence-blobs [[\"components/accounting/assets/AddAssetWindow.tsx\",\"35abfc406acaca392e2dc45a8c71456cbdbec72d\"],[\"convex/fixedAssets.ts\",\"13799a4d36482825b90fd8d4c42a32e7f72af342\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/accounting/assets/AddAssetWindow.tsx",
+      "callSiteId": "components/accounting/assets/AddAssetWindow.tsx:123:15",
+      "functionId": "fixedAssets:capitalize",
+      "contractPath": "costMinor",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "f25507fdc0acc063",
+      "multiplicity": 1,
+      "rationale": "Capitalization costMinor is Math.round(values.cost * factor), a numeric expression matching required native number. Debt acknowledgment does not establish financial bounds, scale correctness or finiteness.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 review 2026-12-29 (orchestrating Claude Code session, source review; not an owner attestation, not an independent review seat): the call moved here from FixedAssetsTab.tsx with the same rounded product; new is only that factor follows the dealership's own currency from the server. The server declares a required number. evidence-blobs [[\"components/accounting/assets/AddAssetWindow.tsx\",\"35abfc406acaca392e2dc45a8c71456cbdbec72d\"],[\"convex/fixedAssets.ts\",\"13799a4d36482825b90fd8d4c42a32e7f72af342\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/accounting/assets/AddAssetWindow.tsx",
+      "callSiteId": "components/accounting/assets/AddAssetWindow.tsx:123:15",
+      "functionId": "fixedAssets:capitalize",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "Capitalization idempotencyKeyRef.current is initialized with asset-capitalize UUID before invocation. Required native string is consistent; static reference proof remains unresolved.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 review 2026-12-29 (orchestrating Claude Code session, source review; not an owner attestation, not an independent review seat): the call moved here from FixedAssetsTab.tsx with the key set before the call and kept after a failure, as before. New is that the key and the typed draft are kept or dropped together. Both are dropped when the window is closed and the server refused every try, or refuses the only one after the closing; when the person starts another item; and after a success. Both are kept while a request is on its way or its outcome is unknown. The next draft mints a new key before its call, so the argument is always a string. The server declares a required string. evidence-blobs [[\"components/accounting/assets/AddAssetWindow.tsx\",\"35abfc406acaca392e2dc45a8c71456cbdbec72d\"],[\"convex/fixedAssets.ts\",\"13799a4d36482825b90fd8d4c42a32e7f72af342\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/accounting/assets/AddAssetWindow.tsx",
+      "callSiteId": "components/accounting/assets/AddAssetWindow.tsx:123:15",
+      "functionId": "fixedAssets:capitalize",
+      "contractPath": "purchaseDate",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "e7cd0d440996bfb7",
+      "multiplicity": 1,
+      "rationale": "Capitalization purchaseDate is the numeric date helper result. Native requires number; date validity and accounting-period acceptance are not proved by this debt review.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 review 2026-12-29 (orchestrating Claude Code session, source review; not an owner attestation, not an independent review seat): the call moved here from FixedAssetsTab.tsx with the same date helper. The server declares a required number. evidence-blobs [[\"components/accounting/assets/AddAssetWindow.tsx\",\"35abfc406acaca392e2dc45a8c71456cbdbec72d\"],[\"convex/fixedAssets.ts\",\"13799a4d36482825b90fd8d4c42a32e7f72af342\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/accounting/assets/AddAssetWindow.tsx",
+      "callSiteId": "components/accounting/assets/AddAssetWindow.tsx:123:15",
+      "functionId": "fixedAssets:capitalize",
+      "contractPath": "salvageValueMinor",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "84501cf6e1db6638",
+      "multiplicity": 1,
+      "rationale": "Capitalization salvageValueMinor is a rounded numeric product against optional native number. Acknowledgment preserves unresolved static proof and does not certify useful-life or salvage economics.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 review 2026-12-29 (orchestrating Claude Code session, source review; not an owner attestation, not an independent review seat): the call moved here from FixedAssetsTab.tsx with the same rounded product; new is only that factor follows the dealership's own currency from the server. The server declares an optional number. evidence-blobs [[\"components/accounting/assets/AddAssetWindow.tsx\",\"35abfc406acaca392e2dc45a8c71456cbdbec72d\"],[\"convex/fixedAssets.ts\",\"13799a4d36482825b90fd8d4c42a32e7f72af342\"]]"
+    }
+  ]
+}
