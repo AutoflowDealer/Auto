@@ -40,6 +40,7 @@
  * concurrency pass would be a false claim about what ran. This is the same
  * limitation SCRUM-218-C's §6 already declares about the retained position.
  */
+import { seedReturnOrg, makeReceivable, canonicalFor, movementFor, clearedCheque, positionFor, applicationsFor, events, pendingRows, netOn } from "../test-utils/chequeReturnFixture";
 import { convexTestWithComponents } from "../test-utils/convexTest";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import schema from "./schema";
@@ -80,101 +81,10 @@ afterEach(() => {
 });
 
 type TestHarness = ReturnType<typeof convexTestWithComponents<typeof schema>>;
-type IdentityHarness = ReturnType<TestHarness["withIdentity"]>;
 
-/**
- * An org with a chart, an open period for the CURRENT calendar year, and 2110.
- *
- * The open period covers this year only, so a date in a PREVIOUS year has no
- * open period and any event dated there routes to the durable outbox instead of
- * posting. That is how the tests below obtain a genuinely PENDING occurrence
- * without hand-writing an outbox row.
- */
 async function seedOrg(suffix: string) {
   vi.useFakeTimers();
-  const t = convexTestWithComponents(schema, MODULE_GLOB);
-  const orgId = (await t.run((ctx) =>
-    ctx.db.insert("organizations", { name: `Return ${suffix}`, createdAt: Date.now() })
-  )) as Id<"organizations">;
-  await t.run((ctx) =>
-    ctx.db.insert("subscriptions", {
-      orgId, plan: "professional", status: "active",
-      createdAt: Date.now(), updatedAt: Date.now(),
-    })
-  );
-  const userId = (await t.run((ctx) =>
-    ctx.db.insert("users", { clerkId: `cr_${suffix}`, email: `${suffix}@cr.com`, name: "Owner" })
-  )) as Id<"users">;
-  const roleId = await t.run((ctx) =>
-    ctx.db.insert("roles", {
-      orgId, name: "OWNER", isSystemOwnerRole: true,
-      permissions: ["view:finance", "manage:finance"],
-    })
-  );
-  await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId, roleId }));
-  await t.run((ctx) =>
-    ctx.db.insert("orgSettings", {
-      orgId, currency: "USD", currencySymbol: "$",
-      enabledPaymentTypes: ["CASH", "CHEQUE", "BANK_TRANSFER"],
-    })
-  );
-  const asAdmin = t.withIdentity({ subject: `cr_${suffix}`, clerkId: `cr_${suffix}` });
-  await asAdmin.mutation(api.chartOfAccounts.initialize, { orgId });
-
-  const year = new Date().getUTCFullYear();
-  await asAdmin.mutation(api.accountingPeriods.create, {
-    orgId,
-    startDate: Date.UTC(year, 0, 1),
-    endDate: Date.UTC(year, 11, 31, 23, 59, 59, 999),
-    fiscalYear: year,
-    periodNumber: 1,
-  });
-  const period = (await asAdmin.query(api.accountingPeriods.list, { orgId }))[0];
-  await asAdmin.mutation(api.accountingPeriods.open, { orgId, periodId: period._id });
-
-  // 2110 exactly as SCRUM-231's cutover must define it. LIABILITY / CREDIT is
-  // the point: 1220 is ASSET / DEBIT and would make every assertion below pass
-  // while the books said the opposite thing.
-  await t.run((ctx) =>
-    ctx.db.insert("chartOfAccounts", {
-      orgId,
-      code: "2110",
-      name: "Unapplied Customer Receipts",
-      type: "LIABILITY",
-      normalBalance: "CREDIT",
-      isControlAccount: true,
-      allowManualPosting: false,
-      active: true,
-      systemKey: SYSTEM_KEYS.UNAPPLIED_CUSTOMER_RECEIPTS_LIABILITY,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    })
-  );
-
-  // A SECOND member who can approve: `respondToApproval` refuses to let the
-  // requester approve their own request, so a one-user org cannot drive the
-  // real refund path at all.
-  const approverId = (await t.run((ctx) =>
-    ctx.db.insert("users", { clerkId: `ap_${suffix}`, email: `ap_${suffix}@cr.com`, name: "Approver" })
-  )) as Id<"users">;
-  const approverRoleId = await t.run((ctx) =>
-    ctx.db.insert("roles", {
-      orgId, name: "MANAGER",
-      permissions: ["view:finance", "manage:finance", "approve:requests"],
-    })
-  );
-  await t.run((ctx) => ctx.db.insert("memberships", { orgId, userId: approverId, roleId: approverRoleId }));
-  const asApprover = t.withIdentity({ subject: `ap_${suffix}`, clerkId: `ap_${suffix}` });
-
-  const customerId = (await t.run((ctx) =>
-    ctx.db.insert("customers", { orgId, firstName: "Cust", lastName: suffix, createdAt: Date.now() })
-  )) as Id<"customers">;
-  const bankAccountId = await t.run((ctx) => ctx.db.insert("bankAccounts", {
-    orgId, name: "Receipt bank", currency: "USD", openingBalanceMinor: 0,
-    openingBalanceDate: Date.now(), isActive: true, isReconciliationTarget: false,
-    createdBy: userId, createdAt: Date.now(), updatedAt: Date.now(),
-  }));
-  return { t, asAdmin, asApprover, orgId, userId, customerId, bankAccountId };
+  return seedReturnOrg(convexTestWithComponents(schema, MODULE_GLOB), suffix);
 }
 
 describe("SCRUM-54 cleared-cheque bank identity", () => {
@@ -431,126 +341,6 @@ describe("SCRUM-54 cleared-cheque bank identity", () => {
 /** A date with NO open period — the previous calendar year. */
 const UNPOSTABLE_DATE = Date.UTC(new Date().getUTCFullYear() - 1, 5, 1);
 
-async function makeReceivable(
-  asAdmin: IdentityHarness,
-  orgId: Id<"organizations">,
-  customerId: Id<"customers">,
-  amount: number,
-  title = "Balance due",
-  // Defaults to TOMORROW. Every receivable in this suite is therefore NOT yet
-  // due, which is exactly why the reopened-status defect Codex found (CX-3)
-  // could hide here: an assertion of `OVERDUE` on a debt due tomorrow looks
-  // like a lifecycle assertion and is really an assertion of a hardcode.
-  dueDate: number = Date.now() + 86_400_000
-) {
-  return (await asAdmin.mutation(api.collections.createReceivable, {
-      idempotencyKey: crypto.randomUUID(),
-    orgId, customerId, sourceType: "OTHER",
-    creditSystemKey: "MISCELLANEOUS_INCOME",
-    title, amount, dueDate,
-  })) as Id<"receivables">;
-}
-
-/** The canonical `receivableDocuments` row mirroring a legacy receivable. */
-async function canonicalFor(
-  t: TestHarness,
-  orgId: Id<"organizations">,
-  receivableId: Id<"receivables">
-) {
-  return await t.run(async (ctx) =>
-    (await ctx.db.query("receivableDocuments").collect()).find(
-      (d) =>
-        d.orgId === orgId &&
-        d.sourceType === "legacy_receivable" &&
-        d.sourceId === receivableId
-    )
-  );
-}
-
-async function movementFor(t: TestHarness, orgId: Id<"organizations">, paymentId: Id<"collectionPayments">) {
-  return await t.run((ctx) =>
-    ctx.db
-      .query("receiptMovements")
-      .withIndex("by_org_payment", (q) => q.eq("orgId", orgId).eq("collectionPaymentId", paymentId))
-      .unique()
-  );
-}
-
-/** Register + clear a cheque, returning the payment and its sealed movement. */
-async function clearedCheque(
-  seeded: Awaited<ReturnType<typeof seedOrg>>,
-  suffix: string,
-  amount: number,
-  receivableId?: Id<"receivables">
-) {
-  const chequeId = (await seeded.asAdmin.mutation(api.collections.registerCheque, {
-    orgId: seeded.orgId, customerId: seeded.customerId, receivableId,
-    bank: "Bank", chequeNumber: `C-${suffix}`, chequeDate: Date.now(), amount,
-  })) as Id<"postDatedCheques">;
-  const paymentId = (await seeded.asAdmin.mutation(api.collections.clearCheque, {
-      idempotencyKey: crypto.randomUUID(),
-    orgId: seeded.orgId, chequeId, bankAccountId: seeded.bankAccountId,
-  })) as Id<"collectionPayments">;
-  const movement = (await movementFor(seeded.t, seeded.orgId, paymentId))!;
-  return { chequeId, paymentId, movement };
-}
-
-async function positionFor(t: TestHarness, orgId: Id<"organizations">, movementId: Id<"receiptMovements">) {
-  return await t.run((ctx) =>
-    ctx.db
-      .query("receiptRetainedPositions")
-      .withIndex("by_org_movement", (q) => q.eq("orgId", orgId).eq("receiptMovementId", movementId))
-      .unique()
-  );
-}
-
-async function applicationsFor(t: TestHarness, orgId: Id<"organizations">, movementId: Id<"receiptMovements">) {
-  return await t.run((ctx) =>
-    ctx.db
-      .query("receiptApplications")
-      .withIndex("by_org_movement", (q) => q.eq("orgId", orgId).eq("receiptMovementId", movementId))
-      .collect()
-  );
-}
-
-async function events(t: TestHarness, orgId: Id<"organizations">) {
-  return await t.run((ctx) =>
-    ctx.db.query("accountingEvents").withIndex("by_org", (q) => q.eq("orgId", orgId)).collect()
-  );
-}
-
-async function pendingRows(t: TestHarness, orgId: Id<"organizations">) {
-  return await t.run((ctx) =>
-    ctx.db.query("pendingAccountingEvents").collect()
-  ).then((rows) => rows.filter((r) => r.orgId === orgId));
-}
-
-/** Net movement on one system account across EVERY journal line in the org. */
-async function netOn(t: TestHarness, orgId: Id<"organizations">, systemKey: string) {
-  return await t.run(async (ctx) => {
-    const entries = await ctx.db
-      .query("journalEntries")
-      .withIndex("by_org", (q) => q.eq("orgId", orgId))
-      .collect();
-    let debit = 0;
-    let credit = 0;
-    for (const entry of entries) {
-      const lines = await ctx.db
-        .query("journalLines")
-        .withIndex("by_journal_entry", (q) => q.eq("journalEntryId", entry._id))
-        .collect();
-      for (const l of lines) {
-        const account = await ctx.db.get(l.accountId);
-        if (account?.systemKey === systemKey) {
-          debit += l.debitMinor;
-          credit += l.creditMinor;
-        }
-      }
-    }
-    return { debitMinor: debit, creditMinor: credit, netCreditMinor: credit - debit };
-  });
-}
-
 /**
  * Drain AND run the worker the drain schedules. Both halves are required: see
  * the note at the top of this file about the vacuous pass.
@@ -565,7 +355,8 @@ const WORLD_TABLES = [
   "postDatedCheques", "collectionPayments", "canonicalPayments", "paymentAllocations",
   "receivables", "receivableDocuments", "accountingEvents", "journalEntries",
   "journalLines", "receiptApplications", "receiptRetainedPositions",
-  "pendingAccountingEvents", "accountBalanceSnapshots",
+  "pendingAccountingEvents", "accountBalanceSnapshots", "expenses", "transactions",
+  "retainedCreditRefundRequests", "receiptMovements", "invoiceReceiptApplications", "commandIdempotency",
 ] as const;
 
 /**
@@ -1591,4 +1382,198 @@ describe("SCRUM-130 §G — the ordinary lifecycle is untouched", () => {
       })
     ).rejects.toThrow();
   });
+});
+
+describe("SCRUM-1287 customer receipt evidence", () => {
+  test("a cleared cheque without a debt still requires its posted payment before a fee", async () => {
+    await checkDamagedReceipt("missing payment with fee");
+  });
+
+  test("only the matched cashflow entry retires when two applications reopen the same debt", async () => {
+    const seeded = await seedOrg("same-debt");
+    const { t, asAdmin, orgId, customerId, userId } = seeded;
+    const { chequeId, paymentId, movement } = await clearedCheque(seeded, "first", 1000);
+    const other = await clearedCheque(seeded, "second", 1000);
+    const debt = await makeReceivable(asAdmin, orgId, customerId, 900);
+    for (const requestedAmount of [200, 300]) {
+      await asAdmin.mutation(api.collections.applyRetainedCredit, {
+        idempotencyKey: crypto.randomUUID(), orgId, receiptMovementId: movement._id,
+        receivableId: debt, requestedAmount, appliedAt: Date.now(),
+      });
+    }
+    const rows = () => t.run(ctx => ctx.db.query("transactions").collect());
+    const payment = await t.run(ctx => ctx.db.get(paymentId));
+    const key = payment?.idempotencyKey;
+    expect(key).toBeTruthy();
+    const before = await rows();
+    const unaffected = before.filter(row => row.idempotencyKey !== key);
+    expect(unaffected.length).toBeGreaterThan(0);
+    const command = { orgId, chequeId, idempotencyKey: crypto.randomUUID(), returnReason: "Bank returned cheque" };
+    await asAdmin.mutation(api.collections.returnClearedCheque, command);
+    const after = await rows();
+    expect(after.filter(row => row.idempotencyKey === key)).toMatchObject([{ isDeleted: true, deletedBy: userId }]);
+    expect(after.filter(row => row.idempotencyKey !== key)).toEqual(unaffected);
+    expect(await t.run(ctx => ctx.db.get(paymentId))).toMatchObject({ status: "VOIDED", voidedBy: userId });
+    expect((await t.run(ctx => ctx.db.get(other.paymentId)))?.status).toBe("POSTED");
+    expect((await t.run(ctx => ctx.db.get(debt)))?.outstandingAmount).toBe(900);
+    const returned = await worldSnapshot(t);
+    await asAdmin.mutation(api.collections.returnClearedCheque, command);
+    expect(await worldSnapshot(t)).toEqual(returned);
+  });
+
+  test.each(["other key", "other instant", "wrong account", "wrong buyer"] as const)(
+    "refuses the cashflow or journal of a different receipt (%s)", async variant => {
+      const seeded = await seedOrg("other-entry");
+      const { orgId, t, asAdmin } = seeded;
+      const { chequeId, paymentId } = await clearedCheque(seeded, "a", 1000);
+      const second = await clearedCheque(seeded, "b", 1000);
+      await t.run(async ctx => {
+        const other = await ctx.db.get(second.paymentId);
+        const first = await ctx.db.get(paymentId);
+        if (!other || !first || first.paymentDate !== other.paymentDate) throw new Error("Expected identical instants");
+        if (variant === "other key") return ctx.db.patch(paymentId, { idempotencyKey: other.idempotencyKey });
+        if (variant === "other instant") return ctx.db.patch(chequeId, { clearedAt: first.paymentDate + 1 });
+        const credit = (await ctx.db.query("journalLines").collect()).find(line => line.creditMinor === 100000);
+        if (!credit) throw new Error("Expected credit");
+        if (variant === "wrong buyer") {
+          const buyer = await ctx.db.insert("customers", { orgId, firstName: "New", lastName: "Buyer" });
+          await ctx.db.patch(credit._id, { customerId: buyer });
+        } else {
+          const account = (await ctx.db.query("chartOfAccounts").collect())
+            .find(row => row.systemKey === SYSTEM_KEYS.ACCOUNTS_RECEIVABLE_CUSTOMERS);
+          if (!account) throw new Error("Expected customer receivables control");
+          await ctx.db.patch(credit._id, { accountId: account._id });
+        }
+      });
+      await refuseWithoutChanges(seeded, chequeId);
+    },
+  );
+
+  async function refuseWithoutChanges(seeded: Awaited<ReturnType<typeof seedOrg>>, chequeId: Id<"postDatedCheques">) {
+    const before = await worldSnapshot(seeded.t);
+    await expect(seeded.asAdmin.mutation(api.collections.returnClearedCheque, {
+      orgId: seeded.orgId, chequeId, idempotencyKey: crypto.randomUUID(),
+    })).rejects.toMatchObject({ data: { code: "CHEQUE_RETURN_NO_RECEIPT_LINEAGE" } });
+    expect(await worldSnapshot(seeded.t)).toEqual(before);
+  }
+
+  test.each(["original", "applied"] as const)("refuses hidden overpayment on the %s debt", async kind => {
+    const seeded = await seedOrg("overpayment");
+    const { orgId, t, asAdmin, customerId } = seeded;
+    const debt = await makeReceivable(asAdmin, orgId, customerId, 1000);
+    const { chequeId, movement } = await clearedCheque(seeded, kind, 400, kind === "original" ? debt : undefined);
+    if (kind === "applied") await asAdmin.mutation(api.collections.applyRetainedCredit, {
+      idempotencyKey: crypto.randomUUID(), orgId, receiptMovementId: movement._id, receivableId: debt, requestedAmount: 400,
+    });
+    await asAdmin.mutation(api.collections.recordPayment, {
+      idempotencyKey: crypto.randomUUID(), orgId, receivableId: debt, amount: 600, method: "CASH", paymentDate: Date.now(),
+    });
+    const survivor = await t.run(async ctx => (await ctx.db.query("paymentAllocations").collect())
+      .find(row => row.amountMinor === 60000));
+    if (!survivor) throw new Error("Expected surviving cash allocation");
+    await t.run(ctx => ctx.db.patch(survivor._id, { amountMinor: 70000 }));
+    await refuseWithoutChanges(seeded, chequeId);
+    await t.run(ctx => ctx.db.patch(survivor._id, { amountMinor: 60000 }));
+    await asAdmin.mutation(api.collections.returnClearedCheque, { orgId, chequeId, idempotencyKey: crypto.randomUUID() });
+    expect((await t.run(ctx => ctx.db.get(debt)))?.outstandingAmount).toBe(400);
+  });
+
+  test("a second live forward key cannot outlive the applied credit", async () => {
+    const seeded = await seedOrg("duplicate-forward");
+    const { t, orgId, asAdmin, customerId, userId } = seeded;
+    const { movement, chequeId } = await clearedCheque(seeded, "later", 1000);
+    const debt = await makeReceivable(asAdmin, orgId, customerId, 400);
+    await asAdmin.mutation(api.collections.applyRetainedCredit, {
+      idempotencyKey: crypto.randomUUID(), orgId, receiptMovementId: movement._id, receivableId: debt, requestedAmount: 400,
+    });
+    const [app] = await applicationsFor(t, orgId, movement._id);
+    const posted = (await events(t, orgId)).find(e => e.idempotencyKey === app.eventIdempotencyKey);
+    if (!posted) throw new Error("Expected a posted application");
+    await t.run(ctx => ctx.db.insert("pendingAccountingEvents", {
+      orgId, kind: "POST", status: "PENDING", idempotencyKey: "other-forward", actorId: userId,
+      accountingDate: posted.accountingDate, attempts: 0, createdAt: Date.now(), ...app.occurrence,
+      reason: "Legacy duplicate", occurredAt: posted.occurredAt, currency: posted.currency, payload: posted.payload,
+    }));
+    await refuseWithoutChanges(seeded, chequeId);
+    await drain(t, orgId);
+    expect((await events(t, orgId)).filter(e => e.sourceId === posted.sourceId && e.status === "POSTED")).toHaveLength(1);
+  });
+
+  const missing = ["missing payment", "duplicate payment", "missing payment with fee"] as const;
+  const inconsistent = [
+    "missing original debt", "missing later debt", "deleted original debt", "other customer debt",
+    "missing posting", "missing applied posting", "wrong bank", "missing cashflow", "duplicate cashflow", "wrong canonical amount", "wrong occurrence", "wrong payment amount", "missing position",
+  ] as const;
+  for (const variant of [...missing.slice(0, 2), ...inconsistent]) {
+    test(variant, async () => checkDamagedReceipt(variant));
+  }
+
+  async function checkDamagedReceipt(variant: typeof missing[number] | typeof inconsistent[number]) {
+    const seeded = await seedOrg(variant.replaceAll(" ", "-"));
+    const { t, asAdmin, orgId, customerId, bankAccountId } = seeded;
+    const initial = ["missing original debt", "deleted original debt", "other customer debt"].includes(variant)
+      ? await makeReceivable(asAdmin, orgId, customerId, 1000) : undefined;
+    const { chequeId, paymentId, movement } = await clearedCheque(seeded, variant, 1000, initial);
+    if (variant === "missing later debt" || variant === "missing applied posting") {
+      const later = await makeReceivable(asAdmin, orgId, customerId, 400);
+      await asAdmin.mutation(api.collections.applyRetainedCredit, {
+        idempotencyKey: crypto.randomUUID(), orgId, receiptMovementId: movement._id,
+        receivableId: later, requestedAmount: 400, appliedAt: Date.now(),
+      });
+      expect(await applicationsFor(t, orgId, movement._id)).toHaveLength(1);
+      if (variant === "missing later debt") await t.run(ctx => ctx.db.delete(later));
+      else {
+        const [app] = await applicationsFor(t, orgId, movement._id);
+        const event = (await events(t, orgId)).find(e => e.idempotencyKey === app.eventIdempotencyKey);
+        if (!event) throw new Error("Expected a posted application");
+        await t.run(ctx => ctx.db.delete(event._id));
+      }
+    }
+    if (variant === "missing position") {
+      const position = await positionFor(t, orgId, movement._id);
+      if (!position) throw new Error("Expected a retained position");
+      await t.run(ctx => ctx.db.delete(position._id));
+    }
+    await t.run(async ctx => {
+      const payment = await ctx.db.get(paymentId);
+      if (!payment?.canonicalPaymentId) throw new Error("Expected a receipt");
+      if (variant.startsWith("missing payment")) await ctx.db.delete(paymentId);
+      if (variant === "duplicate payment") {
+        const { _id, _creationTime, ...copy } = payment;
+        await ctx.db.insert("collectionPayments", copy);
+      }
+      if (variant === "missing posting" || variant === "wrong bank") {
+        const event = (await ctx.db.query("accountingEvents").collect()).find(e => e.sourceId === paymentId);
+        if (!event) throw new Error("Expected a posted receipt");
+        if (variant === "missing posting") await ctx.db.delete(event._id);
+        else await ctx.db.patch(event._id, { payload: { ...event.payload, bankAccountId: "wrong" } });
+      }
+      if (variant.endsWith("cashflow")) {
+        const row = (await ctx.db.query("transactions").collect()).find(item => item.idempotencyKey === payment.idempotencyKey);
+        if (!row) throw new Error("Expected a cashflow entry");
+        const { _id, _creationTime, ...copy } = row;
+        if (variant === "missing cashflow") await ctx.db.delete(_id);
+        else await ctx.db.insert("transactions", copy);
+      }
+      if (variant === "wrong canonical amount") await ctx.db.patch(payment.canonicalPaymentId, { amountMinor: 1 });
+      if (variant === "wrong payment amount") await ctx.db.patch(paymentId, { amount: 1 });
+      if (variant === "wrong occurrence") {
+        await ctx.db.patch(movement._id, { occurrence: { ...movement.occurrence, sourceId: "other" } });
+      }
+      if (initial && variant === "missing original debt") await ctx.db.delete(initial);
+      if (initial && variant === "deleted original debt") await ctx.db.patch(initial, { isDeleted: true });
+      if (initial && variant === "other customer debt") {
+        const other = await ctx.db.insert("customers", { orgId, firstName: "Other", lastName: "Buyer", createdAt: Date.now() });
+        await ctx.db.patch(initial, { customerId: other });
+      }
+    });
+    const before = await worldSnapshot(t);
+    const code = missing.some(value => value === variant)
+      ? "CHEQUE_RETURN_NO_PAYMENT_TO_REVERSE" : "CHEQUE_RETURN_NO_RECEIPT_LINEAGE";
+    await expect(asAdmin.mutation(api.collections.returnClearedCheque, {
+      idempotencyKey: crypto.randomUUID(), orgId, chequeId,
+      ...(variant.endsWith("with fee") ? { bankFeeMinor: 500, bankFeeBankAccountId: bankAccountId } : {}),
+    })).rejects.toMatchObject({ data: { code } });
+    expect(await worldSnapshot(t)).toEqual(before);
+  }
 });

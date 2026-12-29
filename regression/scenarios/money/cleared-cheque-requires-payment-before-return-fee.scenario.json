@@ -1,0 +1,57 @@
+{
+  "id": "cleared-cheque-requires-payment-before-return-fee",
+  "domain": "money",
+  "level": "backend",
+  "steps": [
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "collections.clearCheque",
+      "input": {
+        "amount": 1000,
+        "currency": "USD"
+      }
+    },
+    {
+      "actor": {
+        "role": "OWNER",
+        "org": "A"
+      },
+      "action": "collections.returnClearedCheque",
+      "input": {
+        "postedPayment": "MISSING",
+        "bankFeeMinor": 500
+      }
+    }
+  ],
+  "expected": [
+    {
+      "observable": "step2.refusalCode",
+      "value": "CHEQUE_RETURN_NO_PAYMENT_TO_REVERSE"
+    },
+    {
+      "observable": "step2.stateUnchanged",
+      "value": true
+    }
+  ],
+  "matrixRow": "SCRUM1287-cheque-return-evidence",
+  "impl": {
+    "file": "convex/chequeReturnLifecycle.test.ts",
+    "testName": "a cleared cheque without a debt still requires its posted payment before a fee"
+  },
+  "status": "active",
+  "source": {
+    "hunter": "scripted",
+    "runId": "scrum-1287-cheque",
+    "firstSeen": "2026-12-27"
+  },
+  "rulings": [
+    {
+      "id": "SCRUM-760#description",
+      "digest": "786d64fe9796257a35704c5dbe0ae31f8b802f238e6906c2fee2a65b348f6f69"
+    }
+  ],
+  "fingerprint": "caa13073e254f6e7d8ebdeda05737f50c85386fba50c936c2c0c461ca798efdc"
+}

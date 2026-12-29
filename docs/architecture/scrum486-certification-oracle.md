@@ -787,6 +787,16 @@ The salesperson's own sale commission is the amount on the sale row, paid by pay
 
 This row protects future policy changes. It does not repair commissions already unlocked in MANUAL organizations or historical ledger drift hidden by a zero/missing sale amount. The compound index selects live completed unpaid rows with a stored amount; ascending and descending first-row reads inspect both extrema. There is no paid-history cap. Local harness evidence covers valid refusals, corrupt-value refusals, paid/cancelled/deleted eligibility, tenant isolation and a positive unpaid row after a large paid history. Required cloud-rehearsal case `S853` in `scripts/accountingRehearsalCases.mjs` uses genuine owner API calls: the org starts MANUAL (unset) and the case opts into AUTO_MEMBER through `orgSettings.setCommissionMode`; a 12,500 JOD owned cash sale, 10,000 acquisition and 10% member rate accrue 250 JOD (250,000 minor); MANUAL selection must refuse without changing the automatic amount lock or payable journal lines. The member rate is restored through the public API. The case runs before the final closed-period scenario. Its assertion harness catches acceptance, wrong refusal, a write-before-refusal and absent accrual; this model is not platform evidence. Real-backend execution, nonfinite ordering, concurrency, rendered UI and historical inventory remain **UNAVAILABLE** until separately measured. No measured I/O reduction or pilot certification is claimed.
 
+### SCRUM1287-cheque-return-evidence · Money
+
+[Decision and limits](../adr/2026-12-27-scrum1287-cheque-evidence.md).
+Serial harness only, with the existing local return switch open. Production still refuses this command.
+
+| Case in convex/chequeReturnLifecycle.test.ts | Observable |
+| --- | --- |
+| a cleared cheque without a debt still requires its posted payment before a fee | CHEQUE_RETURN_NO_PAYMENT_TO_REVERSE and unchanged snapshots including expenses, fees and journal |
+| only the matched cashflow entry retires when two applications reopen the same debt | One void, one cashflow retirement, the other receipt preserved, full debt restored, replay unchanged |
+
 ### SCRUM-760 post-delivery door: expected-refusal cell
 
 Door-census gap 3 found post-delivery money doors that no switch covered. Per the owner ruling, deal unwind, `vehicles.correctAcquisitionCost` and cancellation of a COMPLETED sale or CLOSED deal stay enabled for the pilot. The one door blocked server-side is `collections.returnClearedCheque`, by the compile-time switch in `convex/utils/postDeliveryDoorContainment.ts` (`CLEARED_CHEQUE_RETURN_PILOT_DISABLED`), raised immediately after tenant authorization, before any write and before the idempotency wrapper. `convex/postDeliveryDoorContainment.test.ts` holds its expected-refusal cell: authorized actor, valid arguments, the specific code, a snapshot of every schema table unchanged, and an in-suite mutation attack that flips the switch and requires the call to be accepted. Rehearsal case RV1 (`scripts/accountingRehearsalCases.mjs`) is the same expected-refusal cell against a real backend. These are convex-test cells and a rehearsal definition only; the real-backend replay (item 5) is still owed.
