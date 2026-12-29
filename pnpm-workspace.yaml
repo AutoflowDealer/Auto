@@ -314,7 +314,14 @@ overrides:
   # supply-chain gate. Pinned exact.
   #
   # NOT added to auditConfig.ignoreGhsas: a patched, compatible release exists.
-  node-forge: 1.4.1
+  #
+  # SCRUM-1302: GHSA-q5xr-2c22-5qfr (HIGH, certificates can be changed without
+  # invalidating the signature; vulnerable <=1.4.5, patched >=1.4.6) and
+  # GHSA-9qhm-wq3j-j774 (HIGH, forge.http ignores subjectAltName; vulnerable
+  # >=1.4.3 <1.5.0, patched >=1.5.0). 1.4.6 would clear only the first and land
+  # inside the second, so 1.5.0 is pinned exact: published 2026-12-27, older
+  # than the 24h minimumReleaseAge gate.
+  node-forge: 1.5.0
   # SCRUM-1077: GHSA-ghv9-86vm-4v8m (CRITICAL, Windows command injection when
   # spawning batch files). Vulnerable >=7.0.0 <7.1.0, patched floor 7.1.0,
   # published 2026-11-28. Resolved 7.0.6 transitively (shadcn > execa and many

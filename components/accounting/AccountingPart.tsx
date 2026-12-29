@@ -7,7 +7,7 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { cn } from "@/lib/utils";
 import { LoadingAccountingState } from "./AccountingTabShared";
-import { accountingHref, isCashPart, isDuesPart, type AccountingPart as Part } from "./accountingParts";
+import { accountingHref, isDuesPart, type AccountingPart as Part } from "./accountingParts";
 
 function Loading() {
   const { t } = useLanguage();
@@ -23,7 +23,7 @@ const Collections = dynamic(() => import("./CollectionsTab").then((file) => file
 const Claims = dynamic(() => import("./ClaimsTab").then((file) => file.ClaimsTab), { loading: Loading });
 const Cash = dynamic(() => import("./cash/CashPage").then((file) => file.CashPage), { loading: Loading });
 const Drawer = dynamic(() => import("./drawer/DrawerPage").then((file) => file.DrawerPage), { loading: Loading });
-const Match = dynamic(() => import("./bankAccounts/MatchTab").then((file) => file.MatchTab), { loading: Loading });
+const Match = dynamic(() => import("./match/MatchPage").then((file) => file.MatchPage), { loading: Loading });
 const Journal = dynamic(() => import("./journal/JournalPage").then((file) => file.JournalPage), { loading: Loading });
 const Manual = dynamic(() => import("./manual/ManualPage").then((file) => file.ManualPage), { loading: Loading });
 const Setup = dynamic(() => import("./AccountingSetupTab").then((file) => file.AccountingSetupTab), { loading: Loading });
@@ -33,28 +33,18 @@ const Prepaid = dynamic(() => import("./prepaid/PrepaidPage").then((file) => fil
 const Partners = dynamic(() => import("./PartnerEquityTab").then((file) => file.PartnerEquityTab), { loading: Loading });
 
 /** The redesigned pages are not here: each has a frame, a way back and a title of its own. */
-const SCREENS: Record<Exclude<Part, "dues" | "cheques" | "cash" | "drawer" | "journal" | "manual" | "prepaid">, () => ReactNode> = {
+const SCREENS: Record<Exclude<Part, "dues" | "cheques" | "cash" | "drawer" | "match" | "journal" | "manual" | "prepaid">, () => ReactNode> = {
   payments: () => <Collections tab="payments" />,
   "payment-links": () => <Collections tab="paymentLinks" />,
   "collection-reports": () => <Collections tab="reports" />,
   "collection-requests": () => <Collections tab="approvals" />,
   "finance-dues": () => <Claims />,
-  match: () => <Match />,
   close: () => <Setup view="close" />,
   setup: () => <Setup view="settings" />,
   statements: () => <Reports />,
   assets: () => <FixedAssets />,
   partners: () => <Partners />,
 };
-/** As wide as they were: a few cards spread over a wide screen are hard to read across. */
-const NARROW: ReadonlySet<Part> = new Set(["match", "setup"]);
-
-/** The page that a person came from, and what the way back to it is called. */
-function backFrom(part: Part) {
-  if (isDuesPart(part)) return { to: "dues", words: "BooksBackDues" } as const;
-  if (isCashPart(part)) return { to: "cash", words: "BooksBackCash" } as const;
-  return { to: undefined, words: "BooksBack" } as const;
-}
 
 /** One accounting page at its own address: a way back, its name, and its screen. */
 export function AccountingPart({ part }: Readonly<{ part: Part }>) {
@@ -65,20 +55,22 @@ export function AccountingPart({ part }: Readonly<{ part: Part }>) {
   if (part === "cheques") return <Cheques />;
   if (part === "cash") return <Cash />;
   if (part === "drawer") return <Drawer />;
+  if (part === "match") return <Match />;
   if (part === "journal") return <Journal />;
   if (part === "manual") return <Manual />;
   if (part === "prepaid") return <Prepaid />;
-  const back = backFrom(part);
+  const fromDues = isDuesPart(part);
   return (
-    <div key={part} className={cn("mx-auto w-full max-w-[1600px]", NARROW.has(part) && "max-w-5xl")}>
+    // Setup is as wide as it was: a few cards spread over a wide screen are hard to read across.
+    <div key={part} className={cn("mx-auto w-full max-w-[1600px]", part === "setup" && "max-w-5xl")}>
       <div className="warm-shell">
         <Link
           prefetch={false}
-          href={accountingHref(activeOrgId, back.to)}
+          href={accountingHref(activeOrgId, fromDues ? "dues" : undefined)}
           className="inline-flex min-h-11 items-center gap-2 rounded-lg text-[0.9375rem] font-semibold text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ArrowLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
-          {t(back.words)}
+          {t(fromDues ? "BooksBackDues" : "BooksBack")}
         </Link>
         <h1 className="text-[1.375rem] font-extrabold leading-snug md:text-[1.625rem]">{t(`Books_${part}`)}</h1>
         <p className="mb-4 text-[0.9375rem] text-muted-foreground">{t(`Books_${part}_hint`)}</p>

@@ -182,11 +182,8 @@ const accountingCashMessages = defineBilingualMessages({
   ],
   CashPageAddDo: ["Add it", "ضيف الحساب"],
 
-  // The page of matching, reached from the bank's line
-  Books_match: ["Match the bank statement", "مطابقة كشف البنك"],
-  Books_match_hint: ["Every line at the bank should have a movement here", "كل سطر عند البنك لازم يكون إله حركة عنا"],
+  // The page of matching leads back here
   BooksBackCash: ["Back to cash and banks", "ارجع للصندوق والبنوك"],
-  CashPageNoTarget: ["No account is chosen for matching statements yet.", "ما في حساب مختار لمطابقة الكشف لسا."],
   CashPageChooseTarget: ["Choose one in cash and banks", "اختار حساب من صفحة الصندوق والبنوك"],
 });
 export const accountingCashEn = accountingCashMessages.en;
