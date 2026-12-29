@@ -24,7 +24,8 @@ export function evidenceFor(reports: EvidenceReport[], signal: Signal): Context 
     optimization: enumValue(ad?.settings.set_optimization_goal),
     ...(report.since === signal.since ? {
       impressions: ad?.metrics.impressions, linkClicks: ad?.metrics.inline_link_clicks,
-      conversations: campaign?.conversations ?? undefined,
+      ...(signal.phone ? { minuteCalls: signal.count, placed: ad?.events.click_to_call_native_call_placed,
+        connected20s: ad?.events.click_to_call_native_20s_call_connect } : { conversations: campaign?.conversations ?? undefined }),
     } : {}),
     ...(campaign?.attribution?.since === signal.since ? {
       qualified: campaign.attribution.qualified, leads: campaign.attribution.leads,

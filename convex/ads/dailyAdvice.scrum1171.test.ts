@@ -87,7 +87,7 @@ test("rejects invalid output, retains only grounded bilingual sentences and neve
   expect(writingRequest(picks).user).not.toMatch(/campaignId|4235|2026-/);
 });
 
-test("local 08:00 gate, daily claim, one retry, fenced completion and read-time withdrawal", async () => {
+test.each([true, false])("local 08:00 gate, daily claim, retry, fenced completion and withdrawal, phone=%s", async phone => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const morning = Date.UTC(2026, 11, 26, 5);
   vi.setSystemTime(morning - 1000);
@@ -106,8 +106,23 @@ test("local 08:00 gate, daily claim, one retry, fenced completion and read-time 
   await owner.action(api.ads.metaOwnershipCheck.checkAdOwnership, { orgId });
   const [account] = await t.run(ctx => ctx.db.query("metaAdAccounts").collect());
   expect(await t.action(internal.ads.metaSpend.syncAccount, { orgId, accountId: account._id })).toBe(true);
+  if (phone) {
+    await t.run(ctx => ctx.db.patch(account._id, { details: bloom.map((row, i) => ({
+      adId: "90" + row.id, metaCampaignId: row.id, spendMinor: row.spendMinor,
+      settings: { set_optimization_goal: "QUALITY_CALL" }, metrics: {}, platforms: [],
+      events: { click_to_call_native_60s_call_connect: [39, 32, 22, 52, 33][i] },
+    })) }));
+  }
   const claim = () => t.mutation(internal.ads.dailyAdvice.claim, { orgId });
-  const read = async () => (await owner.query(api.ads.metaSpend.dashboardSpend, { orgId }))[0].advice;
+  const read = async () => {
+    const row = (await owner.query(api.ads.metaSpend.dashboardSpend, { orgId }))[0];
+    if (row.advice === null) {
+      expect(row).not.toHaveProperty("callAdvice");
+      return null;
+    }
+    if (phone) expect(row.advice).toEqual([]);
+    return phone ? row.callAdvice : row.advice;
+  };
   await expect(otherOwner.query(api.ads.metaSpend.dashboardSpend, { orgId })).rejects.toThrow();
   expect(await read()).toBeNull();
   const switchId = await t.run(async ctx => {
@@ -126,16 +141,24 @@ test("local 08:00 gate, daily claim, one retry, fenced completion and read-time 
   expect(await manual("2026-12-26")).toBeNull();
   vi.setSystemTime(morning);
   expect(first?.items).toHaveLength(2);
-  expect(first?.evidence.map(row => row.conversations)).toEqual([2, 15]);
+  if (phone) {
+    expect(first?.evidence.map(row => row.minuteCalls)).toEqual([22, 33]);
+    expect(first?.evidence[0].conversations).toBeUndefined();
+  } else expect(first?.evidence.map(row => row.conversations)).toEqual([2, 15]);
   expect(await claim()).toBeNull();
   expect(await read()).toHaveLength(2);
   vi.setSystemTime(morning + 3600_000);
   const next = await claim();
-  const finish = (startedAt: number) => t.mutation(internal.ads.dailyAdvice.finish, { orgId, startedAt, text: modelText() });
+  const finish = (startedAt: number) => t.mutation(internal.ads.dailyAdvice.finish, { orgId, startedAt, text: modelText(first?.items) });
   expect(await finish(first?.startedAt ?? 0)).toBe(false);
   expect(await finish(next?.startedAt ?? 0)).toBe(true);
   expect(await manual("2026-12-26")).toBeNull();
   expect((await read())?.[0].copy?.ar).toContain("تكلفة");
+  if (phone) {
+    expect((await read())?.[0].copy?.ar).toContain("دقيقة");
+    await t.run(ctx => ctx.db.patch(account._id, { details: undefined }));
+    expect(await read()).toEqual([]);
+  }
   expect(await claim()).toBeNull();
   await t.run(ctx => ctx.db.patch(switchId, { draftsEnabled: false }));
   expect(await read()).toBeNull();
@@ -150,4 +173,22 @@ test("local 08:00 gate, daily claim, one retry, fenced completion and read-time 
   const expired = connections.find(row => row.orgId === orgId);
   expect(expired).toBeDefined();
   expect(expired?.dailyAdvice).toBeUndefined();
+});
+
+test("compares only eligible call campaigns and ignores overlapping action aliases", () => {
+  const rows = bloom.map((row, i) => {
+    const spendMinor = [5558, 8351, 8321, 8349, 2748][i];
+    return { ...row, spendMinor, ads: [{ spendMinor, settings: { set_destination_type: "PHONE_CALL" },
+      events: { click_to_call_native_60s_call_connect: [52, 32, 22, 39, 33][i], call_confirm_grouped: 99 } }] };
+  });
+  const select = () => dailyPicks(campaignSignals(rows, new Map(), window));
+  expect(select()).toMatchObject([
+    { kind: "expensive", phone: true, count: 22, value: 378, average: 187 },
+    { kind: "efficient", phone: true, count: 33, value: 83, average: 187 },
+  ]);
+  expect(explain(select(), modelText())).toBeNull();
+  rows[0].ads[0].events.click_to_call_native_60s_call_connect = -1;
+  expect(select()).toEqual([]);
+  rows[0].ads[0].settings.set_destination_type = "MESSENGER";
+  expect(select().every(item => item.phone)).toBe(true);
 });

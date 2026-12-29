@@ -8,6 +8,7 @@ type Campaign = {
   id: Id<"adCampaigns">;
   spendMinor: number;
   conversations: number | null;
+  ads?: { settings: Record<string, string>; events: Record<string, number>; spendMinor: number }[];
   attribution: { since: string; leads: number; qualified: number } | null;
 };
 type Window = { since: string; until: string };
@@ -47,6 +48,28 @@ function compare(rows: Sample[], metric: Metric, period: Window): Signal[] {
   return results;
 }
 
+// Call campaigns are compared only against other confirmed call campaigns. Never combine
+// duration buckets, Meta aliases, different windows or historical messaging starts.
+function phoneComparison(paid: Campaign[], period: Window): Signal[] | null {
+  const isPhone = (ad: NonNullable<Campaign["ads"]>[number]) =>
+    ad.settings.set_optimization_goal === "QUALITY_CALL" || ad.settings.set_destination_type === "PHONE_CALL";
+  if (!paid.some(c => c.ads?.some(isPhone))) return null;
+  const samples: Sample[] = [];
+  for (const { id, ads, spendMinor } of paid) {
+    if (!ads?.length || !ads.every(isPhone)) continue;
+    if (ads.reduce((sum, ad) => sum + ad.spendMinor, 0) !== spendMinor) return [];
+    let count = 0;
+    for (const ad of ads) {
+      const calls = ad.events.click_to_call_native_60s_call_connect;
+      if (!Number.isSafeInteger(calls) || calls < 0) return [];
+      count += calls;
+    }
+    samples.push({ campaignId: id, numerator: spendMinor, count });
+  }
+  return compare(samples, "conversation", period).filter(item => item.count >= 10)
+    .map(item => ({ ...item, phone: true as const }));
+}
+
 export function campaignSignals(campaigns: Campaign[], tracked: Map<Id<"adCampaigns">, number>, window: Window) {
   const paid = campaigns.filter(c => c.spendMinor > 0);
   const starts: Sample[] = [];
@@ -65,7 +88,7 @@ export function campaignSignals(campaigns: Campaign[], tracked: Map<Id<"adCampai
   return [
     ...compare(costs, "qualifiedCost", period),
     ...compare(rates, "qualification", period),
-    ...(starts.length === paid.length ? compare(starts, "conversation", window) : []),
+    ...(phoneComparison(paid, window) ?? (starts.length === paid.length ? compare(starts, "conversation", window) : [])),
   ];
 }
 

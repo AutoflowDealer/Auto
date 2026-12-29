@@ -33,13 +33,32 @@ export function reportingWindow(timeZone: string, now: number): SpendWindow {
   return { since: dayKey(-28), until: dayKey(-1) };
 }
 
-export function decimalToMinor(value: unknown, currency: string): number | null {
-  const scale = supportedCurrencyScale(currency);
+function decimalToMinor(value: unknown, currency: string): number | null {
+  return scaledDecimal(value, supportedCurrencyScale(currency));
+}
+
+function scaledDecimal(value: unknown, scale: number | null) {
   if (scale === null || typeof value !== "string" || !/^\d{1,16}(?:\.\d{1,6})?$/.test(value)) return null;
   const [whole, fraction = ""] = value.split(".");
   if (/[1-9]/.test(fraction.slice(scale))) return null;
   const minor = Number(whole + fraction.slice(0, scale).padEnd(scale, "0"));
   return Number.isSafeInteger(minor) ? minor : null;
+}
+
+// Meta publisher splits may include millionths of a currency unit. Reconcile them exactly
+// before assigning display pennies to the largest remainders. No account or ledger amount changes.
+export function platformAmounts(micros: number[], currency: string, totalMinor: number) {
+  const scale = supportedCurrencyScale(currency);
+  if (scale === null || !micros.length || micros.length > 10) return null;
+  const divisor = 10 ** (6 - scale);
+  const total = micros.reduce((a, b) => a + b, 0);
+  if (!Number.isSafeInteger(total) || total !== totalMinor * divisor) return null;
+  const amounts = micros.map(value => Math.floor(value / divisor));
+  const extra = totalMinor - amounts.reduce((a, b) => a + b, 0);
+  const order = micros.map((value, index) => ({ index, fraction: value % divisor }));
+  order.sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+  for (const { index } of order.slice(0, extra)) amounts[index]++;
+  return amounts;
 }
 
 // Meta reports a sparse list of action types. Replies and welcome messages are not starts.
@@ -176,4 +195,30 @@ export function adSettings(raw: unknown, accountId: string, detail: AdDetail) {
     const locations = geo[key];
     if (Array.isArray(locations)) pickSettings(out, { [key]: locations.map(x => objectRow(x).name) }, [key]);
   }
+}
+
+export function periodRow(raw: unknown, scope: { accountId: string; currency: string; window: SpendWindow }, ads: AdDetail[], platform: boolean) {
+  const row = objectRow(raw);
+  const detail = ads.find(a => a.adId === row.ad_id && a.metaCampaignId === row.campaign_id);
+  const amount = platform ? scaledDecimal(row.spend, 6) : decimalToMinor(row.spend, scope.currency);
+  if (!detail || amount === null || row.account_id !== scope.accountId || row.account_currency !== scope.currency ||
+    row.date_start !== scope.window.since || row.date_stop !== scope.window.until) return null;
+  return { detail, row, amount };
+}
+
+export function platformTotals(rows: NonNullable<ReturnType<typeof periodRow>>[], detail: AdDetail, currency: string) {
+  const parts = rows.filter(r => r.detail === detail);
+  const amounts = platformAmounts(parts.map(part => part.amount), currency, detail.spendMinor);
+  if (!amounts) return;
+  const seen = new Set<string>();
+  const platforms: AdDetail["platforms"] = [];
+  for (const [index, { row }] of parts.entries()) {
+    const name = row.publisher_platform;
+    if (typeof name !== "string" || !/^[a-z_]{1,32}$/.test(name) || seen.has(name)) return;
+    seen.add(name);
+    const count = (n: unknown) => typeof n === "string" && /^\d{1,15}$/.test(n) ? Number(n) : undefined;
+    platforms.push({ name, spendMinor: amounts[index], impressions: count(row.impressions), clicks: count(row.clicks),
+      starts: conversationStarts(row.actions) });
+  }
+  detail.platforms = platforms;
 }

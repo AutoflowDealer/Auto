@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { conversationStarts, sumConversations } from "./metaSpendData";
+import { platformAmounts, conversationStarts, sumConversations } from "./metaSpendData";
 import { api, internal } from "../_generated/api";
 import { adsModules } from "../../test-utils/metaAdsFixtures";
 import { seedVehicle } from "../../test-utils/seedFinanceFixtures";
@@ -29,6 +29,13 @@ function spendRow(adId: string, spend: string, date = "2026-12-24", starts = "0"
     campaign_name: "Bloom Campaign", date_start: date, date_stop: date, spend,
   };
 }
+
+test("reconciles publisher splits to the exact minor total before rounding", () => {
+  expect(platformAmounts([72773763, 10436237], "USD", 8321)).toEqual([7277, 1044]);
+  expect(platformAmounts([72773763, 10436236], "USD", 8321)).toBeNull();
+  expect(platformAmounts([1234500, 1234500], "JOD", 2469)).toEqual([1235, 1234]);
+  expect(platformAmounts([Number.MAX_SAFE_INTEGER, 1], "USD", 1)).toBeNull();
+});
 
 test("distinguishes missing or malformed starts from a measured zero", () => {
   const action = { action_type: "onsite_conversion.messaging_conversation_started_7d", value: "2" };
@@ -193,6 +200,13 @@ test("full-period metrics and ad settings are verified separately and never repl
     if (!url.pathname.endsWith("/insights")) return;
     if (url.searchParams.has("time_increment")) return { body: { data: rows } };
     if (throttle && url.searchParams.has("breakdowns")) return { status: 429, body: { error: { code: 4 } } };
+    if (!wrong && url.searchParams.has("breakdowns")) {
+      const split = { ...rows[0], date_start: "2026-11-27", date_stop: "2026-12-24" };
+      return { body: { data: [
+        { ...split, spend: "2.773763", publisher_platform: "facebook", impressions: "100", clicks: "20" },
+        { ...split, spend: "1.226237", publisher_platform: "instagram" },
+      ] } };
+    }
     return { body: { data: [{ ...rows[0], ad_id: wrong ? "9101" : "9001", date_start: "2026-11-27",
       date_stop: "2026-12-24", spend: "4.00", impressions: "100", reach: "65", frequency: "1.538462",
       clicks: "20", publisher_platform: "facebook", video_play_actions: [{ value: "18" }] }] } };
@@ -207,7 +221,8 @@ test("full-period metrics and ad settings are verified separately and never repl
     metrics: { reach: 65, impressions: 100, clicks: 20, frequency: 1.538462, video_play_actions: 18 },
     events: { "onsite_conversion.messaging_conversation_started_7d": 2 },
     settings: { set_daily_budget: "500", cities: "Amman", age_min: "25", effective_status: "ACTIVE" },
-    platforms: [{ name: "facebook", spendMinor: 400, impressions: 100, clicks: 20, starts: 2 }] }] });
+    platforms: [{ name: "facebook", spendMinor: 277, impressions: 100, clicks: 20, starts: 2 },
+      { name: "instagram", spendMinor: 123 }] }] });
   expect(JSON.stringify(campaign)).not.toContain("SECRET");
   expect(calls.some(c => c.url.href.includes("9101"))).toBe(false);
   foreign.campaign_id = "71";
