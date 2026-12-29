@@ -22,7 +22,7 @@ import { APPROVE, CONTEXT, DRAFT, openingOf, plan, PLANS, REFUSE, report, REPORT
 const LOST = new Error("[CONVEX M(openingManagementSettlement:draftFromObservation)] [Request ID: 1] Server Error");
 const NOVEMBER = Date.UTC(2026, 10, 1);
 const ROW = "Profit that could be shared";
-const WHEN = "After approval each part counts in its own month. A part whose month has passed or is closed counts in a later month that is open in the books.";
+const WHEN = "After approval each part counts in its own month. A part whose month has passed or is closed counts in the next month that the books can still take.";
 const dialog = () => screen.getByRole("dialog");
 const waiting = () => document.getElementById("settlement-status")?.closest("section") ?? null;
 const without = (permission: string) => ACCOUNTANT.filter((one) => one !== permission);
@@ -165,6 +165,27 @@ describe("recording one", () => {
     expect(again).toEqual(first);
   });
 
+  test("after a lost answer that was recorded and then refused, the same settlement goes as a new one", async () => {
+    const { changed } = await openPart("partners");
+    await fill();
+    server.command.mockRejectedValueOnce(LOST);
+    send();
+    await within(dialog()).findByRole("alert");
+    // While it only waits, sending again is still a repeat.
+    changed(() => { server.answers[PLANS] = [plan({}, 7_000_003)]; });
+    server.command.mockRejectedValueOnce(LOST);
+    send();
+    await waitFor(() => expect(sentTo(DRAFT)).toHaveLength(2));
+    await within(dialog()).findByRole("alert");
+    changed(() => { server.answers[PLANS] = [plan({ status: "REJECTED" }, 7_000_003)]; });
+    send();
+    await windowGone();
+    const [first, repeat, next] = sentTo(DRAFT);
+    expect(repeat).toEqual(first);
+    expect(next).toEqual({ ...first, idempotencyKey: expect.any(String) });
+    expect(next!.idempotencyKey).not.toBe(first!.idempotencyKey);
+  });
+
   test("an opening that was replaced under the window sends nothing, and the next window starts empty", async () => {
     const { changed } = await openPart("partners");
     await fill();
@@ -179,12 +200,14 @@ describe("recording one", () => {
   });
 
   test.each([
-    ["is being read", undefined],
-    ["cannot be read", new Error("offline")],
-  ])("sends nothing while the opening %s", async (_, answer) => {
+    ["the opening is being read", CONTEXT, undefined],
+    ["the opening cannot be read", CONTEXT, new Error("offline")],
+    ["the old settlements are being read", PLANS, undefined],
+    ["the old settlements cannot be read", PLANS, new Error("offline")],
+  ])("sends nothing while %s", async (_, name, answer) => {
     const { changed } = await openPart("partners");
     await fill();
-    changed(() => { server.answers[CONTEXT] = answer; });
+    changed(() => { server.answers[name] = answer; });
     send();
     await within(dialog()).findByText(/We could not check the settlement now/);
     expect(sentTo(DRAFT)).toEqual([]);

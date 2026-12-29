@@ -350,9 +350,34 @@ test("a second movement after one that was recorded has a key and a form of its 
 test("the window goes when the permission is withdrawn", async () => {
   const { changed } = await openPart("partners");
   await toReview();
+  const before = server.permissions;
   changed(() => { server.permissions = LOOKS_ONLY; });
   await windowGone();
   expect(sentTo(RECORD)).toEqual([]);
+  changed(() => { server.permissions = before; });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a lost answer keeps the key and what was typed when the permission is withdrawn and given back", async () => {
+  const { changed } = await openPart("partners");
+  await toReview();
+  server.command.mockRejectedValueOnce(LOST);
+  record();
+  await within(dialog()).findByText(/No answer came/);
+  press(dialog(), "Go back");
+  await windowGone();
+  const before = server.permissions;
+  changed(() => { server.permissions = LOOKS_ONLY; });
+  changed(() => { server.permissions = before; });
+  await start();
+  expect.soft(typedAmount()).toBe("316.854");
+  type(dialog(), /How much/, "316.854");
+  choose("Cash");
+  review();
+  await pressNext("Record it");
+  await windowGone();
+  const [first, again] = sentTo(RECORD);
+  expect(again).toEqual(first);
 });
 
 test("a currency whose decimals are not known offers no money window", async () => {

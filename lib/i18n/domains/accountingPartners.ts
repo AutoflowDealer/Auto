@@ -162,8 +162,8 @@ const accountingPartnersMessages = defineBilingualMessages({
   PartnersOldThrough: ["From {start} to {end}.", "من {start} لـ {end}."],
   PartnersOldPart: ["Part {number}: {month}", "جزء {number}: {month}"],
   PartnersOldWhen: [
-    "After approval each part counts in its own month. A part whose month has passed or is closed counts in a later month that is open in the books.",
-    "بعد الموافقة كل جزء بينحسب بشهره. وإذا شهره فات أو مسكّر، بينحسب بشهر بعده مفتوح بالدفاتر.",
+    "After approval each part counts in its own month. A part whose month has passed or is closed counts in the next month that the books can still take.",
+    "بعد الموافقة كل جزء بينحسب بشهره. وإذا شهره فات أو مسكّر، بينحسب بأول شهر بعده لسا بتقبله الدفاتر.",
   ],
   PartnersOldTaken: ["Taken off in {month}", "انخصم بشهر {month}"],
   PartnersOldLater: ["To be taken off in {month}", "بينخصم بشهر {month}"],

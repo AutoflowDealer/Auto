@@ -31,7 +31,7 @@ function monthAfter(day: number, later: number): number {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + later, 1);
 }
 
-function Settle({ orgId, said, reads: { context }, opening, draft, onDraft, command, onClose }: Shared & Readonly<{
+function Settle({ orgId, said, reads: { context, plans }, opening, draft, onDraft, command, onClose }: Shared & Readonly<{
   opening: Opening;
   draft: Draft;
   onDraft: (draft: Draft) => void;
@@ -62,10 +62,12 @@ function Settle({ orgId, said, reads: { context }, opening, draft, onDraft, comm
     setTried(true);
     hold(null);
     if (!minor || !takesMonth ||!proven || usedUp !== "YES") return false;
-    if (context.state !== "ready") return hold("PartnersOldCannotCheck");
+    if (context.state !== "ready" || plans.state !== "ready") return hold("PartnersOldCannotCheck");
     const now = context.data.postedOpening;
     if (now?.observationVersion !== observationVersion || now.currency !== currency) return hold("PartnersOldMoved");
-    const intent = JSON.stringify([orgId, observationVersion, minor, firstEffectiveMonth, supportingReference, currency]);
+    // With the old key the server repeats its first answer, also when that settlement was refused since. So a refusal starts a new command.
+    const refused = plans.data.filter(({ status }) => status === "REJECTED").map(({ _id }) => _id);
+    const intent = JSON.stringify([orgId, observationVersion, minor, firstEffectiveMonth, supportingReference, currency, refused]);
     const idempotencyKey = command.for(intent);
     const outcome = await send(
       () => prepare({

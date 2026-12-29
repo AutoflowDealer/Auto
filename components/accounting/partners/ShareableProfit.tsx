@@ -91,8 +91,8 @@ const Waiting = ({ words }: Readonly<{ words: string }>) => (
 /** Mounted only for someone who may see costs, while the row is open. */
 function Report({ orgId, plan, said }: Readonly<{ orgId: Id<"organizations">; plan: Plan; said: Said }>) {
   const { t } = said;
-  // The time the row was opened, kept while it is open. The time the page asks about can be from before the approval, and
-  // so can a clock that is behind the server's.
+  // The time this report was first shown, kept while it is shown. The time the page asks about can be from before the
+  // approval, and so can a clock that is behind the server's.
   const [throughDate] = useState(() => Math.max(Date.now(), plan.approvedAt ?? 0));
   const report = useQuery(api.openingManagementSettlement.report, { orgId, planId: plan._id, throughDate });
   if (report === undefined) return <Waiting words={t("PartnersOldReading")} />;

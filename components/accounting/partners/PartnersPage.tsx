@@ -1,4 +1,5 @@
 "use client";
+import { useState } from "react";
 import { ClosedRow, ClosedRows } from "@/components/page-kit/ClosedRow";
 import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
 import { mainButton, outlineButton } from "@/components/page-kit/styles";
@@ -46,6 +47,10 @@ function Partners({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { pages, reader } = usePartnerPages(orgId);
   const { reads: settlement, retry } = useSettlementReads(orgId);
   const { opened, open, close } = useOpenWindow<PartnersWindow>();
+  // A window that was open when the right to record was withdrawn stays closed, also once the right is given back.
+  const [withdrawn, setWithdrawn] = useState<PartnersWindow | null>(null);
+  if (!manages && opened !== withdrawn) setWithdrawn(opened);
+  const allowed = manages && opened !== withdrawn ? opened : null;
   const starts = manages && pages.state === "ready" && pages.rows.length === 0 && !pages.more;
   // A settlement that waits comes first, and only one button on the page is filled.
   const decides = settlement.plans.state === "ready" && activePlan(settlement.plans.data)?.status === "PENDING_APPROVAL";
@@ -79,7 +84,8 @@ function Partners({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
         </ClosedRows>
         {!manages && <p className="text-[0.9375rem] text-muted-foreground">{t("BooksLookOnly")}</p>}
       </div>
-      {manages && <PartnerWindows orgId={orgId} said={said} pages={pages} settlement={settlement} opened={opened} onClose={close} />}
+      {/* Always here: it keeps the keys of commands whose answer was lost, also while the right to record is withdrawn. */}
+      <PartnerWindows orgId={orgId} said={said} pages={pages} settlement={settlement} opened={allowed} onClose={close} />
     </PageFrame>
   );
 }

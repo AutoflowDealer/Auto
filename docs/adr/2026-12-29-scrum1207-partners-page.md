@@ -18,8 +18,10 @@ A movement was recorded from one form with a method chosen beforehand, and nothi
    settlement: it goes without spaces at its ends, as the server keeps it.
 5. A command whose answer was lost is sent again with the same key while what it asks for is the same and the page stays
    open. For a movement that is its partner, direction, amount, method and bank. Notes are left out, because the server
-   leaves them out as well. For an old settlement it is its opening, amount, first month and trimmed reference. The keys
-   and what was typed are kept above all the windows, so opening another window loses neither.
+   leaves them out as well. For an old settlement it is its opening, amount, first month and trimmed reference, and
+   which old settlements were refused: once the lost one was refused, the next is a new command. The keys and what was
+   typed are kept above all the windows for as long as the page stays open. Opening another window loses neither, and
+   neither does a right that is withdrawn and given back.
 6. Before partner money or a new partner is recorded, a second step says what is recorded and that there is no undo. For
    money it also says the amount, the place and the new share by the latest figure the page has.
 7. When the button is pressed, the share in the review is compared with the newest list of partners that the page has
@@ -27,10 +29,11 @@ A movement was recorded from one form with a method chosen beforehand, and nothi
    says so. A movement by another person that has not reached the page yet is not noticed. The server takes no expected
    share, so the new share in the review is not a promise.
 8. The settlement from before the opening is shown as a view of management only. Its preparer is not offered its approval.
-   Until the page knows who is looking, it offers no approval and does not say that somebody else is awaited.
+   Until the page knows who is looking, it offers no approval, and does not tell a person who may decide that somebody else
+   is awaited. A person without the right to decide is told so at once, because it is true for them.
 9. The seven parts and their months are shown to everyone who sees the settlement that waits. The page does not promise
-   that each is taken off in its own month: on approval the server moves a part whose month has passed or is closed to a
-   later open one.
+   that each is taken off in its own month: on approval the server moves a part whose month has passed or is closed to the
+   next month that the books can still take, which is one whose period is open or still to come.
 
 ## Who sees what
 
@@ -49,11 +52,13 @@ The server decides every action again.
   safe integer.
 - **Movements are read when a row is opened.** `listTransactions` reads every movement of a partner, so reading it for each
   closed row would cost a full history each time the page opens. The closed row has no "last movement" for that reason.
-  The partner rows are one group, so opening one closes the other, and at most one history is read at a time.
+  The partner rows are one group, so in a browser that supports grouped details opening one closes the other, and
+  one history is read at a time. Another browser keeps every opened row open.
 - **"Before these movements"** is the verified share less the movements, and is shown only when all were read in one
   currency. As on the server, only money taken out lowers a share: profit shared out in the past raised it.
-- **The report of profit** is asked for up to the time its row is opened, and never up to a time before the approval. That
-  time stays while the row is open. The day shown is the one in the server's answer.
+- **The report of profit** is asked for up to the time the report is shown, and never up to a time before the approval. That
+  time stays while the report is shown. In a row that was opened before the approval, the report is shown on approval.
+  The day shown is the one in the server's answer.
 - **The first month** of an old settlement is any month from the opening's own, which is what the server takes.
 - **Nothing is chosen for anyone**: not the method, not the bank, not whether a new partner puts money in.
 - **After an answer that was lost**, the same command may be sent again although the share changed, since the change can be
