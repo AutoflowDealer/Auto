@@ -12,7 +12,6 @@ import { useCommandIdentity } from "@/hooks/useCommandIdentity";
 import { getCodedErrorMessage, getErrorMessage, isConvexError } from "@/lib/errors";
 import { interpolate } from "@/lib/i18n/interpolate";
 import { canRefuse, keyOf, type Decision, type OrgId, type Request } from "./approvalItems";
-
 /** What someone has typed or chosen for one answer. It outlives the dialog, so closing it loses nothing. */
 export type Draft = Readonly<{
   note: string;
@@ -27,6 +26,7 @@ export type Answer = Readonly<{
   method?: PaymentMethod;
   bankAccountId?: Id<"bankAccounts">;
   ownership?: OwnershipDecision;
+  reviewedIntake?: true;
 }>;
 /** `gone`: the request no longer waits, so it left the list and nothing more can be answered. */
 export type Outcome = { saved: true } | { saved: false; why: string; gone: boolean };
@@ -129,10 +129,10 @@ export function useDecisions(orgId: OrgId, t: (key: string) => string) {
       }
       case "VEHICLE_EDIT": {
         const requestId = item.id as Id<"vehicleEdits">;
-        const { ownership } = answer;
+        const { ownership, reviewedIntake } = answer;
         // Two calls, not a spread: the contract check reads each call's arguments.
-        if (ownership) await resolveEdit({ orgId, requestId, status, ownership });
-        else await resolveEdit({ orgId, requestId, status });
+        if (ownership) await resolveEdit({ orgId, requestId, status, ownership, reviewedIntake });
+        else await resolveEdit({ orgId, requestId, status, reviewedIntake });
         return true;
       }
       case "VEHICLE_STATUS":

@@ -15,7 +15,7 @@
       "rationale": "Sends the id of the request on the page, inside the PROFIT branch only. The approvals feed (convex/approvalFeed.ts) fills id with the _id of the profitApprovalRequests row of that kind and returns it as a string; the backend declares v.id(\"profitApprovalRequests\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/approvals.ts\",\"5339ec2c5e174cde196cac1ad3be695ee29a9533\"]]"
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"2373406f33d210e3e5669bbf9e951cbc5550b22a\"],[\"convex/approvals.ts\",\"5339ec2c5e174cde196cac1ad3be695ee29a9533\"]]"
     },
     {
       "surface": "web",
@@ -30,7 +30,7 @@
       "rationale": "Sends the id of the request on the page, inside the DEPOSIT branch only. The approvals feed (convex/approvalFeed.ts) fills id with the _id of the depositRequests row of that kind and returns it as a string; the backend declares v.id(\"depositRequests\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/depositRequests.ts\",\"9e4748baea1b5d83a25e779695a18fd57f1809aa\"]]"
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"2373406f33d210e3e5669bbf9e951cbc5550b22a\"],[\"convex/depositRequests.ts\",\"9e4748baea1b5d83a25e779695a18fd57f1809aa\"]]"
     },
     {
       "surface": "web",
@@ -45,7 +45,7 @@
       "rationale": "New entry for confirming a deposit request from the approvals inbox (useDecisions.ts:105): per-intent command key, always a string.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends command.for(intent) string built from requestId, amount, method, bank; source hooks/useCommandIdentity.ts:75; v.string(); command is useCommandIdentity (useApprovalInbox.ts:53).; evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/depositRequests.ts\",\"9e4748baea1b5d83a25e779695a18fd57f1809aa\"]] | SCRUM-1207 review 2026-12-23 (Claude Code implementer session, source review against the branch diff; not an owner attestation, not an independent review seat): the only change in convex/depositRequests.ts is that request passes the request id to its own notification; confirm, the call here, is unchanged, and the client file is byte-identical. Cause, fingerprint, multiplicity and expiry are unchanged.; SCRUM-1207 review 2026-12-24 (implementer source review): the call moved from components/approvals/useApprovalInbox.ts, deleted in this change, to components/approvals/useDecisions.ts:105; idempotencyKey is command.for(intent) of useCommandIdentity, built from the request, amount, method and bank account.; evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/depositRequests.ts\",\"9e4748baea1b5d83a25e779695a18fd57f1809aa\"]]"
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends command.for(intent) string built from requestId, amount, method, bank; source hooks/useCommandIdentity.ts:75; v.string(); command is useCommandIdentity (useApprovalInbox.ts:53).; evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/depositRequests.ts\",\"9e4748baea1b5d83a25e779695a18fd57f1809aa\"]] | SCRUM-1207 review 2026-12-23 (Claude Code implementer session, source review against the branch diff; not an owner attestation, not an independent review seat): the only change in convex/depositRequests.ts is that request passes the request id to its own notification; confirm, the call here, is unchanged, and the client file is byte-identical. Cause, fingerprint, multiplicity and expiry are unchanged.; SCRUM-1207 review 2026-12-24 (implementer source review): the call moved from components/approvals/useApprovalInbox.ts, deleted in this change, to components/approvals/useDecisions.ts:105; idempotencyKey is command.for(intent) of useCommandIdentity, built from the request, amount, method and bank account.; SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"2373406f33d210e3e5669bbf9e951cbc5550b22a\"],[\"convex/depositRequests.ts\",\"9e4748baea1b5d83a25e779695a18fd57f1809aa\"]]"
     },
     {
       "surface": "web",
@@ -60,7 +60,7 @@
       "rationale": "Sends the id of the request on the page, inside the DEPOSIT branch only. The approvals feed (convex/approvalFeed.ts) fills id with the _id of the depositRequests row of that kind and returns it as a string; the backend declares v.id(\"depositRequests\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/depositRequests.ts\",\"9e4748baea1b5d83a25e779695a18fd57f1809aa\"]]"
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"2373406f33d210e3e5669bbf9e951cbc5550b22a\"],[\"convex/depositRequests.ts\",\"9e4748baea1b5d83a25e779695a18fd57f1809aa\"]]"
     },
     {
       "surface": "web",
@@ -75,7 +75,7 @@
       "rationale": "New entry for the retained-credit refund decision in the inbox (useDecisions.ts:112): a command identity string per request and decision.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends command.for(\"retained-refund-decide:<requestId>:<status>\"): string; source hooks/useCommandIdentity.ts:75; v.string().; SCRUM-1207 review 2026-12-24 (implementer source review): the call moved from components/approvals/useApprovalInbox.ts, deleted in this change, to components/approvals/useDecisions.ts:112; idempotencyKey is command.for(intent) of useCommandIdentity, built from the request and the decision.; evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/retainedCreditRefunds.ts\",\"0d2f0a4ab975f183c6e3167a6eae9671417b8fe2\"]]"
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends command.for(\"retained-refund-decide:<requestId>:<status>\"): string; source hooks/useCommandIdentity.ts:75; v.string().; SCRUM-1207 review 2026-12-24 (implementer source review): the call moved from components/approvals/useApprovalInbox.ts, deleted in this change, to components/approvals/useDecisions.ts:112; idempotencyKey is command.for(intent) of useCommandIdentity, built from the request and the decision.; SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"2373406f33d210e3e5669bbf9e951cbc5550b22a\"],[\"convex/retainedCreditRefunds.ts\",\"0d2f0a4ab975f183c6e3167a6eae9671417b8fe2\"]]"
     },
     {
       "surface": "web",
@@ -90,7 +90,7 @@
       "rationale": "Sends the id of the request on the page, inside the REFUND branch only. The approvals feed (convex/approvalFeed.ts) fills id with the _id of the retainedCreditRefundRequests row of that kind and returns it as a string; the backend declares v.id(\"retainedCreditRefundRequests\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/retainedCreditRefunds.ts\",\"0d2f0a4ab975f183c6e3167a6eae9671417b8fe2\"]]"
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"2373406f33d210e3e5669bbf9e951cbc5550b22a\"],[\"convex/retainedCreditRefunds.ts\",\"0d2f0a4ab975f183c6e3167a6eae9671417b8fe2\"]]"
     },
     {
       "surface": "web",
@@ -105,7 +105,7 @@
       "rationale": "Sends the id of the request on the page, inside the CASH_BALANCE branch only. The approvals feed (convex/approvalFeed.ts) fills id with the _id of the cashSaleBalanceApprovals row of that kind and returns it as a string; the backend declares v.id(\"cashSaleBalanceApprovals\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/cashSaleBalanceApprovals.ts\",\"c24d56d0090abc354e4a867fe2b824f5df61c128\"]]"
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"2373406f33d210e3e5669bbf9e951cbc5550b22a\"],[\"convex/cashSaleBalanceApprovals.ts\",\"c24d56d0090abc354e4a867fe2b824f5df61c128\"]]"
     },
     {
       "surface": "web",
@@ -120,7 +120,7 @@
       "rationale": "New entry for the unpaid-balance decision made from the inbox (useDecisions.ts:121): command identity string.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends command.for(\"cash-balance-decide:<approvalId>:<status>\"): string; source hooks/useCommandIdentity.ts:75; v.string(); the same hook, one key per approval and decision, at most 197 characters.; SCRUM-1207 review 2026-12-24 (implementer source review): the call moved from components/approvals/useApprovalInbox.ts, deleted in this change, to components/approvals/useDecisions.ts:121; idempotencyKey is command.for(intent) of useCommandIdentity, built from the approval and the decision.; evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/cashSaleBalanceApprovals.ts\",\"c24d56d0090abc354e4a867fe2b824f5df61c128\"]]"
+      "renewal": "SCRUM-711 review 2026-12-22 (ACCEPT; accountable: Claude Code session (AutoFlow orchestrator); implementer source review, not an owner attestation): sends command.for(\"cash-balance-decide:<approvalId>:<status>\"): string; source hooks/useCommandIdentity.ts:75; v.string(); the same hook, one key per approval and decision, at most 197 characters.; SCRUM-1207 review 2026-12-24 (implementer source review): the call moved from components/approvals/useApprovalInbox.ts, deleted in this change, to components/approvals/useDecisions.ts:121; idempotencyKey is command.for(intent) of useCommandIdentity, built from the approval and the decision.; SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"2373406f33d210e3e5669bbf9e951cbc5550b22a\"],[\"convex/cashSaleBalanceApprovals.ts\",\"c24d56d0090abc354e4a867fe2b824f5df61c128\"]]"
     },
     {
       "surface": "web",
@@ -135,7 +135,7 @@
       "rationale": "Sends the id of the request on the page, inside the VEHICLE_EDIT branch only. The approvals feed (convex/approvalFeed.ts) fills id with the _id of the vehicleEdits row of that kind and returns it as a string; the backend declares v.id(\"vehicleEdits\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/vehicleEdits.ts\",\"456092b8846d04f80eb52aafefc3f7edf14af57e\"]] SCRUM-1288 Codex backend source review. Existing client call and its asserted argument keep the prior TYPE_UNKNOWN disposition. The server still validates row IDs and organization ownership. Request payload validators now share the same declarations. SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/vehicleEdits.ts\",\"01cd481916309458b2bc2d77af6bc82ffbc047a6\"]]"
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/vehicleEdits.ts\",\"456092b8846d04f80eb52aafefc3f7edf14af57e\"]] SCRUM-1288 Codex source review 2026-12-26 at components/approvals/useDecisions.ts:134:30. Both ownership branches still use the feed id cast. The server checks the vehicleEdits id and ownership before resolving. UNKNOWN retained. Owner and independent approval pending. SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"2373406f33d210e3e5669bbf9e951cbc5550b22a\"],[\"convex/vehicleEdits.ts\",\"01cd481916309458b2bc2d77af6bc82ffbc047a6\"]]"
     },
     {
       "surface": "web",
@@ -150,7 +150,7 @@
       "rationale": "Sends the id of the request on the page, inside the VEHICLE_EDIT branch only. The approvals feed (convex/approvalFeed.ts) fills id with the _id of the vehicleEdits row of that kind and returns it as a string; the backend declares v.id(\"vehicleEdits\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/vehicleEdits.ts\",\"456092b8846d04f80eb52aafefc3f7edf14af57e\"]] SCRUM-1288 Codex backend source review. Existing client call and its asserted argument keep the prior TYPE_UNKNOWN disposition. The server still validates row IDs and organization ownership. Request payload validators now share the same declarations. SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/vehicleEdits.ts\",\"01cd481916309458b2bc2d77af6bc82ffbc047a6\"]]"
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/vehicleEdits.ts\",\"456092b8846d04f80eb52aafefc3f7edf14af57e\"]] SCRUM-1288 Codex source review 2026-12-26 at components/approvals/useDecisions.ts:135:20. Both ownership branches still use the feed id cast. The server checks the vehicleEdits id and ownership before resolving. UNKNOWN retained. Owner and independent approval pending. SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"2373406f33d210e3e5669bbf9e951cbc5550b22a\"],[\"convex/vehicleEdits.ts\",\"01cd481916309458b2bc2d77af6bc82ffbc047a6\"]]"
     },
     {
       "surface": "web",
@@ -165,7 +165,7 @@
       "rationale": "Sends the id of the request on the page, inside the VEHICLE_STATUS branch only. The approvals feed (convex/approvalFeed.ts) fills id with the _id of the vehicleStatusRequests row of that kind and returns it as a string; the backend declares v.id(\"vehicleStatusRequests\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/vehicleRequests.ts\",\"739388172a63f17ab7d8b33769d778d24e650780\"]]"
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"2373406f33d210e3e5669bbf9e951cbc5550b22a\"],[\"convex/vehicleRequests.ts\",\"739388172a63f17ab7d8b33769d778d24e650780\"]]"
     },
     {
       "surface": "web",
@@ -180,7 +180,7 @@
       "rationale": "Sends command.for(intent) of hooks/useCommandIdentity.ts, a string built for one request and one decision; the backend declares a string. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"2373406f33d210e3e5669bbf9e951cbc5550b22a\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     },
     {
       "surface": "web",
@@ -195,7 +195,7 @@
       "rationale": "Sends the id of the request on the page, inside the COLLECTION branch only. The approvals feed (convex/approvalFeed.ts) fills id with the _id of the collectionApprovalRequests row of that kind and returns it as a string; the backend declares v.id(\"collectionApprovalRequests\") and checks it. The detector's UNKNOWN is kept, not converted to PASS.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/approvals/useDecisions.ts\",\"7f0c85338d454f4e946c63c7d04cde130a04507f\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
+      "renewal": "SCRUM-1207 first review 2026-12-24 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); SCRUM-1288 approval acknowledgment review. Existing payload fields retain their documented provenance. Vehicle intake approval adds the optional true acknowledgment. UNKNOWN retained. evidence-blobs [[\"components/approvals/useDecisions.ts\",\"2373406f33d210e3e5669bbf9e951cbc5550b22a\"],[\"convex/collections.ts\",\"cf3f2101955a35d9b78e2943e9457218b7ec7782\"]]"
     }
   ]
 }

@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   OFFLINE_SWARM_CLERK_FLAG,
@@ -43,6 +44,39 @@ async function loadProxy() {
     req: Request,
   ) => Promise<Response> | Response;
 }
+
+it("serves vehicle reader assets outside Clerk while matching protected routes", async () => {
+  vi.stubGlobal("AsyncLocalStorage", AsyncLocalStorage);
+  try {
+    const { unstable_doesMiddlewareMatch } = await import("next/experimental/testing/server");
+    const { config } = await import("./proxy");
+    const assets = [
+      "/vehicle-reader/pdf.worker.min.mjs",
+      "/vehicle-reader/ara.traineddata.gz",
+      "/vehicle-reader/vision_wasm_internal.wasm",
+      "/vehicle-reader/efficientdet_lite0.tflite",
+      "/vehicle-reader/LICENSE",
+      "/vehicle-reader/NOTICE",
+      "/vehicle-reader/licenses/README.md",
+      "/vehicle-reader/licenses/efficientdet-lite0.txt",
+    ];
+    for (const url of assets) {
+      expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url }), url).toBe(false);
+    }
+    const protectedRoutes = [
+      "/org/vehicles",
+      "/vehicle-reader-admin",
+      "/vehicle-reader/settings/ads",
+      "/vehicle-reader/ara.traineddata.gz/vehicles",
+      "/api/private/vehicle-reader",
+    ];
+    for (const url of protectedRoutes) {
+      expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url }), url).toBe(true);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 describe("proxy.ts offline swarm Clerk wiring", () => {
   const saved: Record<string, string | undefined> = {};

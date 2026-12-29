@@ -312,6 +312,25 @@ test("requests come first, and a new car needs its owner named before it is appr
   await waitFor(() => expect(state.sent[1]).toEqual({ name: "vehicleRequests:resolve", args: { orgId: "org1", requestId: "r1", status: "APPROVED" } }));
 });
 
+
+test("approving a car in the lot acknowledges the displayed dealership fields", async () => {
+  state.answers["vehicleEdits:listPending"] = [{
+    _id: "e1", _creationTime: NOW, type: "CREATE",
+    payload: { make: "Kia", model: "Cerato", year: 2021, sourceType: "STOCK" },
+    intake: [{ code: 12, name: "Sunroof", value: "Yes", existing: false }],
+    user: { name: "Samer" }, vehicle: null,
+  }];
+  render(<VehiclesPage />);
+  press("Review the requests");
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText("Sunroof")).toBeTruthy();
+  press(/^Approve: .*Cerato/, dialog);
+  await waitFor(() => expect(state.sent).toContainEqual({
+    name: "vehicleEdits:resolve",
+    args: { orgId: "org1", requestId: "e1", status: "APPROVED", reviewedIntake: true },
+  }));
+});
+
 test("the way here from the page of one car opens the requests at once, only for someone who may answer them", () => {
   state.answers["vehicleRequests:listPending"] = [
     { _id: "r1", _creationTime: NOW - DAY, requestedStatus: "IN_REPAIR", user: { name: "Lina" }, vehicle: { make: "Make", model: "Old", year: 2020, currentStatus: "AVAILABLE" } },

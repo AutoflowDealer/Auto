@@ -86,8 +86,8 @@ export default function proxy(req: NextRequest, event: NextFetchEvent) {
 
 export const config = {
   matcher: [
-    // Skip Next.js internals and all static files, unless found in search params
-    "/((?!api/health(?:/|$)|_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
+    // Keep the reader's published files outside Clerk without excluding an organization route.
+    "/((?!api/health(?:/|$)|vehicle-reader/(?:[\\w.-]+\\.(?:mjs|wasm|gz|tflite)|LICENSE|NOTICE|licenses/[\\w.-]+\\.(?:txt|md))$|_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
     "/manifest.webmanifest",
     "/:analyticsId([a-f0-9]{16,})/script.js",
     // Always run for API routes except the public process-health endpoint.

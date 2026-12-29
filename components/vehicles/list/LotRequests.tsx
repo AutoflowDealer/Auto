@@ -1,3 +1,4 @@
+import { VehicleIntakeReview } from "@/components/vehicles/VehicleIntakeReview";
 import { useState } from "react";
 import { useQuery } from "convex/react";
 import { Check } from "lucide-react";
@@ -142,6 +143,7 @@ function RequestList({ q, changes }: Readonly<{ q: LotQueue; changes: LotChanges
                 {notes}
               </p>
             )}
+            {one.kind === "edit" && one.request.intake?.length ? <VehicleIntakeReview items={one.request.intake} /> : null}
             {needsOwner && (
               <ApprovalOwnershipChooser
                 orgId={orgId}
