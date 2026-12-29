@@ -368,6 +368,46 @@ test.each([
   expect(net.anthropic).toHaveLength(0);
 }, 30000);
 
+test.each(["quote","deal"])("a numeric model needs independent evidence on %s recovery", async kind => {
+  const {t, caller, orgId, d, net} = await setup({},["create:sales","view:sales","view:customers","view:vehicles"]);
+  await t.run(ctx=>ctx.db.patch(d.vehicleId,{model:"500"}));
+  const base = "prepare cash "+kind+" for Cust Omer price 25 thousand";
+  const args = {orgId, ar:false, requestId:crypto.randomUUID(), message:base+" car 500"};
+  const review = await caller.action(api.dealerAssistant.send,args);
+  if (review.kind !== "review") throw Error(review.text);
+  expect(review.text).toContain("25000");
+  const message = base+" 500";
+  await t.run(ctx=>ctx.db.patch(review.proposalId,{message}));
+  const respond = (command:string)=>caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:review.proposalId,command});
+  expect((await caller.action(api.dealerAssistant.send,{...args,message})).kind).toBe("blocked");
+  await expect(respond("confirm")).rejects.toThrow();
+  expect((await respond("change price to 25500")).kind).toBe("blocked");
+  expect((await respond("cancel")).kind).toBe("cancelled");
+  const fresh = await caller.action(api.dealerAssistant.send,{orgId,ar:true,
+    message:"جهز عرض سعر كاش Cust Omer السعر ٢٥٬٥٠٠ السيارة ٥٠٠"});
+  if (fresh.kind !== "review") throw Error(fresh.text);
+  expect(fresh.text).toContain("25500");
+  expect(await t.run(ctx=>ctx.db.query("quotes").first())).toBeNull();
+  expect(await t.run(ctx=>ctx.db.query("financeApplications").first())).toBeNull();
+  expect(await t.run(ctx=>ctx.db.query("vehicleCommitmentClaims").first())).toBeNull();
+  expect((await t.run(ctx=>ctx.db.get(d.vehicleId)))?.status).toBe("AVAILABLE");
+  expect(net.anthropic).toHaveLength(0);
+},30000);
+
+test("a monetary value cannot hide an independently named model in configured financing", async () => {
+  const {t,d,orgId,caller,net} = await setup({}, ["view:sales","view:customers","view:vehicles"]);
+  await t.run(async ctx=>{
+    await ctx.db.patch(d.vehicleId,{model:"500"});
+    await ctx.db.insert("orgCustomerStatuses",{orgId,label:"Worker",isActive:true,order:1});
+    await ctx.db.insert("financeCompanies",{orgId,name:"Lender",isActive:true,profitRate:7,maxTermMonths:60,gracePeriodMonths:0,adminFees:100});
+  });
+  const message = "prepare financed quote for Cust Omer car 500 with Lender price 25500 approval 24000 deposit 2000 7% 48 months Worker";
+  const reply = await caller.action(api.dealerAssistant.send,{orgId,message,ar:false});
+  if (reply.kind!=="review") throw Error(reply.text);
+  expect(reply.text).toMatch(/25500[\s\S]+24000[\s\S]+48[\s\S]+2000/);
+  expect(net.anthropic).toHaveLength(0);
+},30000);
+
 test("an Arabic quote opener cannot label a model year as a price", async () => {
   const {caller, t, orgId, d, net} = await setup({}, ["view:sales","view:customers","view:vehicles"]);
   await t.run(async ctx => {

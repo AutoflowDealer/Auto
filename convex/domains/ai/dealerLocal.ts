@@ -90,15 +90,40 @@ const identityFields = [
   ["eligibility", /^ال/u],
 ] as const;
 
-function consumeField(rest: string, labels: Fields, fields: Fields) {
+function financialTerm(rest: string) {
   for (const [key, pattern] of financialFields) {
     const match = pattern.exec(rest);
-    if (!match) continue;
-    const value = Number(match[1]);
-    if (fields[key] != null || !Number.isSafeInteger(Math.round(value * 1000))) return 0;
-    fields[key] = value;
-    return match[0].length;
+    if (match) return { key, value: Number(match[1]), length: match[0].length };
   }
+}
+
+// Reserve the complete financial spans before searching any directory.
+// Names never straddle a price and a term cannot be a phone, VIN or model.
+type SaleTerms = { fields: Fields; groups: { text: string; afterMoney: boolean }[] };
+function saleTerms(body: string): SaleTerms | null {
+  const fields: Fields = {};
+  const groups: SaleTerms["groups"] = [];
+  let start = 0, afterMoney = false;
+  for (let at = 0; at < body.length;) {
+    const term = financialTerm(body.slice(at));
+    if (!term) {
+      const space = body.indexOf(" ", at);
+      if (space < 0) break;
+      at = space + 1;
+      continue;
+    }
+    if (fields[term.key] != null || !Number.isSafeInteger(Math.round(term.value * 1000))) return null;
+    fields[term.key] = term.value;
+    if (at > start) groups.push({ text: body.slice(start, at - 1), afterMoney });
+    afterMoney = term.key !== "rate" && term.key !== "months";
+    at += term.length + 1;
+    start = at;
+  }
+  if (start < body.length) groups.push({ text: body.slice(start), afterMoney });
+  return { fields, groups };
+}
+
+function consumeField(rest: string, labels: Fields, fields: Fields, afterMoney: boolean) {
   const token = rest.split(" ", 1)[0];
   const mode = saleMode(token);
   if (mode) {
@@ -118,7 +143,11 @@ function consumeField(rest: string, labels: Fields, fields: Fields) {
     const label = labels[key];
     if (!label) continue;
     const before = prefix.exec(rest)?.[0] ?? "";
-    for (const phrase of [label, before + label]) {
+    // "25 thousand 500" has no separate target. "25 thousand car 500"
+    // does. An article alone is not a field label. Percent and month
+    // suffixes are already unambiguous in the first pass.
+    if (afterMoney && !before.endsWith(" ")) continue;
+    for (const phrase of afterMoney ? [before + label] : [label, before + label]) {
       if (rest !== phrase && !rest.startsWith(phrase + " ")) continue;
       if (fields[key]) return 0;
       fields[key] = label;
@@ -128,16 +157,17 @@ function consumeField(rest: string, labels: Fields, fields: Fields) {
   return 0;
 }
 
-function saleFields(body: string, labels: Fields): Fields | null {
-  const fields: Fields = {};
-  let rest = body.trim();
-  // At most one occurrence of each of the eleven supported fields.
-  for (let i = 0; rest && i < 11; i++) {
-    const length = consumeField(rest, labels, fields);
-    if (!length) return null;
-    rest = rest.slice(length).trimStart();
+function saleFields({ fields, groups }: SaleTerms, labels: Fields): Fields | null {
+  for (const { text, afterMoney } of groups) {
+    let rest = text;
+    // At most one mode, one employee and four other identities.
+    for (let i = 0; rest && i < 6; i++) {
+      const length = consumeField(rest, labels, fields, afterMoney && i === 0);
+      if (!length) return null;
+      rest = rest.slice(length).trimStart();
+    }
+    if (rest) return null;
   }
-  if (rest) return null;
   if (!fields.mode && (fields.approval != null || fields.rate != null || fields.company)) fields.mode = "FINANCED";
   return fields;
 }
@@ -168,8 +198,13 @@ async function deal(ctx: MutationCtx, orgId: Id<"organizations">, input: string)
   if (!instruction) return null;
   const body = normalizedNumbers(instruction.body).replace(/\.$/u, "");
   if (instruction.intent === "quote" && /^\d/u.test(body)) return null;
-  const phrase = " " + (instruction.mode ? instruction.mode + " " : "") + body + " ";
-  const { financed } = saleEvidence(phrase);
+  const bodyWithMode = (instruction.mode ? instruction.mode + " " : "") + body;
+  const terms = saleTerms(bodyWithMode);
+  if (!terms) return null;
+  // words() canonicalizes spaces within labels. A double space keeps two
+  // groups apart even when the last and first words form a known name.
+  const phrase = " " + terms.groups.map(group => group.text).join("  ") + " ";
+  const { financed } = saleEvidence(bodyWithMode);
   const phone = / (\+?\d{9,14}) /u.exec(phrase)?.[1];
   const people = phone
     ? []
@@ -217,7 +252,7 @@ async function deal(ctx: MutationCtx, orgId: Id<"organizations">, input: string)
         statuses.filter((s) => s.isActive).map((s) => s.label),
       );
   }
-  return saleFields(phrase, { customer, vehicle, company, eligibility });
+  return saleFields(terms, { customer, vehicle, company, eligibility });
 }
 
 // Older uncompleted sale rows have no way to distinguish accidental opener
@@ -226,8 +261,8 @@ export const SALE_MODEL = "local-sale-v2";
 
 export function saleHelp(ar: boolean) {
   return { kind:"blocked" as const, text: ar
-    ? "أرسل صفقة واحدة مع اسم العميل والسيارة، واكتب «السعر» قبل مبلغ البيع. لم يتم الحفظ."
-    : "Send one sale with the customer and vehicle. Label the sale amount “price”. Nothing saved." };
+    ? "أرسل صفقة واحدة مع اسم العميل والسيارة. اكتب المبلغ كاملًا مثل «السعر ٢٥٥٠٠»، واذكر «السيارة» قبل الموديل إذا جاء بعده. لم يتم الحفظ."
+    : "Send one sale with the customer and vehicle. Write the full amount as “price 25500”. Use “car” before a model that follows it. Nothing saved." };
 }
 
 // Revalidate the original wording of unfinished reviews, including edits.

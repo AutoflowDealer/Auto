@@ -6,6 +6,32 @@ import { parseFields } from "./domains/ai/dealerFields";
 
 const sales = ["create:sales", "view:sales", "view:customers", "view:vehicles"];
 
+test.each([
+  ["prepare cash quote for Cust Omer price 25 thousand 500", "500"],
+  ["open cash deal Cust Omer price 25 500", "500"],
+  ["جهز عرض سعر كاش Cust Omer السعر ٢٥ ألف ٥٠٠", "500"],
+  ["بيعنا تمويل Cust Omer الموافقة ١٥ ألف ٥٠٠", "500"],
+  ["prepare financed quote for Cust Omer deposit 2 thousand 500", "500"],
+  ["open cash deal Cust Omer price 25 001500", "001500"],
+  ["open cash deal Qin L price 25 0790000000", "phone"],
+  ["open financed deal for Cust Omer Qin L deposit 2 500", "eligibility"],
+])("a monetary continuation cannot name a sales record, %s", async (message, ref) => {
+  const { t, d, caller, orgId, net } = await setup({}, sales);
+  await t.run(async ctx => {
+    if (ref === "phone") await ctx.db.patch(d.customerId, {phone:"0790000000"});
+    else if (ref === "eligibility") await ctx.db.insert("orgCustomerStatuses",{orgId,label:"500",isActive:true,order:1});
+    else if (ref === "001500") await ctx.db.patch(d.vehicleId,{vin:"123456789AB001500"});
+    else await ctx.db.patch(d.vehicleId,{model:ref});
+  });
+  const reply = await caller.action(api.dealerAssistant.send,{orgId,ar:false,message});
+  expect(reply.kind).toBe("blocked");
+  expect(await t.run(ctx=>ctx.db.query("quotes").first())).toBeNull();
+  expect(await t.run(ctx=>ctx.db.query("financeApplications").first())).toBeNull();
+  expect(await t.run(ctx=>ctx.db.query("vehicleCommitmentClaims").first())).toBeNull();
+  expect((await t.run(ctx=>ctx.db.get(d.vehicleId)))?.status).toBe("AVAILABLE");
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
 test("a vehicle name may contain a W-initial word without starting another operation", async () => {
   const { t, caller, orgId, net } = await setup({},sales);
   for (const vehicle of ["نموذج ايه ون","فولكس واجن","نموذج ون اكسترا"]) {
