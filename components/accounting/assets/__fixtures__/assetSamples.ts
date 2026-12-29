@@ -36,6 +36,10 @@ export const old = (more: Partial<Asset> = {}): Asset => ({
   purchaseDate: Date.UTC(2023, 0, 9), purchaseValue: 1250.5, ...more,
 });
 
+/** An old record after `backfillFixedAssetMinorUnits`: a cost and a currency, and nothing about what came off. */
+export const migrated = (more: Partial<Asset> = {}) =>
+  old({ _id: "asset-migrated" as Id<"fixedAssets">, name: "Tyre machine", costMinor: 1_250_500, currency: "JOD", ...more });
+
 export const event = (type: Event["type"], amountMinor: number, occurredAt: number, more: Partial<Event> = {}): Event => ({
   _id: `${type}-${occurredAt}` as Id<"fixedAssetEvents">, _creationTime: 0, orgId: "org-a" as Id<"organizations">,
   assetId: "asset-lift" as Id<"fixedAssets">, type, amountMinor, currency: "JOD", occurredAt, actorId: "raw-user" as Id<"users">, createdAt: 0, ...more,

@@ -2,7 +2,8 @@
  * The windows that wait for the pilot switch (SCRUM-1207). They moved out of the old screen, and what they send must be
  * what it sent. The page does not show them while the switch is on, so they are opened here by themselves.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ConvexError } from "convex/values";
 import type { ReactElement } from "react";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { LanguageProvider } from "@/components/providers/LanguageProvider";
@@ -13,9 +14,14 @@ import { askedFor, NOW, server, SETTINGS } from "../journal/__fixtures__/booksSe
 import { pressNamed, theWindow, windowGone, words } from "../journal/__fixtures__/openBooks";
 import { AddAsset } from "./AddAssetWindow";
 import { ChangeAsset } from "./ChangeAssetWindows";
-import { asset, BANK_OPTIONS, old, sold, usualEquipment } from "./__fixtures__/assetSamples";
+import { asset, BANK_OPTIONS, migrated, old, sold, usualEquipment } from "./__fixtures__/assetSamples";
 
-vi.mock("convex/react", async () => (await import("../journal/__fixtures__/booksServer")).convexReact());
+/** What the reads of `useQueries` answer. The shared server answers none of them. */
+const several = vi.hoisted(() => ({ answers: {} as Record<string, unknown> }));
+vi.mock("convex/react", async () => ({
+  ...(await (await import("../journal/__fixtures__/booksServer")).convexReact()),
+  useQueries: () => several.answers,
+}));
 vi.mock("next/navigation", () => ({
   useParams: () => ({ orgId: "org-a" }),
   usePathname: () => "/org-a/accounting/assets",
@@ -26,6 +32,7 @@ vi.mock("next/navigation", () => ({
 beforeAll(installPointerStubs);
 beforeEach(() => {
   usualEquipment();
+  several.answers = {};
   server.permissions = ["view:finance", "manage:finance", "view:settings"];
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   vi.stubGlobal("localStorage", { getItem: (key: string) => (key === "autoflow-locale" ? "en" : null), setItem: vi.fn() });
@@ -72,6 +79,66 @@ test("adding an item sends whole minor units, and a second try after a failure i
   expect(second.args.idempotencyKey).toBe(first.args.idempotencyKey);
   await windowGone();
   expect(server.sent).toHaveLength(2);
+});
+
+/** Writes a new item and sends it once. */
+async function tryToAdd(name: string, times: number) {
+  pressNamed(en.CapitalizeNewAsset);
+  fill(en.AssetName, name);
+  fill(en.PurchaseValue, "100");
+  send(en.CapitalizeNewAsset);
+  const { args } = (await sent(times))[times - 1];
+  await waitFor(() => expect(theWindow()?.querySelector("button:disabled") ?? null).toBeNull());
+  return args.idempotencyKey;
+}
+async function giveUp() {
+  pressNamed(en.Cancel, theWindow()!);
+  await windowGone();
+}
+const refusal = () => new ConvexError("synthetic refusal");
+
+test("a draft written after a refused one was closed is another item", async () => {
+  server.command.mockRejectedValueOnce(refusal());
+  show(<AddAsset orgId={orgId} />);
+  const refused = await tryToAdd("Lift", 1);
+  await giveUp();
+  expect(await tryToAdd("Printer", 2)).not.toBe(refused);
+});
+
+test("a try that may have been saved keeps its identity after closing, also when a refusal follows it", async () => {
+  server.command.mockRejectedValueOnce(new Error("connection lost")).mockRejectedValueOnce(refusal());
+  show(<AddAsset orgId={orgId} />);
+  const lost = await tryToAdd("Lift", 1);
+  await giveUp();
+  expect(await tryToAdd("Lift", 2)).toBe(lost);
+  await giveUp();
+  expect(await tryToAdd("Lift", 3)).toBe(lost);
+});
+
+test("a window closed while it is being sent keeps its identity", async () => {
+  let lose = (_error: Error) => {};
+  server.command.mockReturnValueOnce(new Promise((_answer, reject) => { lose = reject; }));
+  show(<AddAsset orgId={orgId} />);
+  pressNamed(en.CapitalizeNewAsset);
+  fill(en.AssetName, "Lift");
+  fill(en.PurchaseValue, "100");
+  send(en.CapitalizeNewAsset);
+  const first = (await sent(1))[0].args.idempotencyKey;
+  fireEvent.keyDown(theWindow()!, { key: "Escape" });
+  await windowGone();
+  await act(async () => lose(new Error("connection lost")));
+  expect(await tryToAdd("Lift", 2)).toBe(first);
+});
+
+test("a currency that cannot be read is said where the button would be", () => {
+  server.permissions = ["view:finance", "manage:finance"];
+  show(<AddAsset orgId={orgId} />);
+  expect(words(document.body)).toBe("");
+  cleanup();
+  several.answers = { own: new Error("synthetic") };
+  show(<AddAsset orgId={orgId} />);
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(words(document.body)).toContain("We could not load the showroom's currency");
 });
 
 test("adding is not offered until the dealership's currency is known, and follows its decimals", async () => {
@@ -135,6 +202,7 @@ test.each([
   ["an item whose value was lowered", asset({ status: "IMPAIRED" }), [en.DisposeAsset]],
   ["an item that left the books", sold(), []],
   ["an old record", old(), []],
+  ["an old record that got a cost", migrated(), [en.DisposeAsset]],
 ])("%s offers what the server accepts for it", (_name, item, offered) => {
   show(<ChangeAsset orgId={orgId} asset={item} />);
   expect(screen.queryAllByRole("button").map(words)).toEqual(offered);

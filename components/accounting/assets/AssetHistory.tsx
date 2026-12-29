@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "convex/react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { outlineButton } from "@/components/page-kit/styles";
@@ -18,13 +18,18 @@ export function AssetHistory({ orgId, assetId }: Readonly<{ orgId: Id<"organizat
   const { t, locale } = useLanguage();
   const events = useQuery(api.fixedAssets.listEvents, { orgId, assetId });
   const [all, setAll] = useState(false);
+  // The button goes away when it is pressed, so the focus moves to the first event that it brought.
+  const firstMore = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (all) firstMore.current?.focus();
+  }, [all]);
   if (events === undefined) return <Reading label={t("Loading")} />;
   if (events.length === 0) return <p className="text-muted-foreground">{t("OwnHistoryNone")}</p>;
   return (
     <>
       <ul className="border-t">
-        {(all ? events : events.slice(0, FIRST)).map((event) => (
-          <li key={event._id} data-asset-event className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 border-b py-2.5">
+        {(all ? events : events.slice(0, FIRST)).map((event, index) => (
+          <li key={event._id} ref={index === FIRST ? firstMore : undefined} tabIndex={index === FIRST ? -1 : undefined} data-asset-event className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 border-b py-2.5">
             <span className="w-full text-[0.9375rem] text-muted-foreground @min-[640px]:w-44">{wholeDay(locale, event.occurredAt)}</span>
             {" "}
             <span className="min-w-0 flex-1 font-semibold">{t(`OwnEvent_${event.type}`)}</span>

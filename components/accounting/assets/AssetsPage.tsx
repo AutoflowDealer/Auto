@@ -88,9 +88,20 @@ function Worth({ assets, whole }: Readonly<{ assets: readonly Asset[]; whole: bo
   const said = { t, locale };
   // The list keeps the page's direction. On its own it would take that of its first letter, which can be a currency code.
   const inOrder = (list: string) => `${locale === "ar" ? "\u2067" : "\u2066"}${list}\u2069`;
-  const { books, ours, leftOut } = worthOf(assets);
+  const { books, ours, noValue, unknown } = worthOf(assets);
+  const leftOut = (
+    <>
+      {noValue > 0 && <p className="text-muted-foreground">{interpolate(t("OwnLeftOut"), { n: noValue })}</p>}
+      {unknown > 0 && <p className="text-muted-foreground">{interpolate(t("OwnLeftOutUnknown"), { n: unknown })}</p>}
+    </>
+  );
+  if (ours === 0) return <StatusPanel id="assets-worth" sentence={t("OwnAllGone")}>{null}</StatusPanel>;
   if (books.length === 0) {
-    return <StatusPanel id="assets-worth" sentence={t(ours === 0 ? "OwnAllGone" : "OwnNoneValued")}>{null}</StatusPanel>;
+    return (
+      <StatusPanel id="assets-worth" sentence={t(unknown > 0 ? "OwnNoneKnown" : "OwnNoneValued")}>
+        <div className="space-y-1">{leftOut}</div>
+      </StatusPanel>
+    );
   }
   return (
     <StatusPanel
@@ -107,7 +118,7 @@ function Worth({ assets, whole }: Readonly<{ assets: readonly Asset[]; whole: bo
             })}
           </p>
         ))}
-        {leftOut > 0 && <p className="text-muted-foreground">{interpolate(t("OwnLeftOut"), { n: leftOut })}</p>}
+        {leftOut}
       </div>
     </StatusPanel>
   );

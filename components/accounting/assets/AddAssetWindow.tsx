@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { economicTodayDateInput } from "@/lib/dateInput";
+import { isConvexError } from "@/lib/errors";
 import { PaymentMethodSelect, dateInputToMs, scaleForCurrency, useAccountingSubmit } from "../AccountingTabShared";
 import { capitalizeAssetSchema, type CapitalizeAssetFormValues } from "../fixedAsset.schema";
 import { useOwnCurrency } from "../page/useOwnCurrency";
@@ -29,7 +30,8 @@ export function AddAsset({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { t } = useLanguage();
   const currency = useOwnCurrency(orgId);
   const [open, setOpen] = useState(false);
-  if (currency.state !== "ready") return null;
+  if (currency.state === "loading") return null;
+  if (currency.state !== "ready") return <p role="status" className="max-w-sm">{t("OwnAddUnread")}</p>;
   return (
     <>
       <button type="button" onClick={() => setOpen(true)} className={mainButton}>{t("CapitalizeNewAsset")}</button>
@@ -57,6 +59,8 @@ function CapitalizeAssetDialog({
   // would retry under a new identity and capitalize the asset twice. Same
   // pattern as the collections dialogs.
   const idempotencyKeyRef = useRef<string | null>(null);
+  // Whether a try under this identity may have been saved without us hearing of it.
+  const maybeSavedRef = useRef(false);
   const bankOptions = useQuery(api.fixedAssets.listBankOptions, open ? { orgId } : "skip");
 
   const form = useForm<z.input<typeof capitalizeAssetSchema>, unknown, CapitalizeAssetFormValues>({
@@ -75,7 +79,10 @@ function CapitalizeAssetDialog({
 
   function handleOpenChange(nextOpen: boolean) {
     onOpenChange(nextOpen);
-    if (!nextOpen) form.reset();
+    if (nextOpen) return;
+    form.reset();
+    // The server refused every try, so nothing was saved and the next draft is another item.
+    if (!maybeSavedRef.current) idempotencyKeyRef.current = null;
   }
 
   const paymentMethod = form.watch("paymentMethod");
@@ -90,21 +97,31 @@ function CapitalizeAssetDialog({
     }
     await submitWithFeedback(async () => {
       idempotencyKeyRef.current ??= `asset-capitalize:${crypto.randomUUID()}`;
-      await capitalize({
-        idempotencyKey: idempotencyKeyRef.current,
-        orgId,
-        name: values.name.trim(),
-        purchaseDate: dateInputToMs(values.purchaseDate),
-        costMinor: Math.round(values.cost * factor),
-        salvageValueMinor: Math.round(values.salvageValue * factor),
-        usefulLifeMonths: values.usefulLifeMonths,
-        paymentMethod: values.paymentMethod,
-        bankAccountId: bank?._id,
-        notes: values.notes?.trim() || undefined,
-      });
-      // Only a SUCCESS retires the identity. A failure keeps it so the
+      const maybeSavedBefore = maybeSavedRef.current;
+      maybeSavedRef.current = true;
+      try {
+        await capitalize({
+          idempotencyKey: idempotencyKeyRef.current,
+          orgId,
+          name: values.name.trim(),
+          purchaseDate: dateInputToMs(values.purchaseDate),
+          costMinor: Math.round(values.cost * factor),
+          salvageValueMinor: Math.round(values.salvageValue * factor),
+          usefulLifeMonths: values.usefulLifeMonths,
+          paymentMethod: values.paymentMethod,
+          bankAccountId: bank?._id,
+          notes: values.notes?.trim() || undefined,
+        });
+      } catch (error) {
+        // A ConvexError is the server's own refusal, and it rolls everything back. After any other failure we cannot tell.
+        // A refusal says nothing about an earlier try that we could not tell about.
+        if (isConvexError(error)) maybeSavedRef.current = maybeSavedBefore;
+        throw error;
+      }
+      // A SUCCESS retires the identity. A failure keeps it while the window is open, so the
       // operator's retry is recognised as the same intent, not a second asset.
       idempotencyKeyRef.current = null;
+      maybeSavedRef.current = false;
       toast.success(t("AssetCapitalized"));
       handleOpenChange(false);
     });

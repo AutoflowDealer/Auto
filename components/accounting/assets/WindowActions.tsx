@@ -1,6 +1,6 @@
 /**
- * The two buttons under a window that is a form. Confirming submits the form and nothing else: the old screen's button
- * called the same handler itself as well, so one press sent the command twice (SCRUM-1207).
+ * The two buttons under a window that is a form. Confirming submits the form and nothing else. In the old window for
+ * adding an item, the button called the handler itself as well, so one press sent the command twice (SCRUM-1207).
  * The form needs `noValidate`: its own messages are in the person's language, the browser's may not be.
  */
 import { Loader2 } from "lucide-react";

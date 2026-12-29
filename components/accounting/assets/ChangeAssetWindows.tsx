@@ -2,7 +2,7 @@
 /**
  * Lowering the value of an item, and taking it off the books. Both wait for FIXED_ASSET_LIFECYCLE_PILOT_DISABLED, which
  * AssetsPage reads before a row shows their buttons. The windows are the old screen's (SCRUM-1207). What they send is the
- * same; one press now sends it once.
+ * same.
  */
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -22,7 +22,7 @@ import { economicTodayDateInput } from "@/lib/dateInput";
 import { AmountSummary, dateInputToMs, scaleForCurrency, useAccountingSubmit, type CurrencyFormatter } from "../AccountingTabShared";
 import { disposeAssetSchema, impairAssetSchema, type DisposeAssetFormValues, type ImpairAssetFormValues } from "../fixedAsset.schema";
 import { AssetBankChoice } from "./AssetBankChoice";
-import { bookOf, changesOf, type Asset } from "./assetView";
+import { changesOf, costOf, type Asset } from "./assetView";
 import { WindowActions } from "./WindowActions";
 
 type WindowProps = Readonly<{
@@ -39,7 +39,7 @@ export function ChangeAsset({ orgId, asset }: Readonly<{ orgId: Id<"organization
   const { t } = useLanguage();
   const formatIn = useCurrencyFormatterInCurrency();
   const [asked, setAsked] = useState<"lower" | "takeOff" | null>(null);
-  const currency = bookOf(asset)?.cost.currency;
+  const currency = costOf(asset)?.currency;
   const { lower, takeOff } = changesOf(asset);
   if (!currency || !takeOff) return null;
   const scale = scaleForCurrency(currency);

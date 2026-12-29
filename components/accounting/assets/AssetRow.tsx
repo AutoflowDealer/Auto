@@ -10,7 +10,7 @@ import { figures, wholeDay } from "../journal/bits";
 import { minorMoney } from "../page/minorMoney";
 import { Fact, facts, MinorAmount } from "../page/MoneyLine";
 import { AssetHistory } from "./AssetHistory";
-import { bookOf, leftTheBooks, monthsOf, type Asset } from "./assetView";
+import { bookOf, costOf, leftTheBooks, monthsOf, type Asset } from "./assetView";
 import { ChangeAsset } from "./ChangeAssetWindows";
 
 /** "2026-11", as the server keeps the last month that it wrote off. */
@@ -23,7 +23,7 @@ function monthOf(locale: Wording["locale"], yearMonth: string): string {
 function Life({ asset }: Readonly<{ asset: Asset }>) {
   const { t } = useLanguage();
   if (leftTheBooks(asset)) return null;
-  if (!bookOf(asset)) return <span className="text-muted-foreground">{t("OwnNoValue")}</span>;
+  if (!bookOf(asset)) return <span className="text-muted-foreground">{t(asset.costMinor === undefined ? "OwnNoValue" : "OwnValueUnknown")}</span>;
   if (asset.status === "IMPAIRED") return <span className="text-(--show-accent-text)">{t("OwnLowered")}</span>;
   const months = monthsOf(asset);
   if (!months) return null;
@@ -42,6 +42,7 @@ function Line({ asset }: Readonly<{ asset: Asset }>) {
   const { t, locale } = useLanguage();
   const said = { t, locale };
   const book = leftTheBooks(asset) ? null : bookOf(asset);
+  const cost = leftTheBooks(asset) ? null : costOf(asset);
   const day = leftTheBooks(asset) && asset.disposedAt !== undefined
     ? interpolate(t("OwnLeft"), { day: wholeDay(locale, asset.disposedAt) })
     : interpolate(t("OwnBought"), { day: wholeDay(locale, asset.purchaseDate) });
@@ -55,33 +56,32 @@ function Line({ asset }: Readonly<{ asset: Asset }>) {
         <Life asset={asset} />
       </span>
       <span className="text-end">
-        {book && (
-          <>
-            <span className="block text-[1.0625rem] font-extrabold"><MinorAmount amount={book.worth} said={said} /></span>
-            {" "}
-            <span className="block text-[0.9375rem] text-muted-foreground">
-              {interpolate(t("OwnOfCost"), { cost: minorMoney(said, book.cost) })}
-            </span>
-          </>
+        {book && <span className="block text-[1.0625rem] font-extrabold"><MinorAmount amount={book.worth} said={said} /></span>}
+        {" "}
+        {cost && (
+          <span className="block text-[0.9375rem] text-muted-foreground">
+            {interpolate(t(book ? "OwnOfCost" : "OwnCost"), { cost: minorMoney(said, cost) })}
+          </span>
         )}
       </span>
     </span>
   );
 }
 
-/** The figures of an item with a book value. */
+/** The figures of an item with a cost in the books. Its value stands there only if what came off was recorded. */
 function Figures({ asset }: Readonly<{ asset: Asset }>) {
   const { t, locale } = useLanguage();
   const said = { t, locale };
+  const cost = costOf(asset);
+  if (!cost) return null;
+  const { currency } = cost;
   const book = bookOf(asset);
-  if (!book) return null;
-  const { currency } = book.cost;
   const gone = leftTheBooks(asset);
   return (
     <>
-      <Fact name={t("OwnPrice")}><MinorAmount amount={book.cost} said={said} /></Fact>
-      <Fact name={t("OwnComeOff")}><MinorAmount amount={book.gone} said={said} /></Fact>
-      <Fact name={t(gone ? "OwnWorthThen" : "OwnWorthNow")}><MinorAmount amount={book.worth} said={said} /></Fact>
+      <Fact name={t("OwnPrice")}><MinorAmount amount={cost} said={said} /></Fact>
+      <Fact name={t("OwnComeOff")}>{book ? <MinorAmount amount={book.gone} said={said} /> : t("OwnNotRecorded")}</Fact>
+      {book && <Fact name={t(gone ? "OwnWorthThen" : "OwnWorthNow")}><MinorAmount amount={book.worth} said={said} /></Fact>}
       {asset.salvageValueMinor !== undefined && (
         <Fact name={t("OwnWorthAtEnd")}><MinorAmount amount={{ minor: asset.salvageValueMinor, currency }} said={said} /></Fact>
       )}
@@ -117,14 +117,21 @@ function OldPrice({ asset }: Readonly<{ asset: Asset }>) {
   );
 }
 
+function whyNoValue(asset: Asset) {
+  if (asset.costMinor === undefined) return "OwnOldRecord";
+  if (!costOf(asset)) return "OwnNoCurrency";
+  return bookOf(asset) ? null : "OwnNoDrop";
+}
+
 /** One item: its name, what is left of its life and its value, and the rest once opened. */
 export function AssetRow({ orgId, asset, mayChange }: Readonly<{ orgId: Id<"organizations">; asset: Asset; mayChange: boolean }>) {
   const { t, locale } = useLanguage();
-  const noBook = asset.costMinor === undefined ? "OwnOldRecord" : "OwnNoCurrency";
+  const why = whyNoValue(asset);
   return (
     <div data-asset-id={asset._id}>
-      <ClosedRow line={<Line asset={asset} />}>
-        {!bookOf(asset) && <p>{t(noBook)}</p>}
+      {/* One at a time: each open row keeps reading its history. */}
+      <ClosedRow group="assets" line={<Line asset={asset} />}>
+        {why && <p>{t(why)}</p>}
         {/* An item has up to ten facts, so a phone shows them two by two. */}
         <dl className={cn(facts, "gap-x-4 @min-[340px]:grid-cols-2 @min-[480px]:gap-x-8")}>
           <Fact name={t("OwnBoughtOn")}>{wholeDay(locale, asset.purchaseDate)}</Fact>

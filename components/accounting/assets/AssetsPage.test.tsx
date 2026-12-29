@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { en } from "../__fixtures__/manualJournalScreenKit";
 import { askedFor, pageOf, server, SETTINGS } from "../journal/__fixtures__/booksServer";
 import { openPart, page, pressNamed, words } from "../journal/__fixtures__/openBooks";
-import { asset, assetRow, ASSETS, desk, event, HISTORY, old, openAsset, sold, threeMonths, usualEquipment } from "./__fixtures__/assetSamples";
+import { asset, assetRow, ASSETS, desk, event, HISTORY, migrated, old, openAsset, sold, threeMonths, usualEquipment } from "./__fixtures__/assetSamples";
 
 vi.mock("convex/react", async () => (await import("../journal/__fixtures__/booksServer")).convexReact());
 vi.mock("next/navigation", () => ({
@@ -75,17 +75,25 @@ describe("what it is all worth", () => {
     expect(words(openAsset("asset-van"))).toMatch(/Left the books on\s*12 October 2026.*Received for it\s*4,250\.500 JOD/);
   });
 
-  test("items without a book value are left out of the figure, and the page says how many", async () => {
-    server.answers[ASSETS] = pageOf([asset(), old(), desk({ currency: undefined })]);
+  test("items left out of the figure are counted, apart from those whose value cannot be told", async () => {
+    server.answers[ASSETS] = pageOf([asset(), old(), desk({ currency: undefined }), migrated()]);
     await openPart("assets");
     expect(top()).toContain("worth 3,600 JOD");
-    expect(top()).toContain("not counted here: 2");
+    expect(top()).toContain("It cost 5,000 JOD, and 1,400 JOD");
+    expect(top()).toContain("Items with no book value, not counted here: 1");
+    expect(top()).toContain("Items whose value we cannot tell, not counted here: 2");
   });
 
-  test("with nothing that has a value, it gives no figure and no zero", async () => {
+  test("with nothing that has a value, it says why and how many, with no figure and no zero", async () => {
     server.answers[ASSETS] = pageOf([old()]);
     const { changed } = await openPart("assets");
     expect(top()).toContain("The books have no value for the items we still own.");
+    expect(top()).toContain("Items with no book value, not counted here: 1");
+    changed(() => { server.answers[ASSETS] = pageOf([desk({ currency: undefined }), asset({ currency: "ZZZ" }), old()]); });
+    expect(top()).toContain("We cannot tell the value of the items we still own.");
+    expect(top()).toContain("Items with no book value, not counted here: 1");
+    expect(top()).toContain("Items whose value we cannot tell, not counted here: 2");
+    expect(top()).not.toContain("The books have no value");
     changed(() => { server.answers[ASSETS] = pageOf([sold()]); });
     expect(top()).toContain("Everything recorded here has left the books.");
     expect(words(page())).not.toMatch(TOTAL);
@@ -134,6 +142,17 @@ describe("the list", () => {
     expect(words(assetRow("asset-desk"))).toContain("0 JOD of 316.854 JOD");
   });
 
+  test.each([
+    // Two of 100 come off each month, so it ends after 50 months and not after 60.
+    ["10 of 50 months", { costMinor: 100, accumulatedDepreciationMinor: 20, monthsDepreciated: 10, usefulLifeMonths: 60 }, "Months left in the books: 40 of 60"],
+    ["all of it, before its life ends", { costMinor: 100, accumulatedDepreciationMinor: 100, monthsDepreciated: 50, usefulLifeMonths: 60 }, "Nothing more comes off"],
+    ["all but the last month, which takes what is left", { costMinor: 100, accumulatedDepreciationMinor: 68, monthsDepreciated: 2, usefulLifeMonths: 3 }, "Months left in the books: 1 of 3"],
+  ])("months left end when the server stops: %s", async (_name, books, says) => {
+    server.answers[ASSETS] = pageOf([asset({ salvageValueMinor: 0, ...books })]);
+    await openPart("assets");
+    expect(words(assetRow("asset-lift"))).toContain(says);
+  });
+
   test("an amount is in the item's own currency, whatever the dealership uses now", async () => {
     server.answers[SETTINGS] = { currency: "USD", currencySymbol: "$" };
     await openPart("assets");
@@ -157,13 +176,22 @@ describe("an opened item", () => {
     expect(words(openAsset("asset-desk"))).toContain("By the front door");
   });
 
+  test("every item is in one group, so the browser keeps one row open and one history read", async () => {
+    server.answers[ASSETS] = pageOf([asset(), sold()]);
+    await openPart("assets");
+    for (const id of ["asset-lift", "asset-van"]) expect(assetRow(id).querySelector("details")!.getAttribute("name")).toBe("assets");
+  });
+
   test("a long history starts with its newest six and can be shown whole", async () => {
     server.answers[HISTORY] = Array.from({ length: 8 }, (_, index) => event("DEPRECIATE", 1_000 * (index + 1), Date.UTC(2026, 10 - index, 28)));
     await openPart("assets");
     const row = openAsset("asset-lift");
     expect(row.querySelectorAll("[data-asset-event]")).toHaveLength(6);
     pressNamed("Show all 8", row);
-    expect(row.querySelectorAll("[data-asset-event]")).toHaveLength(8);
+    const events = row.querySelectorAll("[data-asset-event]");
+    expect(events).toHaveLength(8);
+    // The button is gone, so the keyboard goes on from the first event that it brought.
+    expect(document.activeElement).toBe(events[6]);
   });
 
   test("a history that is still read is not called empty", async () => {
@@ -195,5 +223,19 @@ describe("an opened item", () => {
     expect(row).toContain(en.OwnOldRecord);
     // Its history is a separate read, and the sample one is in dinars.
     expect(row.split(en.OwnHistory)[0]).not.toMatch(/JOD|Worth now|Come off/);
+  });
+
+  test("an item whose drop was never recorded shows its cost, and no value", async () => {
+    server.answers[ASSETS] = pageOf([migrated(), migrated({ _id: "asset-gone" as never, status: "DISPOSED", disposedAt: Date.UTC(2026, 9, 12), disposalProceedsMinor: 300_250 })]);
+    await openPart("assets");
+    expect(words(assetRow("asset-migrated"))).toMatch(/Value not known.*It cost 1,250\.500 JOD/);
+    const facts = (id: string) => words(openAsset(id)).split(en.OwnHistory)[0];
+    expect(facts("asset-migrated")).toContain("What came off this item was not recorded");
+    expect(facts("asset-migrated")).toContain("Purchase price1,250.500 JOD");
+    expect(facts("asset-migrated")).toContain("Come off so farNot recorded");
+    expect(facts("asset-migrated")).not.toMatch(/Worth now|\b0 JOD/);
+    expect(facts("asset-gone")).toContain("Received for it300.250 JOD");
+    expect(facts("asset-gone")).toContain("Come off so farNot recorded");
+    expect(facts("asset-gone")).not.toMatch(/Worth when it left|\b0 JOD/);
   });
 });

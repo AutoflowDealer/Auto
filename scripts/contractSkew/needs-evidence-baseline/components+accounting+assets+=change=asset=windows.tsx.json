@@ -15,7 +15,7 @@
       "rationale": "Impairment amountMinor is rounded from values.amount and factor before invocation; native requires number. The local net-book comparison is not a certificate of all financial invariants.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 review 2026-12-29 (orchestrating Claude Code session, source review; not an owner attestation, not an independent review seat): the call moved here from FixedAssetsTab.tsx with the same rounded product; new is only that factor follows the item's own currency. The server declares a required number. evidence-blobs [[\"components/accounting/assets/ChangeAssetWindows.tsx\",\"0974373ea7ef7722c07d27d107e4e54767049095\"],[\"convex/fixedAssets.ts\",\"13799a4d36482825b90fd8d4c42a32e7f72af342\"]]"
+      "renewal": "SCRUM-1207 review 2026-12-29 (orchestrating Claude Code session, source review; not an owner attestation, not an independent review seat): the call moved here from FixedAssetsTab.tsx with the same rounded product; new is only that factor follows the item's own currency. The server declares a required number. evidence-blobs [[\"components/accounting/assets/ChangeAssetWindows.tsx\",\"db5a3c8a1fc2069376189fd879858bc13f877bd8\"],[\"convex/fixedAssets.ts\",\"13799a4d36482825b90fd8d4c42a32e7f72af342\"]]"
     },
     {
       "surface": "web",
@@ -30,7 +30,7 @@
       "rationale": "Disposal bankAccountId uses the matched bank row's optional _id. Native optional bankAccounts ID is observed; retain producer/table-ID proof debt without treating optional absence as a mismatch.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 review 2026-12-29 (orchestrating Claude Code session, source review; not an owner attestation, not an independent review seat): the call moved here from FixedAssetsTab.tsx with this argument built as before; it is the _id of the chosen bank or undefined, and the server declares an optional bankAccounts id. evidence-blobs [[\"components/accounting/assets/ChangeAssetWindows.tsx\",\"0974373ea7ef7722c07d27d107e4e54767049095\"],[\"convex/fixedAssets.ts\",\"13799a4d36482825b90fd8d4c42a32e7f72af342\"]]"
+      "renewal": "SCRUM-1207 review 2026-12-29 (orchestrating Claude Code session, source review; not an owner attestation, not an independent review seat): the call moved here from FixedAssetsTab.tsx with this argument built as before; it is the _id of the chosen bank or undefined, and the server declares an optional bankAccounts id. evidence-blobs [[\"components/accounting/assets/ChangeAssetWindows.tsx\",\"db5a3c8a1fc2069376189fd879858bc13f877bd8\"],[\"convex/fixedAssets.ts\",\"13799a4d36482825b90fd8d4c42a32e7f72af342\"]]"
     },
     {
       "surface": "web",
@@ -45,7 +45,7 @@
       "rationale": "Disposal occurredAt invokes numeric dateInputToMs on form input, matching optional native number primitive. No finite date or open-period assertion is made.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 review 2026-12-29 (orchestrating Claude Code session, source review; not an owner attestation, not an independent review seat): the call moved here from FixedAssetsTab.tsx with the same date helper. The server declares an optional number. evidence-blobs [[\"components/accounting/assets/ChangeAssetWindows.tsx\",\"0974373ea7ef7722c07d27d107e4e54767049095\"],[\"convex/fixedAssets.ts\",\"13799a4d36482825b90fd8d4c42a32e7f72af342\"]]"
+      "renewal": "SCRUM-1207 review 2026-12-29 (orchestrating Claude Code session, source review; not an owner attestation, not an independent review seat): the call moved here from FixedAssetsTab.tsx with the same date helper. The server declares an optional number. evidence-blobs [[\"components/accounting/assets/ChangeAssetWindows.tsx\",\"db5a3c8a1fc2069376189fd879858bc13f877bd8\"],[\"convex/fixedAssets.ts\",\"13799a4d36482825b90fd8d4c42a32e7f72af342\"]]"
     },
     {
       "surface": "web",
@@ -60,7 +60,7 @@
       "rationale": "Disposal proceedsMinor is the locally calculated numeric amount against optional native number. Retain call proof debt; proceeds/accounting correctness is outside primitive compatibility.",
       "issue": "SCRUM-711",
       "expires": "2027-03-01",
-      "renewal": "SCRUM-1207 review 2026-12-29 (orchestrating Claude Code session, source review; not an owner attestation, not an independent review seat): the call moved here from FixedAssetsTab.tsx with the same rounded product; new is only that factor follows the item's own currency. The server declares an optional number. evidence-blobs [[\"components/accounting/assets/ChangeAssetWindows.tsx\",\"0974373ea7ef7722c07d27d107e4e54767049095\"],[\"convex/fixedAssets.ts\",\"13799a4d36482825b90fd8d4c42a32e7f72af342\"]]"
+      "renewal": "SCRUM-1207 review 2026-12-29 (orchestrating Claude Code session, source review; not an owner attestation, not an independent review seat): the call moved here from FixedAssetsTab.tsx with the same rounded product; new is only that factor follows the item's own currency. The server declares an optional number. evidence-blobs [[\"components/accounting/assets/ChangeAssetWindows.tsx\",\"db5a3c8a1fc2069376189fd879858bc13f877bd8\"],[\"convex/fixedAssets.ts\",\"13799a4d36482825b90fd8d4c42a32e7f72af342\"]]"
     }
   ]
 }

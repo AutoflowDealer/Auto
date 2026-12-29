@@ -10,6 +10,8 @@ export const accountingAssetsStandard: Record<keyof typeof accountingAssetsAr, s
   OwnNoneValued: "الممتلكات الباقية لدينا [بلا قيمة مسجّلة] في الدفاتر.",
   OwnAllGone: "كل الممتلكات المسجّلة هنا [خرجت من الدفاتر].",
   OwnLeftOut: "ممتلكات بلا قيمة في الدفاتر، وغير محسوبة هنا: {n}",
+  OwnNoneKnown: "[تعذّر علينا تحديد قيمة] الممتلكات الباقية لدينا.",
+  OwnLeftOutUnknown: "ممتلكات تعذّر علينا تحديد قيمتها، وغير محسوبة هنا: {n}",
   // The list
   OwnUnread: "تعذّر علينا تحميل الممتلكات.",
   OwnNone: "لا توجد ممتلكات مسجّلة",
@@ -22,6 +24,8 @@ export const accountingAssetsStandard: Record<keyof typeof accountingAssetsAr, s
   OwnAtEnd: "لن ينقص من قيمتها شيء آخر",
   OwnLowered: "خُفّضت قيمتها",
   OwnNoValue: "بلا قيمة في الدفاتر",
+  OwnValueUnknown: "قيمتها غير معروفة",
+  OwnCost: "ثمن شرائها {cost}",
   // An opened item
   OwnBoughtOn: "تاريخ الشراء",
   OwnPrice: "ثمن الشراء",
@@ -36,8 +40,9 @@ export const accountingAssetsStandard: Record<keyof typeof accountingAssetsAr, s
   OwnNothingReceived: "لا شيء",
   OwnNotes: "ملاحظات",
   OwnNotRecorded: "غير مسجّل",
-  OwnOldRecord: "سُجّل هذا الغرض قبل أن تحفظ الدفاتر قيمة الممتلكات. وعملة ثمنه غير مسجّلة.",
-  OwnNoCurrency: "تعذّر علينا تحديد عملة هذا الغرض، لذا لا تظهر مبالغه.",
+  OwnOldRecord: "سُجّلت قبل أن تحفظ الدفاتر قيمة الممتلكات. وعملة ثمنها غير مسجّلة.",
+  OwnNoCurrency: "تعذّر علينا تحديد عملتها، لذا لا تظهر مبالغها.",
+  OwnNoDrop: "ما نقص منها غير مسجّل، لذا لا تظهر قيمتها.",
   // Its history
   OwnHistory: "ما جرى عليها",
   OwnHistoryUnread: "تعذّر علينا تحميل ما جرى عليها.",
@@ -49,5 +54,7 @@ export const accountingAssetsStandard: Record<keyof typeof accountingAssetsAr, s
   OwnEvent_DISPOSE: "خرجت من الدفاتر، والمبلغ المقبوض",
   // What the pilot keeps off
   OwnOff:
-    "إضافة غرض جديد، وخفض قيمته، وبيعه، والنقص الشهري في القيمة، كلها متوقفة خلال الفترة التجريبية. إذا اشتريت غرضًا للمعرض، فأخبر المحاسب قبل أن تسجّله مصروفًا.",
+    "إضافة ممتلكات جديدة، وخفض قيمتها، وبيعها، والنقص الشهري في القيمة، كلها متوقفة خلال الفترة التجريبية. إذا اشتريت شيئًا للمعرض، فأخبر المحاسب قبل أن تسجّله مصروفًا.",
+  // Once it is over
+  OwnAddUnread: "تعذّر علينا تحميل عملة المعرض، لذا لا يمكن إضافة ممتلكات الآن. أعد تحميل الصفحة ثم حاول مرة أخرى.",
 };

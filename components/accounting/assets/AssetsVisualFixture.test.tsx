@@ -15,7 +15,7 @@ import { OrgProvider } from "@/components/providers/OrgProvider";
 import { accountingFrontStandard } from "@/lib/i18n/standardArabic/accountingFront";
 import { installPointerStubs } from "../__fixtures__/manualJournalScreenKit";
 import { NOW, pageOf, server } from "../journal/__fixtures__/booksServer";
-import { asset, ASSETS, desk, event, HISTORY, old, openAsset, sold, usualEquipment } from "./__fixtures__/assetSamples";
+import { asset, ASSETS, desk, event, HISTORY, migrated, old, openAsset, sold, usualEquipment } from "./__fixtures__/assetSamples";
 
 /** `standard` is Arabic in its Standard Arabic wording. */
 const state = vi.hoisted(() => ({ locale: "en" as "en" | "ar", standard: false }));
@@ -46,6 +46,7 @@ const cameras = (more = {}) =>
   });
 const van = () => sold({ name: say("Delivery van", "باص التوصيل") });
 const printer = () => old({ name: say("Old printer", "طابعة قديمة") });
+const tyres = () => migrated({ name: say("Tyre machine", "ماكينة الإطارات") });
 const show = (...assets: unknown[]) => { server.answers[ASSETS] = pageOf(assets); };
 
 type Look = Readonly<{ set?: () => void; then?: () => unknown }>;
@@ -71,6 +72,12 @@ const LOOKS: Record<string, Look> = {
     then: () => openAsset("asset-van"),
   },
   "old-record": { set: () => { show(lift(), printer()); server.answers[HISTORY] = []; }, then: () => openAsset("asset-old") },
+  "drop-unknown": {
+    set: () => { show(lift(), tyres(), printer()); server.answers[HISTORY] = []; },
+    then: () => openAsset("asset-migrated"),
+  },
+  "none-known": { set: () => show(tyres(), reception({ currency: undefined }), printer()), then: () => openAsset("asset-desk") },
+  "none-valued": { set: () => show(printer()) },
   loading: { set: () => { server.answers[ASSETS] = undefined; } },
   empty: { set: () => show() },
   failed: { set: () => { server.answers[ASSETS] = new Error("synthetic"); } },
