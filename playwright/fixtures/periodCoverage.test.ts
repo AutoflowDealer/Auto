@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { openPeriodCovering, parseDisplayedRange, type DisplayedPeriodRow } from "./periodCoverage";
+import { markedMonth, openPeriodCovering, parseDisplayedRange, tableRow } from "./periodCoverage";
 
-const row = (label: string, status: string, range: string): DisplayedPeriodRow => ({ label, status, range });
 const utc = (iso: string) => Date.parse(iso);
 
 describe("parseDisplayedRange: the table's 'MMM d, yyyy - MMM d, yyyy' cell, as UTC day bounds", () => {
@@ -23,9 +22,9 @@ describe("parseDisplayedRange: the table's 'MMM d, yyyy - MMM d, yyyy' cell, as 
 
 describe("openPeriodCovering: an OPEN row whose dates contain the instant", () => {
   const rows = [
-    row("2026-01", "Open", "Jan 1, 2026 - Dec 31, 2026"),
-    row("2027-03", "Closed", "Mar 1, 2027 - Mar 31, 2027"),
-    row("2027-04", "Future", "Apr 1, 2027 - Apr 30, 2027"),
+    tableRow("2026-01", "Jan 1, 2026 - Dec 31, 2026", "Open"),
+    tableRow("2027-03", "Mar 1, 2027 - Mar 31, 2027", "Closed"),
+    tableRow("2027-04", "Apr 1, 2027 - Apr 30, 2027", "Future"),
   ];
 
   it("counts a full-year period labelled January as covering September", () => {
@@ -43,6 +42,37 @@ describe("openPeriodCovering: an OPEN row whose dates contain the instant", () =
   });
 
   it("ignores a row whose dates cannot be read rather than treating it as covering", () => {
-    expect(openPeriodCovering([row("2026-09", "Open", "")], utc("2026-09-15T00:00:00Z"))).toBeNull();
+    expect(openPeriodCovering([tableRow("2026-09", "", "Open")], utc("2026-09-15T00:00:00Z"))).toBeNull();
+  });
+
+  it.each(["OPEN", "open", ""])("does not count a row whose word is %j: the table says \"Open\"", (word) => {
+    const rows = [tableRow("2026-09", "Sep 1, 2026 - Sep 30, 2026", word)];
+    expect(openPeriodCovering(rows,utc("2026-09-15T00:00:00Z"))).toBeNull();
+  });
+});
+
+describe("openPeriodCovering: the months that the new design marks with the server's status and UTC days", () => {
+  const month = (state: string, range = "2026-09-01 - 2026-09-30", showsOpen = true) => [
+    markedMonth("2026-12", range, state, showsOpen),
+  ];
+
+  it("does not count an OPEN month that the page does not show as open", () => {
+    expect(openPeriodCovering(month("OPEN", undefined, false), utc("2026-09-15T00:00:00Z"))).toBeNull();
+  });
+
+  it("covers its first day to the last millisecond of its last day, and nothing outside them", () => {
+    expect(openPeriodCovering(month("OPEN"), utc("2026-09-01T00:00:00.000Z"))?.label).toBe("2026-12");
+    expect(openPeriodCovering(month("OPEN"), utc("2026-09-30T23:59:59.999Z"))?.label).toBe("2026-12");
+    expect(openPeriodCovering(month("OPEN"), utc("2026-08-31T23:59:59.999Z"))).toBeNull();
+    expect(openPeriodCovering(month("OPEN"), utc("2026-10-01T00:00:00.000Z"))).toBeNull();
+  });
+
+  // "Open" is the present table's word. The server never stores it.
+  it.each(["FUTURE", "CLOSING", "CLOSED", "LOCKED", "Open", ""])("does not count a month whose status is %j", (state) => {
+    expect(openPeriodCovering(month(state), utc("2026-09-15T00:00:00Z"))).toBeNull();
+  });
+
+  it.each([" - ", "2026-09-01 - ", " - 2026-09-30"])("does not count a month whose days are missing: %j", (range) => {
+    expect(openPeriodCovering(month("OPEN", range), utc("2026-09-15T00:00:00Z"))).toBeNull();
   });
 });
