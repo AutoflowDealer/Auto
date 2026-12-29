@@ -101,8 +101,8 @@ The server decides every action again. The page only leaves out buttons that can
 ## Five ways this could be wrong, and the test that catches each
 
 1. A failed or partial read shown as calm or as a full total: `PrepaidPage.test.tsx`, "nothing is called calm while a
-   read is missing", "a cost that could not be checked is left out of the total in words". `CorrectCost.test.tsx`, "a
-   correction that is held, whatever the reads do": every combination of the three reads, of what is held and of the right.
+   read is missing", "a cost that could not be checked is left out of the total in words".
+   `HeldCorrection.test.tsx`: every combination of the three reads, of what is held and of the right.
 2. A counted month taken for a posted one: "an amount that did not enter the books is said apart from a month that was
    not counted".
 3. A correction sent twice, or lost: `CorrectCost.test.tsx`, "it cannot be changed: a refund goes out again as it was,

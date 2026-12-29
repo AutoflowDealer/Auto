@@ -17,8 +17,7 @@ vi.mock("next/navigation", () => ({
 
 import { openPart, openRow, openWindow, press, said, type, windowGone, words } from "../cash/__fixtures__/openCash";
 import {
-  ACCOUNTANT, askedFor, calmDay, COMPARED, CORRECT, cost, COSTS, does, LOOKS_ONLY, MOST_TAX, NOW, people, REFUND_BANKS, REQUESTS, sentTo, server,
-  subscription,
+  ACCOUNTANT, askedFor, calmDay, CORRECT, cost, COSTS, does, LOOKS_ONLY, MOST_TAX, NOW, people, REFUND_BANKS, sentTo, server, subscription,
 } from "./__fixtures__/prepaidServer";
 
 beforeAll(() => {
@@ -582,81 +581,4 @@ describe("the right to correct is withdrawn while an answer is awaited", () => {
     expect(within(again).queryByRole("button", { name: "Start a new one" })).toBeNull();
     expect(sentTo(CORRECT)).toHaveLength(2);
   });
-});
-
-describe("a correction that is held, whatever the reads do", () => {
-  const STATES = ["loading", "failed", "ready"] as const;
-  const EVERY = STATES.flatMap((costs) => STATES.flatMap((requests) => STATES.map((books) => ({ costs, requests, books }))));
-  const HELD = {
-    "none": null,
-    "under way": { line: "Your correction of Showroom insurance was sent, and its answer has not come yet.", button: /^See the correction you sent/ },
-    "unanswered": { line: "The answer to your correction of Showroom insurance did not arrive.", button: SEE },
-  } as const;
-
-  /** Leaves the page with this correction held and no window open. */
-  async function holding(held: keyof typeof HELD) {
-    if (held === "none") return openPart("prepaid");
-    if (held === "unanswered") server.command.mockRejectedValueOnce(lost);
-    else server.command.mockImplementationOnce(() => new Promise(() => undefined));
-    const view = await opened(TERM);
-    type(view.dialog, /How many months/, "18");
-    type(view.dialog, /^Why/, "Longer");
-    send(view.dialog);
-    if (held === "unanswered") {
-      expect(await said(view.dialog)).toBe(NO_ANSWER);
-      press(view.dialog, "Go back");
-    } else {
-      view.changed(() => { server.permissions = LOOKS_ONLY; });
-    }
-    await windowGone();
-    return view;
-  }
-
-  test.each((["none", "under way", "unanswered"] as const).flatMap((held) => [[held, true], [held, false]] as const))(
-    "held: %s, may manage: %s",
-    async (held, manages) => {
-      const view = await holding(held);
-      const good: Record<string, unknown> = { [COSTS]: server.answers[COSTS], [REQUESTS]: server.answers[REQUESTS], [COMPARED]: server.answers[COMPARED] };
-      const answer = (name: string, state: (typeof STATES)[number]) => {
-        if (state === "loading") return undefined;
-        return state === "failed" ? new Error("down") : good[name];
-      };
-      const wrong: string[] = [];
-      for (const { costs, requests, books } of EVERY) {
-        view.changed(() => {
-          server.permissions = manages ? ACCOUNTANT : LOOKS_ONLY;
-          server.answers[COSTS] = answer(COSTS, costs);
-          server.answers[REQUESTS] = answer(REQUESTS, requests);
-          server.answers[COMPARED] = answer(COMPARED, books);
-        });
-        const check = (what: string, is: boolean, should: boolean) => {
-          if (is !== should) wrong.push(`costs ${costs}, requests ${requests}, books ${books}: ${what} ${is ? "shown" : "missing"}`);
-        };
-        const top = words(document.getElementById("prepaid-status")!.closest("section"));
-        const whole = () => words(document.querySelector("[data-accounting-page]"));
-        const read = costs === "ready";
-        for (const kind of ["under way", "unanswered"] as const) {
-          check(`the line of one ${kind}`, top.includes(HELD[kind].line), read && manages && held === kind);
-        }
-        check("the calm line", top.includes("Nothing was needed"), read && manages && held === "none" && requests === "ready" && books === "ready");
-        check("the failed requests", top.includes("We could not check whether a correction is waiting"), manages && requests === "failed" && costs !== "loading");
-        check("the costs being read", top.includes("Checking what was paid in advance"), costs === "loading" || (read && manages && requests === "loading"));
-        check("the failed costs", top.includes("We could not load the costs paid in advance."), costs === "failed");
-        check("what is left", top.includes("is still to be counted"), read && !(manages && requests === "loading"));
-        check("no cost at all", /Nothing paid in advance|has been counted\.|Nothing is left/.test(whole()), false);
-        const listed = [...document.querySelectorAll("[data-line-name]")].some((one) => words(one) === "Showroom insurance");
-        check("the row", listed, read);
-        if (!listed) continue;
-        const buttons = within(openRow("Showroom insurance")).queryAllByRole("button").map(words);
-        for (const kind of ["under way", "unanswered"] as const) {
-          check(`the button of one ${kind}`, buttons.some((one) => HELD[kind].button.test(one)), manages && held === kind);
-        }
-        const compared = words(openRow("Does it agree with the books?"));
-        check("the comparison being read", compared.includes("Comparing with the books"), books === "loading");
-        check("the failed comparison", compared.includes("We could not compare this page with the books."), books === "failed");
-        check("nothing to compare, or the same", /nothing to compare|Yes, /.test(compared), books === "ready");
-      }
-      expect(wrong).toEqual([]);
-    },
-  );
 });
