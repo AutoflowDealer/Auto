@@ -54,7 +54,7 @@ vi.mock("./AccountingSetupTab", () => ({ AccountingSetupTab: ({ view }: { view?:
 vi.mock("./FinancialReportsTab", () => ({ FinancialReportsTab: () => <p>reports</p> }));
 vi.mock("./assets/AssetsPage", () => ({ AssetsPage: () => <p>the assets page</p> }));
 vi.mock("./prepaid/PrepaidPage", () => ({ PrepaidPage: () => <p>the prepaid page</p> }));
-vi.mock("./PartnerEquityTab", () => ({ PartnerEquityTab: () => <p>partners</p> }));
+vi.mock("./partners/PartnersPage", () => ({ PartnersPage: () => <p>the partners page</p> }));
 
 /** Typed out, so a part that moves to another screen fails. */
 const PARTS = [
@@ -62,10 +62,9 @@ const PARTS = [
   ["close", "setup close"],
   ["setup", "setup settings"],
   ["statements", "reports"],
-  ["partners", "partners"],
 ] as const;
 /** Redesigned pages. Each has a frame, a way back, a title and the mark of its own: its own test checks them. */
-const OWN_PAGES = ["dues", "cheques", "cash", "drawer", "match", "journal", "manual", "assets", "prepaid"];
+const OWN_PAGES = ["dues", "cheques", "cash", "drawer", "match", "journal", "manual", "assets", "prepaid", "partners"];
 /** Reached from the page of money owed to us, and back to it. The tabs of the old Collections screen. */
 const FROM_DUES = [
   ["payments", "collections payments"],

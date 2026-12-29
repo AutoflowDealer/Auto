@@ -30,7 +30,6 @@
     "apps/mobile/src/features/workspace/modules/vehicles.tsx": 1267,
     "apps/mobile/src/features/workspace/modules/website.tsx": 769,
     "apps/mobile/src/features/workspace/salesWizard/SalesWizardScreen.tsx": 2619,
-    "components/accounting/PartnerEquityTab.tsx": 816,
     "components/accounting/collections/PaymentLinksPanel.tsx": 731,
     "components/accounting/setup/OpeningAllocationEditor.tsx": 942,
     "components/accounting/setup/OpeningBalanceApprovalPanel.tsx": 870,
@@ -142,31 +141,6 @@
     {
       "rule": "components-no-convex-utils",
       "from": "components/accounting/FinancialReportsTab.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/accounting/OpeningManagementSettlementPanel.tsx",
-      "to": "convex/utils/money"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/accounting/OpeningManagementSettlementPanel.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/accounting/PartnerEquityTab.tsx",
-      "to": "convex/utils/partnerDistributionContainment"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/accounting/PartnerEquityTab.tsx",
-      "to": "convex/utils/partnerEquityBank"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/accounting/PartnerEquityTab.tsx",
       "to": "convex/utils/permissions"
     },
     {
