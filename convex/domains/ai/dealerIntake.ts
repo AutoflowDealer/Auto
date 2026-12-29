@@ -14,7 +14,7 @@ import { readRecords } from "./dealerReads";
 import { isAiDraftEnabledForOrg } from "./settings";
 import { dealershipToday, requestExpenseProposalForStaff, EXPENSE_PROPOSAL_EXPIRY_MS } from "./expenseProposalRequest";
 import { loadExpenseJobData, type ExpenseJob } from "./expenseProposalJob";
-import { activeEmployee, assistantIntent, currencyMatches, permitsPaidExtraction, words, type AssistantIntent } from "./assistantScope";
+import { activeEmployee, assistantIntent, currencyMatches, notationHelp, permitsPaidExtraction, unsafeNumbers, words, type AssistantIntent } from "./assistantScope";
 import { capabilities } from "./dealerFields";
 import { prepare } from "./dealerReview";
 
@@ -167,6 +167,7 @@ export async function beginReview(ctx: MutationCtx, args: {
 }): Promise<Start | Reply> {
   const { orgId, message, ar } = args;
   if (message.length > 1000) return blocked(ar);
+  if (unsafeNumbers(message)) return notationHelp(ar);
   if (args.requestId !== undefined) {
     if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(args.requestId)) return blocked(ar);
     const {user} = await requireTenantAuth(ctx, orgId);

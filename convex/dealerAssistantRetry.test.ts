@@ -4,6 +4,83 @@ import { setup } from "../test-utils/dealerAssistantFixture";
 import { api, internal } from "./_generated/api";
 import { anthropicMessage, stubNetwork } from "../test-utils/aiDraftsFixture";
 
+test.each(["10³","10₃","10③","1⑩","10３","١٠³","1ـ03","1ُ03"])("numeric typography never creates or recovers money from %s", async source => {
+  const { t, caller, orgId, net } = await setup({}, ["create:expenses","view:expenses","manage:finance","view:finance"]);
+  const send = (message:string, requestId = crypto.randomUUID()) =>
+    caller.action(api.dealerAssistant.send,{orgId,ar:false,message,requestId});
+  for (const message of [
+    source+" JOD fuel cash", "paid "+source+" JOD fuel cash", "pending expense "+source+" fuel",
+    "two pending expenses: "+source+" dinars for fuel and five dinars for cleaning",
+    "paid five fuel cash then "+source+" jod cleaning cash", "receipt "+source+" for installment 7 cash",
+  ]) expect((await send(message)).kind,message).toBe("blocked");
+  expect(net.anthropic).toHaveLength(0);
+  expect(await t.run(ctx=>ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  const id = crypto.randomUUID();
+  const valid = await send("103 jod fuel cash",id);
+  if (valid.kind !== "review") throw Error(valid.text);
+  expect((await send(source+" jod fuel cash", id)).kind).toBe("blocked");
+  expect((await send(source+" jod fuel cash")).kind).toBe("blocked");
+  expect(await send("١٠٣ دينار fuel cash")).toEqual(valid);
+  expect(await t.run(ctx=>ctx.db.query("expenses").first())).toBeNull();
+  expect(await t.run(ctx=>ctx.db.query("transactions").first())).toBeNull();
+  expect(await t.run(ctx=>ctx.db.query("collectionPayments").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
+test("a pre-cutover list snapshot lacks the original notation and must be reissued", async () => {
+  const { caller, t, orgId, net } = await setup({}, ["create:expenses"]);
+  const original = { orgId, ar:false, message:"103 jod fuel cash",requestId:crypto.randomUUID() };
+  const review = await caller.action(api.dealerAssistant.send,original);
+  if (review.kind !== "review") throw Error(review.text);
+  await t.run(async ctx=>{
+    const row = await ctx.db.get(review.proposalId);
+    if (!row?.conversation) throw Error("Missing list");
+    const data = JSON.parse(row.conversation.snapshot) as unknown;
+    const steps = Array.isArray(data) ? data : (data as {steps:unknown}).steps;
+    if (!Array.isArray(steps) || !steps.length) throw Error("Expected a nonempty list");
+    await ctx.db.patch(row._id,{conversation:{...row.conversation,snapshot:JSON.stringify(steps)}});
+  });
+  expect((await caller.action(api.dealerAssistant.send,original)).kind).toBe("blocked");
+  const stale = await caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:review.proposalId,command:"confirm all"});
+  expect(stale.kind).toBe("blocked");
+  const fresh = await caller.action(api.dealerAssistant.send,{...original,requestId:crypto.randomUUID()});
+  if (fresh.kind !== "review") throw Error(fresh.text);
+  expect(fresh.proposalId).not.toBe(review.proposalId);
+  expect(await t.run(ctx => ctx.db.query("expenses").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("unsupported numeric spelling cannot replay a receipt through a bound alias or a reversal", async () => {
+  const {caller,role,t,orgId,net} = await setup({},["create:expenses","view:expenses","manage:finance"]);
+  vi.setSystemTime(new Date("2026-12-27T20:59:00Z"));
+  const aliasId = crypto.randomUUID(), originalId = crypto.randomUUID();
+  const send = (message:string, requestId = crypto.randomUUID()) => caller.action(api.dealerAssistant.send,{orgId,ar:false,message,requestId});
+  const original = () => send("103 jod fuel cash",originalId);
+  const review = await original();
+  if (review.kind !== "review") throw Error(review.text);
+  expect(await send("paid 103 fuel cash",aliasId)).toEqual(review);
+  const incoming = "paid 10³ fuel cash";
+  await t.run(async ctx=>{
+    const alias = (await ctx.db.query("aiAssistantProposals").collect()).find(p=>p.requestId===aliasId);
+    if (alias?.replayOf !== review.proposalId) throw Error("Missing alias");
+    await ctx.db.patch(alias._id,{message:incoming});
+  });
+  expect((await send(incoming,aliasId)).kind).toBe("blocked");
+  const receipt = await caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:review.proposalId,command:"confirm all"});
+  expect(receipt.kind).toBe("done");
+  vi.setSystemTime(new Date("2026-12-27T21:02:00Z"));
+  expect(await original()).toEqual(receipt);
+  expect((await send(incoming)).kind).toBe("blocked");
+  const [bill] = await t.run(ctx=>ctx.db.query("expenses").collect());
+  await caller.mutation(api.expenses.reverseExpense,{orgId,expenseId:bill._id,reason:"Correction"});
+  expect(await original()).toEqual(receipt);
+  expect((await send(incoming,aliasId)).kind).toBe("blocked");
+  expect(await t.run(ctx=>ctx.db.query("expenses").collect())).toHaveLength(1);
+  await t.run(ctx=>ctx.db.patch(role,{permissions:[]}));
+  expect((await original()).kind).toBe("blocked");
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
 test.each([
   [false, "pending expense 3 salaries", "pending expense 3 JOD salaries"],
   [true, "مصروف معلق ٣ رواتب", "مصروف معلق ٣ دنانير رواتب"],

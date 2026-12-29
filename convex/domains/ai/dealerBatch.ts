@@ -106,7 +106,9 @@ async function build(ctx: MutationCtx, orgId: Org, items: Item[], ar: boolean, c
   return steps;
 }
 
-const snapshot = (steps: Step[]) => JSON.stringify(steps.map(s => [s.line, s.facts]));
+// Older canonical rows lost the source notation. Their uncompleted
+// snapshots cannot authorize a write. Completed receipt keys stay stable.
+const snapshot = (steps: Step[]) => JSON.stringify({ version: 2, steps: steps.map(s => [s.line, s.facts]) });
 const summary = (steps: Step[], ar: boolean) =>
   steps.map((step, i) => (i + 1) + ". " + step.line).join("\n") + "\n" +
     (ar ? "لم يُحفظ شيء بعد. اكتب أو قل «اعتمد الكل» أو «إلغاء»." : "Nothing saved yet. Say or type “confirm all” or “cancel”.");

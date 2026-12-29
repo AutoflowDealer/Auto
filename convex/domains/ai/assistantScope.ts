@@ -23,6 +23,37 @@ export function listedAction(input: string) {
   if (note)
     return { type: "notification" as const, index: Number(note[2]) - 1, archive: /^(archive|ارشف)$/u.test(note[1]) };
 }
+// Validate the raw alphabet before words() can turn 10³ into 103, or
+// remove an Arabic mark between two digits. Only these two decimal sets
+// are supported by the amount parsers. Keep the original text for review.
+export function unsafeNumbers(input: string) {
+  const rest = input.replace(/[0-9٠-٩]/gu, "");
+  return /\p{N}/u.test(rest) || /[0-9٠-٩]/u.test(rest.normalize("NFKC")) ||
+    /[0-9٠-٩][\u0640\u064b-\u065f]/u.test(input);
+}
+export function notationHelp(ar: boolean) {
+  return {kind:"blocked" as const, text:ar
+    ? "اكتب المبالغ بأرقام عادية مثل ١٢ أو 12. لم يُحفظ أي بند."
+    : "Use plain digits such as 12 or ١٢ for amounts. No items saved."};
+}
+
+// Admission, assignee and entity slots, and confirmation must agree on
+// which words denote a mode or a financial field.
+export function saleMode(token: string) {
+  if (/^(?:cash|كاش|نقدي|نقدا|نقد)$/u.test(token)) return "CASH";
+  if (/^(?:finance|financed|financing|instal{1,2}ments?|تمويل|تقسيط|اقساط)$/u.test(token)) return "FINANCED";
+}
+export function saleEvidence(input: string) {
+  const tokens = words(input).split(/[^\p{L}%٪]+/u).map(token =>
+    token.replace(/^و(?=\p{Script=Arabic})/u, "").replace(/^(?:[بفل]?ال|لل)/u, ""));
+  const cash = tokens.some(token => saleMode(token) === "CASH");
+  const financed = tokens.some(token => saleMode(token) === "FINANCED" ||
+    /^(?:approval|approved|deposit|down|payment|months?|percent|دفع[ةه]|موافق[ةه]|شهر|اشهر|بالمية|نسب[ةه]|[%٪])$/u.test(token));
+  const monetary = cash || financed || tokens.some(token =>
+    /^(?:price|jod|dinars?|ب?سعر|خصم|مبلغ|دينار|دنانير)$/u.test(token));
+  return {cash, financed, monetary};
+}
+
 // Admission and extraction must consume exactly the same leading verb.
 // Otherwise adding "open" can put a second deal's price back in scope.
 const salesOpeners = [
@@ -39,6 +70,7 @@ export function salesInstruction(input: string) {
 }
 
 export function assistantIntent(message: string) {
+  if (unsafeNumbers(message)) return null;
   const text = words(message);
   if (!text || text.length > 1000 || unrelated.test(text) || /[?؟]/u.test(text)) return null;
   const listed = listedAction(text);

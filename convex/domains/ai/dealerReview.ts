@@ -13,7 +13,7 @@ import { calculateUnifiedMurabaha } from "../../../lib/financing";
 import { calendarDayNumber, decideExpenseOutput } from "./expenseProposal";
 import { dealershipToday } from "./expenseProposalRequest";
 import { capabilities, parseFields, type Field } from "./dealerFields";
-import { activeEmployee, assistantIntent, currencyMatches, listedAction, words } from "./assistantScope";
+import { activeEmployee, assistantIntent, currencyMatches, listedAction, saleEvidence, words } from "./assistantScope";
 
 type Row = Doc<"aiAssistantProposals">;
 type Choice =
@@ -66,12 +66,12 @@ export async function prepare(ctx: MutationCtx, row: Row): Promise<Choice> {
   const l = (en: string, ar: string) => (turn.ar ? ar : en);
   const ask = (field: Field, en: string, ar: string): Choice => ({ kind: "clarify", field, text: l(en, ar) });
   const block = (en: string, ar: string): Choice => ({ kind: "blocked", text: l(en, ar) });
-  const problem = await singleReviewProblem(ctx, row, intent);
+  const problem = await singleReviewProblem(ctx, row, intent, f);
   if (problem) return problem;
   const review = (text: string, facts: unknown, execute: () => Promise<unknown>): Choice => ({
     kind: "review",
     text,
-    snapshot: JSON.stringify([1, text, facts]),
+    snapshot: JSON.stringify([intent === "expense" ? 2 : 1, text, facts]),
     execute,
   });
   const limit = () =>
@@ -254,7 +254,7 @@ export async function prepare(ctx: MutationCtx, row: Row): Promise<Choice> {
   const context = [name, carName(car), who].join(" · ");
   if (!f.mode || !["CASH", "FINANCED"].includes(f.mode)) return ask("mode", "Cash or financed?", "كاش أو تمويل؟");
   const financed = f.mode === "FINANCED";
-  if (!financed && /(?:approval|approved|موافق[ةه]|تمويل|اقساط|%|٪)/u.test(words(row.message)))
+  if (!financed && saleEvidence(row.message).financed)
     return ask(
       "mode",
       "Financing was mentioned. Choose financed or cancel.",

@@ -145,7 +145,7 @@ export const send = action({
 function fieldValue(key: Field, command: string) {
   const answer = words(command);
   if (["price", "amount", "deposit", "months", "rate", "approval"].includes(key))
-    return /^\d+(?:\.\d{1,3})?$/.test(answer) ? Number(answer) : null;
+    return /^[0-9٠-٩]+(?:[.٫][0-9٠-٩]{1,3})?$/u.test(command.trim()) ? Number(answer.replace("٫", ".")) : null;
   if (key === "mode")
     return /^(cash|كاش|نقدي)$/.test(answer) ? "CASH" : /^(financed|تمويل|تقسيط)$/.test(answer) ? "FINANCED" : null;
   return command.trim();
@@ -286,7 +286,7 @@ export const confirm = mutation({
         // dictation. Do not carry money over to the replacement target.
         const previous = fields[answer.field];
         const resetTerms = (intent === "quote" || intent === "deal") &&
-          ["customer", "company", "vehicle"].includes(answer.field) &&
+          ["customer", "company", "vehicle", "employee", "eligibility"].includes(answer.field) &&
           typeof previous === "string" && words(previous) !== words(String(value)) &&
           [fields.price, fields.deposit, fields.approval, fields.rate, fields.months].some(n => n != null);
         if (resetTerms) {

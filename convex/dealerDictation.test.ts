@@ -6,6 +6,68 @@ import { parseFields } from "./domains/ai/dealerFields";
 
 const sales = ["create:sales", "view:sales", "view:customers", "view:vehicles"];
 
+test("a vehicle name may contain a W-initial word without starting another operation", async () => {
+  const { t, caller, orgId, net } = await setup({},sales);
+  for (const vehicle of ["نموذج ايه ون","فولكس واجن","نموذج ون اكسترا"]) {
+    const message = "صفقة جديدة للعميل أحمد محمد، الصفقة على شركة الاختبار للتمويل، دفعة أولى ألفين دينار، السيارة "+vehicle;
+    const reply = await caller.action(api.dealerAssistant.send,{orgId,ar:true,message});
+    if (reply.kind !== "clarify") throw Error(reply.text);
+    const row = await t.run(ctx=>ctx.db.get(reply.proposalId));
+    expect(parseFields("deal",row?.conversation?.fields??"{}")).toMatchObject({vehicle,deposit:2000,mode:"FINANCED"});
+    expect((await caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:reply.proposalId,command:"cancel"})).kind).toBe("cancelled");
+  }
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test.each([
+  ["افتح صفقة كاش","عن طريق","تقسيط"], ["بيعنا كاش","الموظف","تمويل"], ["جهز عرض سعر كاش","بواسطة","اقساط"],
+  ["سجل صفقة كاش","البائع","نقدا"], ["prepare cash quote","employee","financed"],
+  ["open cash deal","through","finance"], ["please create cash quote","salesperson","approval"],
+  ["open financed deal","through","cash"], ["open cash deal","employee","price"],
+])("a sales identity cannot consume financial vocabulary, %s %s %s", async (start,prefix,term) => {
+  const {t, caller, d, orgId, net} = await setup({},[...sales,"view:users"]);
+  const send = (message:string) => caller.action(api.dealerAssistant.send,{orgId,ar:false,message});
+  const raw = start+" Cust Omer Qin L "+prefix+" "+term+" price 25000";
+  expect((await send(raw)).kind).toBe("blocked");
+  expect(await t.run(ctx=>ctx.db.query("financeApplications").first())).toBeNull();
+  expect((await t.run(ctx=>ctx.db.get(d.vehicleId)))?.status).toBe("AVAILABLE");
+  expect(await t.run(ctx=>ctx.db.query("quotes").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
+test("a price label cannot identify an employee before a numeric model or an edited quote", async () => {
+  const {t, caller, d, orgId, net} = await setup({},[...sales,"view:users"]);
+  await t.run(async ctx=>{
+    await ctx.db.patch(d.vehicleId,{model:"2000"});
+    await ctx.db.patch(d.userId,{name:"Omar"});
+  });
+  const send = (message:string) => caller.action(api.dealerAssistant.send,{orgId,ar:false,message});
+  expect((await send("prepare cash quote for Cust Omer employee price 2000 price 25000")).kind).toBe("blocked");
+  const ok = await send("prepare cash quote for Cust Omer employee Omar 2000 price 25000");
+  if (ok.kind !== "review") throw Error(ok.text);
+  const reply = await caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:ok.proposalId,command:"change employee to financed"});
+  expect(reply.kind).toBe("blocked");
+  expect(await t.run(ctx=>ctx.db.query("quotes").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("a clarification or correction never converts typography to price", async () => {
+  const {caller,orgId,t,net} = await setup({},sales);
+  const send = (message:string) => caller.action(api.dealerAssistant.send,{orgId,ar:false,message});
+  const base = "prepare cash quote for Cust Omer Qin L";
+  expect((await send(base+" price 25⁰00")).kind).toBe("blocked");
+  const first = await send(base);
+  if (first.kind!=="clarify") throw Error(first.text);
+  const answer = (command:string)=>caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:first.proposalId,command});
+  for (const amount of ["25⁰00","٢٥₀٠٠","25⓪00"]) expect((await answer(amount)).kind).toBe("clarify");
+  const good = await answer("٢٥٠٠٠");
+  if (good.kind !== "review") throw Error(good.text);
+  const invalid = await caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:good.proposalId,command:"edit price to ２５０００"});
+  expect(invalid.kind).toBe("cancelled");
+  expect(await t.run(ctx=>ctx.db.query("quotes").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+});
+
 async function pendingList() {
   const { t, orgId, role: roleId, caller, net } = await setup({}, ["create:expenses", "view:expenses"]);
   const requestId = crypto.randomUUID();

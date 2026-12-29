@@ -1,8 +1,8 @@
 import type { MutationCtx } from "../../_generated/server";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { Fields } from "./dealerFields";
-import { permitsPaidExtraction, salesInstruction, words, type AssistantIntent } from "./assistantScope";
-import { financingNarrative } from "./dealerBatchInput";
+import { permitsPaidExtraction, saleEvidence, saleMode, salesInstruction, unsafeNumbers, words, type AssistantIntent } from "./assistantScope";
+import { containsOperation, financingNarrative } from "./dealerBatchInput";
 import { dealershipToday } from "./expenseProposalRequest";
 
 // Free text remains inside AutoFlow. Only exact fields go on to normal record
@@ -99,17 +99,18 @@ function consumeField(rest: string, labels: Fields, fields: Fields) {
     fields[key] = value;
     return match[0].length;
   }
-  const mode = /^(cash|كاش|نقدي|نقدا|finance|financed|تمويل|تقسيط|اقساط)(?= |$)/u.exec(rest);
+  const token = rest.split(" ", 1)[0];
+  const mode = saleMode(token);
   if (mode) {
     if (fields.mode) return 0;
-    fields.mode = /^(cash|كاش|نقدي|نقدا)$/u.test(mode[1]) ? "CASH" : "FINANCED";
-    return mode[0].length;
+    fields.mode = mode;
+    return token.length;
   }
   // An explicit assignee ("الموظف خالد") takes precedence over a
   // standalone customer eligibility label such as "موظف".
   const employee = /^(?:salesperson|employee|through|الموظف|عن طريق|بواسطة|البائع) ([\p{L}'-]+)(?= |$)/u.exec(rest);
   if (employee) {
-    if (fields.employee) return 0;
+    if (fields.employee || containsOperation(employee[1])) return 0;
     fields.employee = employee[1];
     return employee[0].length;
   }
@@ -168,7 +169,7 @@ async function deal(ctx: MutationCtx, orgId: Id<"organizations">, input: string)
   const body = normalizedNumbers(instruction.body).replace(/\.$/u, "");
   if (instruction.intent === "quote" && /^\d/u.test(body)) return null;
   const phrase = " " + (instruction.mode ? instruction.mode + " " : "") + body + " ";
-  const financed = /(?: (?:finance|financed|approved|approval|تمويل|(?:ال)?موافق[ةه]|تقسيط|اقساط) |%|٪)/u.test(phrase);
+  const { financed } = saleEvidence(phrase);
   const phone = / (\+?\d{9,14}) /u.exec(phrase)?.[1];
   const people = phone
     ? []
@@ -232,15 +233,19 @@ export function saleHelp(ar: boolean) {
 // Revalidate the original wording of unfinished reviews, including edits.
 // Never replace a later correction with a newly extracted value. Initial
 // local fields already passed deal() in this same mutation.
-export async function singleReviewProblem(ctx: MutationCtx, row: Doc<"aiAssistantProposals">, intent: AssistantIntent) {
+export async function singleReviewProblem(ctx: MutationCtx, row: Doc<"aiAssistantProposals">, intent: AssistantIntent, fields: Fields) {
   const { orgId, message, conversation } = row;
   if (!conversation) throw Error("Missing review");
   const { ar, state } = conversation;
-  if (intent === "expense" && !permitsPaidExtraction(message))
+  if (intent === "expense" && (!permitsPaidExtraction(message) ||
+      (state === "review" && !conversation.snapshot.startsWith("[2,"))))
     return { kind:"blocked" as const, text:ar ? "اكتب المبلغ مع العملة وحاول مرة ثانية."
       : "Include the currency with the amount and try again." };
   if (intent === "deal" || intent === "quote") {
     if (row.model !== SALE_MODEL) return saleHelp(ar);
+    const lender = fields.company && words(fields.company).replace(/ (?:لل?تمويل|financ(?:e|ing))$/u, "");
+    const labels = [fields.customer, fields.vehicle, fields.employee, fields.eligibility, lender];
+    if (labels.some(label => label && (unsafeNumbers(label) || containsOperation(words(label))))) return saleHelp(ar);
     if (state !== "reading" && !await deal(ctx, orgId, message)) return saleHelp(ar);
   }
   return null;

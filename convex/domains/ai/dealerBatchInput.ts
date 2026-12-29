@@ -3,7 +3,7 @@ import { parseMajorToMinor } from "../../../lib/financeFeeTemplateForm";
 import { parseDealNumberQuery } from "../../utils/dealNumberFormat";
 import { supportedCurrencyScale } from "../../utils/money";
 import { calendarDayNumber } from "./expenseProposal";
-import { assistantIntent, permitsBareAmount, salesInstruction, words } from "./assistantScope";
+import { assistantIntent, permitsBareAmount, saleEvidence, salesInstruction, unsafeNumbers, words } from "./assistantScope";
 
 // Each synonym group represents one bill description. Keep water and
 // electricity distinct even though both are utilities.
@@ -159,14 +159,14 @@ function quantityFailure(parts: readonly string[], ar: boolean) {
 
 // A vehicle label or a person's name cannot introduce another instruction.
 // Strip a joined Arabic conjunction for this check only, never for matching.
-function containsOperation(label: string, allowTerms = false) {
+export function containsOperation(label: string, allowTerms = false) {
+  if (!allowTerms && saleEvidence(label).monetary) return true;
   // A recognizer can attach a digit directly to a verb (ودفع٥).
   return label.split(/[^\p{L}]+/u).some(token => {
     const verb = token.replace(/^و(?=\p{Script=Arabic})/u, "").replace(/^(?:[بفل]?ال|لل)/u, "");
     return movement.test(verb + " ") ||
       /^(?:صرفنا|قبضت|قبضنا|استلمنا|تحصيل|مصروف|مصاريف|معلومات|حالة|اعرض|سجل|اضف|افتح|اعمل|انشئ|ثم|expense|expenses|unpaid|pending|show|deal|quote|add|create|open|then|and)$/u.test(verb) ||
-      /^(?:ادفع|اصرف|اقبض|حول|دفع(?:تين|وا)?|فاتور[ةه]|بيعنا|بعنا|بيع|شراء|صفق[ةه]|عرض|sold|sell|sale|buy|invoice|refund|transfer|pay)$/u.test(verb) ||
-      (!allowTerms && /^(?:دفع[ةه]|ب?سعر|السعر|موافق[ةه]|دينار|دنانير|كاش|نقدا|نقدي|cash|jod|price|deposit|payment|approval|approved)$/u.test(verb));
+      /^(?:ادفع|اصرف|اقبض|حول|دفع(?:تين|وا)?|فاتور[ةه]|بيعنا|بعنا|بيع|شراء|صفق[ةه]|عرض|sold|sell|sale|buy|invoice|refund|transfer|pay)$/u.test(verb);
   });
 }
 
@@ -176,13 +176,14 @@ function containsOperation(label: string, allowTerms = false) {
 export function financingNarrative(input: string) {
   const sale = salesInstruction(input);
   if (!sale) return null;
+  const termsSpoken = saleEvidence(input);
+  if (termsSpoken.cash && termsSpoken.financed) return false;
   const body = sale.body.replace(/[.]$/u, "");
   const start = /^جديد[ةه] لل(?:عميل|زبون) (?:اسمه )?/u.exec(body);
   if (sale.intent !== "deal" || !start || !/تمويل/u.test(body) || !/شرك[ةه] /u.test(body) || !/دفع[ةه] /u.test(body)) {
     // Ordinary quotes and deals consume their own complete field stream.
     return containsOperation(body, true) ? false : null;
   }
-  if (sale.mode === "cash") return false;
   const rest = body.slice(start[0].length).replace(/[،,] ?/gu, ", ");
   const customer = /^(\p{L}+(?: \p{L}+){1,4}?),? (?:الصفق[ةه] )?(?:على |مع )?شرك[ةه] /u.exec(rest);
   if (!customer) return false;
@@ -192,9 +193,8 @@ export function financingNarrative(input: string) {
   const terms = /^و?دفع[ةه] (?:اولى |ل)(الفين|\d{1,9}) دينار,? (?:السيار[ةه]|المركب[ةه]) ([\p{L}\d-]+(?: [\p{L}\d-]+){0,5})$/u.exec(last);
   if (!terms || assistantIntent(input) !== "deal") return false;
   const [, amount, vehicle] = terms;
-  // One continuous model designation. A joined Arabic clause must not
-  // be absorbed into an unresolved vehicle and later corrected away.
-  if (/(?: |-)و\p{Script=Arabic}/u.test(vehicle)) return false;
+  // A model can legitimately contain a word beginning with و. Check the
+  // actual token, not just the initial letter. Replacing a label resets money.
   if ([customer[1], lender[1], vehicle].some(name => name.length > 100 || containsOperation(name))) return false;
   return { mode: "FINANCED" as const, customer: customer[1], company: lender[1], vehicle,
     deposit: amount === "الفين" ? 2000 : Number(amount) };
@@ -235,6 +235,7 @@ function countedExpenses(clean: string): string[] | null {
 // Split only explicit separators and connectors followed by an operation.
 // A failure to parse even one clause rejects the whole request.
 export function clauses(input: string): string[] | null {
+  if (unsafeNumbers(input)) return [];
   // "deal info" and "deal status" start an information item in a list.
   const narrative = /^deal (?:info|status) /u.test(words(input)) ? null : financingNarrative(input);
   if (narrative !== null) return narrative ? null : [];
