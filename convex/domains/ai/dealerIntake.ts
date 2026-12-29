@@ -7,7 +7,7 @@ import { requireOwnedRow, requireTenantAuth } from "../../utils/tenancy";
 import { ANTHROPIC_DRAFT_MODEL } from "./anthropicAdapter";
 import { hasPaymentInstruction, inspectBatch } from "./dealerBatchInput";
 import { batchPlan, BATCH_MODEL, presentBatch } from "./dealerBatch";
-import { localFields, saleHelp } from "./dealerLocal";
+import { localFields, SALE_MODEL, saleHelp } from "./dealerLocal";
 import { authorizeQuestion, eligible, periodFollowUp, QUESTION_MODEL, questionCommand } from "./dealerLanguage";
 import { readSealedProviderKey } from "./keyStore";
 import { readRecords } from "./dealerReads";
@@ -156,6 +156,7 @@ export async function replayReview(
   if (turn.state === "done") return {kind:"done", text:receipts[intent][ar ? 1 : 0]};
   if (turn.state !== "review" && turn.state !== "clarify") return blocked(ar);
   const plan = await prepare(ctx, current);
+  if (plan.kind === "blocked") return plan;
   if (plan.kind !== turn.state || (plan.kind === "review" ? plan.snapshot : plan.field) !== turn.snapshot)
     return blocked(ar);
   return { kind:plan.kind, proposalId:current._id, text:plan.text };
@@ -315,7 +316,7 @@ export async function beginReview(ctx: MutationCtx, args: {
       return intent === "quote" || intent === "deal" ? saleHelp(ar) : blocked(ar);
     }
     await ctx.db.patch(proposalId, {
-      model: "local",
+      model: intent === "quote" || intent === "deal" ? SALE_MODEL : "local",
       completedAt: Date.now(),
       conversation: {
         state: "reading",

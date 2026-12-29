@@ -368,6 +368,61 @@ test("unstated payment status gets item-specific feedback, without inventing a p
   expect(net.anthropic).toHaveLength(0);
 });
 
+test.each([
+  ["open cash deal", ""],
+  ["please create a cash deal", ""],
+  ["صفقة", " والدفعة الأولى ٣٠٠٠"],
+  ["صفقة", " وادفع ٥ بنزين"],
+  ["افتح صفقة", " والموافقة ١٥٠٠٠"],
+  ["بيعنا", " تفويض وخصم ٢٠٠"],
+  ["open financed deal", " down payment 3000"],
+])("a narrative never drops a conflicting opener or term, %s%s", async (opener, suffix) => {
+  const { t, d, orgId, caller, net } = await setup({}, sales);
+  await t.run(async ctx => {
+    await ctx.db.patch(d.customerId,{firstName:"أحمد",lastName:"محمد"});
+    await ctx.db.patch(d.vehicleId,{model:"نموذج"});
+  });
+  const first = "جديدة للعميل أحمد محمد، الصفقة على شركة الاختبار للتمويل، دفعة أولى ألفين دينار، السيارة نموذج";
+  const send = (message:string) => caller.action(api.dealerAssistant.send, {orgId, ar:true, message});
+  for (const body of [first,first.replaceAll("،","")]) {
+    const message = opener+" "+body+suffix;
+    expect((await send(message)).kind, message).toBe("blocked");
+  }
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  expect((await send("open financed deal "+first)).kind).toBe("clarify");
+  expect((await t.run(ctx => ctx.db.get(d.vehicleId)))?.status).toBe("AVAILABLE");
+  expect(await t.run(ctx => ctx.db.query("financeApplications").first())).toBeNull();
+  expect(await t.run(ctx => ctx.db.query("quotes").first())).toBeNull();
+  expect(await t.run(ctx => ctx.db.query("transactions").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
+test.each(["customer","vehicle","company"])("replacing a narrative %s requires new monetary evidence", async target => {
+  const {t, d, role, caller, orgId, net} = await setup({}, sales);
+  const message = "صفقة جديدة للعميل أحمد محمد، الصفقة على شركة الاختبار للتمويل، دفعة أولى ألفين دينار، السيارة نموذج تجربة.";
+  const args = {orgId, ar:true, message, requestId:crypto.randomUUID()};
+  const first = await caller.action(api.dealerAssistant.send,args);
+  if (first.kind !== "clarify") throw Error(first.text);
+  const change = {orgId,proposalId:first.proposalId,command:"change "+target+" to Example"};
+  const next = await caller.mutation(api.dealerAssistant.confirm,change);
+  if (next.kind !== "clarify") throw Error(next.text);
+  expect(next.text).toContain("المبالغ");
+  const row = await t.run(ctx=>ctx.db.get(next.proposalId));
+  const fields = parseFields("deal",row?.conversation?.fields ?? "{}");
+  expect(fields[target as "customer"|"vehicle"|"company"]).toBe("Example");
+  expect(fields.deposit).toBeUndefined();
+  expect(fields.price).toBeUndefined();
+  expect((await caller.action(api.dealerAssistant.send,args)).kind).toBe("blocked");
+  await expect(caller.mutation(api.dealerAssistant.confirm,{...change,command:"confirm"})).rejects.toThrow();
+  const cancel = {orgId,proposalId:next.proposalId,command:"cancel"};
+  await t.run(ctx=>ctx.db.patch(role,{permissions:[]}));
+  await expect(caller.mutation(api.dealerAssistant.confirm,cancel)).rejects.toThrow();
+  expect((await t.run(ctx => ctx.db.get(d.vehicleId)))?.status).toBe("AVAILABLE");
+  expect(await t.run(ctx => ctx.db.query("financeApplications").first())).toBeNull();
+  expect(await t.run(ctx => ctx.db.query("quotes").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+});
+
 test("a new financed deal with dictated pauses asks for the missing vehicle without treating the deposit as price", async () => {
   const { t, caller, orgId, net, d } = await setup({}, sales);
   await t.run(ctx => ctx.db.patch(d.customerId, {firstName:"أحمد",lastName:"محمد"}));

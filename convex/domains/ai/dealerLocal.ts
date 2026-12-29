@@ -164,8 +164,9 @@ async function deal(ctx: MutationCtx, orgId: Id<"organizations">, input: string)
   const narrative = financingNarrative(input);
   if (narrative !== null) return narrative || null;
   const instruction = salesInstruction(input);
-  if (!instruction || (instruction.intent === "quote" && /^\d/u.test(instruction.body))) return null;
+  if (!instruction) return null;
   const body = normalizedNumbers(instruction.body).replace(/\.$/u, "");
+  if (instruction.intent === "quote" && /^\d/u.test(body)) return null;
   const phrase = " " + (instruction.mode ? instruction.mode + " " : "") + body + " ";
   const financed = /(?: (?:finance|financed|approved|approval|تمويل|(?:ال)?موافق[ةه]|تقسيط|اقساط) |%|٪)/u.test(phrase);
   const phone = / (\+?\d{9,14}) /u.exec(phrase)?.[1];
@@ -218,6 +219,10 @@ async function deal(ctx: MutationCtx, orgId: Id<"organizations">, input: string)
   return saleFields(phrase, { customer, vehicle, company, eligibility });
 }
 
+// Older uncompleted sale rows have no way to distinguish accidental opener
+// amounts from deliberate later answers. Never promote them on correction.
+export const SALE_MODEL = "local-sale-v2";
+
 export function saleHelp(ar: boolean) {
   return { kind:"blocked" as const, text: ar
     ? "أرسل صفقة واحدة مع اسم العميل والسيارة، واكتب «السعر» قبل مبلغ البيع. لم يتم الحفظ."
@@ -234,8 +239,10 @@ export async function singleReviewProblem(ctx: MutationCtx, row: Doc<"aiAssistan
   if (intent === "expense" && !permitsPaidExtraction(message))
     return { kind:"blocked" as const, text:ar ? "اكتب المبلغ مع العملة وحاول مرة ثانية."
       : "Include the currency with the amount and try again." };
-  if ((intent === "deal" || intent === "quote") && state !== "reading" && !await deal(ctx, orgId, message))
-    return saleHelp(ar);
+  if (intent === "deal" || intent === "quote") {
+    if (row.model !== SALE_MODEL) return saleHelp(ar);
+    if (state !== "reading" && !await deal(ctx, orgId, message)) return saleHelp(ar);
+  }
   return null;
 }
 export async function localFields(

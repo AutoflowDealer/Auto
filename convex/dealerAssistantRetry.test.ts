@@ -326,6 +326,60 @@ test.each([
   expect(net.anthropic).toHaveLength(0);
 });
 
+test.each(["quote","deal"])("an old %s cannot reuse source amounts, even after previous edits", async kind => {
+  const { t, d, caller, orgId, net } = await setup({}, ["create:sales","view:sales","view:customers","view:vehicles"]);
+  await t.run(ctx=>ctx.db.patch(d.vehicleId,{model:"2000"}));
+  const first = kind === "quote" ? "prepare cash quote" : "open cash deal";
+  const original = first+" for Cust Omer 2000 price 2000";
+  const args = {orgId, ar:true, requestId:crypto.randomUUID(), message:original};
+  const review = await caller.action(api.dealerAssistant.send,args);
+  if (review.kind !== "review") throw Error(review.text);
+  // Build the actual snapshot from an unambiguous price and model, then
+  // reproduce an unversioned row whose one numeric span did both jobs.
+  const message = kind === "quote" ? "جهز عرض سعر ألفين كاش Cust Omer" : "open cash deal Cust Omer 2000";
+  await t.run(async ctx=>{
+    const row = await ctx.db.get(review.proposalId);
+    if (!row?.conversation) throw Error("Missing original");
+    await ctx.db.patch(row._id,{model:"local",message,conversation:{...row.conversation, revision:2}});
+  });
+  const command = (value:string) => caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:review.proposalId,command:value});
+  expect((await caller.action(api.dealerAssistant.send,{...args,message})).kind).toBe("blocked");
+  await expect(command("confirm")).rejects.toThrow();
+  expect((await command("change price to 25000")).kind).toBe("blocked");
+  expect((await command("change employee to Ali")).kind).toBe("blocked");
+  expect((await command("cancel")).kind).toBe("cancelled");
+  expect(await t.run(ctx=>ctx.db.query("quotes").first())).toBeNull();
+  expect(await t.run(ctx=>ctx.db.query("financeApplications").first())).toBeNull();
+  expect((await t.run(ctx => ctx.db.get(d.vehicleId)))?.status).toBe("AVAILABLE");
+  const fresh = await caller.action(api.dealerAssistant.send,{orgId, ar:true, message});
+  expect(fresh.kind).toBe(kind === "quote" ? "blocked" : "clarify");
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
+test("new price corrections stay executable and historical completed receipts still require current access", async () => {
+  const {t,role,orgId,caller,net} = await setup({},["view:sales","view:customers","view:vehicles"]);
+  const send = () => caller.action(api.dealerAssistant.send,{orgId,ar:false,message:"prepare cash quote for Cust Omer Qin L price 25000"});
+  const first = await send();
+  if (first.kind !== "review") throw Error(first.text);
+  const corrected = await caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:first.proposalId,command:"change price to 26000"});
+  if (corrected.kind !== "review") throw Error(corrected.text);
+  expect(corrected.text).toContain("26000");
+  const accept = () => caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:corrected.proposalId,command:"confirm"});
+  const receipt = await accept();
+  expect(receipt.kind).toBe("done");
+  await t.run(ctx=>ctx.db.patch(corrected.proposalId,{model:"local"}));
+  expect(await accept()).toEqual(receipt);
+  const permissions = await t.run(ctx => ctx.db.get(role));
+  if (!permissions) throw Error("Missing role");
+  await t.run(ctx=>ctx.db.patch(role,{permissions:[]}));
+  await expect(accept()).rejects.toThrow();
+  await t.run(ctx=>ctx.db.patch(role,{permissions:permissions.permissions}));
+  vi.setSystemTime(Date.now()+600001);
+  await expect(accept()).rejects.toThrow();
+  expect((await t.run(ctx=>ctx.db.query("quotes").collect())).map(q=>q.vehiclePrice)).toEqual([26000]);
+  expect(net.anthropic).toHaveLength(0);
+});
+
 test("a repeated send recovers the same review and cannot be repurposed", async () => {
   const {caller, orgId, t} = await setup({});
   const args = {orgId, ar:false, message:"add task Call Ali tomorrow", requestId:crypto.randomUUID()};

@@ -250,6 +250,7 @@ export const confirm = mutation({
         };
       }
       const plan = await prepare(ctx, row);
+      if (edit && plan.kind === "blocked" && (intent === "deal" || intent === "quote")) return plan;
       const answer =
         edit ??
         (turn.state === "clarify" && plan.kind === "clarify" && plan.field === turn.snapshot && !approve
@@ -281,6 +282,20 @@ export const confirm = mutation({
               : "The value was unclear. I cancelled the old request. Start again with the corrected details.",
           };
         }
+        // Replacing a whole identity can remove an unrecognized term from
+        // dictation. Do not carry money over to the replacement target.
+        const previous = fields[answer.field];
+        const resetTerms = (intent === "quote" || intent === "deal") &&
+          ["customer", "company", "vehicle"].includes(answer.field) &&
+          typeof previous === "string" && words(previous) !== words(String(value)) &&
+          [fields.price, fields.deposit, fields.approval, fields.rate, fields.months].some(n => n != null);
+        if (resetTerms) {
+          delete fields.price;
+          delete fields.deposit;
+          delete fields.approval;
+          delete fields.rate;
+          delete fields.months;
+        }
         // New id per revision. A delayed confirmation for the old review cannot apply here.
         await ctx.db.patch(row._id, {
           conversation: { ...turn, state: "cancelled" },
@@ -299,7 +314,13 @@ export const confirm = mutation({
           proposalId: id,
         });
         const next = await privateRow(ctx, await requireOwnedRow(ctx, args.orgId, "aiAssistantProposals", id));
-        return await present(ctx, next, JSON.stringify({ ...fields, [answer.field]: value }));
+        const result = await present(ctx, next, JSON.stringify({ ...fields, [answer.field]: value }));
+        if (resetTerms && result.kind === "clarify") {
+          const notice = ar ? "تغيّر الطلب. أدخل المبالغ وشروط التمويل من جديد."
+            : "The sale details changed. Enter the amounts and any financing terms again.";
+          return { ...result, text: notice + "\n" + result.text };
+        }
+        return result;
       }
       if (!approve || turn.state !== "review" || plan.kind !== "review" || plan.snapshot !== turn.snapshot)
         return unavailable();
