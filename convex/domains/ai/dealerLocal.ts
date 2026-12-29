@@ -313,12 +313,22 @@ export async function localFields(
   }
 }
 
+// Form every allowed reading before dropping punctuation. A prefix
+// attached to "#1" is itself a token after splitting "ال#1". Include
+// both orders for compound labels and for aliases inside a vehicle name.
+// These keys can only make a selection ambiguous, never authorize one.
+function collisionTokens(label: string) {
+  const spoken = words(label).split(" ").flatMap(readings);
+  const parts = directoryKey(label).split(" ").flatMap(readings);
+  return new Set([...parts, ...directoryKey(spoken.join(" ")).split(" ")]);
+}
+
 export function choose<T>(items: T[], term: string, label: (item: T) => string): T | undefined {
   const termText = literalTarget(term);
   const possible = directoryKey(term).split(" ");
   if (!termText || !possible[0]) return;
   const found = items.filter(item => {
-    const parts = new Set(directoryKey(label(item)).split(" ").flatMap(readings));
+    const parts = collisionTokens(label(item));
     return possible.every(token => readings(token).some(value => parts.has(value)));
   });
   if (found.length !== 1) return;

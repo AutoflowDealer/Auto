@@ -334,3 +334,95 @@ test("ambiguous corrected target stays unavailable through expiry and access los
   await expect(reply(changed.proposalId,"012345")).rejects.toThrow();
   await untouched();
 },30000);
+
+test.each(["prepare cash quote","open cash deal","جهز عرض سعر كاش","افتح صفقة كاش"])(
+  "symbol after a prefix keeps both vehicle readings on %s",async start=>{
+    const {t,d,send,sibling,reply,untouched}=await saleIdentity();
+    await t.run(ctx=>ctx.db.patch(d.vehicleId,{model:"ال#1"}));
+    const message=start+" price 25000 for Cust Omer ال#1.";
+    const request=crypto.randomUUID();
+    const first=await send(message,request);
+    if(first.kind!=="review") throw Error(first.text);
+    await sibling("#1.");
+    await expect(reply(first.proposalId,"confirm")).rejects.toThrow();
+    expect((await send(message,request)).kind).toBe("blocked");
+    expect((await send(message)).kind).not.toBe("review");
+    expect((await reply(first.proposalId,"cancel")).kind).toBe("cancelled");
+    await untouched();
+  },30000,
+);
+
+test.each(["prepare financed quote","open financed deal"])(
+  "registered status with symbol is checked before filtering on %s",async start=>{
+    const {t,orgId,send,untouched,reply}=await saleIdentity();
+    const status=await t.run(async ctx=>{
+      const id=await ctx.db.insert("orgCustomerStatuses",{orgId,label:"ال#1",isActive:true,order:1});
+      await ctx.db.insert("financeCompanies",{orgId,name:"Lender",acceptedStatuses:[id],isActive:true,
+        profitRate:7,maxTermMonths:60,gracePeriodMonths:0,adminFees:100});
+      return id;
+    });
+    const message=start+" for Cust Omer car نموذج with Lender price 25500 deposit 2000 7% 48 months ال#1.";
+    const request=crypto.randomUUID();
+    const first=await send(message,request);
+    if(first.kind!=="review") throw Error(first.text);
+    const second=await t.run(ctx=>ctx.db.insert("orgCustomerStatuses",{orgId,label:"#1.",isActive:true,order:2}));
+    expect((await send(message,request)).kind).toBe("blocked");
+    expect((await send(message)).kind).not.toBe("review");
+    await expect(reply(first.proposalId,"confirm")).rejects.toThrow();
+    await t.run(async ctx=>{
+      const lender=await ctx.db.query("financeCompanies").first();
+      if(!lender) throw Error("Missing lender");
+      await ctx.db.patch(lender._id,{acceptedStatuses:[status,second]});
+    });
+    expect((await send(message)).kind).not.toBe("review");
+    await untouched();
+  },30000,
+);
+
+test.each(["ل","ال"])("symbol prefix %s stays ambiguous after correction",async prefix=>{
+  const {t,role,d,send,sibling,untouched,reply}=await saleIdentity();
+  await sibling("#1.");
+  await t.run(ctx=>ctx.db.patch(d.vehicleId,{model:prefix+"#1"}));
+  const first=await send("prepare cash quote for Cust Omer car 012345 price 25000");
+  if(first.kind!=="review") throw Error(first.text);
+  const edit=await reply(first.proposalId,"change vehicle to "+prefix+"#1");
+  if(edit.kind!=="clarify") throw Error(edit.text);
+  expect(edit.text).toContain("available car");
+  const original=await t.run(ctx=>ctx.db.get(role));
+  if(!original) throw Error("Missing fixture role");
+  await t.run(ctx=>ctx.db.patch(role,{permissions:[]}));
+  await expect(reply(edit.proposalId,"012345")).rejects.toThrow();
+  await t.run(async ctx=>{
+    await ctx.db.patch(role,{permissions:original.permissions});
+    await ctx.db.patch(edit.proposalId,{requestedAt:Date.now()-601000});
+  });
+  await expect(reply(edit.proposalId,"012345")).rejects.toThrow();
+  await untouched();
+},30000);
+
+test("all identity readings include punctuation before and after the name",()=>{
+  for (const prefix of ["ل","ال"]) for (const symbol of ["#","×","-","“","•","/",".","_","🔷","-#","$"]) {
+    for (const label of ["1","نموذج","Qin L","قاسم عمر","١"]) {
+      const short=prefix+symbol+label, alternative=symbol+label+".";
+      const labels=[short,alternative];
+      for (const list of [labels,labels.slice().reverse()]) {
+        const describe=(value:string)=>"Maker "+value+" 2025";
+        expect(choose(list,short,describe)).toBeUndefined();
+        expect(choose(list,alternative,describe)).toBeUndefined();
+      }
+    }
+  }
+});
+
+test("separate VIN selects the recorded vehicle and customer exactly",async()=>{
+  const {t,d,send,sibling,reply,net}=await saleIdentity();
+  await sibling("#1.");
+  await t.run(ctx=>ctx.db.patch(d.vehicleId,{model:"ال#1"}));
+  const first=await send("prepare cash quote for Cust Omer car 012345 price 25000");
+  if(first.kind!=="review") throw Error(first.text);
+  expect((await reply(first.proposalId,"confirm")).kind).toBe("done");
+  expect(await t.run(ctx=>ctx.db.query("quotes").collect())).toMatchObject([
+    {vehicleId:d.vehicleId,customerId:d.customerId},
+  ]);
+  expect(net.anthropic).toHaveLength(0);
+},30000);
