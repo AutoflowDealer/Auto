@@ -3,7 +3,7 @@ import { parseMajorToMinor } from "../../../lib/financeFeeTemplateForm";
 import { parseDealNumberQuery } from "../../utils/dealNumberFormat";
 import { supportedCurrencyScale } from "../../utils/money";
 import { calendarDayNumber } from "./expenseProposal";
-import { assistantIntent, permitsBareAmount, words } from "./assistantScope";
+import { type AssistantIntent, assistantIntent, permitsBareAmount, permitsPaidExtraction, words } from "./assistantScope";
 
 // Each synonym group represents one bill description. Keep water and
 // electricity distinct even though both are utilities.
@@ -143,7 +143,7 @@ function quantityFailure(parts: readonly string[], ar: boolean) {
 
 // Inspect each word, including an attached Arabic conjunction. Reuse all
 // movement verbs so a newly supported payment cannot become a car label.
-export function mixedFinancingRequest(input: string): boolean {
+function mixedFinancingRequest(input: string): boolean {
   const clean = words(input).replace(/^(?:بدي |لو سمحت |ممكن )/u, "");
   if (!/^صفق[ةه] جديد[ةه] لل(?:عميل|زبون) /u.test(clean)) return false;
   return clean.split(/[\s،,;؛.:]+/u).some(token => {
@@ -151,6 +151,18 @@ export function mixedFinancingRequest(input: string): boolean {
     return movement.test(verb + " ") ||
       /^(?:صرفنا|قبضت|قبضنا|استلمنا|تحصيل|مصروف|مصاريف|معلومات|حالة|اعرض|سجل|اضف|افتح|اعمل|انشئ|ثم|expense|expenses|unpaid|pending|show|deal|quote|add|create|open|then|and)$/u.test(verb);
   });
+}
+
+// Recheck the source of an uncompleted single review, including edits.
+// Completed receipts return before this point and never execute again.
+export function singleReviewProblem(intent: AssistantIntent, message: string, ar: boolean) {
+  if (intent === "expense" && !permitsPaidExtraction(message))
+    return { kind:"blocked" as const, text:ar ? "اكتب المبلغ مع العملة وحاول مرة ثانية."
+      : "Include the currency with the amount and try again." };
+  if (intent === "deal" && mixedFinancingRequest(message))
+    return { kind:"blocked" as const, text:ar ? "أرسل الصفقة بشكل منفصل عن باقي العمليات."
+      : "Send the deal separately from other operations." };
+  return null;
 }
 
 // Commas in one dictated deal can separate fields. Only consume a complete
