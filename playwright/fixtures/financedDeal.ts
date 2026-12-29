@@ -12,6 +12,7 @@ import {
   resolveOrgId,
   testDataSuffix,
 } from "../utils";
+import { isNewClosePage, newOpenMonth, presentPeriodsHeading, readNewMonths, setUpOpenMonth } from "./closePageEither";
 import { dealsListRow, exactlyOneOf, openDealDetails, openDealSections } from "./dealPageEither";
 import { chooseCar, continueButton, openFinanceTerms, openSale } from "./saleWizardEither";
 export { openDealDetails };
@@ -550,11 +551,14 @@ export async function ensureOpenAccountingPeriod(
   // closes the month (the setup page only shows the chart).
   await page.goto(`/${orgId}/accounting/close`);
   await dismissOverlays(page);
+  // The page before or after its new design (SCRUM-1207).
+  const isNew = await isNewClosePage(page);
+  const readRows = isNew ? readNewMonths : readPeriodRows;
 
   for (const [index, period] of utcMonthPeriodsCovering(new Date(windowStart), windowMs).entries()) {
     // The earliest instant of this month the handover can be stamped at.
     const instantMs = index === 0 ? windowStart : Date.parse(`${period.startDate}T00:00:00Z`);
-    const rows = await readPeriodRows(page);
+    const rows = await readRows(page);
     if (openPeriodCovering(rows, instantMs)) continue;
 
     const label = `${period.fiscalYear}-${period.periodNumber.padStart(2, "0")}`;
@@ -570,12 +574,14 @@ export async function ensureOpenAccountingPeriod(
       );
     }
 
-    await createOpenPeriod(page, period);
+    await (isNew ? setUpOpenMonth : createOpenPeriod)(page, period);
     await expect(
-      periodsSection(page).getByRole("row").filter({ hasText: label }).getByText("Open", { exact: true }),
+      isNew
+        ? newOpenMonth(page, label)
+        : periodsSection(page).getByRole("row").filter({ hasText: label }).getByText("Open", { exact: true }),
       `Accounting period ${label} was created but its row is not OPEN.`,
     ).toBeVisible();
-    if (!openPeriodCovering(await readPeriodRows(page), instantMs)) {
+    if (!openPeriodCovering(await readRows(page), instantMs)) {
       throw new Error(`Accounting period ${label} is open but does not cover ${new Date(instantMs).toISOString()}.`);
     }
   }
@@ -592,17 +598,15 @@ export async function ensureOpenAccountingPeriod(
   };
 }
 
-/** `recentPeriods` in convex/accountingSetup.ts: the table never shows more. */
+/** `recentPeriods` in convex/accountingSetup.ts: neither design of the page shows more. */
 const PERIODS_TABLE_LIMIT = 24;
 
 function periodsSection(page: Page) {
-  return page.getByRole("heading", { name: "Accounting Periods", exact: true }).locator("xpath=..");
+  return presentPeriodsHeading(page).locator("xpath=..");
 }
 
 async function readPeriodRows(page: Page): Promise<DisplayedPeriodRow[]> {
-  await expect(page.getByRole("heading", { name: "Accounting Periods", exact: true })).toBeVisible({
-    timeout: 30_000,
-  });
+  await expect(presentPeriodsHeading(page)).toBeVisible({ timeout: 30_000 });
   // The table formats its dates in the browser's zone; they are the stored UTC
   // day bounds only when that zone is UTC.
   const offsetMinutes = await page.evaluate(() => new Date().getTimezoneOffset());

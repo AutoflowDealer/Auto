@@ -46,3 +46,22 @@ describe("openPeriodCovering: an OPEN row whose dates contain the instant", () =
     expect(openPeriodCovering([row("2026-09", "Open", "")], utc("2026-09-15T00:00:00Z"))).toBeNull();
   });
 });
+
+describe("openPeriodCovering: the months that the new design marks with the server's status and UTC days", () => {
+  const month = (state: string, range = "2026-09-01 - 2026-09-30") => [row("2026-12", state, range)];
+
+  it("covers its first day to the last millisecond of its last day, and nothing outside them", () => {
+    expect(openPeriodCovering(month("OPEN"), utc("2026-09-01T00:00:00.000Z"))?.label).toBe("2026-12");
+    expect(openPeriodCovering(month("OPEN"), utc("2026-09-30T23:59:59.999Z"))?.label).toBe("2026-12");
+    expect(openPeriodCovering(month("OPEN"), utc("2026-08-31T23:59:59.999Z"))).toBeNull();
+    expect(openPeriodCovering(month("OPEN"), utc("2026-10-01T00:00:00.000Z"))).toBeNull();
+  });
+
+  it.each(["FUTURE", "CLOSING", "CLOSED", "LOCKED", ""])("does not count a month whose status is %j", (state) => {
+    expect(openPeriodCovering(month(state), utc("2026-09-15T00:00:00Z"))).toBeNull();
+  });
+
+  it.each([" - ", "2026-09-01 - ", " - 2026-09-30"])("does not count a month whose days are missing: %j", (range) => {
+    expect(openPeriodCovering(month("OPEN", range), utc("2026-09-15T00:00:00Z"))).toBeNull();
+  });
+});
