@@ -16,10 +16,12 @@ export function canRecordLocally(): boolean {
 // Transformers.js worker. Only static model files are cached, never recordings.
 async function populate(signal: AbortSignal) {
   const cache = await caches.open("transformers-cache");
-  const files = [...Object.entries(assets.runtime),
-    ...Object.entries(assets.files).map(([name, hash]) => [assets.model + "/" + name, hash] as const)];
+  const files = [
+    ...assets.runtime,
+    ...assets.files.map(({ name, sha256 }) => ({ name: assets.model + "/" + name, sha256 })),
+  ];
   // Limit peak memory and avoid parallel large downloads on a fresh device.
-  for (const [name, hash] of files) {
+  for (const { name, sha256: hash } of files) {
     signal.throwIfAborted();
     const path = root + name;
     if ((await cache.match(path))?.ok) continue;

@@ -4,6 +4,7 @@ import { setup } from "../test-utils/dealerAssistantFixture";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { choose } from "./domains/ai/dealerLocal";
+import { parseFields } from "./domains/ai/dealerFields";
 
 async function identitySetup() {
   const fixture = await setup({}, [
@@ -425,4 +426,38 @@ test("separate VIN selects the recorded vehicle and customer exactly",async()=>{
     {vehicleId:d.vehicleId,customerId:d.customerId},
   ]);
   expect(net.anthropic).toHaveLength(0);
+},30000);
+
+test.each(["15k","12,50","٢٠ ألف ونص","1.2.3","1,2,300"])(
+  "unclear quote price %s leaves no numeric prefix to approve",async amount=>{
+    const {t,send,reply,untouched}=await saleIdentity();
+    const message="cash quote for Cust Omer car 012345 price "+amount;
+    const request=crypto.randomUUID();
+    const initial=await send(message,request);
+    if(initial.kind!=="clarify") throw Error(initial.text);
+    expect(initial.text).toMatch(/sale price|سعر البيع/u);
+    const row=await t.run(ctx=>ctx.db.get(initial.proposalId));
+    expect(row?.conversation?.snapshot).toBe("price");
+    expect(parseFields("quote",row?.conversation?.fields??"{}").price??null).toBeNull();
+    expect(await send(message,request)).toEqual(initial);
+    await expect(reply(initial.proposalId,"confirm")).rejects.toThrow();
+    const explicit=await reply(initial.proposalId,"25150");
+    if(explicit.kind!=="review") throw Error(explicit.text);
+    expect(explicit.text).toContain("25150");
+    await expect(reply(initial.proposalId,"confirm")).rejects.toThrow();
+    expect((await reply(explicit.proposalId,"cancel")).kind).toBe("cancelled");
+    await untouched();
+  },30000,
+);
+
+test("price clarification does not admit another request or override a valid price",async()=>{
+  const {send,untouched}=await saleIdentity();
+  for(const tail of ["price 22000 price 15k","price 20k and write a joke","price 15k then paid 5 fuel cash",
+    "price 15k price 25000","price 12,50 car 012345","price ٢٠ ألف ونص ودفعت ٥ بنزين"]) {
+    expect((await send("cash quote for Cust Omer car 012345 "+tail)).kind,tail).toBe("blocked");
+  }
+  const priced=await send("cash quote for Cust Omer car 012345 price 25,000.");
+  expect(priced.kind).toBe("review");
+  expect(priced.text).toContain("25000");
+  await untouched();
 },30000);

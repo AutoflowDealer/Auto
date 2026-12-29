@@ -6,7 +6,7 @@ import assets from "../lib/assistantSpeechAssets.json" with { type: "json" };
 
 const runtime = "https://unpkg.com/@huggingface/transformers@3.8.1";
 const model = "https://huggingface.co/onnx-community/whisper-large-v3-turbo/resolve/20ccdf3fb3c2a33b7f66a4da0ce50b4b1c2db0c0";
-function modelFile(sha256, path) {
+function modelFile({ name: path, sha256 }) {
   return { sha256, name: assets.model + "/" + path, url: model + "/" + path };
 }
 
@@ -21,7 +21,7 @@ export const speechFiles = [
     name: "ort-wasm-simd-threaded.jsep.mjs",
     url: runtime + "/dist/ort-wasm-simd-threaded.jsep.mjs",
   },
-  ...Object.entries(assets.runtime).map(([name, sha256]) => ({ name, sha256, url: runtime + "/dist/" + name })),
+  ...assets.runtime.map(({ name, sha256 }) => ({ name, sha256, url: runtime + "/dist/" + name })),
   {
     sha256: "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     name: "transformers-LICENSE.txt",
@@ -37,7 +37,7 @@ export const speechFiles = [
     name: "onnxruntime-LICENSE.txt",
     url: "https://raw.githubusercontent.com/microsoft/onnxruntime/v1.22.0/LICENSE",
   },
-  ...Object.entries(assets.files).map(([name, sha256]) => modelFile(sha256, name)),
+  ...assets.files.map(modelFile),
 ];
 
 function matches(bytes, digest) {

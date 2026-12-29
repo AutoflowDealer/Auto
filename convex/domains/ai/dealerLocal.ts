@@ -94,7 +94,13 @@ function financialTerm(rest: string) {
     const length = match[0].length;
     if (key === "months" || key === "rate")
       return { key, value: normalizedNumbers(match[1]), length };
-    const amount = moneyAfterLabel.exec(rest.slice(length));
+    const tail = rest.slice(length);
+    const amount = moneyAfterLabel.exec(tail);
+    // Reserve a whole unclear price, even if its prefix looks valid.
+    // Only a final numeric expression can take the missing-price path.
+    if (key === "price" && amount?.[0] !== tail &&
+        /^(?:\d+(?:[.,٫٬]\d+)*k?|\d+ ?الف و ?(?:نص|نصف))$/u.test(tail))
+      return { key, value: null, length: rest.length };
     if (amount) return { key, value: normalizedNumbers(amount[1]), length: length + amount[0].length };
   }
 }
@@ -114,7 +120,8 @@ function saleTerms(body: string): SaleTerms | null {
       at = space + 1;
       continue;
     }
-    if (fields[term.key] != null || !Number.isSafeInteger(Math.round(term.value * 1000))) return null;
+    if (fields[term.key] != null) return null;
+    if (term.value !== null && !Number.isSafeInteger(Math.round(term.value * 1000))) return null;
     fields[term.key] = term.value;
     if (at > start) groups.push({ text: body.slice(start, at - 1), afterMoney });
     afterMoney = term.key !== "rate" && term.key !== "months";
