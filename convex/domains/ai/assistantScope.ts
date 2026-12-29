@@ -23,13 +23,23 @@ export function listedAction(input: string) {
   if (note)
     return { type: "notification" as const, index: Number(note[2]) - 1, archive: /^(archive|ارشف)$/u.test(note[1]) };
 }
-// Validate the raw alphabet before words() can turn 10³ into 103, or
-// remove an Arabic mark between two digits. Only these two decimal sets
-// are supported by the amount parsers. Keep the original text for review.
+// Each numeric span, including its punctuation, must come from the same
+// source characters. The only supported digit conversion is ٠-٩ to 0-9.
+// Only call words on this closed alphabet when building the raw signature.
+function numberSpans(input: string) {
+  const spans = input.match(/[0-9٠-٩.,،٬٫%٪:+/=#-]+/gu) ?? [];
+  return spans.filter(span => /[0-9٠-٩]/u.test(span)).map(words).join(" ");
+}
+
 export function unsafeNumbers(input: string) {
   const rest = input.replace(/[0-9٠-٩]/gu, "");
-  return /\p{N}/u.test(rest) || /[0-9٠-٩]/u.test(rest.normalize("NFKC")) ||
-    /[0-9٠-٩][\u0640\u064b-\u065f]/u.test(input);
+  if (/\p{N}/u.test(rest) || /[0-9٠-٩]/u.test(rest.normalize("NFKC"))) return true;
+  if (!/[0-9٠-٩]/u.test(input)) return false;
+  // U+FE77 expands into tatweel and fatha, both stripped by words().
+  // Comparing whole spans also catches marks after decimal separators
+  // and lookalikes that normalization would turn into dots or commas.
+  return /[0-9٠-٩][\u0640\u064b-\u065f]/u.test(input.normalize("NFKC")) ||
+    numberSpans(input) !== numberSpans(words(input));
 }
 export function notationHelp(ar: boolean) {
   return {kind:"blocked" as const, text:ar

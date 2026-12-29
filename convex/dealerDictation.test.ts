@@ -77,6 +77,18 @@ test("a price label cannot identify an employee before a numeric model or an edi
   expect(net.anthropic).toHaveLength(0);
 });
 
+test.each(["prepare cash quote for Cust Omer Qin L price 25\uFE77000","بيعنا كاش Cust Omer Qin L السعر ٢٥\uFE7B٠٠٠",
+  "open financed deal Cust Omer Qin L deposit 2\uFE50000","جهز عرض سعر كاش Cust Omer Qin L السعر ٢٥٫\u064E٥"])("a financial separator must survive dictation, %s", async message => {
+  const {caller,t,orgId,net}=await setup({},sales);
+  expect((await caller.action(api.dealerAssistant.send,{orgId,ar:true,message})).kind).toBe("blocked");
+  expect(await t.run(ctx=>ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  expect(await t.run(ctx=>ctx.db.query("quotes").first())).toBeNull();
+  expect(await t.run(ctx=>ctx.db.query("vehicleCommitmentClaims").first())).toBeNull();
+  const good="جَهِّز عَرْض سِعر كاش Cust Omer Qin L السِّعر ٢٥٬٠٠٠ دِينَار";
+  expect((await caller.action(api.dealerAssistant.send,{orgId,ar:true,message:good})).kind).toBe("review");
+  expect(net.anthropic).toHaveLength(0);
+},30000);
+
 test("a clarification or correction never converts typography to price", async () => {
   const {caller,orgId,t,net} = await setup({},sales);
   const send = (message:string) => caller.action(api.dealerAssistant.send,{orgId,ar:false,message});
@@ -85,7 +97,7 @@ test("a clarification or correction never converts typography to price", async (
   const first = await send(base);
   if (first.kind!=="clarify") throw Error(first.text);
   const answer = (command:string)=>caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:first.proposalId,command});
-  for (const amount of ["25⁰00","٢٥₀٠٠","25⓪00"]) expect((await answer(amount)).kind).toBe("clarify");
+  for (const amount of ["25⁰00","٢٥₀٠٠","25⓪00","25\uFE77000","٢٥٫\u064E٠٠"]) expect((await answer(amount)).kind).toBe("clarify");
   const good = await answer("٢٥٠٠٠");
   if (good.kind !== "review") throw Error(good.text);
   const invalid = await caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:good.proposalId,command:"edit price to ２５０００"});

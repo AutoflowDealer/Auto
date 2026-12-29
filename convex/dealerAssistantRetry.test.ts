@@ -4,7 +4,9 @@ import { setup } from "../test-utils/dealerAssistantFixture";
 import { api, internal } from "./_generated/api";
 import { anthropicMessage, stubNetwork } from "../test-utils/aiDraftsFixture";
 
-test.each(["10³","10₃","10③","1⑩","10３","١٠³","1ـ03","1ُ03"])("numeric typography never creates or recovers money from %s", async source => {
+test.each([
+  "10³","10₃","10③","1⑩","10３","١٠³","1ـ03","1ُ03","1\uFE7703","١\uFE7F٠٣","1.\u064e03","1\u202403","1\uFE5203",
+])("numeric typography never creates or recovers money from %s", async source => {
   const { t, caller, orgId, net } = await setup({}, ["create:expenses","view:expenses","manage:finance","view:finance"]);
   const send = (message:string, requestId = crypto.randomUUID()) =>
     caller.action(api.dealerAssistant.send,{orgId,ar:false,message,requestId});
@@ -24,6 +26,7 @@ test.each(["10³","10₃","10③","1⑩","10３","١٠³","1ـ03","1ُ03"])("num
   expect(await t.run(ctx=>ctx.db.query("expenses").first())).toBeNull();
   expect(await t.run(ctx=>ctx.db.query("transactions").first())).toBeNull();
   expect(await t.run(ctx=>ctx.db.query("collectionPayments").first())).toBeNull();
+  expect(await t.run(ctx=>ctx.db.query("journalEntries").first())).toBeNull();
   expect(net.anthropic).toHaveLength(0);
 }, 30000);
 
@@ -50,7 +53,7 @@ test("a pre-cutover list snapshot lacks the original notation and must be reissu
   expect(net.anthropic).toHaveLength(0);
 });
 
-test("unsupported numeric spelling cannot replay a receipt through a bound alias or a reversal", async () => {
+test.each(["10³","1\uFE7703"])("unsupported numeric spelling cannot replay a receipt through a bound alias or a reversal, %s", async source => {
   const {caller,role,t,orgId,net} = await setup({},["create:expenses","view:expenses","manage:finance"]);
   vi.setSystemTime(new Date("2026-12-27T20:59:00Z"));
   const aliasId = crypto.randomUUID(), originalId = crypto.randomUUID();
@@ -59,7 +62,7 @@ test("unsupported numeric spelling cannot replay a receipt through a bound alias
   const review = await original();
   if (review.kind !== "review") throw Error(review.text);
   expect(await send("paid 103 fuel cash",aliasId)).toEqual(review);
-  const incoming = "paid 10³ fuel cash";
+  const incoming = "paid "+source+" fuel cash";
   await t.run(async ctx=>{
     const alias = (await ctx.db.query("aiAssistantProposals").collect()).find(p=>p.requestId===aliasId);
     if (alias?.replayOf !== review.proposalId) throw Error("Missing alias");
