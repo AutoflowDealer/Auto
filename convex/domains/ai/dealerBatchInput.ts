@@ -3,7 +3,7 @@ import { parseMajorToMinor } from "../../../lib/financeFeeTemplateForm";
 import { parseDealNumberQuery } from "../../utils/dealNumberFormat";
 import { supportedCurrencyScale } from "../../utils/money";
 import { calendarDayNumber } from "./expenseProposal";
-import { assistantIntent, words } from "./assistantScope";
+import { assistantIntent, permitsBareAmount, words } from "./assistantScope";
 
 // Each synonym group represents one bill description. Keep water and
 // electricity distinct even though both are utilities.
@@ -85,12 +85,6 @@ export function spokenExpense(part: string): string {
 
 const dayPattern = /(?:^| )(today|yesterday|اليوم|امس|مبارح|\d{4}-\d\d-\d\d)(?= |$)/u;
 const paymentPattern = / (cash|نقدا|نقدي|كاش|bank transfer|card|حوالة|حواله|بطاقة|بطاقه)(?: ([\p{L}\d .-]{1,64}))?$/u;
-// Speech recognition can write "three salaries" as "3 salaries". Only
-// allow a bare number for descriptions that don't name countable units.
-const bareAmountTitles = new Set([
-  "fuel", "diesel", "transport", "maintenance", "cleaning", "rent", "office rent",
-  "showroom rent", "electricity", "internet", "water", "licensing",
-]);
 
 function ambiguousQuantity(part: string): boolean {
   if (movement.exec(part)?.[2]) return false;
@@ -99,7 +93,9 @@ function ambiguousQuantity(part: string): boolean {
   const [number, ...rest] = line.slice(prefix.length).split(" ");
   if (!spokenAmounts.has(number) && !beforePluralDinars.has(number) && !/^\d+(?:[.٫]\d+)?$/u.test(number)) return false;
   const title = rest.join(" ").replace(/^(?:from|من) /u, "");
-  return descriptions.has(title) && !bareAmountTitles.has(billDescription(title));
+  // The uncountable “parking” and the countable “مواقف” share a category.
+  // Keep the spoken title until after this check.
+  return descriptions.has(title) && !permitsBareAmount(title);
 }
 
 export function failed(ar: boolean, count: number, index?: number): { kind: "blocked"; text: string } {
@@ -119,7 +115,20 @@ export function inspectBatch(message: string, ar: boolean) {
   if (!parts.length || parts.length > 10 || /[\u202a-\u202e\u2066-\u2069]/u.test(message)) {
     return { parts: [], problem: failed(ar, parts.length) };
   }
-  return { parts, problem: quantityFailure(parts, ar) };
+  return { parts, problem: quantityFailure(parts, ar) ?? missingPayment(parts, ar) };
+}
+
+// This also runs on stored reviews. A previous item cannot supply a
+// payment status for the next one. Counted headings are already expanded.
+function missingPayment(parts: readonly string[], ar: boolean) {
+  const index = parts.findIndex(part =>
+    !movement.test(part) && !unpaid.test(part) && !info.test(part) && !paymentPattern.test(part) &&
+    /^(?:(?:سجل |اضف )?(?:expense|مصروف) )?\d/u.test(part.replace(dayPattern, "").trim()));
+  if (index < 0) return null;
+  const problem = failed(ar, parts.length, index + 1);
+  const prompt = ar ? "حدّد طريقة الدفع أو اكتب «مصروف معلق» لكل بند غير مدفوع."
+    : "Specify a payment method or say “pending expense” for each unpaid item.";
+  return { ...problem, text: prompt + "\n" + problem.text };
 }
 
 function quantityFailure(parts: readonly string[], ar: boolean) {
@@ -132,6 +141,18 @@ function quantityFailure(parts: readonly string[], ar: boolean) {
   return null;
 }
 
+// Inspect each word, including an attached Arabic conjunction. Reuse all
+// movement verbs so a newly supported payment cannot become a car label.
+export function mixedFinancingRequest(input: string): boolean {
+  const clean = words(input).replace(/^(?:بدي |لو سمحت |ممكن )/u, "");
+  if (!/^صفق[ةه] جديد[ةه] لل(?:عميل|زبون) /u.test(clean)) return false;
+  return clean.split(/[\s،,;؛.:]+/u).some(token => {
+    const verb = token.replace(/^و(?=\p{Script=Arabic})/u, "");
+    return movement.test(verb + " ") ||
+      /^(?:صرفنا|قبضت|قبضنا|استلمنا|تحصيل|مصروف|مصاريف|معلومات|حالة|اعرض|سجل|اضف|افتح|اعمل|انشئ|ثم|expense|expenses|unpaid|pending|show|deal|quote|add|create|open|then|and)$/u.test(verb);
+  });
+}
+
 // Commas in one dictated deal can separate fields. Only consume a complete
 // known sequence. A second instruction must still reach whole-list checks.
 function isFinancingNarrative(input: string): boolean {
@@ -139,7 +160,6 @@ function isFinancingNarrative(input: string): boolean {
   const fields = words(input).replace(/[.]$/u, "").split(/[،,]/u).map(value => value.trim());
   if (fields.length !== 4) return false;
   const [customer, company, deposit, car] = fields;
-  if (/(?:^| )و?(?:مصروف|قبض|تحصيل|صرف|دفعت|سجل|اضف|افتح|اعمل|انشئ|ثم|paid|spent|receipt|receive|collect|add|create|open|then|and)(?: |$)/u.test(words(input))) return false;
   return /^صفق[ةه] جديد[ةه] لل(?:عميل|زبون) (?:اسمه )?\p{L}+(?: \p{L}+){1,4}$/u.test(customer) &&
     /^(?:الصفق[ةه] )?(?:على |مع )?شرك[ةه] \p{L}+(?: \p{L}+){0,4} لل?تمويل$/u.test(company) &&
     /^و?دفع[ةه] (?:اولى |ل)(?:الفين|\d{1,9}) دينار$/u.test(deposit) &&
@@ -172,6 +192,7 @@ function countedExpenses(clean: string): string[] | null {
 // Split only explicit separators and connectors followed by an operation.
 // A failure to parse even one clause rejects the whole request.
 export function clauses(input: string): string[] | null {
+  if (mixedFinancingRequest(input)) return [];
   if (/[،,]/u.test(input) && isFinancingNarrative(input)) return null;
   const clean = words(input.replace(/\r?\n/gu, ";")).replace(/[.。]$/u, "");
   // words() collapses every run of whitespace to one space.
@@ -220,6 +241,7 @@ export function parseItem(raw: string, currency: string, today: string): Item | 
   const prefix = action ?? /^(?:سجل |اضف )?(pending expense|unpaid expense|مصروف معلق|مصروف غير مدفوع|expense|مصروف) /u.exec(line);
   if (prefix) line = line.slice(prefix[0].length);
   if (action && !method) return null;
+  if (!method && !unpaid.test(raw)) return null;
   if (method && /pending|unpaid|معلق|غير مدفوع/u.test(prefix?.[0] ?? "")) return null;
   const values = /^(\d{1,9}(?:[.٫]\d{1,3})?) (?:((?!for )[a-z]{3}|دينار|دنانير) )?(?:(for|from|على|عن|من) )?(.+)$/u.exec(line);
   // Currency is consumed only when explicitly supported. "for" is a preposition.

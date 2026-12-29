@@ -5,8 +5,12 @@ import type { useDealerChat } from "./useDealerChat";
 import { appendDictation } from "./deviceSpeech";
 import { useVoiceNoteRecorder } from "./useVoiceNoteRecorder";
 import { browserCanRecordVoice, MAX_VOICE_NOTE_BYTES } from "./voiceNote";
-import { localTranscript } from "./localVoice";
+import { localTranscript, UnsupportedChannels } from "./localVoice";
 import { canRecordLocally } from "./speechPreparation";
+
+// A minute of 48 kHz stereo Float32 PCM is 23.04 MB before container
+// overhead. This limit is only for our own on-device microphone recording.
+const localCaptureBytes = 25_000_000;
 
 function subscribeLanguage(onChange: () => void) {
   window.addEventListener("languagechange", onChange);
@@ -48,11 +52,11 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
     };
   }, []);
 
-  async function receive(blob: Blob, language: "ar" | "en") {
+  async function receive(blob: Blob, language: "ar" | "en", maxBytes: number) {
     if (!alive.current) return;
     setTranscribing(true);
     try {
-      if (!blob.size || blob.size > MAX_VOICE_NOTE_BYTES) throw new Error("Invalid recording size");
+      if (!blob.size || blob.size > maxBytes) throw new Error("Invalid recording size");
       const audio = await blob.arrayBuffer();
       if (!alive.current) return;
       const controller = new AbortController();
@@ -65,15 +69,18 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
       const standalone = !chat.pending && !chat.screen && !chat.review;
       setText((old) => appendDictation(old, transcript, standalone));
       setNote(l("Check the transcript before sending.", "راجع النص قبل الإرسال."));
-    } catch {
-      if (alive.current) setNote(l("Couldn’t transcribe. Try keyboard dictation or type instead.", "تعذّر تحويل الصوت. جرّب إملاء لوحة المفاتيح أو اكتب الرسالة."));
+    } catch (error) {
+      if (alive.current) setNote(error instanceof UnsupportedChannels
+        ? l("Use a mono or stereo recording.", "اختر تسجيلًا صوتيًا بقناة واحدة أو قناتين.")
+        : l("Couldn’t transcribe. Try keyboard dictation or type instead.", "تعذّر تحويل الصوت. جرّب إملاء لوحة المفاتيح أو اكتب الرسالة."));
     } finally {
       decoding.current = null;
       if (alive.current) setTranscribing(false);
     }
   }
   const recorder = useVoiceNoteRecorder({
-    onRecorded: ({ blob }) => void receive(blob, captureLanguage),
+    localOnly: true,
+    onRecorded: ({ blob }) => void receive(blob, captureLanguage, localCaptureBytes),
     onError: (kind) => {
       if (kind === "blocked") setNote(l("Allow microphone access in site settings and try again.", "اسمح للميكروفون من إعدادات الموقع وحاول مرة ثانية."));
       else if (kind === "no_microphone") setNote(l("Connect a microphone and try again.", "وصّل ميكروفون وحاول مرة ثانية."));
@@ -97,7 +104,7 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
       return;
     }
     setCaptureLanguage(speechLanguage);
-    void receive(file, speechLanguage);
+    void receive(file, speechLanguage, MAX_VOICE_NOTE_BYTES);
   }
   function record() {
     if (recorder.state === "recording") return recorder.stop();

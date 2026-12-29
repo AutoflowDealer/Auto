@@ -13,7 +13,8 @@ import { calculateUnifiedMurabaha } from "../../../lib/financing";
 import { calendarDayNumber, decideExpenseOutput } from "./expenseProposal";
 import { dealershipToday } from "./expenseProposalRequest";
 import { capabilities, parseFields, type Field } from "./dealerFields";
-import { activeEmployee, assistantIntent, currencyMatches, listedAction, words } from "./assistantScope";
+import { activeEmployee, assistantIntent, currencyMatches, listedAction, permitsPaidExtraction, words } from "./assistantScope";
+import { mixedFinancingRequest } from "./dealerBatchInput";
 
 type Row = Doc<"aiAssistantProposals">;
 type Choice =
@@ -66,6 +67,12 @@ export async function prepare(ctx: MutationCtx, row: Row): Promise<Choice> {
   const l = (en: string, ar: string) => (turn.ar ? ar : en);
   const ask = (field: Field, en: string, ar: string): Choice => ({ kind: "clarify", field, text: l(en, ar) });
   const block = (en: string, ar: string): Choice => ({ kind: "blocked", text: l(en, ar) });
+  // An old approval or a field correction must not bypass intake rules.
+  // Completed receipts have already returned before rebuilding the review.
+  if (intent === "expense" && !permitsPaidExtraction(row.message))
+    return block("Include the currency with the amount and try again.", "اكتب المبلغ مع العملة وحاول مرة ثانية.");
+  if (intent === "deal" && mixedFinancingRequest(row.message))
+    return block("Send the deal separately from other operations.", "أرسل الصفقة بشكل منفصل عن باقي العمليات.");
   const review = (text: string, facts: unknown, execute: () => Promise<unknown>): Choice => ({
     kind: "review",
     text,

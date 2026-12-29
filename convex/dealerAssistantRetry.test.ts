@@ -5,6 +5,62 @@ import { api, internal } from "./_generated/api";
 import { anthropicMessage, stubNetwork } from "../test-utils/aiDraftsFixture";
 
 test.each([
+  [false, "pending expense 3 salaries", "pending expense 3 JOD salaries"],
+  [true, "مصروف معلق ٣ رواتب", "مصروف معلق ٣ دنانير رواتب"],
+] as const)("an ordinary pre-upgrade quantity cannot be replayed, edited into approval or confirmed, Arabic = %s", async (ar, count, explicit) => {
+  const { t, caller, net, orgId } = await setup({ amount:3, title:ar ? "رواتب" : "salaries", category:"SALARIES", payment:"PENDING" }, ["create:expenses"]);
+  const requestId = crypto.randomUUID();
+  const send = (message: string) => caller.action(api.dealerAssistant.send, { orgId, ar, requestId, message });
+  const review = await send(explicit);
+  if (review.kind !== "review") throw Error(review.text);
+  await t.run(ctx => ctx.db.patch(review.proposalId, {message: count}));
+  const confirm = (command: string) => caller.mutation(api.dealerAssistant.confirm, {orgId, proposalId:review.proposalId, command});
+  expect((await send(count)).kind).toBe("blocked");
+  await expect(confirm("confirm")).rejects.toThrow();
+  expect((await confirm("change amount to 7")).kind).toBe("blocked");
+  expect(await t.run(ctx => ctx.db.query("expenses").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(1);
+});
+
+test("a provider date or payment suffix cannot turn an ordinary quantity into money", async () => {
+  const { caller, net, orgId, t } = await setup({ amount:3, title:"fees", category:"FEES", payment:"PENDING" }, ["create:expenses"]);
+  for (const message of [
+    "pending expense 3 fees اول امبارح", "مصروف معلق ٣ رواتب أول امبارح",
+    "pending expense 3 fees tomorrow", "pending expense 3 fees cheque",
+    "pending expense 3 fees yesterday cheque",
+  ]) {
+    const reply = await caller.action(api.dealerAssistant.send, { orgId, ar:false, message });
+    expect(reply.kind, message).toBe("blocked");
+    expect(net.anthropic, message).toHaveLength(0);
+  }
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+});
+
+test("a completed single bill keeps its receipt without allowing a new ambiguous submission", async () => {
+  const { t, caller, orgId, role, net } = await setup(
+    { amount:3, title:"fees", category:"FEES", payment:"PENDING" }, ["create:expenses", "view:expenses"],
+  );
+  const args = {orgId, ar:false, requestId:crypto.randomUUID(), message:"pending expense 3 for fees"};
+  const review = await caller.action(api.dealerAssistant.send, args);
+  if (review.kind !== "review") throw new Error(review.text);
+  const confirmation = {orgId, proposalId:review.proposalId, command:"confirm"};
+  const done = await caller.mutation(api.dealerAssistant.confirm, confirmation);
+  expect(done.kind).toBe("done");
+  const message = "pending expense 3 fees";
+  await t.run(ctx => ctx.db.patch(review.proposalId, {message}));
+  const replay = () => caller.action(api.dealerAssistant.send, {...args, message});
+  expect(await replay()).toEqual(done);
+  expect(await caller.mutation(api.dealerAssistant.confirm, confirmation)).toEqual(done);
+  expect((await caller.action(api.dealerAssistant.send, {...args, message, requestId:crypto.randomUUID()})).kind).toBe("blocked");
+  await t.run(ctx => ctx.db.patch(role, {permissions:[]}));
+  expect((await replay()).kind).toBe("blocked");
+  await expect(caller.mutation(api.dealerAssistant.confirm, confirmation)).rejects.toThrow();
+  const saved = await t.run(ctx => ctx.db.query("expenses").collect());
+  expect(saved.map(row => [row.amount, row.status])).toEqual([[3, "PENDING"]]);
+  expect(net.anthropic).toHaveLength(1);
+});
+
+test.each([
   [false, "paid 3 salaries cash"],
   [true, "دفعت ثلاثة رواتب كاش"],
 ] as const)("a legacy count alias cannot reopen a review or receipt, Arabic = %s", async (ar, quantity) => {

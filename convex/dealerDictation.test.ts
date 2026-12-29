@@ -25,6 +25,90 @@ async function pendingList() {
 const jordanianList = "بدّي أسجّل مصروفين معلّقين، خمسة دنانير بنزين، وعشرة دنانير تنظيف.";
 const englishList = "I’d like to record two pending expenses, five dinars for fuel and ten dinars for cleaning.";
 
+test("a bare amount list cannot acquire a payment status, including on retry", async () => {
+  const { send, resend, t, expenses, net } = await pendingList();
+  for (const message of [
+    "10 JOD rent and 20 JOD electricity",
+    "١٠ دينار إيجار و٢٠ دينار كهرباء",
+    "pending expense 10 rent; 20 JOD electricity",
+    "pending expense 10 rent; today 20 JOD electricity",
+    "paid 10 rent cash; expense 20 electricity",
+    "مصروف معلق ١٠ إيجار ثم مصروف ٢٠ كهرباء",
+    "مصروف معلق ٣٥ بنزين، مصروف معلق ٢٠ صيانة و ١٠ تنظيف",
+  ]) {
+    const reply = await send(message);
+    expect(reply.kind, message).toBe("blocked");
+    expect(reply.text).toMatch(/الدفع/u);
+  }
+  const bare = "10 JOD rent and 20 JOD electricity";
+  expect((await resend(bare)).kind).toBe("blocked");
+  expect((await resend(bare)).kind).toBe("blocked");
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  expect(await expenses()).toHaveLength(0);
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("an old list with no payment status cannot be confirmed or reused as explicitly pending", async () => {
+  const { review, t, send, resend, expenses, net } = await pendingList();
+  const explicit = "pending expense 10 rent;pending expense 20 electricity";
+  const bare = "10 rent;20 electricity";
+  const { reply, confirm } = await review(explicit, resend);
+  await t.run(ctx => ctx.db.patch(reply.proposalId, { message: bare }));
+  expect((await resend(bare)).kind).toBe("blocked");
+  const replacement = await send(explicit);
+  if (replacement.kind !== "review") throw new Error(replacement.text);
+  expect(replacement.proposalId).not.toBe(reply.proposalId);
+  await expect(confirm()).rejects.toThrow();
+  expect(await expenses()).toHaveLength(0);
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("mass nouns keep their meaning before title aliases are resolved", async () => {
+  const { send, expenses, net } = await pendingList();
+  expect((await send("دفعت ٥ مواقف كاش")).kind).toBe("blocked");
+  expect((await send("paid 5 parking cash")).kind).toBe("review");
+  expect((await send("دفعت ٥ دنانير مواقف كاش")).kind).toBe("review");
+  expect(await expenses()).toHaveLength(0);
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("a financing narrative cannot absorb an operation inside a field", async () => {
+  const { t, orgId, caller, net } = await setup({}, [...sales, "create:expenses"]);
+  const intro = "صفقة جديدة للعميل أحمد محمد، الصفقة على شركة الاختبار للتمويل، دفعة أولى ألفين دينار، السيارة موديل ";
+  for (const other of [
+    "ودفعنا ٥ بنزين كاش", "وصرفت ٥ بنزين", "واستلمت ٥", "وصرفنا ٥",
+    "ومصروف معلق ٥ بنزين", "وسجل مصروف ٥", "ومعلومات صفقة ٥",
+    "received 5 cash", "collected 5 cash", "unpaid expense 5 rent", "show deal 5",
+  ]) {
+    for (const text of [intro, intro.replaceAll("،", "")]) {
+      const message = text + other;
+      const result = await caller.action(api.dealerAssistant.send, { orgId, ar:true, message });
+      expect(result.kind, other).toBe("blocked");
+    }
+  }
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  expect(await t.run(ctx => ctx.db.query("quotes").first())).toBeNull();
+  expect(await t.run(ctx => ctx.db.query("expenses").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test("a mixed financing instruction in an old clarification cannot become a new application", async () => {
+  const { t, orgId, caller, net } = await setup({}, sales);
+  const message = "صفقة جديدة للعميل أحمد محمد، الصفقة على شركة الاختبار للتمويل، دفعة أولى ألفين دينار، السيارة موديل";
+  const args = { orgId, ar:true, message, requestId:crypto.randomUUID() };
+  const first = await caller.action(api.dealerAssistant.send, args);
+  if (first.kind !== "clarify") throw new Error(first.text);
+  const mixed = message + " ودفعنا ٥ بنزين كاش";
+  await t.run(ctx => ctx.db.patch(first.proposalId, {message:mixed}));
+  expect((await caller.action(api.dealerAssistant.send, {...args, message:mixed})).kind).toBe("blocked");
+  const amend = (command: string) => caller.mutation(api.dealerAssistant.confirm, {orgId, proposalId:first.proposalId, command});
+  await expect(amend("اعتمد")).rejects.toThrow();
+  expect((await amend("عدل السيارة إلى نموذج")).kind).toBe("blocked");
+  expect(await t.run(ctx => ctx.db.query("quotes").first())).toBeNull();
+  expect(await t.run(ctx => ctx.db.query("expenses").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+});
+
 test("a spoken count describes the whole pending list, never a bill", async () => {
   const { review, resend, send, expenses, net } = await pendingList();
   const { reply, confirm: stale } = await review(jordanianList, resend);

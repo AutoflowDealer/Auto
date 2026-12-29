@@ -96,7 +96,7 @@ test("a recorded Arabic command on an English screen stays editable until Send",
   stubRecorder(release);
   vi.stubGlobal("OfflineAudioContext", class {
     async decodeAudioData() {
-      return { duration: 1, getChannelData: () => new Float32Array(16000).fill(0.2) };
+      return { duration: 1, numberOfChannels: 1, getChannelData: () => new Float32Array(16000).fill(0.2) };
     }
   });
   vi.stubGlobal("Worker", class {
@@ -140,7 +140,7 @@ test("a saved voice note uses the selected local language without a microphone o
   vi.stubGlobal("MediaRecorder", class {});
   vi.stubGlobal("OfflineAudioContext", class {
     async decodeAudioData() {
-      return { duration: 2, getChannelData: () => new Float32Array(32000).fill(0.1) };
+      return { duration: 2, numberOfChannels: 1, getChannelData: () => new Float32Array(32000).fill(0.1) };
     }
   });
   vi.stubGlobal("Worker", class {
@@ -174,6 +174,100 @@ test("a saved voice note uses the selected local language without a microphone o
   expect(mic).not.toHaveBeenCalled();
   expect(api.send).not.toHaveBeenCalled();
   expect(api.confirm).not.toHaveBeenCalled();
+});
+
+test.each(["native", "unsupported", "refused"])("only the local mic can record PCM and retain a large clip, runtime = %s", async support => {
+  const pcm = "audio/webm;codecs=pcm";
+  const opus = "audio/webm;codecs=opus";
+  const formats: string[] = [];
+  const getUserMedia = vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] }));
+  vi.stubGlobal("navigator", { ...navigator, mediaDevices: { getUserMedia } });
+  vi.stubGlobal("MediaRecorder", class {
+    static isTypeSupported(type: string) { return type === opus || (type === pcm && support !== "unsupported"); }
+    state = "recording";
+    mimeType: string;
+    constructor(_stream: MediaStream, options: MediaRecorderOptions) {
+      if (options.mimeType === pcm && support === "refused") throw new Error("Encoder unavailable");
+      this.mimeType = options.mimeType ?? "";
+      formats.push(this.mimeType);
+    }
+    ondataavailable?: (event: { data: Blob }) => void;
+    onstop?: () => void;
+    start() {}
+    stop() {
+      this.state = "inactive";
+      this.ondataavailable?.({ data: new Blob([new ArrayBuffer(this.mimeType === pcm ? 1_250_000 : 4096)]) });
+      this.onstop?.();
+    }
+  });
+  const decoded = vi.fn();
+  vi.stubGlobal("OfflineAudioContext", class {
+    async decodeAudioData(buffer: ArrayBuffer) {
+      decoded(buffer.byteLength);
+      return {duration:1, numberOfChannels:1, getChannelData:() => new Float32Array(16000).fill(0.1)};
+    }
+  });
+  vi.stubGlobal("Worker", class {
+    onmessage?: (event: {data:unknown}) => void;
+    postMessage() { this.onmessage?.({data:{kind:"result", text:"tasks"}}); }
+    terminate() {}
+  });
+  mounted.rerender(chatFor(grants, true));
+  const record = async () => {
+    fireEvent.click(screen.getByRole("button", { name:"Record" }));
+    fireEvent.click(await screen.findByRole("button", { name:"Stop" }));
+  };
+  await record();
+  const draft = await screen.findByDisplayValue("tasks");
+  expect(decoded).toHaveBeenCalledExactlyOnceWith(support === "native" ? 1_250_000 : 4096);
+  expect(api.send).not.toHaveBeenCalled();
+  fireEvent.change(draft, {target:{value:""}});
+  fireEvent.change(screen.getByRole("combobox"), {target:{value:"service"}});
+  api.send.mockResolvedValueOnce({ status:"ready", text:"My tasks" });
+  await record();
+  await screen.findByDisplayValue("My tasks");
+  expect(formats).toEqual([support === "native" ? pcm : opus, opus]);
+  expect(getUserMedia).toHaveBeenLastCalledWith({audio:true});
+  expect(api.send).toHaveBeenCalledOnce();
+  expect(api.send.mock.calls[0][0].audio.byteLength).toBe(4096);
+  expect(api.confirm).not.toHaveBeenCalled();
+});
+
+test("stereo speech keeps both channels, with silence checked after mixing", async () => {
+  const { localTranscript } = await import("./localVoice");
+  const left = new Float32Array(16000).fill(0.5, 0, 8000);
+  const right = new Float32Array(16000).fill(-0.25, 8000);
+  const channels = [left, right];
+  const heard = vi.fn<(samples: Float32Array) => void>();
+  vi.stubGlobal("OfflineAudioContext", class {
+    async decodeAudioData() {
+      return { duration: 1, numberOfChannels: channels.length, getChannelData: (i: number) => channels[i] };
+    }
+  });
+  vi.stubGlobal("Worker", class {
+    onmessage?: (message: { data: unknown }) => void;
+    postMessage({ samples }: { samples: Float32Array }) {
+      heard(samples);
+      this.onmessage?.({ data: { kind: "result", text: "two items" } });
+    }
+    terminate() {}
+  });
+  const read = () => localTranscript(new ArrayBuffer(1), "en", new AbortController().signal, vi.fn());
+  const mixed = new Float32Array(48000).fill(0.25, 16000, 24000).fill(-0.125, 24000, 32000);
+  expect(await read()).toBe("two items");
+  expect(heard.mock.calls[0][0]).toEqual(mixed);
+  channels.reverse();
+  await read();
+  expect(heard.mock.calls[1][0]).toEqual(mixed);
+  channels[0] = new Float32Array(16000);
+  await read();
+  expect(heard.mock.calls[2][0][16000]).toBe(0.25);
+  channels[0] = left.map(value => -value);
+  await expect(read()).rejects.toThrow();
+  channels.push(right);
+  await expect(read()).rejects.toThrow();
+  expect(heard).toHaveBeenCalledTimes(3);
+  expect(api.send).not.toHaveBeenCalled();
 });
 
 test("microphone denial leaves the draft intact and offers a retry", async () => {

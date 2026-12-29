@@ -2,6 +2,17 @@ import { waitForSpeechPreparation } from "./speechPreparation";
 
 const sampleRate = 16_000;
 
+export class UnsupportedChannels extends Error {}
+
+function speechSamples(decoded: AudioBuffer): Float32Array {
+  if (decoded.numberOfChannels === 1) return decoded.getChannelData(0);
+  if (decoded.numberOfChannels !== 2) throw new UnsupportedChannels();
+  // Web Audio §4 stereo-to-mono mix. Keep both sides of the conversation
+  // at the same time positions and check the resulting signal for silence.
+  const right = decoded.getChannelData(1);
+  return decoded.getChannelData(0).map((left, i) => (left + right[i]) * 0.5);
+}
+
 /** Decode microphone audio locally. The worker only receives mono 16 kHz samples. */
 export async function localTranscript(
   audio: ArrayBuffer,
@@ -12,10 +23,9 @@ export async function localTranscript(
   const context = new OfflineAudioContext(1, 1, sampleRate);
   const decoded = await context.decodeAudioData(audio);
   signal.throwIfAborted();
-  const samples = decoded.getChannelData(0);
-  if (decoded.duration < 0.25 || decoded.duration > 65 || !samples.some(value => Math.abs(value) > 0.005)) {
-    throw new Error("No usable audio");
-  }
+  if (decoded.duration < 0.25 || decoded.duration > 65) throw new Error("No usable audio");
+  const samples = speechSamples(decoded);
+  if (!samples.some(value => Math.abs(value) > 0.005)) throw new Error("No usable audio");
   await waitForSpeechPreparation(signal);
   const worker = new Worker("/assistant-speech.js", { type: "module" });
   let timer: number | undefined;

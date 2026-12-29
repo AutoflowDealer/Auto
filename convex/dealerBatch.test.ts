@@ -17,7 +17,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 const permissions = ["create:expenses", "view:expenses", "manage:finance", "view:finance", "view:sales"];
-const triple = "مصروف معلق ٣٥ بنزين، مصروف معلق ٢٠ صيانة و ١٠ تنظيف";
+const triple = "مصروف معلق ٣٥ بنزين، مصروف معلق ٢٠ صيانة ومصروف معلق ١٠ تنظيف";
 async function setup() {
   const t = convexTestWithComponents(schema, import.meta.glob("./**/*.*s"));
   registerRateLimiter(t);
