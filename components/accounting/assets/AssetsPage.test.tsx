@@ -78,10 +78,20 @@ describe("what it is all worth", () => {
   test("items left out of the figure are counted, apart from those whose value cannot be told", async () => {
     server.answers[ASSETS] = pageOf([asset(), old(), desk({ currency: undefined }), migrated()]);
     await openPart("assets");
-    expect(top()).toContain("worth 3,600 JOD");
+    expect(top()).toContain("What we know the value of is worth 3,600 JOD in the books.");
     expect(top()).toContain("It cost 5,000 JOD, and 1,400 JOD");
     expect(top()).toContain("Items with no book value, not counted here: 1");
     expect(top()).toContain("Items whose value we cannot tell, not counted here: 2");
+  });
+
+  test.each([
+    ["one with no book value", old()],
+    ["one whose value cannot be told", migrated()],
+  ])("%s is enough for the figure not to speak for all of the equipment", async (_name, item) => {
+    server.answers[ASSETS] = pageOf([asset(), item]);
+    await openPart("assets");
+    expect(top()).toContain("What we know the value of is worth 3,600 JOD in the books.");
+    expect(top()).not.toContain("Our equipment is worth");
   });
 
   test("with nothing that has a value, it says why and how many, with no figure and no zero", async () => {

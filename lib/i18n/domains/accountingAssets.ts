@@ -4,6 +4,7 @@ import { defineBilingualMessages } from "../defineBilingualMessages";
 const accountingAssetsMessages = defineBilingualMessages({
   // The top sentence
   OwnWorth: ["Our equipment is worth [{amount}] in the books.", "أغراض المعرض بتسوى [{amount}] بدفاترنا."],
+  OwnWorthKnown: ["What we know the value of is worth [{amount}] in the books.", "الأغراض اللي بنعرف قيمتها بتسوى [{amount}] بدفاترنا."],
   OwnCostAndGone: ["It cost {cost}, and {gone} of that has come off so far.", "ثمنها {cost}، ونزل منه {gone} لليوم."],
   OwnCostNothingGone: ["It cost {cost}, and nothing has come off yet.", "ثمنها {cost}، ولسا ما نزل منه إشي."],
   OwnTotalLater: ["What it is all worth shows once [the whole list is loaded].", "قيمة الأغراض كلها بتبيّن لما [تكمل القائمة]."],
@@ -62,6 +63,11 @@ const accountingAssetsMessages = defineBilingualMessages({
     "إضافة أغراض جديدة، وتنزيل قيمتها، وبيعها، ونزول القيمة كل شهر، كلهم موقّفين بالفترة التجريبية. إذا اشتريت أغراض للمعرض، خبّر المحاسب قبل ما تسجّلها مصروف.",
   ],
   // Once it is over
+  OwnMaybeSaved: [
+    "This item may already be saved. Check the list before you send it again.",
+    "يمكن تكون انحفظت من قبل. شوف القائمة قبل ما تبعثها كمان مرة.",
+  ],
+  OwnStartNew: ["Add another item instead", "ضيف أغراض غيرها"],
   OwnAddUnread: [
     "We could not load the showroom's currency, so nothing can be added now. Reload the page to try again.",
     "ما قدرنا نجيب عملة المعرض، عشان هيك ما بتقدر تضيف أغراض هلأ. حمّل الصفحة من جديد وجرّب كمان مرة.",

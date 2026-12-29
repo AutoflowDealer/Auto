@@ -4,7 +4,7 @@
  * AssetsPage reads before a row shows their buttons. The windows are the old screen's (SCRUM-1207). What they send is the
  * same.
  */
-import { useState } from "react";
+import { useRef, useState, type MouseEvent } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type * as z from "zod";
@@ -28,17 +28,33 @@ import { WindowActions } from "./WindowActions";
 type WindowProps = Readonly<{
   asset: Asset;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus: (event: Event) => void;
   orgId: Id<"organizations">;
   factor: number;
   scale: number;
   formatCurrency: CurrencyFormatter;
 }>;
 
+/** What the item is worth now. Where what came off was never recorded we know its cost only, and say so. */
+function BookValue({ asset, factor, scale, formatCurrency }: WindowProps) {
+  const { t } = useLanguage();
+  const cost = asset.costMinor ?? 0;
+  const gone = asset.accumulatedDepreciationMinor;
+  if (gone !== undefined) return <AmountSummary label={t("CurrentNetBookValue")} value={formatCurrency((cost - gone) / factor, scale)} />;
+  return (
+    <div className="space-y-1">
+      <AmountSummary label={t("OwnPrice")} value={formatCurrency(cost / factor, scale)} />
+      <p className="text-sm text-muted-foreground">{t("OwnNoDrop")}</p>
+    </div>
+  );
+}
+
 /** What can be done to an item now, and the window of what was pressed. Amounts are in the item's own currency. */
 export function ChangeAsset({ orgId, asset }: Readonly<{ orgId: Id<"organizations">; asset: Asset }>) {
   const { t } = useLanguage();
   const formatIn = useCurrencyFormatterInCurrency();
   const [asked, setAsked] = useState<"lower" | "takeOff" | null>(null);
+  const pressed = useRef<HTMLButtonElement | null>(null);
   const currency = costOf(asset)?.currency;
   const { lower, takeOff } = changesOf(asset);
   if (!currency || !takeOff) return null;
@@ -50,18 +66,25 @@ export function ChangeAsset({ orgId, asset }: Readonly<{ orgId: Id<"organization
     factor: 10 ** scale,
     formatCurrency: (amount, digits) => formatIn(amount, currency, digits),
     onOpenChange: (open) => !open && setAsked(null),
+    // Without a trigger of its own a window leaves the focus on the page body.
+    onCloseAutoFocus: (event) => { event.preventDefault(); pressed.current?.focus(); },
   };
+  function ask(event: MouseEvent<HTMLButtonElement>, what: "lower" | "takeOff") {
+    pressed.current = event.currentTarget;
+    setAsked(what);
+  }
   return (
     <div className="flex flex-wrap gap-2.5">
-      {lower && <button type="button" onClick={() => setAsked("lower")} className={outlineButton}>{t("ImpairAsset")}</button>}
-      <button type="button" onClick={() => setAsked("takeOff")} className={outlineButton}>{t("DisposeAsset")}</button>
+      {lower && <button type="button" onClick={(event) => ask(event, "lower")} className={outlineButton}>{t("ImpairAsset")}</button>}
+      <button type="button" onClick={(event) => ask(event, "takeOff")} className={outlineButton}>{t("DisposeAsset")}</button>
       {lower && asked === "lower" && <ImpairAssetDialog {...windowProps} />}
       {asked === "takeOff" && <DisposeAssetDialog {...windowProps} />}
     </div>
   );
 }
 
-function ImpairAssetDialog({ asset, onOpenChange, orgId, factor, scale, formatCurrency }: WindowProps) {
+function ImpairAssetDialog(props: WindowProps) {
+  const { asset, onOpenChange, orgId, factor } = props;
   const { t } = useLanguage();
   const impair = useMutation(api.fixedAssets.impair);
   const { submitting, submitWithFeedback } = useAccountingSubmit();
@@ -88,7 +111,7 @@ function ImpairAssetDialog({ asset, onOpenChange, orgId, factor, scale, formatCu
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={props.onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{t("ImpairAsset")}</DialogTitle>
           <DialogDescription>{asset.name} — {t("ImpairAssetDesc")}</DialogDescription>
@@ -96,10 +119,7 @@ function ImpairAssetDialog({ asset, onOpenChange, orgId, factor, scale, formatCu
 
         <Form {...form}>
           <form noValidate onSubmit={form.handleSubmit(onSubmit)} className="space-y-3">
-            <AmountSummary
-              label={t("CurrentNetBookValue")}
-              value={formatCurrency(netBookMinor / factor, scale)}
-            />
+            <BookValue {...props} />
             <FormField
               control={form.control}
               name="amount"
@@ -127,13 +147,12 @@ function ImpairAssetDialog({ asset, onOpenChange, orgId, factor, scale, formatCu
   );
 }
 
-function DisposeAssetDialog({ asset, onOpenChange, orgId, factor, scale, formatCurrency }: WindowProps) {
+function DisposeAssetDialog(props: WindowProps) {
+  const { asset, onOpenChange, orgId, factor } = props;
   const { t } = useLanguage();
   const dispose = useMutation(api.fixedAssets.dispose);
   const bankOptions = useQuery(api.fixedAssets.listBankOptions, { orgId, assetId: asset._id });
   const { submitting, submitWithFeedback } = useAccountingSubmit();
-
-  const netBookMinor = (asset.costMinor ?? 0) - (asset.accumulatedDepreciationMinor ?? 0);
 
   const form = useForm<z.input<typeof disposeAssetSchema>, unknown, DisposeAssetFormValues>({
     resolver: zodResolver(disposeAssetSchema),
@@ -170,7 +189,7 @@ function DisposeAssetDialog({ asset, onOpenChange, orgId, factor, scale, formatC
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent onCloseAutoFocus={props.onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{t("DisposeAsset")}</DialogTitle>
           <DialogDescription>{asset.name} — {t("DisposeAssetDesc")}</DialogDescription>
@@ -178,10 +197,7 @@ function DisposeAssetDialog({ asset, onOpenChange, orgId, factor, scale, formatC
 
         <Form {...form}>
           <form noValidate onSubmit={form.handleSubmit(onSubmit)} className="space-y-3">
-            <AmountSummary
-              label={t("CurrentNetBookValue")}
-              value={formatCurrency(netBookMinor / factor, scale)}
-            />
+            <BookValue {...props} />
             <div className="grid grid-cols-2 gap-3">
               <FormField
                 control={form.control}

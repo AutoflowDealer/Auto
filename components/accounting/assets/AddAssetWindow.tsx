@@ -3,13 +3,14 @@
  * Adding an item. It waits for FIXED_ASSET_LIFECYCLE_PILOT_DISABLED, which AssetsPage reads before it shows the button.
  * The window is the old screen's (SCRUM-1207). What it sends is the same; one press now sends it once.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type * as z from "zod";
 import { useMutation, useQuery } from "convex/react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { mainButton } from "@/components/page-kit/styles";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
@@ -30,12 +31,20 @@ export function AddAsset({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
   const { t } = useLanguage();
   const currency = useOwnCurrency(orgId);
   const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
   if (currency.state === "loading") return null;
   if (currency.state !== "ready") return <p role="status" className="max-w-sm">{t("OwnAddUnread")}</p>;
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className={mainButton}>{t("CapitalizeNewAsset")}</button>
-      <CapitalizeAssetDialog open={open} onOpenChange={setOpen} orgId={orgId} factor={10 ** scaleForCurrency(currency.data)} />
+      <button ref={button} type="button" onClick={() => setOpen(true)} className={mainButton}>{t("CapitalizeNewAsset")}</button>
+      <CapitalizeAssetDialog
+        open={open}
+        onOpenChange={setOpen}
+        // Without a trigger of its own the window leaves the focus on the page body.
+        onCloseAutoFocus={(event) => { event.preventDefault(); button.current?.focus(); }}
+        orgId={orgId}
+        factor={10 ** scaleForCurrency(currency.data)}
+      />
     </>
   );
 }
@@ -43,11 +52,13 @@ export function AddAsset({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
 function CapitalizeAssetDialog({
   open,
   onOpenChange,
+  onCloseAutoFocus,
   orgId,
   factor,
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus: (event: Event) => void;
   orgId: Id<"organizations">;
   factor: number;
 }>) {
@@ -59,8 +70,12 @@ function CapitalizeAssetDialog({
   // would retry under a new identity and capitalize the asset twice. Same
   // pattern as the collections dialogs.
   const idempotencyKeyRef = useRef<string | null>(null);
-  // Whether a try under this identity may have been saved without us hearing of it.
-  const maybeSavedRef = useRef(false);
+  // Whether a try under this identity may have been saved without us hearing of it. Until that is settled the draft and
+  // its identity stay together, also while the window is closed: the server refuses an identity with other content.
+  const [maybeSaved, setMaybeSaved] = useState(false);
+  // An answer can come after the window was closed, so the sending code needs to know how it is now.
+  const openRef = useRef(open);
+  useEffect(() => { openRef.current = open; }, [open]);
   const bankOptions = useQuery(api.fixedAssets.listBankOptions, open ? { orgId } : "skip");
 
   const form = useForm<z.input<typeof capitalizeAssetSchema>, unknown, CapitalizeAssetFormValues>({
@@ -77,12 +92,19 @@ function CapitalizeAssetDialog({
     },
   });
 
+  /** The next draft is another item: what was typed goes, and its identity with it. */
+  function forget() {
+    form.reset();
+    idempotencyKeyRef.current = null;
+    setMaybeSaved(false);
+  }
+
   function handleOpenChange(nextOpen: boolean) {
     onOpenChange(nextOpen);
     if (nextOpen) return;
-    form.reset();
-    // The server refused every try, so nothing was saved and the next draft is another item.
-    if (!maybeSavedRef.current) idempotencyKeyRef.current = null;
+    if (submitting) setMaybeSaved(true);
+    // Nothing was sent, or the server refused every try.
+    else if (!maybeSaved) forget();
   }
 
   const paymentMethod = form.watch("paymentMethod");
@@ -97,8 +119,6 @@ function CapitalizeAssetDialog({
     }
     await submitWithFeedback(async () => {
       idempotencyKeyRef.current ??= `asset-capitalize:${crypto.randomUUID()}`;
-      const maybeSavedBefore = maybeSavedRef.current;
-      maybeSavedRef.current = true;
       try {
         await capitalize({
           idempotencyKey: idempotencyKeyRef.current,
@@ -114,26 +134,36 @@ function CapitalizeAssetDialog({
         });
       } catch (error) {
         // A ConvexError is the server's own refusal, and it rolls everything back. After any other failure we cannot tell.
-        // A refusal says nothing about an earlier try that we could not tell about.
-        if (isConvexError(error)) maybeSavedRef.current = maybeSavedBefore;
+        // A refusal says nothing about an earlier try that we could not tell about: `maybeSaved` is as it was before this one.
+        const stillUnknown = maybeSaved || !isConvexError(error);
+        if (stillUnknown || openRef.current) setMaybeSaved(stillUnknown);
+        else forget();
         throw error;
       }
       // A SUCCESS retires the identity. A failure keeps it while the window is open, so the
       // operator's retry is recognised as the same intent, not a second asset.
-      idempotencyKeyRef.current = null;
-      maybeSavedRef.current = false;
+      forget();
       toast.success(t("AssetCapitalized"));
-      handleOpenChange(false);
+      onOpenChange(false);
     });
   }
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus} className="max-w-lg max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t("CapitalizeNewAsset")}</DialogTitle>
           <DialogDescription>{t("CapitalizeAssetDesc")}</DialogDescription>
         </DialogHeader>
+
+        {maybeSaved && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <p role="status">{t("OwnMaybeSaved")}</p>
+            <Button type="button" variant="outline" disabled={submitting} onClick={() => { form.setFocus("name"); forget(); }}>
+              {t("OwnStartNew")}
+            </Button>
+          </div>
+        )}
 
         <Form {...form}>
           <form noValidate onSubmit={(e) => void form.handleSubmit(onSubmit)(e)} className="space-y-4">

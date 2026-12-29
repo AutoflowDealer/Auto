@@ -105,29 +105,105 @@ test("a draft written after a refused one was closed is another item", async () 
   expect(await tryToAdd("Printer", 2)).not.toBe(refused);
 });
 
-test("a try that may have been saved keeps its identity after closing, also when a refusal follows it", async () => {
+const MAY_BE_SAVED = "This item may already be saved. Check the list before you send it again.";
+const START_NEW = "Add another item instead";
+/** Opens the window and says what is in it before anything is typed. */
+function reopened() {
+  pressNamed(en.CapitalizeNewAsset);
+  return {
+    name: screen.getByLabelText<HTMLInputElement>(en.AssetName).value,
+    price: screen.getByLabelText<HTMLInputElement>(en.PurchaseValue).value,
+    warned: words(theWindow()).includes(MAY_BE_SAVED),
+  };
+}
+const KEPT = { name: "Lift", price: "100", warned: true };
+const EMPTY = { name: "", price: "0", warned: false };
+
+test("a try that may have been saved keeps its draft and identity after closing, also when a refusal follows it", async () => {
   server.command.mockRejectedValueOnce(new Error("connection lost")).mockRejectedValueOnce(refusal());
   show(<AddAsset orgId={orgId} />);
   const lost = await tryToAdd("Lift", 1);
   await giveUp();
-  expect(await tryToAdd("Lift", 2)).toBe(lost);
+  expect(reopened()).toEqual(KEPT);
+  send(en.CapitalizeNewAsset);
+  expect((await sent(2))[1].args.idempotencyKey).toBe(lost);
+  await waitFor(() => expect(theWindow()!.querySelector("button:disabled")).toBeNull());
   await giveUp();
-  expect(await tryToAdd("Lift", 3)).toBe(lost);
+  expect(reopened()).toEqual(KEPT);
+  send(en.CapitalizeNewAsset);
+  expect((await sent(3))[2].args.idempotencyKey).toBe(lost);
+  await windowGone();
+  expect(reopened()).toEqual(EMPTY);
 });
 
-test("a window closed while it is being sent keeps its identity", async () => {
-  let lose = (_error: Error) => {};
-  server.command.mockReturnValueOnce(new Promise((_answer, reject) => { lose = reject; }));
+test("another item can be started after a try that may have been saved", async () => {
+  server.command.mockRejectedValueOnce(new Error("connection lost"));
+  show(<AddAsset orgId={orgId} />);
+  const lost = await tryToAdd("Lift", 1);
+  send(START_NEW);
+  expect(screen.getByLabelText<HTMLInputElement>(en.AssetName).value).toBe("");
+  expect(document.activeElement).toBe(screen.getByLabelText(en.AssetName));
+  expect(words(theWindow())).not.toContain(MAY_BE_SAVED);
+  fill(en.AssetName, "Printer");
+  fill(en.PurchaseValue, "50");
+  send(en.CapitalizeNewAsset);
+  expect((await sent(2))[1].args.idempotencyKey).not.toBe(lost);
+});
+
+/** Sends an item and closes the window before the server answers. */
+async function closeWhileSending() {
+  let answer = { save: () => {}, fail: (error: Error) => void error };
+  server.command.mockReturnValueOnce(new Promise<void>((resolve, reject) => { answer = { save: resolve, fail: reject }; }));
   show(<AddAsset orgId={orgId} />);
   pressNamed(en.CapitalizeNewAsset);
   fill(en.AssetName, "Lift");
   fill(en.PurchaseValue, "100");
   send(en.CapitalizeNewAsset);
-  const first = (await sent(1))[0].args.idempotencyKey;
+  const { args } = (await sent(1))[0];
+  expect(words(theWindow())).not.toContain(MAY_BE_SAVED);
   fireEvent.keyDown(theWindow()!, { key: "Escape" });
   await windowGone();
-  await act(async () => lose(new Error("connection lost")));
-  expect(await tryToAdd("Lift", 2)).toBe(first);
+  return { ...answer, key: args.idempotencyKey };
+}
+
+test("a window closed while it is being sent keeps its draft, and starts nothing new until the answer", async () => {
+  const { fail, key } = await closeWhileSending();
+  expect(reopened()).toEqual(KEPT);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: START_NEW }).disabled).toBe(true);
+  await act(async () => fail(new Error("connection lost")));
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: START_NEW }).disabled).toBe(false);
+  send(en.CapitalizeNewAsset);
+  expect((await sent(2))[1].args.idempotencyKey).toBe(key);
+});
+
+test.each([
+  ["a refusal", "fail"],
+  ["a success", "save"],
+] as const)("%s that comes after the window was closed forgets the draft and its identity", async (_name, end) => {
+  const { fail, save, key } = await closeWhileSending();
+  await act(async () => (end === "fail" ? fail(refusal()) : save()));
+  expect(reopened()).toEqual(EMPTY);
+  fill(en.AssetName, "Printer");
+  fill(en.PurchaseValue, "50");
+  send(en.CapitalizeNewAsset);
+  expect((await sent(2))[1].args.idempotencyKey).not.toBe(key);
+});
+
+test("a refusal that comes after the window was opened again leaves the draft to be corrected", async () => {
+  const { fail } = await closeWhileSending();
+  reopened();
+  await act(async () => fail(refusal()));
+  expect(screen.getByLabelText<HTMLInputElement>(en.AssetName).value).toBe("Lift");
+  expect(words(theWindow())).not.toContain(MAY_BE_SAVED);
+});
+
+test("closing gives the focus back to the button that opened the window", async () => {
+  show(<><AddAsset orgId={orgId} /><ChangeAsset orgId={orgId} asset={asset()} /></>);
+  for (const name of [en.CapitalizeNewAsset, en.ImpairAsset, en.DisposeAsset]) {
+    pressNamed(name);
+    await giveUp();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name })));
+  }
 });
 
 test("a currency that cannot be read is said where the button would be", () => {
@@ -195,6 +271,17 @@ test("taking an item off the books asks for the bank only when something was rec
   pressNamed(en.DisposeAsset);
   send(en.ConfirmDispose);
   expect((await sent(2))[1].args).toMatchObject({ proceedsMinor: 0, bankAccountId: undefined });
+});
+
+test.each([
+  ["lowering", asset({ accumulatedDepreciationMinor: undefined }), en.ImpairAsset, "JOD 5,000.000"],
+  ["taking off the books", migrated(), en.DisposeAsset, "JOD 1,250.500"],
+])("%s does not call the cost what an item is worth when what came off was not recorded", (_name, item, action, cost) => {
+  show(<ChangeAsset orgId={orgId} asset={item} />);
+  pressNamed(action);
+  expect(words(theWindow())).toContain(`Purchase price: ${cost}`);
+  expect(words(theWindow())).toContain("What came off this item was not recorded, so its value is not shown.");
+  expect(words(theWindow())).not.toContain(en.CurrentNetBookValue);
 });
 
 test.each([

@@ -3,6 +3,7 @@ import type { accountingAssetsAr } from "../domains/accountingAssets";
 export const accountingAssetsStandard: Record<keyof typeof accountingAssetsAr, string> = {
   // The top sentence
   OwnWorth: "قيمة ممتلكات المعرض [{amount}] في دفاترنا.",
+  OwnWorthKnown: "قيمة الممتلكات التي نعرف قيمتها [{amount}] في دفاترنا.",
   OwnCostAndGone: "ثمن شرائها {cost}، ونقص منه {gone} حتى اليوم.",
   OwnCostNothingGone: "ثمن شرائها {cost}، ولم ينقص منه شيء بعد.",
   OwnTotalLater: "تظهر قيمة الممتلكات كلها بعد [تحميل القائمة كاملة].",
@@ -56,5 +57,7 @@ export const accountingAssetsStandard: Record<keyof typeof accountingAssetsAr, s
   OwnOff:
     "إضافة ممتلكات جديدة، وخفض قيمتها، وبيعها، والنقص الشهري في القيمة، كلها متوقفة خلال الفترة التجريبية. إذا اشتريت شيئًا للمعرض، فأخبر المحاسب قبل أن تسجّله مصروفًا.",
   // Once it is over
+  OwnMaybeSaved: "ربما حُفظت من قبل. راجع القائمة قبل أن ترسلها مرة أخرى.",
+  OwnStartNew: "إضافة ممتلكات أخرى",
   OwnAddUnread: "تعذّر علينا تحميل عملة المعرض، لذا لا يمكن إضافة ممتلكات الآن. أعد تحميل الصفحة ثم حاول مرة أخرى.",
 };

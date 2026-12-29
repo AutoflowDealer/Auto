@@ -106,7 +106,7 @@ function Worth({ assets, whole }: Readonly<{ assets: readonly Asset[]; whole: bo
   return (
     <StatusPanel
       id="assets-worth"
-      sentence={t("OwnWorth")}
+      sentence={t(noValue > 0 || unknown > 0 ? "OwnWorthKnown" : "OwnWorth")}
       values={{ amount: inOrder(listed(locale, books.map(({ worth }) => minorMoney(said, worth)))) }}
     >
       <div className="space-y-1">
