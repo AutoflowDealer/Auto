@@ -5,33 +5,55 @@ import type { UtcMonthPeriod } from "./utcMonthPeriod";
 /*
  * The page that closes the month (/accounting/close), before and after its new design (SCRUM-1207).
  *
- * The trusted browser run takes its scripts from main, and meets pull requests with either page. The present page has a
- * table under the heading "Accounting Periods"; its steps stay in financedDeal.ts. This file knows the new page:
+ * The trusted browser run takes its scripts from main, and meets pull requests with either page.
  *
+ * present: a table under the heading "Accounting Periods", and a window "Create Accounting Period".
+ * new:
  * - `#close-months` is on the page only once the server's months were read, also when there are none.
  * - In it, every month the server sent has one element with `data-month` ("2026-09": the year and the number the server
  *   holds), `data-state` (the server's own status, "OPEN"), and `data-from` and `data-to` (its first and last day in
  *   UTC, "2026-09-01"). Older months can be folded away, but they are in the document.
  * - "Set up a month" opens a window of the same name.
  *
- * The words are written out: this branch's dictionary does not have them. The present way goes once the new page is on
- * main.
+ * The words are written out: a branch's dictionary may have only one page's. The present way goes once the new page is
+ * on main.
  */
-const SET_UP = "Set up a month";
 
-export const presentPeriodsHeading = (page: Page): Locator =>
-  page.getByRole("heading", { name: "Accounting Periods", exact: true });
+/** `recentPeriods` in convex/accountingSetup.ts: neither page shows more. */
+export const PERIODS_TABLE_LIMIT = 24;
 
+type PeriodSteps = Readonly<{
+  /** Every period the page has. */
+  readRows: () => Promise<DisplayedPeriodRow[]>;
+  /** The word "Open" on this period, as a person sees it. */
+  openMark: (label: string) => Locator;
+  createOpen: (period: UtcMonthPeriod) => Promise<void>;
+}>;
+
+const presentHeading = (page: Page): Locator => page.getByRole("heading", { name: "Accounting Periods", exact: true });
+const presentSection = (page: Page): Locator => presentHeading(page).locator("xpath=..");
 const newMonths = (page: Page): Locator => page.locator("#close-months");
 
-/** Which of the two pages this is. A page with neither fails here, and the error names both. */
-export async function isNewClosePage(page: Page): Promise<boolean> {
-  await presentPeriodsHeading(page).or(newMonths(page)).waitFor({ state: "visible", timeout: 30_000 });
-  return newMonths(page).isVisible();
+/** The steps of the page that is there. A page with neither fails here, and the error names both. */
+export async function periodStepsOf(page: Page): Promise<PeriodSteps> {
+  await presentHeading(page).or(newMonths(page)).waitFor({ state: "visible", timeout: 30_000 });
+  if (await newMonths(page).isVisible()) {
+    return {
+      readRows: () => readNewMonths(page),
+      openMark: (label) =>
+        newMonths(page).locator(`[data-month="${label}"][data-state="OPEN"]`).getByText("Open", { exact: true }),
+      createOpen: (period) => setUpOpenMonth(page, period),
+    };
+  }
+  return {
+    readRows: () => readPresentRows(page),
+    openMark: (label) => presentSection(page).getByRole("row").filter({ hasText: label }).getByText("Open", { exact: true }),
+    createOpen: (period) => createOpenPeriod(page, period),
+  };
 }
 
-/** Every month of the new page. Its days are marked in UTC, so the browser's own zone does not matter. */
-export async function readNewMonths(page: Page): Promise<DisplayedPeriodRow[]> {
+/** The months are marked in UTC days, so the browser's own zone does not matter. */
+async function readNewMonths(page: Page): Promise<DisplayedPeriodRow[]> {
   await expect(newMonths(page)).toBeVisible({ timeout: 30_000 });
   return newMonths(page).locator("[data-month]").evaluateAll((months) =>
     months.map((month) => ({
@@ -42,23 +64,15 @@ export async function readNewMonths(page: Page): Promise<DisplayedPeriodRow[]> {
   );
 }
 
-/** The word "Open" on this month, as a person sees it, and the server's status behind it. */
-export function newOpenMonth(page: Page, label: string): Locator {
-  return newMonths(page)
-    .locator(`[data-month="${label}"][data-state="OPEN"]`)
-    .getByText("Open", { exact: true });
-}
-
-/** Sets up one month and opens it at once. */
-export async function setUpOpenMonth(page: Page, period: UtcMonthPeriod): Promise<void> {
-  const setUp = page.getByRole("button", { name: SET_UP, exact: true });
+async function setUpOpenMonth(page: Page, period: UtcMonthPeriod): Promise<void> {
+  const setUp = page.getByRole("button", { name: "Set up a month", exact: true });
   await expect(
     setUp,
     "Setting up a month needs the finance-management permission; this identity cannot reach the window that does it.",
   ).toBeEnabled();
   await setUp.click();
 
-  const dialog = page.getByRole("dialog", { name: SET_UP, exact: true });
+  const dialog = page.getByRole("dialog", { name: "Set up a month", exact: true });
   await dialog.getByLabel("Financial year", { exact: true }).fill(period.fiscalYear);
   await dialog.getByLabel("Number of the month in that year", { exact: true }).fill(period.periodNumber);
   await dialog.getByLabel("First day", { exact: true }).fill(period.startDate);
@@ -74,4 +88,55 @@ export async function setUpOpenMonth(page: Page, period: UtcMonthPeriod): Promis
     dialog,
     `Setting up the month ${period.fiscalYear}-${period.periodNumber} did not succeed: the window stayed open. This spec does not reopen, lock or delete months.`,
   ).toBeHidden();
+}
+
+async function readPresentRows(page: Page): Promise<DisplayedPeriodRow[]> {
+  await expect(presentHeading(page)).toBeVisible({ timeout: 30_000 });
+  // The table formats its dates in the browser's zone; they are the stored UTC
+  // day bounds only when that zone is UTC.
+  const offsetMinutes = await page.evaluate(() => new Date().getTimezoneOffset());
+  if (offsetMinutes !== 0) {
+    throw new Error(
+      `Cannot read the accounting periods' dates: the browser is ${offsetMinutes} minutes from UTC, and the table shows them in its own zone.`,
+    );
+  }
+  const rows: DisplayedPeriodRow[] = [];
+  for (const row of await presentSection(page).getByRole("row").all()) {
+    const cells = (await row.getByRole("cell").allInnerTexts()).map((cell) => cell.replace(/\s+/g, " ").trim());
+    if (cells.length === 4) rows.push({ label: cells[0], range: cells[1], status: cells[2] });
+  }
+  return rows;
+}
+
+async function createOpenPeriod(page: Page, period: UtcMonthPeriod): Promise<void> {
+  const create = page.getByRole("button", { name: "Create period", exact: true });
+  await expect(
+    create,
+    "Creating an accounting period needs the finance-management permission; this identity cannot reach the screen that does it.",
+  ).toBeEnabled();
+  await create.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Create Accounting Period");
+
+  // A single UTC month, not the dialog's full-year default (which would
+  // overlap another month's period in a shared org). The dialog's labels are
+  // not associated with their inputs, so each field is the input that follows
+  // its label.
+  const field = (label: string) =>
+    dialog.locator(`xpath=.//label[normalize-space()="${label}"]/following-sibling::input`);
+  await field("Fiscal year").fill(period.fiscalYear);
+  await field("Period number").fill(period.periodNumber);
+  await field("Start Date").fill(period.startDate);
+  await field("End Date").fill(period.endDate);
+  await expect(dialog.getByRole("checkbox")).toBeChecked();
+  await dialog.getByRole("button", { name: "Create period", exact: true }).click();
+
+  // Durable state, not the toast: the dialog closes only on success. A dialog
+  // that stays open means the create did not succeed (for example a server
+  // refusal) — nothing is reopened or removed to get past it. The caller then
+  // reads the new row back.
+  await expect(
+    dialog,
+    `Creating accounting period ${period.fiscalYear}-${period.periodNumber} did not succeed: the dialog stayed open. This spec does not reopen, lock or delete periods.`,
+  ).not.toBeVisible();
 }

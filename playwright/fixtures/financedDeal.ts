@@ -12,12 +12,12 @@ import {
   resolveOrgId,
   testDataSuffix,
 } from "../utils";
-import { isNewClosePage, newOpenMonth, presentPeriodsHeading, readNewMonths, setUpOpenMonth } from "./closePageEither";
+import { PERIODS_TABLE_LIMIT, periodStepsOf } from "./closePageEither";
 import { dealsListRow, exactlyOneOf, openDealDetails, openDealSections } from "./dealPageEither";
 import { chooseCar, continueButton, openFinanceTerms, openSale } from "./saleWizardEither";
 export { openDealDetails };
-import { openPeriodCovering, type DisplayedPeriodRow } from "./periodCoverage";
-import { utcMonthPeriodsCovering, type UtcMonthPeriod } from "./utcMonthPeriod";
+import { openPeriodCovering } from "./periodCoverage";
+import { utcMonthPeriodsCovering } from "./utcMonthPeriod";
 
 /**
  * Building a financed deal through the interface — the steps, without the
@@ -551,14 +551,12 @@ export async function ensureOpenAccountingPeriod(
   // closes the month (the setup page only shows the chart).
   await page.goto(`/${orgId}/accounting/close`);
   await dismissOverlays(page);
-  // The page before or after its new design (SCRUM-1207).
-  const isNew = await isNewClosePage(page);
-  const readRows = isNew ? readNewMonths : readPeriodRows;
+  const periods = await periodStepsOf(page);
 
   for (const [index, period] of utcMonthPeriodsCovering(new Date(windowStart), windowMs).entries()) {
     // The earliest instant of this month the handover can be stamped at.
     const instantMs = index === 0 ? windowStart : Date.parse(`${period.startDate}T00:00:00Z`);
-    const rows = await readRows(page);
+    const rows = await periods.readRows();
     if (openPeriodCovering(rows, instantMs)) continue;
 
     const label = `${period.fiscalYear}-${period.periodNumber.padStart(2, "0")}`;
@@ -574,14 +572,12 @@ export async function ensureOpenAccountingPeriod(
       );
     }
 
-    await (isNew ? setUpOpenMonth : createOpenPeriod)(page, period);
+    await periods.createOpen(period);
     await expect(
-      isNew
-        ? newOpenMonth(page, label)
-        : periodsSection(page).getByRole("row").filter({ hasText: label }).getByText("Open", { exact: true }),
+      periods.openMark(label),
       `Accounting period ${label} was created but its row is not OPEN.`,
     ).toBeVisible();
-    if (!openPeriodCovering(await readRows(page), instantMs)) {
+    if (!openPeriodCovering(await periods.readRows(), instantMs)) {
       throw new Error(`Accounting period ${label} is open but does not cover ${new Date(instantMs).toISOString()}.`);
     }
   }
@@ -596,62 +592,4 @@ export async function ensureOpenAccountingPeriod(
       }
     },
   };
-}
-
-/** `recentPeriods` in convex/accountingSetup.ts: neither design of the page shows more. */
-const PERIODS_TABLE_LIMIT = 24;
-
-function periodsSection(page: Page) {
-  return presentPeriodsHeading(page).locator("xpath=..");
-}
-
-async function readPeriodRows(page: Page): Promise<DisplayedPeriodRow[]> {
-  await expect(presentPeriodsHeading(page)).toBeVisible({ timeout: 30_000 });
-  // The table formats its dates in the browser's zone; they are the stored UTC
-  // day bounds only when that zone is UTC.
-  const offsetMinutes = await page.evaluate(() => new Date().getTimezoneOffset());
-  if (offsetMinutes !== 0) {
-    throw new Error(
-      `Cannot read the accounting periods' dates: the browser is ${offsetMinutes} minutes from UTC, and the table shows them in its own zone.`,
-    );
-  }
-  const rows: DisplayedPeriodRow[] = [];
-  for (const row of await periodsSection(page).getByRole("row").all()) {
-    const cells = (await row.getByRole("cell").allInnerTexts()).map((cell) => cell.replace(/\s+/g, " ").trim());
-    if (cells.length === 4) rows.push({ label: cells[0], range: cells[1], status: cells[2] });
-  }
-  return rows;
-}
-
-async function createOpenPeriod(page: Page, period: UtcMonthPeriod): Promise<void> {
-  const create = page.getByRole("button", { name: "Create period", exact: true });
-  await expect(
-    create,
-    "Creating an accounting period needs the finance-management permission; this identity cannot reach the screen that does it.",
-  ).toBeEnabled();
-  await create.click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("Create Accounting Period");
-
-  // A single UTC month, not the dialog's full-year default (which would
-  // overlap another month's period in a shared org). The dialog's labels are
-  // not associated with their inputs, so each field is the input that follows
-  // its label.
-  const field = (label: string) =>
-    dialog.locator(`xpath=.//label[normalize-space()="${label}"]/following-sibling::input`);
-  await field("Fiscal year").fill(period.fiscalYear);
-  await field("Period number").fill(period.periodNumber);
-  await field("Start Date").fill(period.startDate);
-  await field("End Date").fill(period.endDate);
-  await expect(dialog.getByRole("checkbox")).toBeChecked();
-  await dialog.getByRole("button", { name: "Create period", exact: true }).click();
-
-  // Durable state, not the toast: the dialog closes only on success. A dialog
-  // that stays open means the create did not succeed (for example a server
-  // refusal) — nothing is reopened or removed to get past it. The caller then
-  // reads the new row back.
-  await expect(
-    dialog,
-    `Creating accounting period ${period.fiscalYear}-${period.periodNumber} did not succeed: the dialog stayed open. This spec does not reopen, lock or delete periods.`,
-  ).not.toBeVisible();
 }
