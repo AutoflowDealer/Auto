@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "file": "components/accounting/partners/SettlementWindows.tsx",
+  "entries": [
+    {
+      "surface": "web",
+      "file": "components/accounting/partners/SettlementWindows.tsx",
+      "callSiteId": "components/accounting/partners/SettlementWindows.tsx:65:13",
+      "functionId": "openingManagementSettlement:draftFromObservation",
+      "contractPath": "firstEffectiveMonth",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (number) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "a34518f68ca009b0",
+      "multiplicity": 1,
+      "rationale": "Sends Number(month[0]), where month is the chosen row of the list that monthsFrom builds with String(Date.UTC(year, month, 1)), so it is the first moment of a month. Without a chosen month the press ends before the call. The backend declares v.number() and refuses a month before the opening's. The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 first review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/SettlementWindows.tsx\",\"517a7ee31afc831f48d239a9f3472481bc5d0492\"],[\"convex/openingManagementSettlement.ts\",\"ea26adc197c9d3029fb8c58d0d17242df687c1d6\"]]"
+    },
+    {
+      "surface": "web",
+      "file": "components/accounting/partners/SettlementWindows.tsx",
+      "callSiteId": "components/accounting/partners/SettlementWindows.tsx:65:13",
+      "functionId": "openingManagementSettlement:draftFromObservation",
+      "contractPath": "idempotencyKey",
+      "kind": "TYPE_UNKNOWN",
+      "cause": "key is declared (string) but the value is `any`: shape-safe, value NOT verified",
+      "fingerprint": "92b6fcbbf29d0cd9",
+      "multiplicity": 1,
+      "rationale": "Sends what command.for(intent) returns: a string made from a random UUID, minted once for one intent and kept until the server says it succeeded. The detector does not follow the function's result. The backend declares v.string() and refuses an empty key. The detector's UNKNOWN is kept, not converted to PASS.",
+      "issue": "SCRUM-711",
+      "expires": "2027-03-01",
+      "renewal": "SCRUM-1207 first review 2026-12-29 (Claude Code implementer session, source review; not an owner attestation, not an independent review seat); evidence-blobs [[\"components/accounting/partners/SettlementWindows.tsx\",\"517a7ee31afc831f48d239a9f3472481bc5d0492\"],[\"convex/openingManagementSettlement.ts\",\"ea26adc197c9d3029fb8c58d0d17242df687c1d6\"]]"
+    }
+  ]
+}
