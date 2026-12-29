@@ -116,7 +116,7 @@ export const accountingPartnersStandard: Record<keyof typeof accountingPartnersA
   PartnersOldLeft: "يمكن توزيعه",
   PartnersOldThrough: "من {start} إلى {end}.",
   PartnersOldPart: "الجزء {number}: {month}",
-  PartnersOldWhen: "بعد الموافقة يُحتسب كل جزء في شهره. وإذا مضى شهره أو كان مقفلًا، يُحتسب في أول شهر بعده ما زالت الدفاتر تقبله.",
+  PartnersOldWhen: "بعد الموافقة يُحتسب كل جزء في شهره، ولكن ليس قبل شهر الموافقة. وإذا تعذّر على الدفاتر قبول ذلك الشهر، يُحتسب الجزء في أول شهر بعده يمكنها قبوله.",
   PartnersOldTaken: "خُصم في شهر {month}",
   PartnersOldLater: "يُخصم في شهر {month}",
   PartnersOldAdd: "تسجيل تسوية قديمة",

@@ -14,6 +14,7 @@ import type { Said } from "../page/said";
 import { useOwnCurrency } from "../page/useOwnCurrency";
 import { useTypedAmount, type TypedAmount } from "../page/useTypedAmount";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
+import { afterAnswer } from "./lateAnswer";
 import { NO_WAY, PlaceFields, placeOf, Review, usePartnerBanks, type Way } from "./PlaceFields";
 import { useSending } from "./useSending";
 
@@ -33,7 +34,7 @@ type Props = Readonly<{
   orgId: Id<"organizations">;
   said: Said;
   draft: NewPartner;
-  onDraft: (draft: NewPartner) => void;
+  onDraft: (next: (before: NewPartner) => NewPartner) => void;
   command: CommandIdentity;
   onClose: () => void;
 }>;
@@ -48,7 +49,7 @@ function AddPartnerIn({ orgId, said, draft, onDraft, command, onClose, own }: Pr
   const [reviewing, setReviewing] = useState(false);
   const { refusal, send, hold } = useSending(t);
   const currency = own.state === "ready" ? own.data : null;
-  const change = (part: Partial<NewPartner>) => onDraft({ ...draft, ...part });
+  const change = (part: Partial<NewPartner>) => onDraft((before) => ({ ...before, ...part }));
   const { write, stands, changed } = useTypedAmount(t, draft.amount, (amount) => change({ amount }), currency);
   const paying = draft.now === "YES";
   const { banks, retry } = usePartnerBanks(orgId, paying ? draft.way : NO_WAY, "CONTRIBUTION");
@@ -59,7 +60,10 @@ function AddPartnerIn({ orgId, said, draft, onDraft, command, onClose, own }: Pr
     ? { minor, currency, method: draft.way.method, place }
     : null;
   const complete = partnerName !== "" && draft.now !== null && (!paying || money !== null);
-  const intent = JSON.stringify([orgId, partnerName, money && [money.minor, money.method, money.place.bankAccountId ?? null, money.currency]]);
+  // `now` is part of it: money that is not written in full yet is not the same as no money.
+  const intentOf = ({ name, now, amount, way }: NewPartner) =>
+    JSON.stringify([orgId, name.trim(), now, now === "YES" && currency !== null && [parseKnownCurrencyMinor(amount.text, currency), way.method, way.bank, currency]]);
+  const intent = intentOf(draft);
   const repeats = draft.lost === intent;
 
   async function submit(): Promise<boolean> {
@@ -82,8 +86,7 @@ function AddPartnerIn({ orgId, said, draft, onDraft, command, onClose, own }: Pr
       }),
       "PartnersAddDone",
     );
-    if (outcome === "done") command.retire(intent);
-    onDraft(outcome === "done" ? NO_PARTNER : { ...draft, lost: outcome === "lost" ? intent : draft.lost === intent ? null : draft.lost });
+    onDraft(afterAnswer({ command, intent, key: idempotencyKey, outcome }, intentOf, NO_PARTNER));
     return outcome === "done";
   }
 

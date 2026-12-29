@@ -1,5 +1,5 @@
 /** Costs from before the opening, taken off profit on paper: who records, who approves, and what is sent (SCRUM-1207). */
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -22,7 +22,7 @@ import { APPROVE, CONTEXT, DRAFT, openingOf, plan, PLANS, REFUSE, report, REPORT
 const LOST = new Error("[CONVEX M(openingManagementSettlement:draftFromObservation)] [Request ID: 1] Server Error");
 const NOVEMBER = Date.UTC(2026, 10, 1);
 const ROW = "Profit that could be shared";
-const WHEN = "After approval each part counts in its own month. A part whose month has passed or is closed counts in the next month that the books can still take.";
+const WHEN = "After approval each part counts in its own month, but never before the month of approval. If the books cannot take that month, the part counts in the first later month they can take.";
 const dialog = () => screen.getByRole("dialog");
 const waiting = () => document.getElementById("settlement-status")?.closest("section") ?? null;
 const without = (permission: string) => ACCOUNTANT.filter((one) => one !== permission);
@@ -163,6 +163,25 @@ describe("recording one", () => {
     await windowGone();
     const [first, again] = sentTo(DRAFT);
     expect(again).toEqual(first);
+  });
+
+  test("a success that comes late leaves a settlement typed since alone", async () => {
+    const { changed } = await openPart("partners");
+    await fill();
+    let answer = (_: unknown) => {};
+    server.command.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    send();
+    const before = server.permissions;
+    changed(() => { server.permissions = LOOKS_ONLY; });
+    await windowGone();
+    changed(() => { server.permissions = before; });
+    await openWindow(document.querySelector("main")!, "Record an old settlement");
+    type(dialog(), /How much/, "500");
+    answer("plan-1");
+    await waitFor(() => expect(state.toast.success).toHaveBeenCalledTimes(1));
+    await act(async () => { await Promise.resolve(); });
+    expect(within(dialog()).getByLabelText<HTMLInputElement>(/How much/).value).toBe("500");
+    expect(within(dialog()).getByLabelText<HTMLInputElement>(/What proves it/).value).toBe(" File 12 ");
   });
 
   test("after a lost answer that was recorded and then refused, the same settlement goes as a new one", async () => {

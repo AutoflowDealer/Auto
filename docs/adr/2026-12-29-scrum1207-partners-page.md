@@ -21,7 +21,8 @@ A movement was recorded from one form with a method chosen beforehand, and nothi
    leaves them out as well. For an old settlement it is its opening, amount, first month and trimmed reference, and
    which old settlements were refused: once the lost one was refused, the next is a new command. The keys and what was
    typed are kept above all the windows for as long as the page stays open. Opening another window loses neither, and
-   neither does a right that is withdrawn and given back.
+   neither does a right that is withdrawn and given back. An answer that comes after its window went speaks only for its
+   own attempt: it does not clear or replace what was typed since, and it does not retire a key minted since.
 6. Before partner money or a new partner is recorded, a second step says what is recorded and that there is no undo. For
    money it also says the amount, the place and the new share by the latest figure the page has.
 7. When the button is pressed, the share in the review is compared with the newest list of partners that the page has
@@ -32,8 +33,9 @@ A movement was recorded from one form with a method chosen beforehand, and nothi
    Until the page knows who is looking, it offers no approval, and does not tell a person who may decide that somebody else
    is awaited. A person without the right to decide is told so at once, because it is true for them.
 9. The seven parts and their months are shown to everyone who sees the settlement that waits. The page does not promise
-   that each is taken off in its own month: on approval the server moves a part whose month has passed or is closed to the
-   next month that the books can still take, which is one whose period is open or still to come.
+   that each is taken off in its own month: on approval the server takes the later of the part's month and the month of
+   approval. If the books cannot take that month, because its period is closed or not set up, the part goes to the first
+   later month they can take, which is one whose period is open or still to come.
 
 ## Who sees what
 
@@ -79,6 +81,8 @@ The server decides every action again.
 - An expected share in the command, so that the server itself refuses a stale review. It needs a server change (SCRUM-1300).
 - After a lost answer, a second movement that is meant to be the same as the first cannot be told from a repeat. It goes
   with the same key, and the server gives back the first result.
+- A refusal by somebody else that has not reached the page when the same settlement is sent again after a lost answer: the
+  server gives back its first answer. The page shows the refused state once it arrives.
 - A bank account that is closed after a lost answer cannot be chosen again, so that command cannot be repeated as it was.
 
 ## Five ways this could be wrong, and the test that catches each

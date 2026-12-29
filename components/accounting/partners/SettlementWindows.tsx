@@ -11,6 +11,7 @@ import { Refusal } from "../page/DateField";
 import { minorMoney } from "../page/minorMoney";
 import type { Said } from "../page/said";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
+import { speaksForKey } from "./lateAnswer";
 import { monthText, SevenParts } from "./ShareableProfit";
 import { useSending } from "./useSending";
 import type { Opening, Plan, SettlementReads } from "./useSettlementReads";
@@ -34,7 +35,7 @@ function monthAfter(day: number, later: number): number {
 function Settle({ orgId, said, reads: { context, plans }, opening, draft, onDraft, command, onClose }: Shared & Readonly<{
   opening: Opening;
   draft: Draft;
-  onDraft: (draft: Draft) => void;
+  onDraft: (next: (typed: Draft) => Draft) => void;
   command: CommandIdentity;
 }>) {
   const { t } = said;
@@ -52,7 +53,8 @@ function Settle({ orgId, said, reads: { context, plans }, opening, draft, onDraf
   // As the server keeps it, so that a space more or less is not another settlement.
   const supportingReference = draft.reference.trim();
   const proven = supportingReference !== "" && supportingReference.length <= LONGEST_REFERENCE;
-  const change = (part: Partial<Draft>) => onDraft({ ...draft, ...part });
+  const change = (part: Partial<Draft>) => onDraft((typed) => ({ ...typed, ...part }));
+  const settlementOf = ({ amount, month, reference }: Draft) => JSON.stringify([parseKnownCurrencyMinor(amount, currency), month, reference.trim()]);
   function monthError(): string | undefined {
     if (takesMonth) return undefined;
     return Number.isNaN(firstEffectiveMonth) ? t("PartnersOldNeedMonth") : interpolate(t("PartnersOldMonthEarly"), { month: monthText(said, earliest) });
@@ -78,8 +80,11 @@ function Settle({ orgId, said, reads: { context, plans }, opening, draft, onDraf
     );
     if (outcome === "lost") return hold("PartnersLostAnswer");
     if (outcome === "refused") return false;
-    command.retire(intent);
-    onDraft(NO_DRAFT);
+    if (speaksForKey({ command, intent, key: idempotencyKey })) {
+      command.retire(intent);
+      const sent = settlementOf(draft);
+      onDraft((typed) => (settlementOf(typed) === sent ? NO_DRAFT : typed));
+    }
     return true;
   }
   return (
@@ -189,7 +194,7 @@ export function SettlementWindows({ opened, drafts, onDrafts, command, ...shared
       {...shared}
       opening={opened.opening}
       draft={drafts[version] ?? NO_DRAFT}
-      onDraft={(draft) => onDrafts((all) => ({ ...all, [version]: draft }))}
+      onDraft={(next) => onDrafts((all) => ({ ...all, [version]: next(all[version] ?? NO_DRAFT) }))}
       command={command}
     />
   );

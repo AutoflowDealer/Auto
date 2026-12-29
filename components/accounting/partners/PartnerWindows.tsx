@@ -42,7 +42,7 @@ export function PartnerWindows({ orgId, said, pages, settlement, opened, onClose
         partner={partner}
         kind={move}
         draft={drafts[own] ?? NO_MONEY}
-        onDraft={(draft) => setDrafts((all) => ({ ...all, [own]: draft }))}
+        onDraft={(next) => setDrafts((all) => ({ ...all, [own]: next(all[own] ?? NO_MONEY) }))}
         command={command}
         onClose={() => onClose(opened)}
       />

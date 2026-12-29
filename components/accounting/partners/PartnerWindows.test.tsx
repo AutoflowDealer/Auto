@@ -1,5 +1,5 @@
 /** Partner money: what is asked, what is said before it is recorded, and what is sent (SCRUM-1207). */
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { partnerEquityNeedsBank } from "@/convex/utils/partnerEquityBank";
@@ -378,6 +378,111 @@ test("a lost answer keeps the key and what was typed when the permission is with
   await windowGone();
   const [first, again] = sentTo(RECORD);
   expect(again).toEqual(first);
+});
+
+/** Presses the button, and takes the right to record away and gives it back while no answer has come. */
+async function underWay(name: string, changed: (change: () => void) => void) {
+  let answer = { ok: () => {}, lose: () => {} };
+  server.command.mockImplementationOnce(() => new Promise((resolve, reject) => {
+    answer = { ok: () => resolve("ok"), lose: () => reject(LOST) };
+  }));
+  press(dialog(), name);
+  const before = server.permissions;
+  changed(() => { server.permissions = LOOKS_ONLY; });
+  await windowGone();
+  changed(() => { server.permissions = before; });
+  return answer;
+}
+/** Lets an answer that has come reach the page. */
+const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+
+test("a success that comes late leaves a draft typed since alone", async () => {
+  const { changed } = await openPart("partners");
+  await toReview();
+  const { ok } = await underWay("Record it", changed);
+  await start();
+  type(dialog(), /How much/, "500");
+  ok();
+  await settle();
+  expect(toast.success).toHaveBeenCalledTimes(1);
+  expect(typedAmount()).toBe("500");
+  review();
+  await pressNext("Record it");
+  await windowGone();
+  const [first, next] = sentTo(RECORD);
+  expect(next).toMatchObject({ amountMinor: 500_000, paymentMethod: "CASH" });
+  expect(next!.idempotencyKey).not.toBe(first!.idempotencyKey);
+});
+
+test("a success that comes late clears the draft that still asks for the same", async () => {
+  const { changed } = await openPart("partners");
+  await toReview();
+  const { ok } = await underWay("Record it", changed);
+  await start();
+  expect(typedAmount()).toBe("316.854");
+  ok();
+  await settle();
+  expect(typedAmount()).toBe("");
+});
+
+test("an answer that is lost late does not bring the old draft back, and its key is still known", async () => {
+  const { changed } = await openPart("partners");
+  await toReview();
+  const { lose } = await underWay("Record it", changed);
+  await start();
+  type(dialog(), /How much/, "500");
+  lose();
+  await settle();
+  expect(typedAmount()).toBe("500");
+  type(dialog(), /How much/, "316.854");
+  review();
+  await within(dialog()).findByText(/No answer came/);
+  record();
+  await windowGone();
+  const [first, again] = sentTo(RECORD);
+  expect(again).toEqual(first);
+});
+
+test("once a repeat was recorded, the first answer being lost changes nothing", async () => {
+  const { changed } = await openPart("partners");
+  await toReview();
+  const { lose } = await underWay("Record it", changed);
+  await start();
+  review();
+  await pressNext("Record it");
+  await windowGone();
+  lose();
+  await settle();
+  // The same figures again are a new movement now, and the review says so.
+  await toReview();
+  record();
+  await windowGone();
+  const [first, repeat, next] = sentTo(RECORD);
+  expect(repeat).toEqual(first);
+  expect(next!.idempotencyKey).not.toBe(first!.idempotencyKey);
+});
+
+test.each(["ok", "lose"] as const)("a late answer about a new partner leaves the one typed since alone (%s)", async (how) => {
+  const { changed } = await openPart("partners");
+  await openWindow(document.body, "Add a partner");
+  type(dialog(), /^Name/, "Huda");
+  choose("No");
+  review();
+  await within(dialog()).findByText(/without money/);
+  const answer = await underWay("Add the partner", changed);
+  await openWindow(document.body, "Add a partner");
+  // Money whose amount is not typed yet is not the same as no money.
+  choose("Yes");
+  answer[how]();
+  await settle();
+  expect(within(dialog()).getByLabelText<HTMLInputElement>(/^Name/).value).toBe("Huda");
+  expect(within(dialog()).getByLabelText<HTMLInputElement>("Yes").checked).toBe(true);
+  choose("No");
+  review();
+  await pressNext("Add the partner");
+  await windowGone();
+  const [first, again] = sentTo(ADD);
+  expect(again!.idempotencyKey === first!.idempotencyKey).toBe(how === "lose");
 });
 
 test("a currency whose decimals are not known offers no money window", async () => {

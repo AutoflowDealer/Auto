@@ -11,6 +11,7 @@ import { Refusal } from "../page/DateField";
 import { minorMoney, type Minor } from "../page/minorMoney";
 import type { Said } from "../page/said";
 import { parseKnownCurrencyMinor } from "../setup/openingMoneyInput";
+import { afterAnswer } from "./lateAnswer";
 import type { MoneyKind } from "./PartnerRows";
 import { shareOf, type Partner, type PartnerPages } from "./partnersView";
 import { NO_WAY, PlaceFields, placeOf, Review, usePartnerBanks, type Way } from "./PlaceFields";
@@ -45,7 +46,7 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
   partner: Partner;
   kind: MoneyKind;
   draft: MoneyDraft;
-  onDraft: (draft: MoneyDraft) => void;
+  onDraft: (next: (now: MoneyDraft) => MoneyDraft) => void;
   command: CommandIdentity;
   onClose: () => void;
 }>) {
@@ -56,10 +57,13 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
   /** The share that the review was written from. Null while the figures are being typed. */
   const [reviewed, setReviewed] = useState<Minor | null>(null);
   const { refusal, send, hold } = useSending(t);
+  const change = (part: Partial<MoneyDraft>) => onDraft((now) => ({ ...now, ...part }));
   const { banks, retry } = usePartnerBanks(orgId, draft.way, kind);
   const minor = parseKnownCurrencyMinor(draft.amount, currency);
   const place = placeOf(draft.way, kind, banks, t);
-  const intent = JSON.stringify([orgId, partner._id, kind, minor, draft.way.method, draft.way.bank, currency]);
+  const intentOf = ({ amount, way }: MoneyDraft) =>
+    JSON.stringify([orgId, partner._id, kind, parseKnownCurrencyMinor(amount, currency), way.method, way.bank, currency]);
+  const intent = intentOf(draft);
   const repeats = draft.lost === intent;
   const share = shareNow(pages, partner._id);
   const words = WORDS[kind];
@@ -104,10 +108,9 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
       }),
       words.done,
     );
-    if (outcome === "done") command.retire(intent);
     // A repeat was reviewed without its share, so once it is refused the review is written again.
     if (outcome === "refused" && repeats) setReviewed(null);
-    onDraft(outcome === "done" ? NO_MONEY : { ...draft, lost: outcome === "lost" ? intent : draft.lost === intent ? null : draft.lost });
+    onDraft(afterAnswer({ command, intent, key: idempotencyKey, outcome }, intentOf, NO_MONEY));
     return outcome === "done";
   }
 
@@ -154,11 +157,11 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
             label={t("PartnersHowMuch")}
             error={tried ? amountError() : undefined}
             value={draft.amount}
-            onChange={(amount) => onDraft({ ...draft, amount })}
+            onChange={(amount) => change({ amount })}
           />
           <PlaceFields
             way={draft.way}
-            onWay={(way) => onDraft({ ...draft, way })}
+            onWay={(way) => change({ way })}
             kind={kind}
             currency={currency}
             banks={banks}
@@ -166,7 +169,7 @@ export function MoveMoney({ orgId, said, pages, partner, kind, draft, onDraft, c
             tried={tried}
             said={said}
           />
-          <NoteField optional label={t("PartnersNotes")} value={draft.notes} onChange={(notes) => onDraft({ ...draft, notes })} />
+          <NoteField optional label={t("PartnersNotes")} value={draft.notes} onChange={(notes) => change({ notes })} />
         </>
       )}
       <Refusal>{refusal}</Refusal>
