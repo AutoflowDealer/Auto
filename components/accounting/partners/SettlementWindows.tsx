@@ -23,8 +23,8 @@ export type SettlementDrafts = Readonly<Record<string, Draft>>;
 const NO_DRAFT: Draft ={ amount: "", month: "", reference: "", usedUp: null };
 const LONGEST_REFERENCE = 200;
 
-/** A typed month as its first day at midnight UTC, or null. A browser without a month picker lets anything be typed. */
-const monthOf = (typed: string) => (/^\d{4}-(0[1-9]|1[0-2])$/.test(typed) ? Date.parse(`${typed}-01T00:00:00.000Z`) : null);
+/** A typed month as its first day at midnight UTC. Not a number for any other text, which a browser without a month picker lets through. */
+const monthOf = (typed: string): number => Date.parse(/^\d{4}-\d\d$/.test(typed) ? `${typed}-01T00:00:00.000Z` : "");
 /** The month that is `later` months after the one a day is in. */
 function monthAfter(day: number, later: number): number {
   const date = new Date(day);
@@ -46,21 +46,22 @@ function Settle({ orgId, said, reads: { context }, opening, draft, onDraft, comm
   const minor = parseKnownCurrencyMinor(draft.amount, currency);
   // The server refuses a month before the opening's own, and no later one.
   const earliest = monthAfter(opening.asOfDate, 0);
-  const typedMonth = monthOf(draft.month);
-  const firstEffectiveMonth = typedMonth !== null && typedMonth >= earliest ? typedMonth : null;
+  const firstEffectiveMonth = monthOf(draft.month);
+  // Also false for a text that is not a month.
+  const takesMonth = firstEffectiveMonth >= earliest;
   // As the server keeps it, so that a space more or less is not another settlement.
   const supportingReference = draft.reference.trim();
   const proven = supportingReference !== "" && supportingReference.length <= LONGEST_REFERENCE;
   const change = (part: Partial<Draft>) => onDraft({ ...draft, ...part });
   function monthError(): string | undefined {
-    if (firstEffectiveMonth !== null) return undefined;
-    return typedMonth === null ? t("PartnersOldNeedMonth") : interpolate(t("PartnersOldMonthEarly"), { month: monthText(said, earliest) });
+    if (takesMonth) return undefined;
+    return Number.isNaN(firstEffectiveMonth) ? t("PartnersOldNeedMonth") : interpolate(t("PartnersOldMonthEarly"), { month: monthText(said, earliest) });
   }
 
   async function submit(): Promise<boolean> {
     setTried(true);
     hold(null);
-    if (!minor || firstEffectiveMonth === null || !proven || usedUp !== "YES") return false;
+    if (!minor || !takesMonth ||!proven || usedUp !== "YES") return false;
     if (context.state !== "ready") return hold("PartnersOldCannotCheck");
     const now = context.data.postedOpening;
     if (now?.observationVersion !== observationVersion || now.currency !== currency) return hold("PartnersOldMoved");
@@ -119,7 +120,7 @@ function Settle({ orgId, said, reads: { context }, opening, draft, onDraft, comm
         options={[["YES", t("PartnersYes")], ["NO", t("PartnersNo")]] as const}
         error={usedUp === "NO" ? t("PartnersOldAttestNo") : tried && usedUp === null ? t("PartnersNeedAnswer") : undefined}
       />
-      {minor !== null && minor > 0 && firstEffectiveMonth !== null && usedUp === "YES" && (
+      {minor !== null && minor > 0 && takesMonth && usedUp === "YES" && (
         <div className="space-y-2 sm:col-span-full">
           <p className="font-semibold">
             {interpolate(t("PartnersOldEffect"), {

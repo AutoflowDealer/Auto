@@ -85,6 +85,18 @@ describe("recording one", () => {
     expect(sentTo(DRAFT)).toEqual([]);
   });
 
+  // A browser without a month picker shows a text field.
+  test.each(["", "2026", "2027-13", "November 2026"])("sends nothing for the month %j", async (typed) => {
+    await openPart("partners");
+    await fill();
+    const month = within(dialog()).getByLabelText<HTMLInputElement>(/The first month/);
+    month.type = "text";
+    fireEvent.change(month, { target: { value: typed } });
+    send();
+    await within(dialog()).findByText("Choose the month.");
+    expect(sentTo(DRAFT)).toEqual([]);
+  });
+
   test("the first month may be years ahead, as the server takes it", async () => {
     await openPart("partners");
     await fill();
