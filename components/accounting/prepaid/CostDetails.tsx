@@ -75,7 +75,7 @@ function History({ orgId, row, said }: Row) {
 
 /** The notes of a cost from before the system are shared with their own windows; here they take this page's sizes. */
 const openingLook =
-  "[&>span]:text-[0.9375rem] [&_button]:h-auto [&_button]:min-h-11 [&_button]:rounded-full [&_button]:px-5 [&_button]:text-base [&_button]:font-bold [&_dl]:text-[0.9375rem] [&_output]:text-[0.9375rem] [&_p]:text-[0.9375rem]";
+  "[&>span]:text-[0.9375rem] [&_button]:h-auto [&_button]:min-h-11 [&_button]:max-w-full [&_button]:rounded-full [&_button]:px-5 [&_button]:py-2 [&_button]:text-base [&_button]:whitespace-normal [&_button]:font-bold [&_dl]:text-[0.9375rem] [&_output]:text-[0.9375rem] [&_p]:text-[0.9375rem]";
 
 export function CostDetails({ orgId, row, said, manages, onCorrect }: Row & Readonly<{ manages: boolean; onCorrect: (row: Schedule) => void }>) {
   const { t } = said;
