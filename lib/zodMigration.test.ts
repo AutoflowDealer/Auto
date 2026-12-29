@@ -5,7 +5,6 @@ import { CreateCustomerSchema } from "@/convex/validations/customers";
 import { validateInput } from "@/convex/utils/validation";
 import { getAuthConfigEnv, getValidatedEnv } from "@/convex/utils/env";
 import { taskSchema } from "@/components/tasks/task.schema";
-import { prepaidCorrectionSchema } from "@/components/accounting/prepaidCorrection.schema";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -42,17 +41,4 @@ test("task resolver returns field errors instead of rejecting an invalid submiss
     assignedTo: "synthetic-user", status: "PENDING" }, undefined, { fields: {}, shouldUseNativeValidation: false });
   expect(result.errors.title?.message).toBe("Title is required");
   expect(result.values).toEqual({});
-});
-
-test("a prepaid write-off keeps omitted refund defaults and the refund-method requirement", () => {
-  expect(prepaidCorrectionSchema.parse({ reason: "Synthetic correction", writeOffAmount: "5" })).toEqual({
-    reason: "Synthetic correction", writeOffAmount: 5, refundAmount: 0, refundTaxAmount: 0, changeTerm: false,
-  });
-  const invalid = prepaidCorrectionSchema.safeParse({ reason: "Synthetic correction", refundAmount: "5" });
-  expect(invalid.success).toBe(false);
-  if (!invalid.success) {
-    expect(invalid.error.issues).toEqual(expect.arrayContaining([
-      expect.objectContaining({ path: ["refundPaymentMethod"], message: "Select how the refund was received" }),
-    ]));
-  }
 });

@@ -10,6 +10,7 @@ import { accountingFrontStandard } from "./accountingFront";
 import { accountingJournalStandard } from "./accountingJournal";
 import { accountingMatchStandard } from "./accountingMatch";
 import { accountingPartnersStandard } from "./accountingPartners";
+import { accountingPrepaidStandard } from "./accountingPrepaid";
 import { adsStandard } from "./ads";
 import { aiAdminStandard } from "./aiAdmin";
 import { alertsStandard } from "./alerts";
@@ -129,6 +130,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...accountingPartnersStandard,
   ...accountingJournalStandard,
   ...accountingAssetsStandard,
+  ...accountingPrepaidStandard,
   ...aiAdminStandard,
   ...treasuryStandard,
   ...cashFlowStandard,
@@ -161,6 +163,17 @@ export const standardArabic: Readonly<Record<string, string>> = {
   // the genitive (100 يوم), which is `_other` in the domain files. Jordanian
   // says both alike, so the domain files of the texts below have no `_many`. A
   // domain file that has one is translated in its own file, like sourcingDesk.
+  AheadBroken_many: "[{n} مصروفًا] يحتاج إلى محاولة أخرى.",
+  AheadCosts_many: "{n} مصروفًا",
+  AheadMissing_many: "كان يجب احتساب [{amount}] من {n} مصروفًا حتى الآن.",
+  AheadMonths_many: "احتُسب {done} من {n} شهرًا",
+  AheadQueued_many: "يوجد {n} مصروفًا لم يدخل مبلغ منها الدفاتر بعد.",
+  AheadResFine_many: "{n} مصروفًا كانت محتسبة حتى اليوم.",
+  AheadSaidCounted_many: "احتُسب {n} شهرًا.",
+  AheadSent_many: "أُرسل {n} مبلغًا إلى الدفاتر مرة أخرى.",
+  AheadTheirs_many: "[{n} تصحيحًا طلبته أنت] ينتظر القرار.",
+  AheadUnchecked_many: "تعذّر علينا التحقق من {n} مصروفًا، لذا لا يشملها المجموع.",
+  AheadYours_many: "[{n} تصحيحًا] ينتظر قرارك.",
   BillPeople_many: "{n} شخصًا",
   BooksTodoCheques_many: "{n} شيكًا موعده خلال أسبوع",
   BooksWaiting_many: "{n} طلبًا ينتظر قرارك",
