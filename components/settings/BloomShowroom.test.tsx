@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { WEBSITE_TEMPLATE_OPTIONS } from "@/lib/website/websiteTemplates";
 import DealerSitePage from "@/app/dealer-site/[[...slug]]/page";
 
 vi.hoisted(() => vi.stubEnv("NEXT_PUBLIC_TURNSTILE_SITE_KEY", "fixture"));
@@ -37,6 +38,7 @@ vi.mock("@/app/dealer-site/[[...slug]]/themes/bloom-showroom-verification", () =
 const originalStock = fixture.data.vehicles;
 
 afterEach(() => {
+  fixture.data.settings.templateId = "bloom-showroom";
   fixture.data.vehicles = originalStock;
   fixture.data.sections["vehicle.price"] = true;
   fixture.data.sections["finance.calculator"] = false;
@@ -46,6 +48,21 @@ afterEach(() => {
   fixture.data.settings.defaultLanguage = "en";
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+test.each(WEBSITE_TEMPLATE_OPTIONS.map(option => option.id))("%s accepts Arabic and Persian digits in vehicle searches", templateId => {
+  fixture.data.settings.templateId = templateId;
+  fixture.data.settings.defaultLanguage = "ar";
+  fixture.path = ["inventory"];
+  render(<DealerSitePage />);
+  const field = screen.getByRole("searchbox");
+  for (const query of ["٢٠٢٦", "EV۵", "٢٠۲6"]) {
+    fireEvent.change(field, { target: { value: query } });
+    expect(screen.getAllByText(/EV5/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Camry/)).toBeNull();
+  }
+  fireEvent.change(field, { target: { value: "" } });
+  expect(screen.getAllByText(/Camry/).length).toBeGreaterThan(0);
 });
 
 test("counts include unclassified stock only under All and follow brand and search filters", () => {

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Car, Heart } from "lucide-react";
 import type { PublicSite, PublicVehicle, ThemeProps } from "./theme-props";
 import { estimateMonthlyInstallment } from "./kinetic-shared";
+import { inventorySearchText } from "./inventory-search";
 
 type Condition = "" | "new" | "used";
 export type Payment = "cash" | "monthly";
@@ -63,11 +64,6 @@ export function availableFilters(
   };
 }
 
-function normalize(value: string) {
-  return value.toLowerCase().replace(/[\u064B-\u0652\u0640]/g, "")
-    .replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/[\s-]+/g, "");
-}
-
 export function bloomMonthlyPrice(vehicle: PublicVehicle, financeCompany: PublicSite["financeCompany"]) {
   if (vehicle.price == null || vehicle.price <= 0) return null;
   const months = Math.min(financeCompany?.maxTermMonths ?? 60, 60);
@@ -80,8 +76,8 @@ export function bloomMonthlyPrice(vehicle: PublicVehicle, financeCompany: Public
 }
 
 export function matchesFilters(vehicle: PublicVehicle, filters: Filters, company: PublicSite["financeCompany"]) {
-  const text = normalize([vehicle.make, vehicle.model, vehicle.year, vehicle.trim].join(" "));
-  if (filters.query && !text.includes(normalize(filters.query))) return false;
+  if (filters.query && !inventorySearchText([vehicle.make, vehicle.model, vehicle.year, vehicle.trim].join(" "), true)
+    .includes(inventorySearchText(filters.query, true))) return false;
   if (filters.make && vehicle.make !== filters.make) return false;
   if (filters.fuel && vehicle.fuelType !== filters.fuel) return false;
   if (!filters.budget) return true;

@@ -6,6 +6,7 @@ import Link from "../dealer-link";
 import type { PublicVehicle, ThemeProps } from "./theme-props";
 import { heroDescription, mileageText, vehicleLabel } from "./vehicle-copy";
 import "./standard-catalog.css";
+import { inventorySearchText } from "./inventory-search";
 
 type CatalogProps = Pick<ThemeProps, "site" | "vehicles" | "formatPrice" | "isArabic" | "primary" | "secondary" | "t"> & {
   templateId: string;
@@ -42,9 +43,9 @@ export function StandardCatalog({ templateId, home, site, vehicles, isArabic: ar
   const choices = [...new Set(vehicles.map(car => car.make).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, ar ? "ar" : "en"));
   const make = choices.includes(selectedMake) ? selectedMake : "";
-  const term = query.trim().toLowerCase();
+  const term = inventorySearchText(query);
   const matches = vehicles.filter(car => (!make || car.make === make) &&
-    [car.make, car.model, car.year, car.trim].join(" ").toLowerCase().includes(term));
+    (!term || inventorySearchText([car.make, car.model, car.year, car.trim].join(" ")).includes(term)));
   const featured = home && !classic;
   const shown = featured ? vehicles.slice(0, 6) : matches;
   const description = heroDescription(profile.heroSubtitle, t.inventorySub);
