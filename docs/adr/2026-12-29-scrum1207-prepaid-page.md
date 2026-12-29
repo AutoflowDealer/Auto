@@ -71,6 +71,12 @@ The server decides every action again. The page only leaves out buttons that can
   not called calm. The cost opens what was sent, with no button that sends, also when it finished meanwhile. The late
   answer changes only the correction it belongs to, and does not close a window that was opened since. That window then
   shows the cost as it is now.
+- **A correction that is held is shown whenever the costs are read**, to someone who may correct. The rows and the line
+  about it do not wait for the waiting corrections or the comparison. The top sentence does wait for the waiting
+  corrections, because one of them can come before everything else it could say.
+- **The form of a correction opens only from a row that was read now.** After a late answer the window may have none: it
+  says that the costs are being read or could not be loaded, and has no fields and no button that sends. It takes the
+  row once, when it is read, and then keeps to it. A cost that is finished, stopped, gone or not checked gets no form.
 - **A write-off is not sent again when the person's role has changed** between owner and not owner since it was sent. It
   would go out as the other command, where its identity is unknown. The window says so and asks to look at the
   corrections first; starting a new one stays possible. A refund or a new term alone is the same command for everyone.
@@ -95,14 +101,16 @@ The server decides every action again. The page only leaves out buttons that can
 ## Five ways this could be wrong, and the test that catches each
 
 1. A failed or partial read shown as calm or as a full total: `PrepaidPage.test.tsx`, "nothing is called calm while a
-   read is missing", "a cost that could not be checked is left out of the total in words".
+   read is missing", "a cost that could not be checked is left out of the total in words". `CorrectCost.test.tsx`, "a
+   correction that is held, whatever the reads do": every combination of the three reads, of what is held and of the right.
 2. A counted month taken for a posted one: "an amount that did not enter the books is said apart from a month that was
    not counted".
 3. A correction sent twice, or lost: `CorrectCost.test.tsx`, "it cannot be changed: a refund goes out again as it was,
    with no write-off added", "a bank account closed meanwhile does not stop the same one from going out again", "the same
    cost shows what was sent, and nothing can be sent until the answer comes", "a write-off is not sent again by someone
    who became the owner since", "one press sends one correction, also when the button is pressed again before the answer,
-   and going back sends none".
+   and going back sends none", "a late answer while the costs are being read opens no form until they are read, and then
+   keeps to that row".
 4. Other arguments than before: "a refund by card sends what the old window sent", "the three can be combined".
 5. A person decides on their own request, or on one that is gone: `PrepaidWindows.test.tsx`, "one's own request can only
    be taken back", "a request decided meanwhile is sent nothing", "while the waiting corrections cannot be read, nothing

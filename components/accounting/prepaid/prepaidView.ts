@@ -148,8 +148,13 @@ export function prepaidView(reads: PrepaidReads, said: Said, { me, manages, held
   const base = { rows: all.filter((row) => !isFinished(row)), finished: all.filter(isFinished), broken, due, requests, calm: false, values: {}, turn: null, note: null };
 
   const requestLines: Line[] = reads.requests.state === "failed" ? [{ key: "requests", words: t("AheadRequestsUnread"), ask: "requests" }] : [];
+  // Said as soon as the costs are read, whatever the other reads do, and only to someone who can open the correction.
+  const heldLines: Line[] = all.filter(({ _id }) => manages && held.has(_id)).map((row) => ({
+    key: `held-${row._id}`,
+    words: interpolate(t(held.get(row._id) === "underWay" ? "AheadUnderWay" : "AheadUnanswered"), { name: apart(nameOf(said, row)) }),
+  }));
   if (reads.schedules.state === "loading" || (reads.schedules.state === "ready" && reads.requests.state === "loading")) {
-    return { ...base, headline: "reading", sentence: t("AheadReading"), lines: [] };
+    return { ...base, headline: "reading", sentence: t("AheadReading"), lines: heldLines };
   }
   if (reads.schedules.state !== "ready") return { ...base, headline: "unread", sentence: t("AheadUnread"), lines: requestLines };
   const differ = differences(booked(reads) ?? []);
@@ -174,11 +179,7 @@ export function prepaidView(reads: PrepaidReads, said: Said, { me, manages, held
   const headline: Headline = broken.length > 0 ? "broken" : waits.length > 0 ? "waits" : due.length > 0 ? "missing" : "left";
 
   const lines: Line[] = [
-    // Only for someone who can open the correction.
-    ...all.filter(({ _id }) => manages && held.has(_id)).map((row) => ({
-      key: `held-${row._id}`,
-      words: interpolate(t(held.get(row._id) === "underWay" ? "AheadUnderWay" : "AheadUnanswered"), { name: apart(nameOf(said, row)) }),
-    })),
+    ...heldLines,
     ...(broken.length === 1 ? brokenLines(said, broken[0]!) : []),
     ...waits.slice(headline === "waits" ? 1 : 0).map((words, index) => ({ key: `waits-${index}`, words: plain(words, {}) })),
     ...(due.length > 0 && headline !== "missing" ? [{ key: "missing", words: plain(missingSentence.sentence, missingSentence.values) }] : []),
@@ -200,7 +201,7 @@ export function prepaidView(reads: PrepaidReads, said: Said, { me, manages, held
       return { ...whole, ...missingSentence, turn: act, note: t("AheadMissingNote") };
     default: {
       // Only for someone for whom everything that could need them was read, and with nothing left open.
-      const calm = manages && reads.requests.state === "ready" && reads.books.state === "ready" && lines.length === 0;
+      const calm = manages && reads.requests.state === "ready" && reads.books.state === "ready" && lines.length === 0 && held.size === 0;
       return { ...whole, ...left, calm, turn: calm ? t("AheadCalm") : null };
     }
   }

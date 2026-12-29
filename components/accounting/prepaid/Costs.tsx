@@ -45,7 +45,7 @@ function Months({ done, all }: Readonly<{ done: number; all: number }>) {
   );
 }
 
-function Cost({ row, held, ...shared }: Shared &Readonly<{ row: Schedule }>) {
+function Cost({ row, held, ...shared }: Shared & Readonly<{ row: Schedule }>) {
   const { said } = shared;
   const { t } = said;
   const standing = standingOf(row);

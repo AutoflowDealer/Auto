@@ -85,8 +85,9 @@ function Prepaid({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
               onRefuse={(request) => open({ kind: "refuse", request })}
             />
           )}
-          {view.headline === "reading" && <CostsReading />}
-          {read && (
+          {reads.schedules.state === "loading" && <CostsReading />}
+          {/* As soon as the costs are read, also while the requests are not: a correction that is held is opened from its row. */}
+          {reads.schedules.state === "ready" && (
             <>
               <Costs rows={view.rows} {...forCosts} />
               <ClosedParts finished={view.finished} reads={reads} onRetry={() => askAgain(["books"])} {...forCosts} />

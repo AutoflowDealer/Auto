@@ -59,6 +59,14 @@ function WhatHappened({ said, chosen, error, onToggle }: Readonly<{
   );
 }
 
+/** Why there is no form: the costs are not read, or this one cannot be corrected any more. */
+function whyNoForm({ schedules }: PrepaidReads, now: Schedule | null | undefined): string {
+  if (now === undefined) return schedules.state === "failed" ? "AheadUnread" : "AheadReading";
+  if (now === null) return "AheadWhy_not_found";
+  if (now.status === "ACTIVE") return "AheadUncheckedNote";
+  return now.status === "CANCELLED" ? "AheadIsStopped" : "AheadIsFinished";
+}
+
 export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, onDraft, command, onClose }: Readonly<{
   orgId: Id<"organizations">;
   said: Said;
@@ -78,24 +86,22 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
   const [tried, setTried] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const now = rowNow(reads, opened._id);
-  // What the window shows. It changes only together with a line that says so, never under someone who is typing.
-  const [row, setRow] = useState(now ?? opened);
+  // The row the form was opened on. It changes only together with a line that says so, never under someone who is typing.
+  const [taken, setTaken] = useState<Schedule | null>(null);
+  const row = taken ?? now ?? opened;
   const scheduleId = opened._id;
   // What this very window waits for. One that was opened later only knows that the correction is under way.
   const [sending, setSending] = useState<"first" | "again" | null>(null);
   // The first try keeps showing the form it was written in, until no clear answer comes.
   const sent = sending === "first" ? null : draft.sent;
-  // What was sent gives way to an empty form, or to one that is written again: it starts from the cost as it is now.
-  const [showedSent, setShowedSent] = useState(sent !== null);
-  if (showedSent !== (sent !== null)) {
-    setShowedSent(sent !== null);
-    if (sent === null) setRow(now ?? row);
-  }
+  // A form starts from the cost as it is now, also when it follows what was sent. Until that is read, there is none.
+  if (sent && taken) setTaken(null);
+  if (!sent && !taken && now?.status === "ACTIVE" && now.correctionAllowed) setTaken(now);
   // One key for each cost, kept until a correction of it is recorded or a new one is started.
   const intent = `prepaid-correct:${scheduleId}`;
   const has = (part: Part) => draft.parts.includes(part);
-  const asksTax = !sent && has("refund");
-  const asksBank = !sent && needsBank(draft);
+  const asksTax = taken !== null && !sent && has("refund");
+  const asksBank = taken !== null && !sent && needsBank(draft);
   const queries = useMemo((): RequestForQueries => ({
     ...(asksTax ? { mostTax: { query: api.prepaidExpenses.getRemainingRefundableTaxMinor, args: { orgId, scheduleId } } } : {}),
     ...(asksBank ? { banks: { query: api.prepaidExpenses.listRefundBankOptions, args: { orgId, scheduleId } } } : {}),
@@ -128,7 +134,7 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
     return false;
   }
 
-  /** Sends exactly this. The page keeps it from before the send, so that nothing else goes out while its answer is awaited. */
+  /** Sends exactly this. The page keeps it from before the send, so that no other correction of this cost goes out while its answer is awaited. */
   async function record(correction: Sent, again: boolean): Promise<boolean> {
     const { args } = correction;
     // Only while the page still holds this very correction.
@@ -179,7 +185,7 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
     if (now === undefined) return hold(t("AheadFixUnread"));
     if (hasMoved(row, now)) {
       if (now.remainingMinor === null) return hold(t("AheadFixUnread"));
-      setRow(now);
+      setTaken(now);
       return hold(interpolate(t("AheadFixChanged"), {
         amount: minorMoney(said, { minor: now.remainingMinor, currency: now.currency }),
         done: now.monthsRecognized,
@@ -227,6 +233,14 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
     return (
       <WorkDialog title={title} onClose={onClose} {...(state === "unanswered" ? { ok: t("AheadSentAgain"), onSubmit: send } : {})}>
         <SentCorrection sent={sent} state={state} said={said} onNew={startNew} />
+        <Refusal>{draft.refusal}</Refusal>
+      </WorkDialog>
+    );
+  }
+  if (!taken) {
+    return (
+      <WorkDialog title={title} onClose={onClose}>
+        <p role="status" className="sm:col-span-full">{t(whyNoForm(reads, now))}</p>
         <Refusal>{draft.refusal}</Refusal>
       </WorkDialog>
     );
