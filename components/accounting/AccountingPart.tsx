@@ -28,12 +28,12 @@ const Journal = dynamic(() => import("./journal/JournalPage").then((file) => fil
 const Manual = dynamic(() => import("./manual/ManualPage").then((file) => file.ManualPage), { loading: Loading });
 const Setup = dynamic(() => import("./AccountingSetupTab").then((file) => file.AccountingSetupTab), { loading: Loading });
 const Reports = dynamic(() => import("./FinancialReportsTab").then((file) => file.FinancialReportsTab), { loading: Loading });
-const FixedAssets = dynamic(() => import("./FixedAssetsTab").then((file) => file.FixedAssetsTab), { loading: Loading });
+const Assets = dynamic(() => import("./assets/AssetsPage").then((file) => file.AssetsPage), { loading: Loading });
 const Prepaid = dynamic(() => import("./PrepaidExpensesTab").then((file) => file.PrepaidExpensesTab), { loading: Loading });
 const Partners = dynamic(() => import("./partners/PartnersPage").then((file) => file.PartnersPage), { loading: Loading });
 
 /** The redesigned pages are not here: each has a frame, a way back and a title of its own. */
-const SCREENS: Record<Exclude<Part, "dues" | "cheques" | "cash" | "drawer" | "match" | "journal" | "manual" | "partners">, () => ReactNode> = {
+const SCREENS: Record<Exclude<Part, "dues" | "cheques" | "cash" | "drawer" | "match" | "journal" | "manual" | "assets" | "partners">, () => ReactNode> = {
   payments: () => <Collections tab="payments" />,
   "payment-links": () => <Collections tab="paymentLinks" />,
   "collection-reports": () => <Collections tab="reports" />,
@@ -42,7 +42,6 @@ const SCREENS: Record<Exclude<Part, "dues" | "cheques" | "cash" | "drawer" | "ma
   close: () => <Setup view="close" />,
   setup: () => <Setup view="settings" />,
   statements: () => <Reports />,
-  assets: () => <FixedAssets />,
   prepaid: () => <Prepaid />,
 };
 
@@ -58,6 +57,7 @@ export function AccountingPart({ part }: Readonly<{ part: Part }>) {
   if (part === "match") return <Match />;
   if (part === "journal") return <Journal />;
   if (part === "manual") return <Manual />;
+  if (part === "assets") return <Assets />;
   if (part === "partners") return <Partners />;
   const fromDues = isDuesPart(part);
   return (

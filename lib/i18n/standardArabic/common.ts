@@ -40,4 +40,15 @@ export const commonStandard: Partial<Record<keyof typeof commonAr, string>> = {
   CollectionToastChequeCleared: "حُصِّل الشيك وسُجِّلت الدفعة.",
   ReturnClearedChequeWarning: "حُصِّل هذا الشيك من قبل. إرجاعه سيُلغي الدفعة المحصَّلة ويعيد فتح الذمة ويعكس القيد المحاسبي المرحّل، مع إمكانية تسجيل رسوم البنك.",
   TradeInCredit: "خصم قيمة السيارة المستبدلة",
+  // The windows of the page of things we own
+  AssetName: "الاسم",
+  CapitalizeNewAsset: "إضافة ممتلكات جديدة",
+  CapitalizeAssetDesc: "تُضاف إلى ممتلكات المعرض، ويُسجَّل ثمن شرائها في دفتر الأستاذ العام.",
+  SalvageValueHint: "القيمة المتوقعة عند بيعها في نهاية عمرها الإنتاجي (0 إن لم تكن لها قيمة).",
+  AssetCapitalized: "أُضيفت، وسُجّل ثمن شرائها في دفتر الأستاذ العام.",
+  ImpairAsset: "خفض قيمتها",
+  ImpairAssetDesc: "خفض قيمتها في الدفاتر بسبب تلف أو تقادم أو خسارة أخرى في القيمة. لا يمكن التراجع عن هذا الإجراء.",
+  DisposeAsset: "إخراجها من الدفاتر",
+  DisposeAssetDesc: "إخراجها من الدفاتر وتسجيل المبلغ المقبوض من بيعها أو بيع خردتها إن وُجد. لا يمكن التراجع عن هذا الإجراء.",
+  AssetDisposed: "خرجت من الدفاتر.",
 };
