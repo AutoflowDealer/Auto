@@ -52,7 +52,13 @@ describe("openPeriodCovering: an OPEN row whose dates contain the instant", () =
 });
 
 describe("openPeriodCovering: the months that the new design marks with the server's status and UTC days", () => {
-  const month = (state: string, range = "2026-09-01 - 2026-09-30") => [markedMonth("2026-12", range, state)];
+  const month = (state: string, range = "2026-09-01 - 2026-09-30", showsOpen = true) => [
+    markedMonth("2026-12", range, state, showsOpen),
+  ];
+
+  it("does not count an OPEN month that the page does not show as open", () => {
+    expect(openPeriodCovering(month("OPEN", undefined, false), utc("2026-09-15T00:00:00Z"))).toBeNull();
+  });
 
   it("covers its first day to the last millisecond of its last day, and nothing outside them", () => {
     expect(openPeriodCovering(month("OPEN"), utc("2026-09-01T00:00:00.000Z"))?.label).toBe("2026-12");

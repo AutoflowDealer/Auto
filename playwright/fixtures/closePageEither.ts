@@ -15,7 +15,7 @@ import type { UtcMonthPeriod } from "./utcMonthPeriod";
  * - In it, every month the server sent has one element with `data-month` ("2026-09": the year and the number the server
  *   holds), `data-state` (the server's own status, "OPEN"), and `data-from` and `data-to` (its first and last day in
  *   UTC, "2026-09-01"). Months that are not open can be folded away, but they are in the document. An open month is
- *   never folded away, and shows the word "Open".
+ *   never folded away, and shows the word "Open". It counts as open only while the month and that word are visible.
  * - "Set up a month" opens a window of the same name. In it, "Open it now?" is a group of two radio buttons, "Yes" and
  *   "No, only set it up".
  *
@@ -44,7 +44,10 @@ function pageSeen(page: Page): Promise<"present" | "new" | ""> {
   return page.evaluate((months) => {
     const shows = (words: string) =>
       Array.from(document.querySelectorAll("h1, h2, h3, h4, h5, h6")).some(
-        (heading) => heading.textContent?.trim() === words && heading.checkVisibility({ visibilityProperty: true }),
+        // Whitespace counts as Playwright's name matching counts it: a line break in the heading is one space.
+        (heading) =>
+          heading.textContent?.replace(/\s+/g, " ").trim() === words &&
+          heading.checkVisibility({ visibilityProperty: true }),
       );
     if (shows("Close the month") && document.querySelector(months) !== null) return "new";
     return shows("Accounting Periods") ? "present" : "";
@@ -83,16 +86,23 @@ export async function periodStepsOf(page: Page): Promise<PeriodSteps> {
  */
 async function readNewMonths(page: Page): Promise<DisplayedPeriodRow[]> {
   const months = await newMonths(page).evaluate(
-    (list) =>
-      Array.from(list.querySelectorAll("[data-month]"), (month) => ({
+    (list) => {
+      const visible = (element: Element) => element.checkVisibility({ visibilityProperty: true });
+      const says = (element: Element) => element.textContent?.replace(/\s+/g, " ").trim() === "Open";
+      // Visibility is asked of the innermost element with the word: its parent stays visible when only the word is hidden.
+      const isOpenWord = (element: Element) =>
+        says(element) && !Array.from(element.children).some(says) && visible(element);
+      return Array.from(list.querySelectorAll("[data-month]"), (month) => ({
         label: month.getAttribute("data-month") ?? "",
         status: month.getAttribute("data-state") ?? "",
         range: `${month.getAttribute("data-from") ?? ""} - ${month.getAttribute("data-to") ?? ""}`,
-      })),
+        showsOpen: visible(month) && [month, ...month.querySelectorAll("*")].some(isOpenWord),
+      }));
+    },
     undefined,
     { timeout: 30_000 },
   );
-  return months.map((month) => markedMonth(month.label, month.range, month.status));
+  return months.map((month) => markedMonth(month.label, month.range, month.status, month.showsOpen));
 }
 
 async function setUpOpenMonth(page: Page, period: UtcMonthPeriod): Promise<void> {

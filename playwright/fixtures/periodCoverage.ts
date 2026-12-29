@@ -18,9 +18,9 @@ export function tableRow(label: string, range: string, status: string): Displaye
   return { label, status, isOpen: status === "Open", range };
 }
 
-/** A month that the new design marks: only the stored status "OPEN" is open. */
-export function markedMonth(label: string, range: string, status: string): DisplayedPeriodRow {
-  return { label, status, isOpen: status === "OPEN", range };
+/** A month that the new design marks: open only when its stored status is "OPEN" and the page shows it as open. */
+export function markedMonth(label: string, range: string, status: string, showsOpen: boolean): DisplayedPeriodRow {
+  return { label, status, isOpen: status === "OPEN" && showsOpen, range };
 }
 
 const DAY_MS = 86_400_000;

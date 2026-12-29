@@ -567,8 +567,12 @@ export async function ensureOpenAccountingPeriod(
     }
     const existing = rows.find((row) => row.label === label);
     if (existing) {
+      const why =
+        existing.status === "OPEN" && !existing.isOpen
+          ? `but the page does not show it with a visible word "Open"`
+          : `and does not cover ${new Date(instantMs).toISOString()}`;
       throw new Error(
-        `Accounting period ${label} exists with status "${existing.status}" and does not cover ${new Date(instantMs).toISOString()}. This spec does not reopen periods.`,
+        `Accounting period ${label} exists with status "${existing.status}" ${why}. This spec does not reopen periods.`,
       );
     }
 
