@@ -25,21 +25,33 @@ export type Draft = Readonly<{
   /** Null until someone picks a day other than today. */
   day: string | null;
   reason: string;
-  /** What went out and had no clear answer. Until it has one, only this very correction can be sent again. */
+  /** Why the server refused the last try. The next one clears it. */
+  refusal: string | null;
+  /** What went out and has no clear answer. Until it has one, only this very correction can be sent again. */
   sent: Sent | null;
 }>;
 export const NEW_DRAFT: Draft = {
-  parts: [], refund: "", tax: "", method: null, bank: "", reference: "", writeOff: "", months: "", day: null, reason: "", sent: null,
+  parts: [], refund: "", tax: "", method: null, bank: "", reference: "", writeOff: "", months: "", day: null, reason: "",
+  refusal: null, sent: null,
 };
 
+type Args = FunctionArgs<typeof api.prepaidExpenses.correctSchedule>;
 /** One correction exactly as it was sent, its key with it. The currency and the bank's name are only for showing it. */
 export type Sent = Readonly<{
-  args: Readonly<FunctionArgs<typeof api.prepaidExpenses.correctSchedule>>;
+  args: Readonly<Omit<Args, "refundMinor" | "writeOffMinor"> & { refundMinor: number; writeOffMinor: number }>;
   currency: string;
   bank: string | undefined;
+  /** Whether the owner sent it. The owner's write-off is recorded, anyone else's is a request: another command, with keys of its own. */
+  asOwner: boolean;
+  /** Its answer may still come. */
+  underWay: boolean;
 }>;
-/** What someone was writing about each cost, and what had no answer. It lives as long as the page is open. */
+/** What someone was writing about each cost, and what has no answer. It lives as long as the page is open. */
 export type Drafts = Readonly<Record<string, Draft>>;
+export type ChangeDraft = (change: (now: Draft) => Draft) => void;
+
+/** The same write-off would go out as something else now, so its key would not stop a second one. */
+export const roleChanged = ({ args, asOwner }: Sent, isOwner: boolean): boolean => args.writeOffMinor > 0 && asOwner !== isOwner;
 
 const LONGEST_REFERENCE = 100;
 const MOST_MONTHS = 600;

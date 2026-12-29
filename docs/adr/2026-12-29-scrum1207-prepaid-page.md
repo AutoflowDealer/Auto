@@ -14,9 +14,10 @@ was missing, had failed or waited for a decision, nor who had to act. A person h
 2. A month that was counted is not proof that it entered the books. The two are said apart, from two server figures.
 3. An amount is in whole minor units of its cost's own currency. Sums are exact, and currencies are never added.
 4. A total names what it leaves out. A read that is loading or failed is never zero, "none" or "nothing is needed".
-5. While the page stays open, a correction whose answer was lost can only go out again exactly as it was sent, with the
-   same retry identity. Another correction of that cost starts only when the person asks for one, after a line that says
-   what to check. Leaving or reloading the page ends this.
+5. While the page stays open, a correction that was sent is held until it has a clear answer. While the answer is awaited,
+   nothing else is sent for that cost. When no clear answer comes, it can only go out again exactly as it was sent, with
+   the same retry identity. Another correction of that cost starts only when the person asks for one, after a line that
+   says what to check. Leaving or reloading the page ends this.
 6. A window checks the newest answer when its button is pressed. If what it showed has changed, or cannot be read,
    nothing is sent and it says so. Only a correction that is sent again skips this check: the server decides on that one.
 
@@ -37,35 +38,45 @@ The server decides every action again. The page only leaves out buttons that can
   still to be counted. The others follow as lines in the same panel, so none is hidden.
 - **Whose turn it is** stands over it: the reader's when they can act, the accountant's for someone who only looks, and
   somebody else's when every waiting correction is the reader's own.
-- **"Nothing was needed at the last count"** is said only to someone for whom the costs, the waiting corrections and the
-  comparison were all read, with nothing unavailable, unanswered, on its way or different from the books. It speaks of
-  the last count because the server's answer has no date: the page cannot know whether a new month began since.
+- **"Nothing was needed when we last read the figures"** is said only to someone for whom the costs, the waiting
+  corrections and the comparison were all read, with nothing unavailable, unanswered, on its way or different from the
+  books. It speaks of the last read because the server's answer has no date: the page cannot know whether a new month
+  began since, nor whether anything was ever counted.
 - **A share that is on its way to the books** is a line, not a headline: nobody has to act yet. Its row can send it again.
 - **The missing amount is what the server says is due less what it counted**, also for a cost whose last try failed. The month is not named, because the server
   names months only for a failure.
 - **"Count now" is offered when a share is due.** With nothing due the same command is a quiet "Check for months that
   are due". It stays because the server works out what is due in a cached read, which can be behind when a month begins:
   a monthly run that stops at a cost can leave no new record. The command itself uses the server's present time.
-- **With nothing due, what is left is said to be for the coming months**, so that it does not read as late work.
+- **What is left is said without a time**, for the same reason: a part of it may have fallen due since the read.
 - **"Everything has been counted" is not said when a cost was stopped.** What it had left came back or was written off.
 - **The difference from the books that is said is the one nobody explained**, after the entries written by hand. The open
   row shows both sides and those entries. It is also said when there is no cost at all.
 - **The strip of counted months is green**, the colour of what is done on the other pages.
 - **One cost is open at a time**, through the browser's own group of `details` elements.
-- **"Try again" at the top and in the row are one command** for a cost: while one runs, the other cannot start it.
+- **"Try again" at the top and in the row are one command** for a cost: while one runs, the other cannot start it. Why the
+  last try was refused is kept beside them, so closing the row does not lose it. The next try clears it.
 - **The window for a correction** shows what is left and the months counted. It has three check boxes (money came back, no
   longer useful, the term changed) that can be combined, as before. A part that is not checked is not sent.
 - **Its figures do not change under someone who is typing.** If they changed by the time the button is pressed, the window
   shows the new ones and asks to press again.
 - **The amount that came back is without its tax**, and the tax is a second amount, because the server takes them so.
-- **After a lost answer the window holds exactly what was sent**, the bank account included, and shows it without fields.
-  Sending the same again uses that content and its retry identity, and no list or status on the page can stop it: the first
-  may have been recorded, and then the cost is already smaller. The server replays the stored answer before its limits.
+- **The page holds exactly what was sent from before the send**, the bank account and the retry identity included. After a
+  lost answer the window shows it without fields. Sending the same again uses that content and identity, and no figure or
+  list on the page stops it: the first may have been recorded, and then the cost is already smaller. If it was recorded
+  by the same command, the server gives back its stored answer before it looks at the limits.
+- **A window closes when the right to manage is withdrawn**, also during a send, and does not come back by itself. When the
+  right is given back before the answer, the cost shows what is under way, with no button that sends. The late answer
+  changes only the correction it belongs to, and does not close a window that was opened since.
+- **A write-off is not sent again when the person's role has changed** between owner and not owner since it was sent. It
+  would go out as the other command, where its identity is unknown. The window says so and asks to look at the
+  corrections first; starting a new one stays possible. A refund or a new term alone is the same command for everyone.
 - **The content is held and not only the identity**, because the server keeps identities apart for each command. A
   correction recorded at once and one that waits for approval are two commands, so an edited second try could become both.
 - **Starting a new one** drops the content and the identity. Before the button, the window says to look at the corrections
   of the cost and at those that wait. The page also says at the top which cost has an unanswered correction.
-- **A correction that the server refused at the first try** was not recorded. Its fields stay open, with the same identity.
+- **A correction that the server refused at the first try** was not recorded. Its fields stay as they were written, with the
+  reason and the same identity.
 - **What the server totals is called "the whole amount"**, not "we paid": a refund or a write-off lowers it.
 - **The part that moves an opening balance to a staff advance** is the same component as before, in the open row.
 
@@ -85,8 +96,10 @@ The server decides every action again. The page only leaves out buttons that can
 2. A counted month taken for a posted one: "an amount that did not enter the books is said apart from a month that was
    not counted".
 3. A correction sent twice, or lost: `CorrectCost.test.tsx`, "it cannot be changed: a refund goes out again as it was,
-   with no write-off added", "a bank account closed meanwhile does not stop the same one from going out again", "one press sends one correction, also when the button is
-   pressed again before the answer, and going back sends none".
+   with no write-off added", "a bank account closed meanwhile does not stop the same one from going out again", "the same
+   cost shows what was sent, and nothing can be sent until the answer comes", "a write-off is not sent again by someone
+   who became the owner since", "one press sends one correction, also when the button is pressed again before the answer,
+   and going back sends none".
 4. Other arguments than before: "a refund by card sends what the old window sent", "the three can be combined".
 5. A person decides on their own request, or on one that is gone: `PrepaidWindows.test.tsx`, "one's own request can only
    be taken back", "a request decided meanwhile is sent nothing", "while the waiting corrections cannot be read, nothing

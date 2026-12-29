@@ -17,7 +17,7 @@ vi.mock("next/navigation", () => ({
 
 import { openPart, openWindow, panel, press, said, windowGone, words } from "../cash/__fixtures__/openCash";
 import {
-  APPROVE, calmDay, cost, COSTS, counted, does, NOW, REJECT, request, REQUESTS, RUN, sentTo, server, subscription,
+  ACCOUNTANT, APPROVE, calmDay, cost, COSTS, counted, does, LOOKS_ONLY, NOW, REJECT, request, REQUESTS, RUN, sentTo, server, subscription,
 } from "./__fixtures__/prepaidServer";
 
 const open = () => openPart("prepaid");
@@ -73,6 +73,20 @@ describe("counting now", () => {
     expect(words(results)).toContain("System subscriptionOne month was counted.");
     expect(words(results)).toContain("3 costs were already up to date.");
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  test("a window that closed because the right was withdrawn does not come back with a late answer", async () => {
+    due();
+    let answer: (result: unknown) => void = () => {};
+    server.command.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const view = await open();
+    press(await openWindow(panel("prepaid-status"), "Count now"), "Count");
+    view.changed(() => { server.permissions = LOOKS_ONLY; });
+    await windowGone();
+    view.changed(() => { server.permissions = ACCOUNTANT; });
+    await act(async () => answer(counted({ blocked: [{ scheduleId: "cost-1" as never, title: "Showroom insurance", reason: "source_expense_not_posted" }] })));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await openWindow(panel("prepaid-status"), "Count now")).toBeTruthy();
   });
 
   test("with nothing due it is only a check, and says that nothing was", async () => {

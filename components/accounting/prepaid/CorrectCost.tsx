@@ -17,9 +17,11 @@ import { DateField, Refusal } from "../page/DateField";
 import { minorMoney } from "../page/minorMoney";
 import { MinorAmount } from "../page/MoneyLine";
 import type { Said } from "../page/said";
-import { errorsOf, figuresOf, hasDay, hasMoved, METHODS, needsBank, type Draft, type Part, type Sent } from "./correction";
+import {
+  errorsOf, figuresOf, hasDay, hasMoved, METHODS, needsBank, NEW_DRAFT, roleChanged, type ChangeDraft, type Draft, type Part, type Sent,
+} from "./correction";
 import { apart, nameOf, rowNow } from "./prepaidView";
-import { SentCorrection } from "./SentCorrection";
+import { SentCorrection, type SentState } from "./SentCorrection";
 import type { PrepaidReads, Schedule } from "./usePrepaidReads";
 
 type Answers = {
@@ -65,8 +67,8 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
   /** The owner's write-off is recorded at once; anyone else's waits for a decision. */
   isOwner: boolean;
   draft: Draft;
-  /** Null once it was recorded, or for a new one. */
-  onDraft: (draft: Draft | null) => void;
+  /** Also after the window is gone: a late answer still finds what is written then. */
+  onDraft: ChangeDraft;
   command: CommandIdentity;
   onClose: () => void;
 }>) {
@@ -79,7 +81,10 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
   // What the window shows. It changes only together with a line that says so, never under someone who is typing.
   const [row, setRow] = useState(now ?? opened);
   const scheduleId = opened._id;
-  const { sent } = draft;
+  // What this very window waits for. One that was opened later only knows that the correction is under way.
+  const [sending, setSending] = useState<"first" | "again" | null>(null);
+  // The first try keeps showing the form it was written in, until no clear answer comes.
+  const sent = sending === "first" ? null : draft.sent;
   // One key for each cost, kept until a correction of it is recorded or a new one is started.
   const intent = `prepaid-correct:${scheduleId}`;
   const has = (part: Part) => draft.parts.includes(part);
@@ -101,7 +106,7 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
   const waits = has("writeOff") && !isOwner;
   const errors = errorsOf(said, draft, { row, mostTax, today, bankChosen: Boolean(bank) });
   const error = tried ? errors : {};
-  const change = (part: Partial<Draft>) => onDraft({ ...draft, ...part });
+  const change = (part: Partial<Draft>) => onDraft((now) => ({ ...now, ...part }));
   const toggle = (part: Part) => change({ parts: has(part) ? draft.parts.filter((one) => one !== part) : [...draft.parts, part] });
 
   function bankHint() {
@@ -117,9 +122,13 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
     return false;
   }
 
-  /** Sends exactly this, and keeps exactly this when no clear answer comes back. */
-  async function record(correction: Sent): Promise<boolean> {
+  /** Sends exactly this. The page keeps it from before the send, so that nothing else goes out while its answer is awaited. */
+  async function record(correction: Sent, again: boolean): Promise<boolean> {
     const { args } = correction;
+    // Only while the page still holds this very correction.
+    const settle = (next: (now: Draft) => Draft) => onDraft((now) => (now.sent?.args.idempotencyKey === args.idempotencyKey ? next(now) : now));
+    setSending(again ? "again" : "first");
+    change({ refusal: null, sent: { ...correction, underWay: true } });
     let status: "APPLIED" | "PENDING";
     try {
       const done = await correct({
@@ -139,14 +148,17 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
       status = done.status;
     } catch (failure) {
       // Only the server's own refusal of a first try says that nothing was recorded.
-      if (!sent && !isConvexError(failure)) {
-        change({ sent: correction });
-        return false;
-      }
-      return hold(getLocalizedErrorMessage(failure, t));
+      const refused = !again && isConvexError(failure);
+      settle((now) => ({
+        ...now,
+        refusal: again || refused ? getLocalizedErrorMessage(failure, t) : null,
+        sent: refused ? null : { ...correction, underWay: false },
+      }));
+      setSending(null);
+      return false;
     }
     command.retire(intent);
-    onDraft(null);
+    settle(() => NEW_DRAFT);
     toast.success(t(status === "PENDING" ? "AheadFixSent" : "AheadFixDone"));
     return true;
   }
@@ -154,7 +166,8 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
   async function send(): Promise<boolean> {
     setRefusal(null);
     // The change since may be this correction itself: only the server knows, by its key.
-    if (sent) return record(sent);
+    if (sent) return record(sent, true);
+    change({ refusal: null });
     setTried(true);
     if (now === null || (now && (now.status !== "ACTIVE" || !now.correctionAllowed))) return hold(t("AheadFixMoved"));
     if (now === undefined) return hold(t("AheadFixUnread"));
@@ -187,12 +200,14 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
       },
       currency: row.currency,
       bank: asksBank ? bank?.name : undefined,
-    });
+      asOwner: isOwner,
+      underWay: true,
+    }, false);
   }
 
   function startNew() {
     command.retire(intent);
-    onDraft(null);
+    onDraft(() => NEW_DRAFT);
     setTried(false);
     setRefusal(null);
     setRow(now ?? opened);
@@ -200,10 +215,14 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
 
   const title = interpolate(t("AheadFixTitle"), { name: apart(nameOf(said, row)) });
   if (sent) {
+    let state: SentState = "unanswered";
+    // While this window sends it again, its own button says so.
+    if (sent.underWay && !sending) state = "underWay";
+    else if (!sent.underWay && roleChanged(sent, isOwner)) state = "roleChanged";
     return (
-      <WorkDialog title={title} ok={t("AheadSentAgain")} onSubmit={send} onClose={onClose}>
-        <SentCorrection sent={sent} said={said} onNew={startNew} />
-        <Refusal>{refusal}</Refusal>
+      <WorkDialog title={title} onClose={onClose} {...(state === "unanswered" ? { ok: t("AheadSentAgain"), onSubmit: send } : {})}>
+        <SentCorrection sent={sent} state={state} said={said} onNew={startNew} />
+        <Refusal>{draft.refusal}</Refusal>
       </WorkDialog>
     );
   }
@@ -276,7 +295,7 @@ export function CorrectCost({ orgId, said, reads, row: opened, isOwner, draft, o
       )}
       <NoteField label={t("AheadFixWhy")} error={error.reason} value={draft.reason} onChange={(reason) => change({ reason })} />
       {waits && <p className="font-semibold text-(--show-amber-text) sm:col-span-full">{t("AheadFixApproval")}</p>}
-      <Refusal>{refusal}</Refusal>
+      <Refusal>{refusal ?? draft.refusal}</Refusal>
     </WorkDialog>
   );
 }

@@ -19,7 +19,7 @@ const accountingPrepaidMessages = defineBilingualMessages({
   AheadAccountantsTurn: ["The accountant's turn", "الدور على المحاسب"],
   AheadYourDecision: ["Your decision", "القرار إلك"],
   AheadOthersTurn: ["Someone else's turn", "الدور على غيرك"],
-  AheadCalm: ["Nothing was needed at the last count", "آخر مرة حسبنا، ما كان في شي مطلوب"],
+  AheadCalm: ["Nothing was needed when we last read the figures", "آخر مرة قرأنا الأرقام، ما كان في شي مطلوب"],
   AheadBrokenOne: ["[{name}] needs another try.", "[{name}] بدّه محاولة ثانية."],
   AheadBroken_two: ["[Two costs] need another try.", "[مصروفين] بدهم محاولة ثانية."],
   AheadBroken_few: ["[{n} costs] need another try.", "[{n} مصاريف] بدها محاولة ثانية."],
@@ -44,11 +44,6 @@ const accountingPrepaidMessages = defineBilingualMessages({
   AheadMissingNote: ["Until it is counted, profit looks higher than it is.", "قبل ما تنحسب، الربح بيبيّن أعلى من الصحيح."],
   AheadLeft: ["[{amount}] is still to be counted.", "ضل [{amount}] ما انحسبت لسا."],
   AheadLeftPart: ["In the costs we could check, [{amount}] is still to be counted.", "بالمصاريف اللي قدرنا نتأكد منها، ضل [{amount}] ما انحسبت لسا."],
-  AheadComing: ["The remaining [{amount}] will be counted month by month in the coming months.", "باقي [{amount}] بتنحسب بالأشهر الجاي."],
-  AheadComingPart: [
-    "In the costs we could check, the remaining [{amount}] will be counted month by month in the coming months.",
-    "بالمصاريف اللي قدرنا نتأكد منها، باقي [{amount}] بتنحسب بالأشهر الجاي.",
-  ],
   AheadLeftUnknown: ["We could not check [what is still to be counted].", "ما قدرنا نتأكد [شو ضل ما انحسب]."],
   AheadAllCounted: ["Everything paid in advance [has been counted].", "كل شي دفعناه مقدّم [انحسب]."],
   // With a stopped cost among them: what it had left came back or was written off.
@@ -86,7 +81,7 @@ const accountingPrepaidMessages = defineBilingualMessages({
   AheadIsDue: ["Some months are not counted yet", "في شهور لازم تنحسب"],
   AheadIsStopped: ["Stopped", "توقّف"],
   AheadIsFinished: ["All counted", "انحسب كله"],
-  AheadIsCurrent: ["Up to date at the last count", "محسوب لحد آخر مرة حسبنا"],
+  AheadIsCurrent: ["Nothing due when last read", "آخر قراءة: ما في شهر إجا وقته"],
   AheadTotal: ["The whole amount", "المبلغ كله"],
   AheadDone: ["Counted", "انحسب"],
   AheadRemains: ["Left", "باقي"],
@@ -251,7 +246,15 @@ const accountingPrepaidMessages = defineBilingualMessages({
     "هالمصروف تغيّر بعد ما فتحت هالنافذة، فما بعتنا شي. هلأ باقي {amount}، وعدد الشهور المحسوبة {done} من أصل {term}. راجع التصحيح واضغط مرة ثانية.",
   ],
 
-  // A correction that was sent and had no clear answer
+  // A correction that was sent and has no clear answer
+  AheadSentWaiting: [
+    "We sent this correction, and its answer has not come yet. Wait for it before you send anything else.",
+    "بعتنا هالتصحيح ولسا ما إجا الرد. استنّى الرد قبل ما تبعت شي ثاني.",
+  ],
+  AheadSentRole: [
+    "Your role has changed since this was sent, so it cannot be sent again as it was.",
+    "دورك تغيّر بعد ما انبعت هالتصحيح، فما بينبعت مرة ثانية زي ما كان.",
+  ],
   AheadSentNoAnswer: [
     "We sent this correction, but no clear answer came back. It may already be recorded.",
     "بعتنا هالتصحيح، بس ما إجانا رد واضح. ممكن يكون تسجّل.",

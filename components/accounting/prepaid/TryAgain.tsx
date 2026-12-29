@@ -20,12 +20,16 @@ type Tries = Readonly<{
   /** Whether it may start: false while the same one has no answer yet. */
   start: (key: string) => boolean;
   end: (key: string) => void;
+  /** Why the last try was refused. Kept here, because closing a row takes its button away. The next try clears it. */
+  refusals: Readonly<Record<string, string | null>>;
+  refuse: (key: string, why: string | null) => void;
 }>;
 const TriesContext = createContext<Tries | null>(null);
 
 /** The same cost has a button at the top and one in its row. Around both, so that one try of a kind runs at a time. */
 export function OneTryEach({ children }: Readonly<{ children: ReactNode }>) {
   const [running, setRunning] = useState<ReadonlySet<string>>(new Set());
+  const [refusals, setRefusals] = useState<Tries["refusals"]>({});
   // `running` reaches a second press only once the page is drawn again; this reaches it at once.
   const busy = useRef(new Set<string>());
   const tries = useMemo((): Tries => ({
@@ -40,7 +44,9 @@ export function OneTryEach({ children }: Readonly<{ children: ReactNode }>) {
       busy.current.delete(key);
       setRunning(new Set(busy.current));
     },
-  }), [running]);
+    refusals,
+    refuse: (key, why) => setRefusals((all) => ({ ...all, [key]: why })),
+  }), [running, refusals]);
   return <TriesContext value={tries}>{children}</TriesContext>;
 }
 
@@ -55,12 +61,12 @@ export function TryAgain({ orgId, row, what, said, main }: Readonly<{
   const { t } = said;
   const countAgain = useMutation(api.prepaidExpenses.retryAmortizationFailure);
   const sendAgain = useMutation(api.prepaidExpenses.redriveScheduleEvents);
-  const [refusal, setRefusal] = useState<string | null>(null);
   const tries = useContext(TriesContext);
   if (!tries) throw new Error("TryAgain needs OneTryEach around it");
-  const { running, start, end } = tries;
+  const { running, start, end, refusals, refuse } = tries;
   const key = `${row._id}:${what}`;
   const trying = running.has(key);
+  const why = refusals[key];
 
   async function send(): Promise<string> {
     if (what === "months") {
@@ -74,11 +80,11 @@ export function TryAgain({ orgId, row, what, said, main }: Readonly<{
   }
   async function press() {
     if (!start(key)) return;
-    setRefusal(null);
+    refuse(key, null);
     try {
       toast.success(await send());
     } catch (error) {
-      setRefusal(whyFailed(said, getErrorMessage(error)));
+      refuse(key, getErrorMessage(error));
     } finally {
       end(key);
     }
@@ -95,7 +101,7 @@ export function TryAgain({ orgId, row, what, said, main }: Readonly<{
       >
         {trying ? t("AheadTrying") : words}
       </button>
-      <Refusal>{refusal}</Refusal>
+      <Refusal>{why && whyFailed(said, why)}</Refusal>
     </div>
   );
 }

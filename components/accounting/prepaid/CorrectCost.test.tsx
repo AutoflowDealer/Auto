@@ -16,7 +16,9 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { openPart, openRow, openWindow, press, said, type, windowGone, words } from "../cash/__fixtures__/openCash";
-import { askedFor, calmDay, CORRECT, cost, COSTS, does, MOST_TAX, NOW, people, REFUND_BANKS, sentTo, server, subscription } from "./__fixtures__/prepaidServer";
+import {
+  ACCOUNTANT, askedFor, calmDay, CORRECT, cost, COSTS, does, LOOKS_ONLY, MOST_TAX, NOW, people, REFUND_BANKS, sentTo, server, subscription,
+} from "./__fixtures__/prepaidServer";
 
 beforeAll(() => {
   Element.prototype.hasPointerCapture ??= () => false;
@@ -317,6 +319,20 @@ describe("a lost answer", () => {
     expect(words(top)).not.toContain("did not arrive");
   });
 
+  test("only someone who can open the correction is told to look at it", async () => {
+    const { dialog, changed } = await losesOne();
+    press(dialog, "Go back");
+    await windowGone();
+    const top = document.getElementById("prepaid-status")!.closest("section")!;
+    changed(() => { server.permissions = LOOKS_ONLY; });
+    expect(words(top)).not.toContain("did not arrive");
+    changed(() => { server.permissions = ACCOUNTANT; });
+    expect(words(top)).toContain("The answer to your correction of Showroom insurance did not arrive.");
+    press(await openWindow(openRow("Showroom insurance"), SEE), AGAIN);
+    await windowGone();
+    expect(sentTo(CORRECT)[1]).toEqual(sentTo(CORRECT)[0]);
+  });
+
   test("a cost that finished meanwhile still opens it", async () => {
     const { dialog, changed } = await losesOne();
     press(dialog, "Go back");
@@ -358,5 +374,118 @@ describe("a lost answer", () => {
     const [first, second] = sentTo(CORRECT);
     expect(second).toEqual({ ...EMPTY, newTermMonths: 18, reason: "Longer" });
     expect(second?.idempotencyKey).not.toBe(first?.idempotencyKey);
+  });
+
+  test.each([
+    ["became the owner", false, "Send it for approval"],
+    ["is not the owner any more", true, "Record the correction"],
+  ])("a write-off is not sent again by someone who %s since", async (_, owned, button) => {
+    people.owner = owned;
+    server.command.mockRejectedValueOnce(lost);
+    const { dialog, changed } = await opened(USELESS);
+    type(dialog, /How much to write off/, "10");
+    type(dialog, /^Why/, "Closed");
+    press(dialog, button);
+    expect(await said(dialog)).toBe(NO_ANSWER);
+    expect(within(dialog).getByRole("button", { name: AGAIN })).toBeTruthy();
+    changed(() => { people.owner = !owned; });
+    expect(within(dialog).queryByRole("button", { name: AGAIN })).toBeNull();
+    expect(words(dialog)).toContain("Your role has changed since this was sent, so it cannot be sent again as it was.");
+    expect(words(dialog)).toContain("first look at the corrections of this cost and at those waiting for a decision");
+    expect(words(dialog)).not.toContain("does not record it twice");
+    expect(sentTo(CORRECT)).toHaveLength(1);
+    press(dialog, "Start a new one");
+    expect(within(dialog).getByRole("checkbox", { name: USELESS })).toBeTruthy();
+  });
+
+  test("a refund alone goes out again whatever the role is", async () => {
+    const { dialog, changed } = await losesOne();
+    changed(() => { people.owner = true; });
+    press(dialog, AGAIN);
+    await windowGone();
+    expect(sentTo(CORRECT)[1]).toEqual(sentTo(CORRECT)[0]);
+  });
+});
+
+describe("the right to correct is withdrawn while an answer is awaited", () => {
+  const WAITING = "We sent this correction, and its answer has not come yet.";
+  /** Sends a new term, loses the right before the answer, gets it back and opens the same cost again. */
+  async function reopened() {
+    let answer: { with: (value: unknown) => void; fail: (why: Error) => void } | undefined;
+    server.command.mockImplementationOnce(() => new Promise((resolve, reject) => { answer = { with: resolve, fail: reject }; }));
+    const view = await opened(TERM);
+    type(view.dialog, /How many months/, "18");
+    type(view.dialog, /^Why/, "Longer");
+    send(view.dialog);
+    // The usual send shows the form it was written in until the answer comes.
+    expect(within(view.dialog).getAllByRole("textbox").length).toBeGreaterThan(0);
+    expect(words(view.dialog)).not.toContain(WAITING);
+    view.changed(() => { server.permissions = LOOKS_ONLY; });
+    await windowGone();
+    view.changed(() => { server.permissions = ACCOUNTANT; });
+    // It does not come back by itself.
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    const dialog = await window();
+    return { ...view, dialog, answers: (value: unknown) => act(async () => answer!.with(value)), fails: (why: Error) => act(async () => answer!.fail(why)) };
+  }
+
+  test("the same cost shows what was sent, and nothing can be sent until the answer comes", async () => {
+    const { dialog, fails } = await reopened();
+    expect(words(dialog)).toContain(WAITING);
+    expect(words(dialog)).toContain("Longer");
+    expect(within(dialog).queryAllByRole("textbox")).toEqual([]);
+    expect([...dialog.querySelectorAll("button")].map((one) => one.type)).not.toContain("submit");
+    expect(within(dialog).queryByRole("button", { name: "Start a new one" })).toBeNull();
+    await fails(lost);
+    press(dialog, AGAIN);
+    await windowGone();
+    const [first, ...others] = sentTo(CORRECT);
+    expect(others).toEqual([first]);
+  });
+
+  test("a late answer is said, and leaves the window that was opened since", async () => {
+    const { dialog, answers } = await reopened();
+    await answers({ status: "APPLIED", correctionId: "correction-2", requestId: null });
+    expect(toast.success).toHaveBeenCalledWith("The correction was recorded.");
+    expect(document.querySelector('[role="dialog"]')).toBe(dialog);
+    expect(words(dialog)).not.toContain(WAITING);
+    // What is written now is a correction of its own.
+    choose(dialog, TERM);
+    type(dialog, /How many months/, "20");
+    type(dialog, /^Why/, "Longer again");
+    send(dialog);
+    await windowGone();
+    const [first, second] = sentTo(CORRECT);
+    expect(second).toMatchObject({ newTermMonths: 20, reason: "Longer again" });
+    expect(second?.idempotencyKey).not.toBe(first?.idempotencyKey);
+  });
+
+  test("a late refusal gives back what was written, with the reason", async () => {
+    const { dialog, fails } = await reopened();
+    await fails(new ConvexError("Accounting period 2026-12 is closed."));
+    expect(alerts(dialog).join()).toContain("2026-12");
+    expect(within(dialog).getByLabelText<HTMLInputElement>(/How many months/).value).toBe("18");
+    send(dialog);
+    await windowGone();
+    const [first, second] = sentTo(CORRECT);
+    expect(second).toEqual(first);
+  });
+
+  test("a second try that is still awaited cannot be joined by a third", async () => {
+    const { dialog, changed } = await opened(TERM);
+    type(dialog, /How many months/, "18");
+    type(dialog, /^Why/, "Longer");
+    server.command.mockRejectedValueOnce(lost).mockImplementationOnce(() => new Promise(() => undefined));
+    send(dialog);
+    expect(await said(dialog)).toBe(NO_ANSWER);
+    press(dialog, AGAIN);
+    changed(() => { server.permissions = LOOKS_ONLY; });
+    await windowGone();
+    changed(() => { server.permissions = ACCOUNTANT; });
+    const again = await openWindow(openRow("Showroom insurance"), /^(See the correction|Money came back)/);
+    expect(words(again)).toContain(WAITING);
+    expect(within(again).queryByRole("button", { name: AGAIN })).toBeNull();
+    expect(within(again).queryByRole("button", { name: "Start a new one" })).toBeNull();
+    expect(sentTo(CORRECT)).toHaveLength(2);
   });
 });

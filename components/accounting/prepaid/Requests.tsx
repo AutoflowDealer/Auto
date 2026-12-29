@@ -10,9 +10,12 @@ import type { Request } from "./usePrepaidReads";
 
 export const costOf = ({ t }: Said, { expenseTitle }: Request) => expenseTitle || t("GeneralExpense");
 
-/** `bank` is its name: the server sends only the account's id with a request, so a request shows none. */
-type Correction = Readonly<{ currency: string; bank?: string }> &
-  Pick<Request, "refundMinor" | "refundTaxMinor" | "refundPaymentMethod" | "writeOffMinor" | "newTermMonths" | "reference" | "accountingDate" | "reason">;
+/**
+ * `bank` is its name: the server sends only the account's id with a request, so a request shows none. A stored request
+ * always names its months, and a correction that was only sent names them when the term changed.
+ */
+type Correction = Readonly<{ currency: string; bank?: string; newTermMonths?: number }> &
+  Pick<Request, "refundMinor" | "refundTaxMinor" | "refundPaymentMethod" | "writeOffMinor" | "reference" | "accountingDate" | "reason">;
 
 /** Everything the server records with one correction. */
 export function CorrectionFacts({ of: request, said }: Readonly<{ of: Correction; said: Said }>) {

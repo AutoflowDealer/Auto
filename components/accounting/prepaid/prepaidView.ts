@@ -84,10 +84,10 @@ export const differences = (sides: readonly Booked[]): Minor[] =>
 /** What the top sentence is about: the first of these that is true. */
 export type Headline = "reading" | "unread" | "none" | "broken" | "waits" | "missing" | "left";
 export type Line = Readonly<{ key: string; words: string; ask?: "books" | "requests" }>;
-export type PrepaidView = Readonly<{
+/** A sentence with [coloured words], and what goes in its places. */
+type Sentence = Readonly<{ sentence: string; values: Readonly<Record<string, string | number>> }>;
+export type PrepaidView = Sentence & Readonly<{
   headline: Headline;
-  sentence: string;
-  values: Readonly<Record<string, string | number>>;
   turn: string | null;
   calm: boolean;
   note: string | null;
@@ -101,8 +101,8 @@ export type PrepaidView = Readonly<{
   requests: readonly Request[];
 }>;
 
-/** `behind`: a share is due and not counted, so what is left is not all for the coming months. */
-function leftSentence(said: Said, all: readonly Schedule[], behind: boolean) {
+/** Without a time: the server's answer does not say which month it was worked out in. */
+function leftSentence(said: Said, all: readonly Schedule[]): Sentence {
   const unchecked = all.filter(isUnchecked).length;
   const known = all.flatMap(({ status, remainingMinor, currency }) =>
     status !== "ACTIVE" || remainingMinor === null ? [] : [{ minor: remainingMinor, currency }]);
@@ -112,8 +112,7 @@ function leftSentence(said: Said, all: readonly Schedule[], behind: boolean) {
     const none = all.some(({ status }) => status === "CANCELLED") ? "AheadNoneLeft" : "AheadAllCounted";
     return { sentence: said.t(unchecked > 0 ? "AheadLeftUnknown" : none), values: {} };
   }
-  const key = behind ? "AheadLeft" : "AheadComing";
-  return { sentence: said.t(unchecked > 0 ? `${key}Part` : key), values: { amount } };
+  return { sentence: said.t(unchecked > 0 ? "AheadLeftPart" : "AheadLeft"), values: { amount } };
 }
 
 function brokenLines(said: Said, row: Schedule): Line[] {
@@ -163,10 +162,10 @@ export function prepaidView(reads: PrepaidReads, said: Said, { me, manages, unan
 
   const act = t(manages ? "AheadNeedsYou" : "AheadAccountantsTurn");
   const missed = saidSums(said, due.map((row) => ({ minor: missingOf(row), currency: row.currency })));
-  const missingSentence = due.length === 1
+  const missingSentence: Sentence = due.length === 1
     ? { sentence: t("AheadMissingOne"), values: { amount: missed, name: apart(nameOf(said, due[0]!)) } }
     : { sentence: counted(said, "AheadMissing", due.length, { amount: "{amount}" }), values: { amount: missed } };
-  const left = leftSentence(said, all, due.length > 0);
+  const left = leftSentence(said, all);
   const waits = [
     ...(others > 0 ? [counted(said, "AheadYours", others)] : []),
     ...(mine > 0 ? [counted(said, "AheadTheirs", mine)] : []),
@@ -174,7 +173,8 @@ export function prepaidView(reads: PrepaidReads, said: Said, { me, manages, unan
   const headline: Headline = broken.length > 0 ? "broken" : waits.length > 0 ? "waits" : due.length > 0 ? "missing" : "left";
 
   const lines: Line[] = [
-    ...all.filter(({ _id }) => unanswered.has(_id)).map((row) => (
+    // Only for someone who can open the correction.
+    ...all.filter(({ _id }) => manages && unanswered.has(_id)).map((row) => (
       { key: `unanswered-${row._id}`, words: interpolate(t("AheadUnanswered"), { name: apart(nameOf(said, row)) }) }
     )),
     ...(broken.length === 1 ? brokenLines(said, broken[0]!) : []),

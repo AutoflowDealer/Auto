@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { PageFrame, PageHead } from "@/components/page-kit/PageFrame";
 import { outlineButton } from "@/components/page-kit/styles";
@@ -13,7 +13,7 @@ import type { Said } from "../page/said";
 import { useDealership, zoneShown } from "../page/useDealership";
 import { useOpenWindow } from "../page/useOpenWindow";
 import { useAsOf } from "../useAsOf";
-import type { Drafts } from "./correction";
+import { NEW_DRAFT, type Drafts } from "./correction";
 import { ClosedParts, Costs, CostsReading } from "./Costs";
 import { PrepaidNow } from "./PrepaidNow";
 import { PrepaidWindows, type PrepaidWindow } from "./PrepaidWindows";
@@ -36,10 +36,17 @@ function Prepaid({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
     today: { asOf: useAsOf(), timeZone: zoneShown(dealership) },
   };
   const { reads, askAgain } = usePrepaidReads(orgId, manages);
-  const { opened, current, open, replace, close } = useOpenWindow<PrepaidWindow>();
+  const { opened, open, replace, close } = useOpenWindow<PrepaidWindow>();
+  // A window that was open when the right to manage was withdrawn stays closed, also once the right is given back.
+  const [withdrawn, setWithdrawn] = useState<PrepaidWindow | null>(null);
+  if (!manages && opened !== withdrawn) setWithdrawn(opened);
+  const allowed = manages && opened !== withdrawn ? opened : null;
+  // For an answer that comes later than what is drawn now.
+  const shown = useRef(allowed);
+  useEffect(() => { shown.current = allowed; }, [allowed]);
   // Here and not in the window, so that the page can say which correction had no answer.
   const [drafts, setDrafts] = useState<Drafts>({});
-  const unanswered = new Set(Object.keys(drafts).filter((id) => drafts[id]?.sent));
+  const unanswered = new Set(Object.keys(drafts).filter((id) => drafts[id]?.sent?.underWay === false));
   const view = prepaidView(reads, said, { me, manages, unanswered });
   const read = view.headline !== "reading" && view.headline !== "unread";
   const forCosts = { orgId, said, manages, unanswered, onCorrect: (row: Schedule) => open({ kind: "correct", row }) };
@@ -88,24 +95,23 @@ function Prepaid({ orgId }: Readonly<{ orgId: Id<"organizations"> }>) {
           {!manages && <p className="text-[0.9375rem] text-muted-foreground">{t("BooksLookOnly")}</p>}
         </OneTryEach>
       </div>
-      {manages && (
-        <PrepaidWindows
-          orgId={orgId}
-          said={said}
-          reads={reads}
-          opened={opened}
-          due={view.due}
-          me={me}
-          isOwner={isOwner}
-          drafts={drafts}
-          onDraft={(id, draft) => setDrafts((all) => ({ ...all, [id]: draft }))}
-          onResult={(from, result) => {
-            // Only while the window that counted is still the open one.
-            if (current() === from) replace({ kind: "results", result });
-          }}
-          onClose={close}
-        />
-      )}
+      {/* Always here: it keeps the keys of corrections whose answer was lost, also while the right to manage is withdrawn. */}
+      <PrepaidWindows
+        orgId={orgId}
+        said={said}
+        reads={reads}
+        opened={allowed}
+        due={view.due}
+        me={me}
+        isOwner={isOwner}
+        drafts={drafts}
+        onDraft={(id, change) => setDrafts((all) => ({ ...all, [id]: change(all[id] ?? NEW_DRAFT) }))}
+        onResult={(from, result) => {
+          // Only while the window that counted is still the open one.
+          if (shown.current === from) replace({ kind: "results", result });
+        }}
+        onClose={close}
+      />
     </PageFrame>
   );
 }

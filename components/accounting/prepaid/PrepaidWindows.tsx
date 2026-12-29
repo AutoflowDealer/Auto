@@ -16,7 +16,7 @@ import { Refusal } from "../page/DateField";
 import { MinorAmount } from "../page/MoneyLine";
 import type { Said } from "../page/said";
 import { CorrectCost } from "./CorrectCost";
-import { NEW_DRAFT, type Draft, type Drafts } from "./correction";
+import { NEW_DRAFT, type ChangeDraft, type Drafts } from "./correction";
 import { apart, missingOf, nameOf, whyBlocked, whyFailed } from "./prepaidView";
 import { CorrectionFacts, costOf } from "./Requests";
 import type { PrepaidReads, Request, Schedule } from "./usePrepaidReads";
@@ -165,7 +165,7 @@ export function PrepaidWindows({ opened, due, me, isOwner, drafts, onDraft, onRe
   me: string | undefined;
   isOwner: boolean;
   drafts: Drafts;
-  onDraft: (id: string, draft: Draft) => void;
+  onDraft: (id: string, ...change: Parameters<ChangeDraft>) => void;
   onResult: (from: PrepaidWindow, result: Result) => void;
   onClose: (window: PrepaidWindow | null) => void;
 }>) {
@@ -188,7 +188,7 @@ export function PrepaidWindows({ opened, due, me, isOwner, drafts, onDraft, onRe
           row={opened.row}
           isOwner={isOwner}
           draft={drafts[id] ?? NEW_DRAFT}
-          onDraft={(draft) => onDraft(id, draft ?? NEW_DRAFT)}
+          onDraft={(change) => onDraft(id, change)}
           command={command}
         />
       );

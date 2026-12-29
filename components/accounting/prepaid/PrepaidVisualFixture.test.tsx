@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { capture, drawInBars, saidByPage } from "../cash/__fixtures__/bars";
 import {
-  ACCOUNTANT, calmDay, COMPARED, compared, correction, CORRECTIONS, cost, COSTS, counted, does, failure, FAILURES, LOOKS_ONLY, NOW, REFUND_BANKS, request, REQUESTS,
+  ACCOUNTANT, calmDay, COMPARED, compared, correction, CORRECTIONS, cost, COSTS, counted, does, failure, FAILURES, LOOKS_ONLY, NOW, people, REFUND_BANKS, request, REQUESTS,
   RUN, server, subscription,
 } from "./__fixtures__/prepaidServer";
 
@@ -57,13 +57,15 @@ const open = (place: number) => {
   fireEvent(row, new Event("toggle"));
 };
 const openLast = () => open(document.querySelectorAll("main details").length - 1);
-const press = (place: string, nth = 0) => fireEvent.click(document.querySelectorAll(place)[nth]!);
+const press = (place: string, nth = 0): void => { fireEvent.click(document.querySelectorAll(place)[nth]!); };
 const correcting = () => { open(0); press('main details button[aria-haspopup="dialog"]'); };
+const goBack = () => press('[role="dialog"] form button[type="button"]', 1);
 const TOP = 'section:has(#prepaid-status) button';
 const SEND = '[role="dialog"] button[type="submit"]';
 const PART = '[role="dialog"] input[type="checkbox"]';
-/** Sends a refund whose answer never comes. */
-async function loseOne() {
+const lost = () => Promise.reject(new Error("synthetic"));
+/** Sends a refund without a clear answer. */
+async function loseOne(answer: () => Promise<never> = lost) {
   correcting();
   press(PART);
   const [amount, tax] = document.querySelectorAll<HTMLInputElement>('[role="dialog"] input[inputmode="decimal"]');
@@ -72,8 +74,21 @@ async function loseOne() {
   press('[role="dialog"] input[value="BANK_TRANSFER"]');
   fireEvent.change(document.querySelector('[role="dialog"] select')!, { target: { value: "bank-main" } });
   fireEvent.change(document.querySelector('[role="dialog"] textarea')!, { target: { value: say("Two months were returned", "رجعولنا شهرين") } });
-  server.command.mockRejectedValueOnce(new Error("synthetic"));
+  server.command.mockImplementationOnce(answer);
   await act(async () => { press(SEND); });
+}
+/** Asks for a write-off without a clear answer, and becomes the owner before it is opened again. */
+async function loseWriteOff() {
+  people.owner = false;
+  correcting();
+  press(PART, 1);
+  fireEvent.change(document.querySelector('[role="dialog"] input[inputmode="decimal"]')!, { target: { value: "126.4" } });
+  fireEvent.change(document.querySelector('[role="dialog"] textarea')!, { target: { value: say("The hall was closed", "سكّرنا القاعة") } });
+  server.command.mockImplementationOnce(lost);
+  await act(async () => { press(SEND); });
+  goBack();
+  people.owner = true;
+  correcting();
 }
 
 type Look = Readonly<{ set?: () => void; then?: () => void | Promise<void> }>;
@@ -132,7 +147,10 @@ const LOOKS: Record<string, Look> = {
     },
   },
   "window-unanswered": { then: () => loseOne() },
-  unanswered: { then: async () => { await loseOne(); press('[role="dialog"] form button[type="button"]', 1); } },
+  // Opened again while the first window still waits for its answer.
+  "window-waits": { then: async () => { await loseOne(() => new Promise(() => {})); press(TOP); correcting(); } },
+  "window-role": { then: loseWriteOff },
+  unanswered: { then: async () => { await loseOne(); goBack(); } },
 };
 
 beforeAll(() => {

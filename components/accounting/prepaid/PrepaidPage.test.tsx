@@ -1,5 +1,5 @@
 /** What the page of costs paid in advance says first, and what each cost shows (SCRUM-1207). */
-import { act, cleanup, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -52,9 +52,9 @@ const failed = (more = {}) => cost({ openFailureCount: 2, dueMinor: 700_000, rec
 describe("the sentence at the top", () => {
   test("says what is left when nothing is missing, and that nothing is needed", async () => {
     await open();
-    expect(headline()).toBe("The remaining 800 JOD will be counted month by month in the coming months.");
-    // As of the last count: the server's answer does not say which month it was worked out in.
-    expect(words(panel())).toContain("Nothing was needed at the last count");
+    // Without a time: the server's answer does not say which month it was worked out in.
+    expect(headline()).toBe("800 JOD is still to be counted.");
+    expect(words(panel())).toContain("Nothing was needed when we last read the figures");
     expect(button(panel(), "Check for months that are due")).toBeTruthy();
     expect(lines()).toEqual([]);
   });
@@ -159,7 +159,7 @@ describe("the sentence at the top", () => {
   test("a cost that could not be checked is left out of the total in words", async () => {
     server.answers[COSTS] = [cost({ sourceKind: "UNAVAILABLE" }), subscription()];
     await open();
-    expect(headline()).toBe("In the costs we could check, the remaining 300 JOD will be counted month by month in the coming months.");
+    expect(headline()).toBe("In the costs we could check, 300 JOD is still to be counted.");
     expect(lines()).toContain("We could not check one cost, so it is not in the total.");
     expect(words(panel())).not.toContain("Nothing was needed");
     const row = openRow("Showroom insurance");
@@ -170,7 +170,7 @@ describe("the sentence at the top", () => {
   test("two currencies are never added", async () => {
     server.answers[COSTS] = [cost(), subscription({ currency: "USD", totalMinor: 60_000, recognizedMinor: 30_000 })];
     await open();
-    expect(headline()).toBe("The remaining 500 JOD and 300 USD will be counted month by month in the coming months.");
+    expect(headline()).toBe("500 JOD and 300 USD is still to be counted.");
   });
 
   test("no cost at all leads to the expenses", async () => {
@@ -186,8 +186,8 @@ describe("one cost", () => {
   test("shows the months counted and left, and what is left of a stopped one is not shown", async () => {
     server.answers[COSTS] = [cost(), subscription({ status: "CANCELLED" })];
     await open();
-    expect(words(lineOf("Showroom insurance"))).toMatch(/Sample Insurance ?7 of 12 months counted · from June 2026.*Up to date at the last count.*500 JOD left/);
-    expect(headline()).toBe("The remaining 500 JOD will be counted month by month in the coming months.");
+    expect(words(lineOf("Showroom insurance"))).toMatch(/Sample Insurance ?7 of 12 months counted · from June 2026.*Nothing due when last read.*500 JOD left/);
+    expect(headline()).toBe("500 JOD is still to be counted.");
     openRow("Finished earlier");
     expect(words(lineOf("System subscription"))).toContain("Stopped");
     expect(words(lineOf("System subscription"))).not.toContain("JOD");
@@ -281,6 +281,26 @@ describe("another try", () => {
     expect(sentTo(REDRIVE)).toHaveLength(1);
     server.command.mockImplementation(async () => ({ monthsPosted: 1 }));
     done({ monthsPosted: 1 });
+  });
+
+  test("a refusal that comes after its row was closed is still there when the row is opened, until the next try", async () => {
+    server.answers[COSTS] = [cost({ failedMinor: 100_000, openFailureCount: 1 }), subscription()];
+    let refuse: (why: Error) => void = () => {};
+    server.command.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    await open();
+    const AGAIN = /^Send it to the books again/;
+    const row = openRow("Showroom insurance") as HTMLDetailsElement;
+    press(row, AGAIN);
+    row.open = false;
+    fireEvent(row, new Event("toggle"));
+    expect(button(row, AGAIN)).toBeNull();
+    await act(async () => refuse(new ConvexError("Not now (org_lifecycle_blocked).")));
+    openRow("Showroom insurance");
+    expect(within(row).getAllByRole("alert").map(words)).toEqual(["Your dealership's account does not allow it now."]);
+    // It is said of this command, not of the other one.
+    expect(within(panel()).queryByRole("alert")).toBeNull();
+    press(row, AGAIN);
+    await waitFor(() => expect(within(row).queryByRole("alert")).toBeNull());
   });
 
   test("a refusal is said in words, beside the button", async () => {
