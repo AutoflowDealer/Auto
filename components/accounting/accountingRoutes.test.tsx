@@ -47,7 +47,7 @@ vi.mock("./cheques/ChequesPage", () => ({ ChequesPage: () => <p>the cheques page
 vi.mock("./ClaimsTab", () => ({ ClaimsTab: () => <p>claims</p> }));
 vi.mock("./cash/CashPage", () => ({ CashPage: () => <p>the cash page</p> }));
 vi.mock("./drawer/DrawerPage", () => ({ DrawerPage: () => <p>the drawer page</p> }));
-vi.mock("./bankAccounts/MatchTab", () => ({ MatchTab: () => <p>matching</p> }));
+vi.mock("./match/MatchPage", () => ({ MatchPage: () => <p>the match page</p> }));
 vi.mock("./journal/JournalPage", () => ({ JournalPage: () => <p>the journal page</p> }));
 vi.mock("./manual/ManualPage", () => ({ ManualPage: () => <p>the manual page</p> }));
 vi.mock("./AccountingSetupTab", () => ({ AccountingSetupTab: ({ view }: { view?: string }) => <p>setup {view}</p> }));
@@ -66,9 +66,7 @@ const PARTS = [
   ["prepaid", "prepaid"],
 ] as const;
 /** Redesigned pages. Each has a frame, a way back, a title and the mark of its own: its own test checks them. */
-const OWN_PAGES = ["dues", "cheques", "cash", "drawer", "journal", "manual", "partners"];
-/** Reached from the page of cash and banks, and back to it. */
-const FROM_CASH = [["match", "matching"]] as const;
+const OWN_PAGES = ["dues", "cheques", "cash", "drawer", "match", "journal", "manual", "partners"];
 /** Reached from the page of money owed to us, and back to it. The tabs of the old Collections screen. */
 const FROM_DUES = [
   ["payments", "collections payments"],
@@ -76,7 +74,7 @@ const FROM_DUES = [
   ["collection-reports", "collections reports"],
   ["collection-requests", "collections approvals"],
 ] as const;
-const ADDRESSES = [...OWN_PAGES, ...[...PARTS, ...FROM_DUES, ...FROM_CASH].map(([part]) => part)];
+const ADDRESSES = [...OWN_PAGES, ...[...PARTS, ...FROM_DUES].map(([part]) => part)];
 
 const frontPage = (section?: string | string[]) =>
   AccountingPage({ params: Promise.resolve({ orgId: "org-a" }), searchParams: Promise.resolve({ section }) });
@@ -102,11 +100,9 @@ afterEach(() => {
 
 const BACK = { name: "Back to accounting", href: "/org-a/accounting" };
 const BACK_TO_DUES = { name: "Back to money owed to us", href: "/org-a/accounting/dues" };
-const BACK_TO_CASH = { name: "Back to cash and banks", href: "/org-a/accounting/cash" };
 test.each([
   ...PARTS.map((row) => [...row, BACK] as const),
   ...FROM_DUES.map((row) => [...row, BACK_TO_DUES] as const),
-  ...FROM_CASH.map((row) => [...row, BACK_TO_CASH] as const),
 ])("/accounting/%s holds %s, under one title, with a way back", async (part, held, back) => {
   state.permissions = ["view:finance", "manage:finance"];
   mount(await partPage(part));

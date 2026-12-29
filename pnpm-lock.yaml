@@ -35,7 +35,7 @@ overrides:
   shell-quote: 1.11.0
   '@modelcontextprotocol/sdk': 1.32.1
   vite: 8.1.7
-  node-forge: 1.4.1
+  node-forge: 1.5.0
   cross-spawn@7: 7.1.2
   ws@7: 7.5.14
   ws@8: 8.23.1
@@ -8261,8 +8261,8 @@ packages:
       encoding:
         optional: true
 
-  node-forge@1.4.1:
-    resolution: {integrity: sha512-w5/MfWaeMrpR/5ba6fZyAUTLSuE6aYz7H/3cYrqwZEmf5eQS3IaaLgJt4MBv7HglGFWmV22K8h4U18RJQmw/ow==}
+  node-forge@1.5.0:
+    resolution: {integrity: sha512-tgu4P1sZf7VLoFb6MYApMTG1R2wEItBN7GFtY180fgwO7ePGH7yIzRK97YsRiRJJZZTwEFOHnz+naCvz8DJgMQ==}
     engines: {node: '>= 6.13.0'}
 
   node-gyp-build@4.8.4:
@@ -11375,7 +11375,7 @@ snapshots:
       glob: 13.0.6
       lan-network: 0.2.1
       multitars: 1.0.0
-      node-forge: 1.4.1
+      node-forge: 1.5.0
       npm-package-arg: 11.0.3
       ora: 3.4.0
       picomatch: '@autoflow/picomatch-v4@file:vendor/picomatch/autoflow-picomatch-v4-4.0.7-autoflow.1.tgz'
@@ -11411,7 +11411,7 @@ snapshots:
 
   '@expo/code-signing-certificates@0.0.6':
     dependencies:
-      node-forge: 1.4.1
+      node-forge: 1.5.0
 
   '@expo/config-plugins@57.0.3(typescript@6.0.3)':
     dependencies:
@@ -19167,7 +19167,7 @@ snapshots:
     dependencies:
       whatwg-url: 5.0.0
 
-  node-forge@1.4.1: {}
+  node-forge@1.5.0: {}
 
   node-gyp-build@4.8.4:
     optional: true

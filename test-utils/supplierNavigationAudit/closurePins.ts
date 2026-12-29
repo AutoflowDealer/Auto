@@ -729,13 +729,13 @@ export const EXECUTABLE_CLOSURE: readonly ClosurePin[] = [
       "48414a1715ae075b8ade7f5772c5deb5f61fa3964f2d65dfe2853d309385456f",
       "dab3e670696998ecf241925fa88588a3ec3b66a660cd613821141569fb1b61fe",
       "6cf29d52b93b0411ac4318772f86ab050197185c955019a12ad4b1025f153857",
-      "9551fb2758eb676f44880cb6515a7313fd4727cc40b07f7ada82da41e350925c",
+      "4344cafb3db32f18a39b55bc387f2c0463eab9c0855705ec73bf6496453b9ab1",
       "28c446469aabcc2e5d4803c3d3c6758906907488adb9bca5ef84b8d282e2fe66",
       "eab02b6deaa83a81cc9a8974a93a05535b74830b9201dfcf4bd2f871ae404d57",
       "35d2a852b0af7cb5be93cd7542a48b33715373567e09324caf16b86da888036c",
       "da996a10bbf80f407ee953be27f66d239144be4b1b2cfe2f524448ce0d4bf97f"
     ],
-    "textHash": "f87c9b85c72665cd669834d757ad8398e52574def6b1ce27f2baa882beeeae92"
+    "textHash": "3c22d6d26d1711eadfddf935e231b31dcd1002dcd6f6444ab3fc30bc3deb3a89"
   },
   {
     "file": "test-utils/supplierNavigationAudit/subscriptionPairs.ts",
