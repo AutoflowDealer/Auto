@@ -1,3 +1,7 @@
+import { waitForSpeechPreparation } from "./speechPreparation";
+
+const sampleRate = 16_000;
+
 /** Decode microphone audio locally. The worker only receives mono 16 kHz samples. */
 export async function localTranscript(
   audio: ArrayBuffer,
@@ -5,13 +9,14 @@ export async function localTranscript(
   signal: AbortSignal,
   onReady: () => void,
 ): Promise<string> {
-  const context = new OfflineAudioContext(1, 1, 16000);
+  const context = new OfflineAudioContext(1, 1, sampleRate);
   const decoded = await context.decodeAudioData(audio);
   signal.throwIfAborted();
   const samples = decoded.getChannelData(0);
   if (decoded.duration < 0.25 || decoded.duration > 65 || !samples.some(value => Math.abs(value) > 0.005)) {
     throw new Error("No usable audio");
   }
+  await waitForSpeechPreparation(signal);
   const worker = new Worker("/assistant-speech.js", { type: "module" });
   let timer: number | undefined;
   let abort: (() => void) | undefined;
@@ -28,7 +33,8 @@ export async function localTranscript(
         if (data && typeof data === "object" && "kind" in data) {
           if (data.kind === "ready") {
             window.clearTimeout(timer);
-            timer = window.setTimeout(fail, 120_000);
+            // The single-threaded fallback can take longer than two minutes.
+            timer = window.setTimeout(fail, 360_000);
             return onReady();
           }
           if (data.kind === "result" && "text" in data && typeof data.text === "string" && data.text.trim()) {
@@ -38,7 +44,10 @@ export async function localTranscript(
         }
         fail();
       };
-      const mono = samples.slice();
+      // Keep the first syllable away from the edge of Whisper's analysis
+      // window. Add silence only, without trimming or changing any samples.
+      const mono = new Float32Array(samples.length + 2 * sampleRate);
+      mono.set(samples, sampleRate);
       worker.postMessage({ language, samples: mono }, [mono.buffer]);
     });
   } finally {

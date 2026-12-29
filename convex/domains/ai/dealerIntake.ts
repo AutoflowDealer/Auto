@@ -42,6 +42,42 @@ export function blocked(ar: boolean): Reply {
       : "I can help with AutoFlow operations available to you. Type “help” for examples.",
   };
 }
+// An amount-only note doesn't authorize a payment method, vehicle link or
+// pending expense. Quote the original words instead of interpreting an
+// uncertain number. These responses never create a confirmable proposal.
+function dictationFeedback(input: string, ar: boolean) {
+  if (/[\p{C}<>]/u.test(input)) return null;
+  const clean = words(input);
+  if (/^[سص]فق[ةه] جديد[ةه] لل(?:عميل|زبون) /u.test(clean) &&
+      /تمويل/u.test(clean) && /(?:دفعول|^سفق[ةه] )/u.test(clean)) {
+    return {
+      intent: "deal" as const,
+      text: ar
+        ? "هل تقصد فتح صفقة تمويل؟ راجع اسم العميل والسيارة ومبلغ الدفعة الأولى. اكتب «دفعة أولى» ثم المبلغ بالأرقام. لم تُفتح أي صفقة."
+        : "Did you mean a new financed deal? Check the customer and vehicle, then write “down payment” and the amount in digits. No deal opened.",
+    };
+  }
+  const expense = /(?:شاي|قهو[ةه]|تصليح|تصلح سيار|بنزين|تنظيف|\b(?:coffee|tea|repairs?|fuel|cleaning)\b)/u;
+  if (!expense.test(clean)) return null;
+  // A recognizer can miss the first currency altogether. A second explicit
+  // amount and two expense descriptions still warrant a correction prompt.
+  // Never infer digits or turn quoted text into an actionable list.
+  const lines = input.trim().replace(/\s+/gu, " ").split(/(?:[,،;؛] ?| )(?:and |و ?)?(?=[\p{L}\p{M}\p{N}]+ (?:دنانير|دينار|dinars?|jod) )/iu);
+  const hasAmount = /^[\p{L}\d]+ (?:دينار|دنانير|dinars?|jod)(?: |[,،])/u.test(clean);
+  const list = lines.length >= 2 && lines.length <= 10 && lines.every(line =>
+    line.length <= 140 && expense.test(words(line)));
+  if (!hasAmount && (!list || assistantIntent(input) ||
+      /^(?:paid|spent|receipt|received|collect|دفعت|صرفت|قبض|استلمت|سجل|اضف) /u.test(clean))) return null;
+  const details = list ? lines.map((line, i) => (i + 1) + ". «" + line.trim() + "»").join("\n") + "\n" : "";
+  const uncertain = hasAmount ? "" : (ar ? "المبلغ الأول غير واضح. اكتبه بالأرقام. " : "The first amount is unclear. Enter it in digits. ");
+  return {
+    intent: "expense" as const,
+    text: details + uncertain + (ar
+      ? "راجع المبلغ لكل بند وحدّد طريقة الدفع أو اذكر أنه معلّق. لربط التصليح بسيارة محدّدة استخدم نموذج المصروف التفصيلي. لم يُحفظ أي بند."
+      : "Check each amount and mark each item as paid with a method or pending. Use the detailed expense form to link a repair to a vehicle. No items saved."),
+  };
+}
+
 export async function privateRow(ctx: MutationCtx, row: Doc<"aiAssistantProposals">) {
   const orgId = row.orgId;
   const { user, membership, role } = await requireTenantAuth(ctx, orgId);
@@ -177,6 +213,12 @@ export async function beginReview(ctx: MutationCtx, args: {
     });
     await ctx.scheduler.runAt(original.requestedAt + reviewWindow, internal.dealerAssistant.clearReview, {proposalId});
   };
+  const feedback = dictationFeedback(message, ar);
+  if (feedback) {
+    const { membership, role, user } = await requireTenantAuth(ctx, orgId, capabilities[feedback.intent].permissions);
+    if (!activeEmployee(membership, role, user) || !(await isAiDraftEnabledForOrg(ctx, orgId))) return blocked(ar);
+    return { kind:"blocked", text:feedback.text };
+  }
   const question = eligible(message).length > 0;
   const batch = question ? null : await batchPlan(ctx, orgId, message, ar, undefined, undefined, remember);
   if (batch) {

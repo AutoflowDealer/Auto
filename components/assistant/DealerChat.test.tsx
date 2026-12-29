@@ -183,6 +183,21 @@ test.each(["مرحبا", "Hello!"])("a greeting %s offers relevant local help wi
   expect(api.confirm).not.toHaveBeenCalled();
 });
 
+test("a list of uncertain amounts only offers to edit the original note", async () => {
+  const response = "1. «Ten dinars for coffee»\n2. «Twenty dinars for repairs»\nCheck the amounts. No items saved.";
+  api.send.mockResolvedValueOnce({ kind: "blocked", text: response });
+  const request = "Ten dinars for coffee and twenty dinars for repairs";
+  type(request);
+  const edit = await screen.findByRole("button", { name: "Edit message" });
+  const log = screen.getByRole("log");
+  expect(log.textContent).toContain("Check the amounts");
+  expect(log.textContent).not.toContain("Want to rephrase");
+  fireEvent.click(edit);
+  expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(request);
+  expect(api.send).toHaveBeenCalledOnce();
+  expect(api.confirm).not.toHaveBeenCalled();
+});
+
 test("unrelated messages get visible guidance without financial examples", async () => {
   api.send.mockResolvedValueOnce({ kind: "blocked", text: "Only AutoFlow requests." });
   type("Tell me a joke");
@@ -473,6 +488,50 @@ test("a recorded Arabic command on an English screen stays editable until Send",
   type("my tasks");
   await waitFor(() => expect(api.send).toHaveBeenCalledOnce());
   expect(api.send.mock.calls[0][0].message).toBe("my tasks");
+});
+
+test("a saved voice note uses the selected local language without a microphone or an upload", async () => {
+  const mic = vi.fn();
+  const heard = vi.fn();
+  vi.stubGlobal("navigator", { ...navigator, mediaDevices: { getUserMedia: mic } });
+  vi.stubGlobal("MediaRecorder", class {});
+  vi.stubGlobal("OfflineAudioContext", class {
+    async decodeAudioData() {
+      return { duration: 2, getChannelData: () => new Float32Array(32000).fill(0.1) };
+    }
+  });
+  vi.stubGlobal("Worker", class {
+    onmessage?: (message: { data: unknown }) => void;
+    postMessage({ language, samples }: { language: string; samples: Float32Array }) {
+      heard(language, samples);
+      this.onmessage?.({ data: { kind: "result", text: "مهامي" } });
+    }
+    terminate() {}
+  });
+  mounted.rerender(chatFor(grants, true));
+  const language = screen.getByRole("combobox");
+  fireEvent.change(language, { target: { value: "ar" } });
+  const picker = document.querySelector<HTMLInputElement>('#assistant-audio-file');
+  if (!picker) throw new Error("Missing voice note picker");
+  const open = vi.spyOn(picker, "click");
+  fireEvent.click(screen.getByRole("button", { name: "Use saved recording on this device" }));
+  expect(open).toHaveBeenCalledOnce();
+  fireEvent.change(picker, { target: { files: [new File(["test"], "note.m4a", { type: "audio/mp4" })] } });
+  await screen.findByDisplayValue("مهامي");
+  expect(heard).toHaveBeenCalledExactlyOnceWith("ar", expect.any(Float32Array));
+  const samples: Float32Array = heard.mock.calls[0][1];
+  expect(samples).toHaveLength(64000);
+  expect(samples.slice(0, 16000).every(value => value === 0)).toBe(true);
+  expect(samples.slice(16000, 48000).every(value => value === Math.fround(0.1))).toBe(true);
+  expect(samples.slice(48000).every(value => value === 0)).toBe(true);
+  fireEvent.change(picker, { target: { files: [new File(["text"], "memo.txt", { type: "text/plain" })] } });
+  await screen.findByText(/Choose an audio recording/);
+  expect(screen.getByDisplayValue("مهامي")).toBeTruthy();
+  fireEvent.change(language, { target: { value: "service" } });
+  expect(document.querySelector("#assistant-audio-file")).toBeNull();
+  expect(mic).not.toHaveBeenCalled();
+  expect(api.send).not.toHaveBeenCalled();
+  expect(api.confirm).not.toHaveBeenCalled();
 });
 
 test("microphone denial leaves the draft intact and offers a retry", async () => {

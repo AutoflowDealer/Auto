@@ -3,9 +3,10 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { useDealerChat } from "./useDealerChat";
 import { appendDictation } from "./deviceSpeech";
-import { useVoiceNoteRecorder, type RecordedVoiceNote } from "./useVoiceNoteRecorder";
+import { useVoiceNoteRecorder } from "./useVoiceNoteRecorder";
 import { browserCanRecordVoice, MAX_VOICE_NOTE_BYTES } from "./voiceNote";
 import { localTranscript } from "./localVoice";
+import { canRecordLocally } from "./speechPreparation";
 
 function subscribeLanguage(onChange: () => void) {
   window.addEventListener("languagechange", onChange);
@@ -47,7 +48,7 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
     };
   }, []);
 
-  async function receive({ blob }: RecordedVoiceNote) {
+  async function receive(blob: Blob, language: "ar" | "en") {
     if (!alive.current) return;
     setTranscribing(true);
     try {
@@ -56,8 +57,8 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
       if (!alive.current) return;
       const controller = new AbortController();
       decoding.current = controller;
-      setNote(l("Preparing on-device speech… First use downloads about 274 MB.", "جارٍ تجهيز التعرّف على الصوت على جهازك… أول استخدام يحمّل حوالي ٢٧٤ ميغابايت."));
-      const transcript = await localTranscript(audio, captureLanguage, controller.signal, () => {
+      setNote(l("Preparing on-device speech…", "جارٍ تجهيز التعرّف على الصوت على جهازك…"));
+      const transcript = await localTranscript(audio, language, controller.signal, () => {
         if (alive.current) setNote(l("Transcribing on this device…", "جارٍ تحويل الصوت إلى نص على جهازك…"));
       });
       if (!alive.current) return;
@@ -72,20 +73,32 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
     }
   }
   const recorder = useVoiceNoteRecorder({
-    onRecorded: (note) => void receive(note),
+    onRecorded: ({ blob }) => void receive(blob, captureLanguage),
     onError: (kind) => {
       if (kind === "blocked") setNote(l("Allow microphone access in site settings and try again.", "اسمح للميكروفون من إعدادات الموقع وحاول مرة ثانية."));
       else if (kind === "no_microphone") setNote(l("Connect a microphone and try again.", "وصّل ميكروفون وحاول مرة ثانية."));
       else setNote(l("Recording is unavailable in this browser.", "التسجيل غير متاح في هذا المتصفح."));
     },
   });
-  const canCapture = browserCanRecordVoice() && typeof OfflineAudioContext === "function" && typeof Worker === "function";
+  const canCapture = canRecordLocally();
   const capturing = transcribing || recorder.state !== "idle";
   const locked = chat.locked || capturing;
   // A preference change only applies to the next clip. Native-only fallback
   // uses the language pack already checked by useDealerChat.
   const speechLanguage = capturing ? captureLanguage
     : chosen ?? (canCapture || !chat.engine ? preferred ?? uiLanguage : uiLanguage);
+  // File selection is local only. Never pass a file to the service recorder,
+  // even when server transcription is available to this employee.
+  function readRecording(file: File) {
+    if (locked || !canCapture || speechLanguage === "service") return;
+    const audio = file.type ? file.type.startsWith("audio/") : /\.(?:m4a|mp3|ogg|wav|webm)$/iu.test(file.name);
+    if (!audio || !file.size || file.size > MAX_VOICE_NOTE_BYTES) {
+      setNote(l("Choose an audio recording up to 1 MB and one minute.", "اختر تسجيلًا صوتيًا حتى ميغابايت واحد ودقيقة واحدة."));
+      return;
+    }
+    setCaptureLanguage(speechLanguage);
+    void receive(file, speechLanguage);
+  }
   function record() {
     if (recorder.state === "recording") return recorder.stop();
     if (chat.recording) return chat.record();
@@ -114,6 +127,7 @@ export function useDealerVoice(chat: ReturnType<typeof useDealerChat>, voice: bo
   }
   return {
     movePanel,
+    readRecording,
     recorder: recorder.state === "idle" ? chat.recorder : recorder,
     recording: chat.recording || recorder.state === "recording",
     note: note || chat.note,

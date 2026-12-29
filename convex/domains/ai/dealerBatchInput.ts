@@ -3,7 +3,7 @@ import { parseMajorToMinor } from "../../../lib/financeFeeTemplateForm";
 import { parseDealNumberQuery } from "../../utils/dealNumberFormat";
 import { supportedCurrencyScale } from "../../utils/money";
 import { calendarDayNumber } from "./expenseProposal";
-import { words } from "./assistantScope";
+import { assistantIntent, words } from "./assistantScope";
 
 // Each synonym group represents one bill description. Keep water and
 // electricity distinct even though both are utilities.
@@ -132,20 +132,59 @@ function quantityFailure(parts: readonly string[], ar: boolean) {
   return null;
 }
 
+// Commas in one dictated deal can separate fields. Only consume a complete
+// known sequence. A second instruction must still reach whole-list checks.
+function isFinancingNarrative(input: string): boolean {
+  if (assistantIntent(input) !== "deal") return false;
+  const fields = words(input).replace(/[.]$/u, "").split(/[،,]/u).map(value => value.trim());
+  if (fields.length !== 4) return false;
+  const [customer, company, deposit, car] = fields;
+  if (/(?:^| )و?(?:مصروف|قبض|تحصيل|صرف|دفعت|سجل|اضف|افتح|اعمل|انشئ|ثم|paid|spent|receipt|receive|collect|add|create|open|then|and)(?: |$)/u.test(words(input))) return false;
+  return /^صفق[ةه] جديد[ةه] لل(?:عميل|زبون) (?:اسمه )?\p{L}+(?: \p{L}+){1,4}$/u.test(customer) &&
+    /^(?:الصفق[ةه] )?(?:على |مع )?شرك[ةه] \p{L}+(?: \p{L}+){0,4} لل?تمويل$/u.test(company) &&
+    /^و?دفع[ةه] (?:اولى |ل)(?:الفين|\d{1,9}) دينار$/u.test(deposit) &&
+    /^(?:السيار[ةه]|المركب[ةه]) [\p{L}\d-]+(?: [\p{L}\d-]+){0,5}$/u.test(car);
+}
+
+// A shared "pending" heading is safe only when the stated count matches
+// every item, each with its own dinar amount and known description. Expand
+// into ordinary clauses so replay, currency, permissions and writes stay shared.
+function countedExpenses(clean: string): string[] | null {
+  const header = /^(?:(?:i['’]d like to |i want to |please )?(?:record |add |log )?(\S+) pending expenses|(?:بدي |اريد )?(?:اسجل |سجل |اضف )?(مصروفين معلقين|(\S+) مصاريف معلق[ةه]))(?= |[:,،;؛]|$)/u.exec(clean);
+  if (!header) return null;
+  const count = header[1] ?? header[3];
+  const expected = count === undefined ? 2
+    : spokenAmounts.get(count) ?? beforePluralDinars.get(count) ?? (/^(?:[2-9]|10)$/u.test(count) ? Number(count) : 0);
+  if (!Number.isInteger(expected) || expected < 2 || expected > 10) return [];
+  const body = clean.slice(header[0].length).trim().replace(/^[:,،;؛] ?/u, "");
+  const entries = body.split(/(?:[,،;؛] ?(?:and |و ?)?| and | و ?)/u);
+  if (entries.length !== expected) return [];
+  const parts: string[] = [];
+  for (const entry of entries) {
+    const match = /^(\p{L}+|\d{1,9}(?:[.٫]\d{1,3})?) (dinars?|jod|دينار|دنانير) (?:for |على |عن )?(.+)$/u.exec(entry.trim());
+    if (!match || !descriptions.has(match[3])) return [];
+    const currency = match[2] === "دنانير" ? "دنانير" : "jod";
+    parts.push("pending expense " + match[1] + " " + currency + " " + match[3]);
+  }
+  return parts;
+}
+
 // Split only explicit separators and connectors followed by an operation.
 // A failure to parse even one clause rejects the whole request.
 export function clauses(input: string): string[] | null {
+  if (/[،,]/u.test(input) && isFinancingNarrative(input)) return null;
   const clean = words(input.replace(/\r?\n/gu, ";")).replace(/[.。]$/u, "");
   // words() collapses every run of whitespace to one space.
-  const parts = clean.split(/(?:[;؛،]|,(?= )| then | ثم | (?:and |و ?)(?=(?:\d|قبض|استلم|صرف|دفعت|مصروف|معلومات|حالة |سجل |paid |spent |pending |unpaid |expense |receive|collect|deal info|show deal)))(?: ?(?:and |و(?=قبض|صرف|مصروف|دفعت|\d)|ثم ))?/u);
+  const counted = countedExpenses(clean);
+  const parts = counted ?? clean.split(/(?:[;؛،]|,(?= )| then | ثم | (?:and |و ?)(?=(?:\d|قبض|استلم|صرف|دفعت|مصروف|معلومات|حالة |سجل |paid |spent |pending |unpaid |expense |receive|collect|deal info|show deal)))(?: ?(?:and |و(?=قبض|صرف|مصروف|دفعت|\d)|ثم ))?/u);
   if (parts.length === 1 && !info.test(clean) && !movement.test(clean) && !ambiguousQuantity(clean)) return null;
   const result = parts.map(s => s.trim().replace(/[.]$/u, ""));
   // Check original short forms before either caller compares canonical text.
   // A marked fraction (عُشْر) must never become an integer, even with دنانير.
   // [] rejects the entire list. null would fall through to single intents.
-  const marked = input.normalize("NFKC").split(/\s+/u).some(token =>
-    /[\u064b-\u065f]/u.test(token) && beforePluralDinars.has(words(token)));
-  if (marked && result.some(part => spokenExpense(part) !== part)) return [];
+  const marked = input.normalize("NFKC").split(/[\s:،,;؛]+/u).some(token =>
+    /[\u064b-\u065f]/u.test(token) && beforePluralDinars.has(words(token).replace(/^و/u, "")));
+  if (marked && (counted || result.some(part => spokenExpense(part) !== part))) return [];
   return result;
 }
 

@@ -6,7 +6,7 @@ import { useDealerVoice } from "./useDealerVoice";
 import { ChatLayer } from "./ChatLayer";
 import { ChatSuggestions } from "./ChatSuggestions";
 
-import { ArrowUp, Mic, Square, Sparkles } from "lucide-react";
+import { ArrowUp, Mic, Paperclip, Square, Sparkles } from "lucide-react";
 import type { Id } from "@/convex/_generated/dataModel";
 
 import { DialogTitle, DialogDescription } from "@/components/ui/dialog";
@@ -43,7 +43,9 @@ function ReplyText({ text }: Readonly<{ text: string }>) {
 function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readonly<Props>) {
   const chat = useDealerChat({ orgId, permissions, owner, voice, onExpenseForm });
   const { ar, t, returnFocusTo, text, setText, entries, pending, cancelOnly, screen, review, layer, above, surface, closePanel, busy, current, box, l, allowed, examples, listening } = chat;
-  const { note, recorder, canCapture, transcribing, speechLanguage, setSpeechLanguage, allowService, recording, locked, record, submit, movePanel } = useDealerVoice(chat, voice);
+  const { note, recorder, canCapture, transcribing, speechLanguage, setSpeechLanguage, allowService, recording, locked, record, readRecording, submit, movePanel } = useDealerVoice(chat, voice);
+  const audioFile = useRef<HTMLInputElement>(null);
+  const fileLabel = l("Use saved recording on this device", "استخدام تسجيل محفوظ على هذا الجهاز");
   const recordLabel = recording ? l("Stop", "إيقاف") : l("Record", "سجّل");
   const accept = pending?.batch ? l("Confirm all", "اعتمد الكل") : l("Confirm", "اعتمد");
   const cancel = l("Cancel", "إلغاء");
@@ -105,7 +107,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
               {l("Use digits for each amount. Say what each expense was for and how you paid, or mark it as pending.",
                 "اكتب المبالغ بالأرقام. لكل مصروف، احكي على شو صرفت وكيف دفعت، أو حدّد إنه معلّق.")}
             </p>
-          ) : (
+          ) : !entry.text.includes("\n") && (
             <p className="text-sm text-muted-foreground">
               {l("Want to rephrase that? You can also try", "بدّك تصيغها بطريقة ثانية؟ ممكن كمان تجرّب")} «{suggested[0]}»
             </p>
@@ -123,7 +125,7 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
       return l("Recordings go to your configured transcription server.", "التسجيلات تُرسل لخادم تحويل الصوت المخصّص للمعرض.");
     }
     if (canCapture && !entries.length) {
-      return l("On-device speech · About 274 MB on first use", "التعرّف على جهازك · حوالي ٢٧٤ ميغابايت عند أول استخدام");
+      return l("On-device speech · About 784 MB after sign-in", "الإملاء على جهازك · حوالي ٧٨٤ ميغابايت بعد تسجيل الدخول");
     }
     return null;
   }
@@ -213,6 +215,34 @@ function ChatSession({ orgId, permissions, owner, voice, onExpenseForm }: Readon
               }
             }}
           />
+          {canCapture && speechLanguage !== "service" && (
+            <>
+              <input
+                hidden
+                type="file"
+                id="assistant-audio-file"
+                ref={audioFile}
+                accept="audio/*,.m4a"
+                disabled={locked}
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file) readRecording(file);
+                }}
+              />
+              <button
+                type="button"
+                className="grid size-11 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-(--show-pill)"
+                title={fileLabel}
+                aria-label={fileLabel}
+                aria-controls="assistant-audio-file"
+                disabled={locked}
+                onClick={() => audioFile.current?.click()}
+              >
+                <Paperclip aria-hidden className="size-5" />
+              </button>
+            </>
+          )}
           <button
             type="button"
             title={recordLabel}

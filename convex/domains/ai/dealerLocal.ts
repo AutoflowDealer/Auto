@@ -65,7 +65,14 @@ async function task(ctx: MutationCtx, orgId: Id<"organizations">, input: string)
   return { title, date, employee: assignment?.[1] };
 }
 function normalizedNumbers(message: string) {
-  return words(message)
+  const input = words(message);
+  // Dictation can join the preposition to the amount. Only remove it inside
+  // a new deal's financing → payment in dinars → vehicle sequence. Keep the
+  // ordinary amount, ambiguity and review checks for the resulting field.
+  const fields = /^صفق[ةه] جديد[ةه] لل(?:عميل|زبون) /u.test(input)
+    ? input.replace(/(تمويل[,،]? و?دفع[ةه] )ل(?=(?:الفين|\d{1,9}) دينار[,،]? (?:السيار[ةه]|المركب[ةه]) )/gu, "$1")
+    : input;
+  return fields
     .replace(/(?<![\d,٬])\d{1,3}(?:[,٬]\d{3})+(?![\d,٬])/gu, (v) => v.replace(/[,٬]/gu, ""))
     .replace(/(?<=\d)[,٬،](?=\d)/gu, "~")
     .replace(/٫/gu, ".")

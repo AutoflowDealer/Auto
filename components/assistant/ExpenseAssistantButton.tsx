@@ -1,6 +1,7 @@
 "use client";
 
 import { MessageCircleMore, Sparkles, X } from "lucide-react";
+import { useEffect } from "react";
 import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useOrg } from "@/components/providers/OrgProvider";
 import { pageColours, mainButton } from "@/components/page-kit/styles";
@@ -8,6 +9,7 @@ import { drawerRow } from "@/components/layout/shellStyles";
 import { cn } from "@/lib/utils";
 import { closeExpenseAssistant, openExpenseAssistant, useExpenseAssistantState } from "./expenseAssistantStore";
 import { useExpenseAssistantAvailable } from "./useExpenseAssistantAvailable";
+import { prepareSpeech } from "./speechPreparation";
 
 interface ExpenseAssistantButtonProps {
   /** "bar": floating launcher owned by the desktop top bar. "drawer": text row in the phone menu drawer. */
@@ -26,6 +28,9 @@ export function ExpenseAssistantButton({ variant, onOpen, returnFocusTo }: Expen
   const { activeOrgId } = useOrg();
   const available = useExpenseAssistantAvailable(activeOrgId);
   const { open: expanded } = useExpenseAssistantState();
+  useEffect(() => {
+    if (variant === "bar" && activeOrgId && available) return prepareSpeech();
+  }, [activeOrgId, available, variant]);
   if (!available) return null;
 
   const label = t("ExpenseAssistantOpen");

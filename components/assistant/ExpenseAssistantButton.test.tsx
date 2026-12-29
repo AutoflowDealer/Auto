@@ -3,9 +3,11 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 
 const stubs = vi.hoisted(() => ({
+  prepare: vi.fn(),
   availability: undefined as { enabled: boolean } | undefined,
   queryCalls: [] as Array<{ name: string; args: unknown }>,
 }));
+vi.mock("./speechPreparation", () => ({ prepareSpeech: stubs.prepare }));
 
 vi.mock("@/components/providers/OrgProvider", () => ({ useOrg: () => ({ activeOrgId: "org_b1039" }) }));
 vi.mock("convex/react", async () => {
@@ -52,6 +54,7 @@ beforeEach(() => {
     setItem: (key: string, value: string) => storage.set(key, value),
   });
   stubs.availability = { enabled: true };
+  stubs.prepare.mockReset();
   stubs.queryCalls = [];
 });
 
@@ -80,6 +83,19 @@ describe("ExpenseAssistantButton visibility", () => {
     renderButton("en", ["create:expenses"]);
     await act(async () => {});
     expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(stubs.prepare).not.toHaveBeenCalled();
+  });
+
+  test("starts preparing speech before opening chat, with one owner and cleanup on exit", async () => {
+    const stop = vi.fn();
+    stubs.prepare.mockReturnValue(stop);
+    const bar = renderButton("en", []);
+    renderButton("en", [], "drawer");
+    await act(async () => {});
+    expect(stubs.prepare).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByTestId("assistant-open").every(node => node.textContent === "closed")).toBe(true);
+    bar.unmount();
+    expect(stop).toHaveBeenCalledOnce();
   });
 
   test("a confirmed active member with an empty custom role can use personal commands", async () => {
