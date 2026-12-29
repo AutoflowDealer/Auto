@@ -7,7 +7,7 @@ import { requireOwnedRow, requireTenantAuth } from "../../utils/tenancy";
 import { ANTHROPIC_DRAFT_MODEL } from "./anthropicAdapter";
 import { hasPaymentInstruction, inspectBatch } from "./dealerBatchInput";
 import { batchPlan, BATCH_MODEL, presentBatch } from "./dealerBatch";
-import { localFields } from "./dealerLocal";
+import { localFields, saleHelp } from "./dealerLocal";
 import { authorizeQuestion, eligible, periodFollowUp, QUESTION_MODEL, questionCommand } from "./dealerLanguage";
 import { readSealedProviderKey } from "./keyStore";
 import { readRecords } from "./dealerReads";
@@ -312,7 +312,7 @@ export async function beginReview(ctx: MutationCtx, args: {
         model: "local",
         completedAt: Date.now(),
       });
-      return blocked(ar);
+      return intent === "quote" || intent === "deal" ? saleHelp(ar) : blocked(ar);
     }
     await ctx.db.patch(proposalId, {
       model: "local",

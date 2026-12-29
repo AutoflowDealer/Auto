@@ -1,7 +1,7 @@
 import type { MutationCtx } from "../../_generated/server";
-import type { Id } from "../../_generated/dataModel";
+import type { Doc, Id } from "../../_generated/dataModel";
 import type { Fields } from "./dealerFields";
-import { words, type AssistantIntent } from "./assistantScope";
+import { permitsPaidExtraction, salesInstruction, words, type AssistantIntent } from "./assistantScope";
 import { financingNarrative } from "./dealerBatchInput";
 import { dealershipToday } from "./expenseProposalRequest";
 
@@ -70,25 +70,75 @@ function normalizedNumbers(message: string) {
     .replace(/(?<![\d,٬])\d{1,3}(?:[,٬]\d{3})+(?![\d,٬])/gu, (v) => v.replace(/[,٬]/gu, ""))
     .replace(/(?<=\d)[,٬،](?=\d)/gu, "~")
     .replace(/٫/gu, ".")
-    .replace(/الفين/gu, "2000")
+    .replace(/(?<!\S)الفين(?= |$)/gu, "2000")
     .replace(/(?<![\d.~])(\d+)\s*(?:الف|thousand)(?=\s|$)/gu, (_, n: string) => String(Number(n) * 1000));
 }
-function amount(text: string, pattern: RegExp) {
-  const matches = Array.from(text.matchAll(pattern));
-  if (matches.length !== 1) return;
-  const match = matches[0];
-  const suffix = text.slice(match.index + match[0].length);
-  const before = text.slice(0, match.index);
-  if (
-    /[\d.~]$/u.test(before) ||
-    !/^\s/u.test(suffix) ||
-    /^\s+(?!\d+(?:\.\d+)?\s*(?:%|٪|months?|شهر|اشهر))(?:\d|ونص|وربع|نصف|الف|thousand|million|مليون|and a half)/u.test(
-      suffix,
-    )
-  )
-    return;
-  const n = Number(match[1]);
-  return Number.isSafeInteger(Math.round(n * 1000)) && /^\d+(?:\.\d{1,3})?$/.test(match[1]) ? n : undefined;
+// Each match starts exactly where the last field ended. In particular the
+// "سعر" in the command "عرض سعر" is never in the field stream. A model year,
+// phone, next vehicle or unmatched suffix cannot supply money to this sale.
+const financialFields = [
+  ["price", /^(?:price|السعر|ب?سعر(?: البيع)?)(?: is| هو)?(?: | ?[:=] ?)(\d+(?:\.\d{1,3})?)(?: (?:jod|dinars?|دينار|دنانير))?(?= |$)/u],
+  ["approval", /^(?:approval|approved|(?:ال)?موافق[ةه])(?: is| على| بقيم[ةه])?(?: | ?[:=] ?)(\d+(?:\.\d{1,3})?)(?: (?:jod|dinars?|دينار|دنانير))?(?= |$)/u],
+  ["deposit", /^(?:down payment|deposit|دفع[ةه](?: اولى)?)(?: | ?[:=] ?)(\d+(?:\.\d{1,3})?)(?: (?:jod|dinars?|دينار|دنانير))?(?= |$)/u],
+  ["months", /^(\d+) ?(?:months?|شهر|اشهر)(?= |$)/u],
+  ["rate", /^(\d+(?:\.\d{1,3})?) ?(?:%|٪|percent|بالمية)(?= |$)/u],
+] as const;
+const identityFields = [
+  ["customer", /^(?:for |customer |للعميل |للزبون |ل|ال)/u],
+  ["vehicle", /^(?:on |car |vehicle |السيار[ةه] |سيار[ةه] |ال)/u],
+  ["company", /^(?:with |شرك[ةه] |ال)/u],
+  ["eligibility", /^ال/u],
+] as const;
+
+function consumeField(rest: string, labels: Fields, fields: Fields) {
+  for (const [key, pattern] of financialFields) {
+    const match = pattern.exec(rest);
+    if (!match) continue;
+    const value = Number(match[1]);
+    if (fields[key] != null || !Number.isSafeInteger(Math.round(value * 1000))) return 0;
+    fields[key] = value;
+    return match[0].length;
+  }
+  const mode = /^(cash|كاش|نقدي|نقدا|finance|financed|تمويل|تقسيط|اقساط)(?= |$)/u.exec(rest);
+  if (mode) {
+    if (fields.mode) return 0;
+    fields.mode = /^(cash|كاش|نقدي|نقدا)$/u.test(mode[1]) ? "CASH" : "FINANCED";
+    return mode[0].length;
+  }
+  // An explicit assignee ("الموظف خالد") takes precedence over a
+  // standalone customer eligibility label such as "موظف".
+  const employee = /^(?:salesperson|employee|through|الموظف|عن طريق|بواسطة|البائع) ([\p{L}'-]+)(?= |$)/u.exec(rest);
+  if (employee) {
+    if (fields.employee) return 0;
+    fields.employee = employee[1];
+    return employee[0].length;
+  }
+  for (const [key, prefix] of identityFields) {
+    const label = labels[key];
+    if (!label) continue;
+    const before = prefix.exec(rest)?.[0] ?? "";
+    for (const phrase of [label, before + label]) {
+      if (rest !== phrase && !rest.startsWith(phrase + " ")) continue;
+      if (fields[key]) return 0;
+      fields[key] = label;
+      return phrase.length;
+    }
+  }
+  return 0;
+}
+
+function saleFields(body: string, labels: Fields): Fields | null {
+  const fields: Fields = {};
+  let rest = body.trim();
+  // At most one occurrence of each of the eleven supported fields.
+  for (let i = 0; rest && i < 11; i++) {
+    const length = consumeField(rest, labels, fields);
+    if (!length) return null;
+    rest = rest.slice(length).trimStart();
+  }
+  if (rest) return null;
+  if (!fields.mode && (fields.approval != null || fields.rate != null || fields.company)) fields.mode = "FINANCED";
+  return fields;
 }
 // Select only a unique phrase actually spoken. The review layer subsequently
 // checks the matching row, scope and availability again on every revision.
@@ -113,22 +163,11 @@ function mention(sentence: string, labels: string[]): string | undefined {
 async function deal(ctx: MutationCtx, orgId: Id<"organizations">, input: string): Promise<Fields | null> {
   const narrative = financingNarrative(input);
   if (narrative !== null) return narrative || null;
-  const phrase =
-    " " +
-    normalizedNumbers(input)
-      .replace(/[،,;؛!?؟]/gu, " ")
-      .replace(/\s+/gu, " ") +
-    " ";
-  const price = amount(phrase, /(?:سعر(?: البيع)?|السعر|price)(?: is| هو)? ?(?:[:=] ?)?(\d+(?:\.\d+)?)/gu);
-  const approval = amount(phrase, /(?:approval|approved|موافق[ةه])(?: is| على| بقيم[ةه])? ?(?:[:=] ?)?(\d+(?:\.\d+)?)/gu);
-  const deposit = amount(phrase, /(?:down payment|deposit|دفع[ةه](?: اولى)?) ?(?:[:=] ?)?(\d+(?:\.\d+)?)/gu);
-  const months = amount(phrase, /(?<!\d)(\d+) ?(?:months?|شهر|اشهر)/gu);
-  const rate = amount(phrase, /(?<!\d)(\d+(?:\.\d+)?) ?(?:%|٪|percent|بالمية)/gu);
-  const financed = /(?:finance|approved|approval|تمويل|موافق[ةه]|تقسيط|اقساط|%|٪)/u.test(phrase);
-  const cash = /(?: cash | كاش | نقدي | نقدا )/u.test(phrase);
-  const employee = /(?: salesperson | employee | through | الموظف | عن طريق | بواسطة | البائع )([\p{L}'-]+)/u.exec(
-    phrase,
-  )?.[1];
+  const instruction = salesInstruction(input);
+  if (!instruction || (instruction.intent === "quote" && /^\d/u.test(instruction.body))) return null;
+  const body = normalizedNumbers(instruction.body).replace(/\.$/u, "");
+  const phrase = " " + (instruction.mode ? instruction.mode + " " : "") + body + " ";
+  const financed = /(?: (?:finance|financed|approved|approval|تمويل|(?:ال)?موافق[ةه]|تقسيط|اقساط) |%|٪)/u.test(phrase);
   const phone = / (\+?\d{9,14}) /u.exec(phrase)?.[1];
   const people = phone
     ? []
@@ -155,7 +194,6 @@ async function deal(ctx: MutationCtx, orgId: Id<"organizations">, input: string)
           cars.filter((c) => !c.isDeleted).flatMap((c) => [c.make + " " + c.model, c.model, c.vin?.slice(-6) ?? ""]),
         )
       : undefined;
-  if (!customer && !vehicle && !financed && !cash) return null;
   let company: string | undefined, eligibility: string | undefined;
   if (financed) {
     const lenders = await ctx.db
@@ -177,19 +215,28 @@ async function deal(ctx: MutationCtx, orgId: Id<"organizations">, input: string)
         statuses.filter((s) => s.isActive).map((s) => s.label),
       );
   }
-  return {
-    mode: financed === cash ? undefined : financed ? "FINANCED" : "CASH",
-    customer,
-    vehicle,
-    company,
-    employee,
-    eligibility,
-    price,
-    approval,
-    deposit,
-    months,
-    rate,
-  };
+  return saleFields(phrase, { customer, vehicle, company, eligibility });
+}
+
+export function saleHelp(ar: boolean) {
+  return { kind:"blocked" as const, text: ar
+    ? "أرسل صفقة واحدة مع اسم العميل والسيارة، واكتب «السعر» قبل مبلغ البيع. لم يتم الحفظ."
+    : "Send one sale with the customer and vehicle. Label the sale amount “price”. Nothing saved." };
+}
+
+// Revalidate the original wording of unfinished reviews, including edits.
+// Never replace a later correction with a newly extracted value. Initial
+// local fields already passed deal() in this same mutation.
+export async function singleReviewProblem(ctx: MutationCtx, row: Doc<"aiAssistantProposals">, intent: AssistantIntent) {
+  const { orgId, message, conversation } = row;
+  if (!conversation) throw Error("Missing review");
+  const { ar, state } = conversation;
+  if (intent === "expense" && !permitsPaidExtraction(message))
+    return { kind:"blocked" as const, text:ar ? "اكتب المبلغ مع العملة وحاول مرة ثانية."
+      : "Include the currency with the amount and try again." };
+  if ((intent === "deal" || intent === "quote") && state !== "reading" && !await deal(ctx, orgId, message))
+    return saleHelp(ar);
+  return null;
 }
 export async function localFields(
   ctx: MutationCtx,
@@ -207,7 +254,7 @@ export async function localFields(
       return lead(input);
     case "quote":
     case "deal":
-      return await deal(ctx, orgId, input);
+      return await deal(ctx, orgId, message);
     case "manageTask":
     case "manageNotification":
       return {};

@@ -3,7 +3,7 @@ import { parseMajorToMinor } from "../../../lib/financeFeeTemplateForm";
 import { parseDealNumberQuery } from "../../utils/dealNumberFormat";
 import { supportedCurrencyScale } from "../../utils/money";
 import { calendarDayNumber } from "./expenseProposal";
-import { type AssistantIntent, assistantIntent, permitsBareAmount, permitsPaidExtraction, salesInstruction, words } from "./assistantScope";
+import { assistantIntent, permitsBareAmount, salesInstruction, words } from "./assistantScope";
 
 // Each synonym group represents one bill description. Keep water and
 // electricity distinct even though both are utilities.
@@ -87,13 +87,21 @@ export function spokenExpense(part: string): string {
 const dayPattern = /(?:^| )(today|yesterday|اليوم|امس|مبارح|\d{4}-\d\d-\d\d)(?= |$)/u;
 const paymentPattern = / (cash|نقدا|نقدي|كاش|bank transfer|card|حوالة|حواله|بطاقة|بطاقه)(?: ([\p{L}\d .-]{1,64}))?$/u;
 
+// A bank or a receivable may itself be called "From Home". Check the
+// expense clause before identity lookup, without consuming those names.
+function unclearDirection(part: string) {
+  if (movement.exec(part)?.[2]) return false;
+  const expense = part.replace(dayPattern, "").trim().replace(paymentPattern, "");
+  return /(?:^| )(?:from|من)(?= |$)/u.test(expense);
+}
+
 function ambiguousQuantity(part: string): boolean {
   if (movement.exec(part)?.[2]) return false;
   const line = part.replace(dayPattern, "").replace(paymentPattern, "").trim();
   const prefix = explicitExpensePrefix(line) ?? /^(?:سجل |اضف )?(?:expense|مصروف) /u.exec(line)?.[0] ?? "";
   const [number, ...rest] = line.slice(prefix.length).split(" ");
   if (!spokenAmounts.has(number) && !beforePluralDinars.has(number) && !/^\d+(?:[.٫]\d+)?$/u.test(number)) return false;
-  const title = rest.join(" ").replace(/^(?:from|من) /u, "");
+  const title = rest.join(" ");
   // The uncountable “parking” and the countable “مواقف” share a category.
   // Keep the spoken title until after this check.
   return descriptions.has(title) && !permitsBareAmount(title);
@@ -115,6 +123,13 @@ export function inspectBatch(message: string, ar: boolean) {
   if (!parts) return null;
   if (!parts.length || parts.length > 10 || /[\u202a-\u202e\u2066-\u2069]/u.test(message)) {
     return { parts: [], problem: failed(ar, parts.length) };
+  }
+  const index = parts.findIndex(unclearDirection);
+  if (index !== -1) {
+    const reply = failed(ar, parts.length, index + 1);
+    const prompt = ar ? "هل تقصد قبضًا أم صرفًا؟ حدّد الذمة للقبض أو اكتب «دفعت» للمصروف."
+      : "Receipt or expense? Name the receivable for a receipt or use “paid” for an expense.";
+    return { parts, problem: { ...reply, text: prompt + "\n" + reply.text } };
   }
   return { parts, problem: quantityFailure(parts, ar) ?? missingPayment(parts, ar) };
 }
@@ -182,18 +197,6 @@ export function financingNarrative(input: string) {
     deposit: amount === "الفين" ? 2000 : Number(amount) };
 }
 
-// Recheck the source of an uncompleted single review, including edits.
-// Completed receipts return before this point and never execute again.
-export function singleReviewProblem(intent: AssistantIntent, message: string, ar: boolean) {
-  if (intent === "expense" && !permitsPaidExtraction(message))
-    return { kind:"blocked" as const, text:ar ? "اكتب المبلغ مع العملة وحاول مرة ثانية."
-      : "Include the currency with the amount and try again." };
-  if ((intent === "deal" || intent === "quote") && financingNarrative(message) === false)
-    return { kind:"blocked" as const, text:ar ? "أرسل الصفقة بشكل منفصل عن باقي العمليات."
-      : "Send the deal separately from other operations." };
-  return null;
-}
-
 // Give the canonical parser and receipt lookup priority over amount-only
 // dictation help whenever an item actually names a method or payment state.
 export function hasPaymentInstruction(message: string): boolean {
@@ -249,6 +252,7 @@ export function clauses(input: string): string[] | null {
 }
 
 export function parseItem(raw: string, currency: string, today: string): Item | null {
+  if (unclearDirection(raw)) return null;
   const match = info.exec(raw);
   if (match) {
     const number = parseDealNumberQuery(match[1]);
@@ -282,7 +286,7 @@ export function parseItem(raw: string, currency: string, today: string): Item | 
   if (action && !method) return null;
   if (!method && !unpaid.test(raw)) return null;
   if (method && /pending|unpaid|معلق|غير مدفوع/u.test(prefix?.[0] ?? "")) return null;
-  const values = /^(\d{1,9}(?:[.٫]\d{1,3})?) (?:((?!for )[a-z]{3}|دينار|دنانير) )?(?:(for|from|على|عن|من) )?(.+)$/u.exec(line);
+  const values = /^(\d{1,9}(?:[.٫]\d{1,3})?) (?:((?!for )[a-z]{3}|دينار|دنانير) )?(?:(for|على|عن) )?(.+)$/u.exec(line);
   // Currency is consumed only when explicitly supported. "for" is a preposition.
   if (!values) return null;
   const named = values[2];

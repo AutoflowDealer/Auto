@@ -26,14 +26,14 @@ export function listedAction(input: string) {
 // Admission and extraction must consume exactly the same leading verb.
 // Otherwise adding "open" can put a second deal's price back in scope.
 const salesOpeners = [
-  ["deal", /^(?:(?:(?:create|prepare|new|save|add|start|open) (?:a )?)?(?:(?:cash|financed) )?deal|sold|بيعنا|بعنا|(?:افتح |ابدأ |ابدا |جهز |اعمل |سجل |اضف |انشئ )?صفق[ةه])\s+(?=\S)/u],
-  ["quote", /^(?:(?:(?:create|prepare|new|save|add) (?:a )?)?(?:(?:cash|financed) )?quote|(?:جهز |اعمل |سجل |اضف |انشئ )?عرض سعر)\s+(?=\S)/u],
+  ["deal", /^(?:(?:(?:create|prepare|new|save|add|start|open) (?:a )?)?(?:(cash|financed) )?deal|sold|بيعنا|بعنا|(?:افتح |ابدأ |ابدا |جهز |اعمل |سجل |اضف |انشئ )?صفق[ةه])\s+(?=\S)/u],
+  ["quote", /^(?:(?:(?:create|prepare|new|save|add) (?:a )?)?(?:(cash|financed) )?quote|(?:جهز |اعمل |سجل |اضف |انشئ )?عرض سعر)\s+(?=\S)/u],
 ] as const;
 export function salesInstruction(input: string) {
   const command = words(input).replace(/^(?:please |لو سمحت |بدي |ممكن )/u, "");
   for (const [intent, pattern] of salesOpeners) {
     const match = pattern.exec(command);
-    if (match) return { intent, body: command.slice(match[0].length) };
+    if (match) return { intent, mode: match[1], body: command.slice(match[0].length) };
   }
   return null;
 }

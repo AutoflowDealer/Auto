@@ -405,6 +405,9 @@ test("normalized separators preserve every operation and reject empty items", as
 
 test("the full bank name is never shortened to another account", async () => {
   const {parseItem} = await import("./domains/ai/dealerBatchInput");
+  for (const raw of ["500 jod from office rent cash", "500 دينار من ايجار المكتب كاش", "paid yesterday 5 from fuel card first"]) {
+    expect(parseItem(raw,"JOD","2026-12-27")).toBeNull();
+  }
   for (const raw of ["paid 5 fuel card first yesterday","صرف 5 بنزين بطاقة البنك امس","paid 5 fuel bank transfer first 2026-12-22"]) {
     expect(parseItem(raw,"JOD","2026-12-27")).toBeNull();
   }

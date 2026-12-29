@@ -1,5 +1,5 @@
 import { assertMajorAmountRepresentable } from "../../utils/money";
-import { choose } from "./dealerLocal";
+import { choose, singleReviewProblem } from "./dealerLocal";
 import type { FunctionArgs } from "convex/server";
 import type { Doc, Id } from "../../_generated/dataModel";
 import type { MutationCtx } from "../../_generated/server";
@@ -14,7 +14,6 @@ import { calendarDayNumber, decideExpenseOutput } from "./expenseProposal";
 import { dealershipToday } from "./expenseProposalRequest";
 import { capabilities, parseFields, type Field } from "./dealerFields";
 import { activeEmployee, assistantIntent, currencyMatches, listedAction, words } from "./assistantScope";
-import { singleReviewProblem } from "./dealerBatchInput";
 
 type Row = Doc<"aiAssistantProposals">;
 type Choice =
@@ -67,7 +66,7 @@ export async function prepare(ctx: MutationCtx, row: Row): Promise<Choice> {
   const l = (en: string, ar: string) => (turn.ar ? ar : en);
   const ask = (field: Field, en: string, ar: string): Choice => ({ kind: "clarify", field, text: l(en, ar) });
   const block = (en: string, ar: string): Choice => ({ kind: "blocked", text: l(en, ar) });
-  const problem = singleReviewProblem(intent, row.message, turn.ar);
+  const problem = await singleReviewProblem(ctx, row, intent);
   if (problem) return problem;
   const review = (text: string, facts: unknown, execute: () => Promise<unknown>): Choice => ({
     kind: "review",

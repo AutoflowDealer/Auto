@@ -66,6 +66,81 @@ test("a completed single bill keeps its receipt without allowing a new ambiguous
 });
 
 test.each([
+  [false, "500 JOD from office rent cash", "paid five fuel cash then "],
+  [true, "٥٠٠ دينار من إيجار المكتب كاش", "دفعت خمسة بنزين كاش ثم "],
+] as const)("incoming wording never reuses an outgoing review or receipt, Arabic = %s", async (ar, input, prefix) => {
+  const { caller, orgId, net, t, role } = await setup({}, ["create:expenses","view:expenses","manage:finance"]);
+  vi.setSystemTime(new Date("2026-12-27T20:59:00Z"));
+  const originalId = crypto.randomUUID(), aliasId = crypto.randomUUID();
+  const send = (message:string, requestId = crypto.randomUUID()) =>
+    caller.action(api.dealerAssistant.send, {orgId, ar, requestId, message});
+  const state = () => t.run(async ctx => ({
+    expenses:await ctx.db.query("expenses").collect(), transactions:await ctx.db.query("transactions").collect(),
+    payments:await ctx.db.query("collectionPayments").collect(), entries:await ctx.db.query("journalEntries").collect(),
+  }));
+  const untouched = await state();
+  for (const message of [input, prefix + input, "paid " + input, "pending expense " + input.replace(/ (cash|كاش)$/u,"") + "; paid 1 fuel cash"]) {
+    const reply = await send(message);
+    expect(reply.kind, message).toBe("blocked");
+    expect(reply.text).toMatch(/receipt|قبض/iu);
+  }
+  expect(await state()).toEqual(untouched);
+  expect(await t.run(ctx => ctx.db.query("aiAssistantProposals").first())).toBeNull();
+  const original = () => send("paid 500 JOD for office rent cash",originalId);
+  const review = await original();
+  if (review.kind !== "review") throw Error(review.text);
+  expect((await send(input)).kind).toBe("blocked");
+  expect(await send("500 jod for office rent cash",aliasId)).toEqual(review);
+  await t.run(async ctx => {
+    const row = (await ctx.db.query("aiAssistantProposals").collect()).find(p => p.requestId === aliasId);
+    if (row?.replayOf !== review.proposalId) throw Error("Missing retry pointer");
+    await ctx.db.patch(row._id,{message:input});
+  });
+  expect((await send(input,aliasId)).kind).toBe("blocked");
+  expect(await state()).toEqual(untouched);
+  const receipt = await caller.mutation(api.dealerAssistant.confirm,{orgId, proposalId:review.proposalId, command:"confirm all"});
+  expect(receipt.kind).toBe("done");
+  const after = await state();
+  expect(after.expenses).toHaveLength(1);
+  expect(after.transactions).toHaveLength(1);
+  vi.setSystemTime(new Date("2026-12-27T21:02:00Z"));
+  expect((await send(input)).kind).toBe("blocked");
+  expect((await send(input,aliasId)).kind).toBe("blocked");
+  expect(await original()).toEqual(receipt);
+  expect(await state()).toEqual(after);
+  await caller.mutation(api.expenses.reverseExpense, {orgId, expenseId:after.expenses[0]._id, reason:"Incorrect direction"});
+  const reversed = await state();
+  expect((await send(input,aliasId)).kind).toBe("blocked");
+  expect(await original()).toEqual(receipt);
+  await t.run(ctx=>ctx.db.patch(role,{permissions:[]}));
+  expect((await original()).kind).toBe("blocked");
+  expect(await state()).toEqual(reversed);
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
+test.each(["confirm all", "cancel", "expire"])("a legacy incoming phrase is never an outgoing authorization on %s", async command => {
+  const {caller, t, orgId, net} = await setup({}, ["create:expenses","view:expenses"]);
+  const requestId = crypto.randomUUID();
+  const send = (message:string) => caller.action(api.dealerAssistant.send,{orgId, ar:false, message, requestId});
+  const review = await send("500 jod for office rent cash");
+  if (review.kind !== "review") throw Error(review.text);
+  const message = "500 jod from office rent cash";
+  await t.run(ctx=>ctx.db.patch(review.proposalId,{message}));
+  expect((await send(message)).kind).toBe("blocked");
+  const confirm = (command:string) => caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:review.proposalId,command});
+  if (command === "expire") {
+    vi.setSystemTime(Date.now()+600001);
+    await expect(confirm("confirm all")).rejects.toThrow();
+  } else {
+    expect((await confirm(command)).kind).toBe(command === "cancel" ? "cancelled" : "blocked");
+    await expect(confirm("confirm all")).rejects.toThrow();
+  }
+  expect(await t.run(ctx=>ctx.db.query("expenses").first())).toBeNull();
+  expect(await t.run(ctx=>ctx.db.query("transactions").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test.each([
   [false, "paid 3 salaries cash"],
   [true, "دفعت ثلاثة رواتب كاش"],
 ] as const)("a legacy count alias cannot reopen a review or receipt, Arabic = %s", async (ar, quantity) => {
@@ -188,12 +263,52 @@ test.each(["quote", "deal"])("a lost %s receipt cannot acknowledge another instr
   expect(net.anthropic).toHaveLength(0);
 });
 
-test("a legacy mixed quote cannot confirm a price spoken for the next deal", async () => {
+test.each([
+  ["prepare cash quote for Cust Omer Qin L", ". For the second vehicle price 25000"],
+  ["open cash deal Cust Omer Qin L", " وللصفقة الثانية السعر ٢٥٠٠٠"],
+  ["جهز عرض سعر كاش Cust Omer Qin L", " وللسيارة الثانية سعر ٢٥٠٠٠"],
+  ["بعنا كاش Cust Omer Qin L", " لأخرى بسعر ٢٥٠٠٠"],
+  ["prepare cash quote for Cust Omer Qin L", " price 25000 price 27000"],
+  ["open cash deal Cust Omer Qin L", " price 25000 not 26000"],
+])("only complete terms for one sale can be proposed, %s%s", async (first, extra) => {
+  const {caller, t, orgId, net} = await setup({}, ["create:sales","view:sales","view:customers","view:vehicles"]);
+  const send = (message: string) => caller.action(api.dealerAssistant.send,{orgId, message, ar:false});
+  expect((await send(first + extra)).kind).toBe("blocked");
+  expect((await send(first)).kind).toBe("clarify");
+  const ok = await send(first + " price 25000");
+  expect(ok.kind).toBe("review");
+  expect(ok.text).toContain("25000");
+  expect(await t.run(ctx=>ctx.db.query("quotes").first())).toBeNull();
+  expect(await t.run(ctx=>ctx.db.query("financeApplications").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+}, 30000);
+
+test("an Arabic quote opener cannot label a model year as a price", async () => {
+  const {caller, t, orgId, d, net} = await setup({}, ["view:sales","view:customers","view:vehicles"]);
+  await t.run(async ctx => {
+    await ctx.db.patch(d.customerId,{firstName:"أحمد",lastName:"محمد"});
+    await ctx.db.patch(d.vehicleId,{model:"كورولا",year:2024});
+  });
+  const send = (message:string) => caller.action(api.dealerAssistant.send,{orgId, ar:true, message});
+  const ambiguous = await send("جهز عرض سعر ٢٠٢٤ كاش كورولا لأحمد محمد");
+  expect(ambiguous.kind).toBe("blocked");
+  const review = await send("جهز عرض سعر كاش كورولا لأحمد محمد السعر ٢٥٠٠٠ دينار");
+  expect(review.kind).toBe("review");
+  expect(review.text).toContain("25000");
+  expect(await t.run(ctx=>ctx.db.query("quotes").first())).toBeNull();
+  expect(net.anthropic).toHaveLength(0);
+});
+
+test.each([
+  "prepare cash quote for Cust Omer Qin L and start another deal price 25000",
+  "prepare cash quote for Cust Omer Qin L. For the second vehicle price 25000",
+  "prepare cash quote for Cust Omer Qin L وللصفقة الثانية السعر ٢٥٠٠٠",
+  "جهز عرض سعر ٢٥٠٠٠ كاش Cust Omer Qin L",
+])("a legacy mixed quote cannot confirm a misplaced price in %s", async message => {
   const {t,caller,orgId,net} = await setup({}, ["view:sales","view:customers","view:vehicles"]);
   const args = {orgId,ar:false,message:"prepare cash quote for Cust Omer Qin L price 25000",requestId:crypto.randomUUID()};
   const review = await caller.action(api.dealerAssistant.send,args);
   if (review.kind!=="review") throw Error(review.text);
-  const message = "prepare cash quote for Cust Omer Qin L and start another deal price 25000";
   await t.run(ctx=>ctx.db.patch(review.proposalId,{message}));
   expect((await caller.action(api.dealerAssistant.send,{...args,message})).kind).toBe("blocked");
   const respond = (command:string) => caller.mutation(api.dealerAssistant.confirm,{orgId,proposalId:review.proposalId,command});
