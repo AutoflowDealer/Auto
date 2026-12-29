@@ -20,34 +20,23 @@ import { useLanguage } from "@/components/providers/LanguageProvider";
 import { useCurrencyFormatter } from "@/hooks/useCurrencyFormatter";
 import { usePermissions } from "@/hooks/use-permissions";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/sonner";
-import { ClearChequeBankDialog } from "./ClearChequeBankDialog";
-import { ChequeRowActions } from "./collections/ChequeRowActions";
-import { CashDrawerPanel } from "./collections/CashDrawerPanel";
 import { PaymentLinksPanel } from "./collections/PaymentLinksPanel";
 import { useCommandIdentity } from "@/hooks/useCommandIdentity";
-import { collectionActionErrorMessage, formatStoredChequeFace, reviewedChequeRow } from "./collections/collectionActionErrorMessage";
+import { collectionActionErrorMessage } from "./collections/collectionActionErrorMessage";
 import { RetainedCreditRefundsSection } from "./RetainedCreditRefundsSection";
 import { MoneySurfaceErrorBoundary } from "./MoneySurfaceErrorBoundary";
-import { isClearedChequeReturnDisabled } from "@/convex/utils/postDeliveryDoorContainment";
 import { isLegacyCollectionRefundDisabled } from "@/convex/utils/legacyCollectionRefundContainment";
 import { collectionLabel } from "./collections/collectionLabels";
 import { PaymentsTable } from "./collections/PaymentsTable";
-import { DrawerLine,EmptyRow, IncompleteReportNotice, MethodTotals, Metric, ReportPanel, StatusBadge } from "./collections/collectionParts";
+import { EmptyRow,IncompleteReportNotice, MethodTotals, Metric, ReportPanel, StatusBadge } from "./collections/collectionParts";
 import { reportDatesProblem } from "@/lib/reportRange";
 import { ReportDatesAlert } from "./ReportDatesAlert";
-import { todayInput, type ChequeRow } from "./collections/collectionShared";
-import { ReturnChequeDialog } from "./collections/ReturnChequeDialog";
-import { ReplaceChequeDialog } from "./collections/ReplaceChequeDialog";
+import { todayInput } from "./collections/collectionShared";
 import { ReconciliationDialog } from "./collections/ReconciliationDialog";
-
-/** SCRUM-760: returning a cheque the bank already CLEARED is blocked server-side for the pilot. */
-const returnBlockedByPilot = (cheque: { status: string }) => cheque.status === "CLEARED" && isClearedChequeReturnDisabled();
 
 /**
  * SCRUM-760 ruling 11: a refund against a collection receivable is blocked server-side for the pilot
@@ -64,8 +53,8 @@ type ApprovalRow = Doc<"collectionApprovalRequests"> & {
 
 const weekFromNowInput = daysFromTodayDateInput(7);
 
-/** What there is to collecting beside the debts, which are on the dues page. Each accounting address opens its own tab. */
-export function CollectionsTab({ tab = "cheques" }: { tab?: "cheques" | "cashDrawer" | "payments" | "paymentLinks" | "reports" | "approvals" }) {
+/** What there is to collecting beside the debts, the cheques and the cash drawer, which have pages of their own. Each accounting address opens its own tab. */
+export function CollectionsTab({ tab = "payments" }: { tab?: "payments" | "paymentLinks" | "reports" | "approvals" }) {
   const { activeOrgId } = useOrg();
   const { t, locale } = useLanguage();
   const formatCurrency = useCurrencyFormatter();
@@ -73,26 +62,12 @@ export function CollectionsTab({ tab = "cheques" }: { tab?: "cheques" | "cashDra
   const canApprove = hasPermission(PERMISSIONS.APPROVE_REQUESTS);
   const canManage = hasPermission(PERMISSIONS.MANAGE_FINANCE);
 
-  const [chequeStatus, setChequeStatus] = useState<string>("ALL");
   const [reportDate, setReportDate] = useState(todayInput);
   const [chequeStart, setChequeStart] = useState(todayInput);
   const [chequeEnd, setChequeEnd] = useState(weekFromNowInput);
-  const [replaceTarget, setReplaceTarget] = useState<ChequeRow | null>(null);
-  const [returnTarget, setReturnTarget] = useState<ChequeRow | null>(null);
-  const [clearTarget, setClearTarget] = useState<ChequeRow | null>(null);
   const [reconcileOpen, setReconcileOpen] = useState(false);
 
   const summary = useQuery(api.collections.summary, activeOrgId ? { orgId: activeOrgId } : "skip");
-  const { results: cheques, status: chequeLoadStatus, loadMore: loadMoreCheques } = usePaginatedQuery(
-    api.collections.listCheques,
-    activeOrgId
-      ? {
-          orgId: activeOrgId,
-          status: chequeStatus === "ALL" ? undefined : chequeStatus as ChequeRow["status"],
-        }
-      : "skip",
-    { initialNumItems: 75 }
-  );
   const { results: payments, status: paymentLoadStatus, loadMore: loadMorePayments } = usePaginatedQuery(
     api.collections.listPayments,
     activeOrgId ? { orgId: activeOrgId } : "skip",
@@ -115,27 +90,11 @@ export function CollectionsTab({ tab = "cheques" }: { tab?: "cheques" | "cashDra
   );
   const reconciliations = useQuery(api.collections.listReconciliations, activeOrgId ? { orgId: activeOrgId } : "skip");
 
-  const depositCheque = useMutation(api.collections.depositCheque);
   const respondApproval = useMutation(api.collections.respondToApproval);
   const reviewReconciliation = useMutation(api.collections.reviewCashierReconciliation);
   const commandId = useCommandIdentity();
-  const [busyChequeAction, setBusyChequeAction] = useState<{ id: string; action: "deposit" } | null>(null);
 
   if (!activeOrgId) return null;
-
-  async function runChequeAction(cheque: ChequeRow) {
-    const confirmed = window.confirm(t("ConfirmChequeDeposit" as any));
-    if (!confirmed) return;
-    setBusyChequeAction({ id: cheque._id, action: "deposit" });
-    try {
-      await depositCheque({ orgId: activeOrgId!, chequeId: cheque._id, ...reviewedChequeRow(cheque) });
-      toast.success(t("CollectionToastChequeDeposited" as any));
-    } catch (error) {
-      toast.error(collectionActionErrorMessage(error, locale, t));
-    } finally {
-      setBusyChequeAction(null);
-    }
-  }
 
   async function decideApproval(row: ApprovalRow, status: "APPROVED" | "REJECTED") {
     try {
@@ -191,101 +150,14 @@ export function CollectionsTab({ tab = "cheques" }: { tab?: "cheques" | "cashDra
         {/* SCRUM-724: the sub-tabs are ~560px wide; on a phone the strip scrolls
             inside its own frame so Approvals (the refund queue) stays reachable. */}
         <TabsList className="max-w-full justify-start overflow-x-auto bg-muted/50 border border-border">
-          <TabsTrigger value="cheques">{t("Cheques" as any)}</TabsTrigger>
           <TabsTrigger value="paymentLinks">{t("PaymentLinks" as any)}</TabsTrigger>
-          <TabsTrigger value="cashDrawer">{t("CashDrawer" as any)}</TabsTrigger>
           <TabsTrigger value="payments">{t("Payments" as any)}</TabsTrigger>
           <TabsTrigger value="reports">{t("Reports" as any)}</TabsTrigger>
           {(canApprove || canManage) && <TabsTrigger value="approvals">{t("Approvals" as any)}</TabsTrigger>}
         </TabsList>
 
-        <TabsContent value="cheques" className="space-y-3">
-          <Select value={chequeStatus} onValueChange={setChequeStatus}>
-            <SelectTrigger className="w-[220px]"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {["ALL", "HELD", "DEPOSITED", "CLEARED", "RETURNED", "REPLACED", "CANCELLED"].map((status) => (
-                <SelectItem key={status} value={status}>{collectionLabel(t, status)}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <div className="rounded-md border border-border overflow-x-auto">
-            <Table>
-              <TableHeader className="bg-muted/50">
-                <TableRow>
-                  <TableHead>{t("ChequeDate" as any)}</TableHead>
-                  <TableHead>{t("Customer" as any)}</TableHead>
-                  <TableHead>{t("Bank" as any)}</TableHead>
-                  <TableHead>{t("Number" as any)}</TableHead>
-                  <TableHead>{t("Status" as any)}</TableHead>
-                  <TableHead className="text-right">{t("Amount" as any)}</TableHead>
-                  <TableHead className="text-right">{t("Actions" as any)}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {!cheques ? (
-                  <EmptyRow colSpan={7} label={t("LoadingCheques" as any)} />
-                ) : cheques.length === 0 ? (
-                  <EmptyRow colSpan={7} label={t("NoChequesFound" as any)} />
-                ) : (
-                  cheques.map((cheque) => (
-                    <TableRow key={cheque._id}>
-                      <TableCell className="font-medium">{formatDate(cheque.chequeDate, locale)}</TableCell>
-                      <TableCell>
-                        <div className="font-medium">{cheque.customerName}</div>
-                        <div className="text-xs text-muted-foreground">{cheque.receivableTitle || cheque.vehicleLabel || "-"}</div>
-                        {cheque.isFinanceCompanyCheque && (
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            <Badge variant="outline">{t("FcChequeBadge" as any)}</Badge>
-                            <span className="text-xs text-muted-foreground">
-                              {cheque.drawerName ? (
-                                <DrawerLine template={t("FcDrawerLine" as any)} name={cheque.drawerName} />
-                              ) : (
-                                t("FcDrawerUnverified" as any)
-                              )}
-                            </span>
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell>{cheque.bank}</TableCell>
-                      <TableCell>{cheque.chequeNumber}</TableCell>
-                      <TableCell>
-                        <StatusBadge status={cheque.status} />
-                        {cheque.invoiceSaleStatus === "CANCELLED" && (cheque.status === "HELD" || cheque.status === "DEPOSITED") && (
-                          <div className="text-xs text-muted-foreground">
-                            {t(cheque.status === "HELD" ? "RetainedCreditChequeCancelledHeld" : "RetainedCreditChequeBecomesCredit" as any)}
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right font-semibold">{formatStoredChequeFace(cheque, locale) ?? formatCurrency(cheque.amount)}</TableCell>
-                      <TableCell className="text-right">
-                        {canManage && (
-                          <ChequeRowActions
-                            cheque={cheque}
-                            isBusy={busyChequeAction?.id === cheque._id}
-                            isDepositing={busyChequeAction?.id === cheque._id && busyChequeAction?.action === "deposit"}
-                            returnBlocked={returnBlockedByPilot(cheque)}
-                            onDeposit={() => runChequeAction(cheque)}
-                            onClear={() => setClearTarget(cheque)}
-                            onReturn={() => setReturnTarget(cheque)}
-                            onReplace={() => setReplaceTarget(cheque)}
-                          />
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-          {chequeLoadStatus === "CanLoadMore" && <Button variant="outline" onClick={() => loadMoreCheques(75)}>{t("LoadMore" as any)}</Button>}
-        </TabsContent>
-
         <TabsContent value="paymentLinks">
           <PaymentLinksPanel />
-        </TabsContent>
-
-        <TabsContent value="cashDrawer">
-          <CashDrawerPanel />
         </TabsContent>
 
         <TabsContent value="payments" className="space-y-3">
@@ -447,16 +319,7 @@ export function CollectionsTab({ tab = "cheques" }: { tab?: "cheques" | "cashDra
         )}
       </Tabs>
 
-      {canManage && <>
-        <ReplaceChequeDialog cheque={replaceTarget} onOpenChange={(open) => !open && setReplaceTarget(null)} />
-        <ReturnChequeDialog key={returnTarget?._id ?? "closed"} cheque={returnTarget}
-          onOpenChange={(open) => !open && setReturnTarget(null)} />
-        <ClearChequeBankDialog orgId={activeOrgId} chequeId={clearTarget?._id ?? null}
-          chequeLabel={clearTarget ? `${clearTarget.bank} #${clearTarget.chequeNumber}` : ""} reviewed={clearTarget ? reviewedChequeRow(clearTarget) : undefined}
-          onClose={() => setClearTarget(null)}
-          onCleared={() => toast.success(t("CollectionToastChequeCleared" as any))} />
-        <ReconciliationDialog open={reconcileOpen} onOpenChange={setReconcileOpen} />
-      </>}
+      {canManage && <ReconciliationDialog open={reconcileOpen} onOpenChange={setReconcileOpen} />}
     </div>
   );
 }

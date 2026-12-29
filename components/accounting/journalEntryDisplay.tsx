@@ -8,7 +8,7 @@
  * never from the raw `sourceType: sourceId` key. Text that a person typed, bank
  * names, entry numbers and any stored English sentence are wrapped in `<bdi>` so
  * they keep their own direction inside Arabic, right-to-left prose — the same
- * isolation BankTransfersPanel and ChartOfAccountsManagement already use.
+ * isolation ChartOfAccountsManagement already uses.
  */
 import type { ReactNode } from "react";
 import type { JournalEntryDisplay, JournalLineDisplay, TransferEndpoint } from "@/convex/accounting/journalDisplay";
@@ -60,26 +60,13 @@ function endpointLabel(t: JournalTranslate, endpoint: TransferEndpoint): string 
   return endpoint.bankName || t("JournalUnnamedBank");
 }
 
-/** Plain-text version of everything the description cell shows, for its tooltip. */
-export function journalDescriptionText(t: JournalTranslate, entry: JournalEntryLike, locale: string): string {
-  const headline = journalHeadline(t, entry);
-  const transfer = entry.display?.transfer;
-  const parts = [
-    headline,
-    transfer ? `${t("BankTransferFrom")} ${endpointLabel(t, transfer.from)} ${t("BankTransferTo")} ${endpointLabel(t, transfer.to)}` : null,
-    entry.display?.note ?? null,
-    secondaryStoredMemo(entry, headline, locale),
-  ];
-  return parts.filter((part): part is string => Boolean(part)).join(" · ");
-}
-
 /**
  * The stored memo, when it still says something the built text does not.
  *
  * Without a headline the stored sentence is all there is, so it is shown
  * unchanged (never translated by guess). With one, the English memo is kept as a
  * secondary line in English only, where it can carry a party name the headline
- * does not; in Arabic it stays in the lines dialog as the recorded text.
+ * does not; in Arabic it is the recorded text inside the opened entry.
  */
 function secondaryStoredMemo(entry: JournalEntryLike, headline: string | null, locale: string): string | null {
   const memo = entry.memo?.trim() || null;
@@ -90,23 +77,40 @@ function secondaryStoredMemo(entry: JournalEntryLike, headline: string | null, l
   return memo.toLowerCase() === headline.toLowerCase() ? null : memo;
 }
 
-/** The Description («البيان») cell of one journal entry row. */
-export function JournalEntryDescription({ t, entry, locale, hideStoredMemo = false }: {
+/** The stored memo, unless <JournalEntryDescription> already shows it: the recorded text of an opened entry. */
+export function unshownMemo(t: JournalTranslate, entry: JournalEntryLike, locale: string): string | null {
+  const memo = entry.memo?.trim() || null;
+  if (!memo || memo === entry.display?.note?.trim()) return null;
+  return secondaryStoredMemo(entry, journalHeadline(t, entry), locale) ? null : memo;
+}
+
+/**
+ * What happened, for the line of one journal entry: the words that say most are first and bold. Nothing is cut.
+ * It is made of spans, because it stands inside a <summary>.
+ */
+export function JournalEntryDescription({ t, entry, locale }: Readonly<{
   t: JournalTranslate; entry: JournalEntryLike; locale: string;
-  /** The lines dialog shows the stored memo on its own "recorded text" line. */
-  hideStoredMemo?: boolean;
-}): ReactNode {
+}>): ReactNode {
   const display = entry.display;
   const headline = journalHeadline(t, entry);
   const transfer = display?.transfer;
-  const stored = hideStoredMemo ? null : secondaryStoredMemo(entry, headline, locale);
-  const linkClass = "block truncate text-xs text-muted-foreground";
-  // Free text is truncated by its OWN `dir="auto"` box, so an English note inside
-  // an Arabic cell is cut at the end of the note, not at its start.
+  const stored = secondaryStoredMemo(entry, headline, locale);
+  const bold = "block text-[1.0625rem] font-extrabold";
+  const quiet = "block text-[0.9375rem] text-muted-foreground";
+  // "Manual journal" says less than what the person who wrote it called it.
+  if (headline && display?.note && display.sourceFamily === "MANUAL_JOURNAL" && !display.isReversal) {
+    return (
+      <>
+        <span className={bold} data-testid="journal-entry-note"><bdi dir="auto">{display.note}</bdi></span>
+        <span className={quiet} data-testid="journal-entry-headline">{headline}</span>
+        <EntryLinks t={t} display={display} className={quiet} />
+      </>
+    );
+  }
   return (
-    <div className="max-w-[320px] min-w-0">
+    <>
       {headline && (
-        <span className="block truncate font-medium" data-testid="journal-entry-headline">
+        <span className={bold} data-testid="journal-entry-headline">
           {headline}
           {transfer && (
             <>
@@ -118,28 +122,32 @@ export function JournalEntryDescription({ t, entry, locale, hideStoredMemo = fal
         </span>
       )}
       {display?.note && (
-        <span className="flex min-w-0 gap-1 text-xs" data-testid="journal-entry-note">
-          <span className="shrink-0">{t("JournalNote")}:</span>
-          <bdi dir="auto" className="min-w-0 truncate">{display.note}</bdi>
+        <span className={quiet} data-testid="journal-entry-note">
+          {t("JournalNote")}: <bdi dir="auto">{display.note}</bdi>
         </span>
       )}
-      {stored && (
-        <bdi dir="auto" className={headline ? "block truncate text-xs text-muted-foreground" : "block truncate"}>
-          {stored}
-        </bdi>
-      )}
-      {display?.reversalOf && (
-        <span className={linkClass} data-testid="journal-entry-reverses">
-          {t("JournalReversesEntry")} <bdi dir="ltr" className="font-mono">{display.reversalOf.journalNumber}</bdi>
+      {stored && <span className={headline ? quiet : bold}><bdi dir="auto">{stored}</bdi></span>}
+      {!headline && !stored && <span className={bold}>{journalSourceLabel(t, entry)}</span>}
+      {display && <EntryLinks t={t} display={display} className={quiet} />}
+    </>
+  );
+}
+
+/** Which entry this one reverses, and which one reversed it. */
+function EntryLinks({ t, display, className }: Readonly<{ t: JournalTranslate; display: JournalEntryDisplay; className: string }>) {
+  return (
+    <>
+      {display.reversalOf && (
+        <span className={className} data-testid="journal-entry-reverses">
+          {t("JournalReversesEntry")} <bdi dir="ltr">{display.reversalOf.journalNumber}</bdi>
         </span>
       )}
-      {display?.reversedBy && (
-        <span className={linkClass} data-testid="journal-entry-reversed-by">
-          {t("JournalReversedByEntry")} <bdi dir="ltr" className="font-mono">{display.reversedBy.journalNumber}</bdi>
+      {display.reversedBy && (
+        <span className={className} data-testid="journal-entry-reversed-by">
+          {t("JournalReversedByEntry")} <bdi dir="ltr">{display.reversedBy.journalNumber}</bdi>
         </span>
       )}
-      {!headline && !stored && !hideStoredMemo && "-"}
-    </div>
+    </>
   );
 }
 
@@ -154,7 +162,7 @@ export function localizedAccountName(account: LedgerAccountLike, locale: string)
   return (locale === "ar" ? account.nameAr || account.name : account.name) || "—";
 }
 
-/** The Description cell of one journal line in the lines dialog. */
+/** What one line of an opened entry says beside its account. Nothing when nothing was recorded. */
 export function JournalLineDescription({ t, line }: {
   t: JournalTranslate;
   line: { description?: string | null; display?: JournalLineDisplay | null };
@@ -166,10 +174,8 @@ export function JournalLineDescription({ t, line }: {
   const text = display ? display.description : line.description?.trim() || null;
   return (
     <>
-      {leg ?? (text ? <bdi dir="auto">{text}</bdi> : !display?.isReversalLine && "-")}
-      {display?.isReversalLine && (
-        <span className="ms-1 text-xs text-muted-foreground">({t("JournalLineReversal")})</span>
-      )}
+      {leg ?? (text && <bdi dir="auto">{text}</bdi>)}
+      {display?.isReversalLine && <> ({t("JournalLineReversal")})</>}
     </>
   );
 }

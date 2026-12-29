@@ -7,8 +7,9 @@ import type { Doc } from "@/convex/_generated/dataModel";
 import { isLegacyCollectionRefundDisabled } from "@/lib/collectionRefund";
 import { cn } from "@/lib/utils";
 import { collectionLabel } from "../collections/collectionLabels";
+import { money } from "../page/said";
 import { customerHref, DebtActions, DebtLine, DebtList, PaidFromDeal } from "./DebtLine";
-import { money, NOTHING_LEFT, whenDue, type DebtAct, type Left } from "./duesView";
+import { NOTHING_LEFT, whenDue, type DebtAct, type Left } from "./duesView";
 import type { PersonShared } from "./PersonRow";
 
 type Status = Doc<"receivables">["status"];

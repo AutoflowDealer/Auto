@@ -194,9 +194,16 @@ export const PILOT_CAPABILITIES: readonly PilotCapability[] = [
     ],
     uiCallers: [
       {
-        file: "components/accounting/FixedAssetsTab.tsx",
-        doors: ["fixedAssets.capitalize", "fixedAssets.impair", "fixedAssets.dispose"],
+        file: "components/accounting/assets/AddAssetWindow.tsx",
+        doors: ["fixedAssets.capitalize"],
         gate: 'isPilotSwitchOn("FIXED_ASSET_LIFECYCLE_PILOT_DISABLED")',
+        gateFile: "components/accounting/assets/AssetsPage.tsx",
+      },
+      {
+        file: "components/accounting/assets/ChangeAssetWindows.tsx",
+        doors: ["fixedAssets.impair", "fixedAssets.dispose"],
+        gate: 'isPilotSwitchOn("FIXED_ASSET_LIFECYCLE_PILOT_DISABLED")',
+        gateFile: "components/accounting/assets/AssetsPage.tsx",
       },
     ],
   },

@@ -96,13 +96,14 @@ SCRUM-896, owner ruling c24372), so a hunt against a deployment that has not bee
 | Accounting Overview | A,E | C/C/U/U | C/C/U/U | C/C/U/U | C/C/U/U | C/C/U/U | C/C/U/U |
 | Receivables: claims | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Money owed to us (dues) | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
-| Collections: cheques | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
+| Cheques | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Collections: payment links | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
-| Collections: cash drawer | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
+| Cash count (drawer) | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Collections: payments | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Collections: reports | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Collections: approvals or authority-based refusal | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Cash and bank | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
+| Bank matching | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Journal: register | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Journal: manual journal OFF notice | A,S | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |
 | Reconcile and close reader | A | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U | U/U/U/U |

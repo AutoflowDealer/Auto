@@ -6,8 +6,8 @@
  * Three real components, no re-implementation:
  *   - `FcChequePanel` in each state the server can put it in, plus its two
  *     dialogs opened;
- *   - `CollectionsTab` on the Cheques tab, with a named-drawer FC row, an
- *     unverified-drawer FC row and an ordinary cheque row;
+ *   - `ChequesPage`, with a named-drawer FC row, an unverified-drawer FC row
+ *     that has cleared, and an ordinary cheque row, each one opened;
  *   - `SaleDialog` opened on a financed sale.
  * Every dictionary key painted is checked against the locale's own dictionary,
  * so a key falling through to English would fail here, not paint as a lie.
@@ -55,15 +55,13 @@ vi.mock("@/hooks/useCurrencyFormatter", () => ({
 vi.mock("@/hooks/useCommandIdentity", () => ({
   useCommandIdentity: () => ({ for: (k: string) => k, retire: () => {} }),
 }));
-vi.mock("@/components/accounting/collections/CashDrawerPanel", () => ({ CashDrawerPanel: () => null }));
-vi.mock("@/components/accounting/collections/PaymentLinksPanel", () => ({ PaymentLinksPanel: () => null }));
-vi.mock("@/components/accounting/collections/InstallmentCalendar", () => ({ InstallmentCalendar: () => null }));
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
     useQuery: (reference: never) => stubs.queryResults.get(getFunctionName(reference)),
-    usePaginatedQuery: (reference: never) => ({
-      results: stubs.paginated.get(getFunctionName(reference)) ?? [],
+    // The page asks for one stored status at a time, as `${name}/${status}` here.
+    usePaginatedQuery: (reference: never, args: { status?: string }) => ({
+      results: stubs.paginated.get(`${getFunctionName(reference)}/${args.status}`) ?? [],
       status: "Exhausted",
       loadMore: () => {},
     }),
@@ -73,7 +71,7 @@ vi.mock("convex/react", async () => {
 
 import { FcChequePanel, type FcChequePanelProps } from "./FcChequePanel";
 import { ChequeReturnedByBankDialog } from "../ChequeReturnedByBankDialog";
-import { CollectionsTab } from "@/components/accounting/CollectionsTab";
+import { ChequesPage } from "@/components/accounting/cheques/ChequesPage";
 import { SaleDialog } from "@/components/sales/SaleDialog";
 
 const GENERATE = process.env.FC_CHEQUE_VISUAL_FIXTURE === "1";
@@ -83,7 +81,7 @@ const FC_KEYS = [
   "FcChequeRegisteredNote", "FcChequeFaceLabel", "FcChequeFaceHelp", "FcCorrectExpectedPayment",
   "FcCorrectExpectedPaymentDesc", "FcCorrectReasonLabel", "FcCorrectReasonPlaceholder",
   "FcAttestChequeFace", "FcAttestChequeFaceDesc", "FcChequeFaceUnrecordedNotice", "FcReRegisterNotice",
-  "FcDrawerLine", "FcDrawerUnverified", "FcChequeBadge", "FcHandledFromDeal", "FcSaleCancelFromDeal",
+  "ChequesFinance", "ChequesFinanceRule", "ChequesField_noDrawer", "FcSaleCancelFromDeal",
   "FcOpenDeal", "RegisterExpectedPayment", "Cancel", "Confirm", "FcAttestNoteLabel", "FcAttestNotePlaceholder",
   "FcFaceAttestedBadge", "FcCorrectNeededNotice", "FcNeedsFinanceAttest", "FcNeedsFinanceCorrect",
   "FcNeedsRegisterPermission", "FcAccountingReviewNotice",
@@ -229,33 +227,34 @@ describe.skipIf(!GENERATE)("SCRUM-447 finance-company cheque visual fixture", ()
       cleanup();
     }
 
-    // 3. Collections, Cheques tab.
-    stubs.paginated.set("collections:listCheques", [
-      cheque({ _id: "c1", isFinanceCompanyCheque: true, drawerName: "Ahli Finance Company" }),
-      // SCRUM-239: c1 is a pre-clear finance-company cheque (Return offered), c2 a CLEARED one
-      // (Return withheld: its return is recorded from the deal), c3 an ordinary customer cheque.
-      cheque({ _id: "c2", isFinanceCompanyCheque: true, drawerName: null, chequeNumber: "004513", amount: 18250.5, status: "CLEARED" }),
+    // 3. The cheques page. SCRUM-239: c1 is a pre-clear finance-company cheque (its return is offered), c2 a
+    // CLEARED one (its return is recorded from the deal), c3 an ordinary customer cheque.
+    stubs.queryResults.set("orgSettings:get", { currency: "JOD", timezone: "Asia/Amman" });
+    stubs.paginated.set("collections:listCheques/HELD", [
+      cheque({ _id: "c1", isFinanceCompanyCheque: true, drawerName: "Ahli Finance Company", amountMinor: 20_000_000, currency: "JOD" }),
       cheque({ _id: "c3", customerName: "Omar Nasser", bank: "Housing Bank", chequeNumber: "771204", amount: 3200 }),
     ]);
-    stubs.queryResults.set("collections:summary", {
-      totalOutstanding: 58000, overdueOutstanding: 0, dueToday: 1000, collectedToday: 0, upcomingChequeTotal: 41450.5,
-    });
-    render(<CollectionsTab />);
-    const chequesTab = screen.getByRole("tab", { name: table.Cheques });
-    fireEvent.mouseDown(chequesTab, { button: 0, ctrlKey: false });
-    fireEvent.focus(chequesTab);
-    expect(await screen.findAllByText(table.FcChequeBadge, undefined, { timeout: 3000 })).toHaveLength(2);
-    expect(screen.getAllByText(table.FcHandledFromDeal)).toHaveLength(2);
-    // SCRUM-239 (8b5eae026): Return is offered on a pre-clear finance-company cheque and on
-    // the customer's cheque, and withheld only from a CLEARED finance-company cheque, whose
-    // return is recorded from the deal. Named per row rather than counted loosely.
-    const returnIn = (chequeNumber: string) =>
-      within(screen.getByText(chequeNumber).closest("tr") as HTMLElement).queryAllByRole("button", { name: table.Return });
-    expect(returnIn("004512"), "pre-clear FC cheque keeps Return").toHaveLength(1);
-    expect(returnIn("004513"), "CLEARED FC cheque has no Return").toHaveLength(0);
-    expect(returnIn("771204"), "customer cheque keeps Return").toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: table.Return })).toHaveLength(2);
-    write(locale, "collections", document.body.innerHTML);
+    stubs.paginated.set("collections:listCheques/CLEARED", [
+      cheque({ _id: "c2", isFinanceCompanyCheque: true, drawerName: null, chequeNumber: "004513", amount: 18250.5, status: "CLEARED" }),
+    ]);
+    render(<ChequesPage />);
+    const opened = (row: HTMLDetailsElement) => {
+      row.open = true;
+      // The browser tells a row that it was opened; jsdom does not.
+      fireEvent(row, new Event("toggle"));
+      return row;
+    };
+    opened([...document.querySelectorAll("details")].at(-1)!);
+    const row = (id: string) => opened(document.querySelector<HTMLDetailsElement>(`[data-cheque="${id}"] details`)!);
+    const returnIn = (id: string) => within(row(id)).queryAllByRole("button", { name: new RegExp(`^${table.ChequesDo_return}`) });
+    expect(returnIn("c1"), "pre-clear FC cheque keeps Return").toHaveLength(1);
+    expect(returnIn("c2"), "CLEARED FC cheque has no Return").toHaveLength(0);
+    expect(returnIn("c3"), "customer cheque keeps Return").toHaveLength(1);
+    expect(within(row("c1")).getByText(table.ChequesFinanceRule)).toBeTruthy();
+    // An unconfirmed face and drawer are said, and not guessed.
+    expect(row("c2").textContent).toContain(table.ChequesNoAmount);
+    expect(within(row("c2")).getByText(table.ChequesField_noDrawer)).toBeTruthy();
+    write(locale, "cheques", document.body.innerHTML);
     cleanup();
 
     // 4. SaleDialog on a financed sale, and on a cash sale for contrast.

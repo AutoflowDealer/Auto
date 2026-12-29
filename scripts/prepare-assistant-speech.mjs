@@ -53,26 +53,66 @@ function matches(bytes, digest) {
   return bytes && createHash("sha256").update(bytes).digest("hex") === digest;
 }
 
-async function prepare(output, { name, url, sha256: digest }) {
-  const file = join(output, name);
-  if (matches(await readFile(file).catch(() => null), digest)) return;
-  await mkdir(dirname(file), { recursive: true });
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(90_000) });
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (!matches(bytes, digest)) throw new Error("unexpected digest");
-      await writeFile(file, bytes);
-      return;
-    } catch (error) {
-      if (attempt === 3) throw new Error("Could not prepare " + name, { cause: error });
+// One try more than there are waits. With the cap and jitter a file waits 78 s at most.
+const retryDelaysMs = [2000, 5000, 15_000];
+const retryAfterCapMs = 25_000;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Retry-After is either a number of seconds or an HTTP date.
+function retryAfterMs(value) {
+  if (!value) return 0;
+  const ms = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  return ms > 0 ? Math.min(ms, retryAfterCapMs) : 0;
+}
+
+async function download(url, digest) {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(90_000) });
+    if (!response.ok) {
+      const { status } = response;
+      return {
+        error: new Error("HTTP " + status),
+        // Any other status, such as 404, will not change by asking again.
+        retry: status >= 500 || [408, 425, 429].includes(status),
+        retryAfter: retryAfterMs(response.headers.get("retry-after")),
+      };
     }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!matches(bytes, digest)) return { error: new Error("unexpected digest"), retry: true, wrongDigest: true };
+    return { bytes };
+  } catch (error) {
+    return { error, retry: true };
   }
 }
 
-export async function prepareAssistantSpeech(output = join(process.cwd(), "public", "assistant-asr-v1"), files = speechFiles) {
+async function prepare(output, { name, url, sha256: digest }, { wait, random }) {
+  const file = join(output, name);
+  if (matches(await readFile(file).catch(() => null), digest)) return;
+  await mkdir(dirname(file), { recursive: true });
+  let wrongDigests = 0;
+  for (let tries = 1; ; tries++) {
+    const { bytes, error, retry, retryAfter = 0, wrongDigest } = await download(url, digest);
+    if (bytes) return writeFile(file, bytes);
+    if (wrongDigest) wrongDigests++;
+    // A wrong digest can be a cut download, so it gets one more try and no more.
+    if (!retry || wrongDigests > 1 || tries > retryDelaysMs.length) {
+      const reason = [error.message, error.cause?.code].filter(Boolean).join(" ");
+      const count = tries === 1 ? "1 try" : tries + " tries";
+      throw new Error("Could not prepare " + name + ": " + reason + " (" + count + ")", { cause: error });
+    }
+    await wait(Math.max(retryDelaysMs[tries - 1], retryAfter) + Math.round(random() * 1000));
+  }
+}
+
+export async function prepareAssistantSpeech(
+  output = join(process.cwd(), "public", "assistant-asr-v1"),
+  files = speechFiles,
+  { wait = sleep, random = Math.random } = {},
+) {
   for (let i = 0; i < files.length; i += 3) {
-    await Promise.all(files.slice(i, i + 3).map((file) => prepare(output, file)));
+    await Promise.all(files.slice(i, i + 3).map((file) => prepare(output, file, { wait, random })));
   }
 }

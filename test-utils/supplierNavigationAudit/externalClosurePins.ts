@@ -174,9 +174,9 @@ export const EXTERNAL_CLOSURE: readonly ClosurePin[] = [
       "445b8a1c71c64684b9b0a9775c8ad0e6f5246dc7d0b7ce27b7585894a6b67a54",
       "651c4a14147ff7c44219633838e55baf1515bf09cb61cc615a7a62ad01894050",
       "b64955e5befd8b97bc9fae96aaea3ba44a4739d7fe02f6d0b608c40fd66dfba5",
-      "2f60d58ae79cbe0fa32b4d555592b329fc6121a73166d8ca94baa40cafa68d8e"
+      "c6fa0d9f0cfc3f8c30f8b742131e70c29f5536374bb9616cb0db9e7f6f79a67a"
     ],
-    "textHash": "31657fd18350112bbb0effa2e96aac882c0bbce9efbe89c20dc0ed980a9fde2f"
+    "textHash": "544555f85481c21d428f94f9b0e94dd11877d6147eac2124bf14bce771d8704f"
   },
   {
     "file": "scripts/ci/coverageInclude.mjs",

@@ -6,14 +6,13 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { reportWidgetError } from "@/components/layout/OptionalWidgetBoundary";
 import { orgDayCalendarKeyRange } from "@/lib/orgBusinessDay";
+import type { Today } from "../page/said";
+import { useLetGo } from "../page/useLetGo";
 
 type OrgId = Id<"organizations">;
 export type Totals = FunctionReturnType<typeof api.customerFacts.totals>;
 export type Owing = NonNullable<Totals["owing"]>;
 export type PersonDebts = NonNullable<FunctionReturnType<typeof api.customerFacts.forCustomer>["owed"]>;
-
-/** Which day "late" is about: the time sent to the server, and the time zone its day is in. */
-export type Today = Readonly<{ asOf: number; timeZone: string }>;
 
 /**
  * A read's answer, or what stands in for it. `gone`: the customer was removed, and still owes. `asking`: a newer answer
@@ -24,18 +23,6 @@ export type DuesRead<T> =
   | { state: "gone" }
   | { state: "failed"; retry: () => void }
   | { state: "ready"; data: T; asking: boolean };
-
-/** Convex keeps a failure while anything subscribes, so a read is asked again by letting go of it for one turn. */
-const LET_GO_MS = 50;
-function useLetGo() {
-  const [letGo, setLetGo] = useState(false);
-  useEffect(() => {
-    if (!letGo) return;
-    const timer = setTimeout(() => setLetGo(false), LET_GO_MS);
-    return () => clearTimeout(timer);
-  }, [letGo]);
-  return [letGo, () => setLetGo(true)] as const;
-}
 
 const isGone = (error: Error) => error instanceof ConvexError && error.data === "Customer not found in this organization.";
 

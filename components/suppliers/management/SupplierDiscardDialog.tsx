@@ -3,8 +3,8 @@
 import { useCallback } from "react";
 import { flushSync } from "react-dom";
 import { useNavigationGuard } from "nextjs-nav-guard";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { mainButton, outlineButton } from "@/components/page-kit/styles";
+import { SupplierDialogFrame } from "./SupplierDialogFrame";
 import { useTranslate } from "./shared";
 
 export function useSupplierNavigationGuard({ dirty, busy }: Readonly<{ dirty: boolean; busy: boolean }>) {
@@ -22,10 +22,13 @@ export function closeSupplierEditorBeforeNavigation(close: () => void, navigate:
 
 export function SupplierDiscardDialog({ open, onKeep, onDiscard }: Readonly<{ open: boolean; onKeep: () => void; onDiscard: () => void }>) {
   const translate = useTranslate();
-  return <Dialog open={open} onOpenChange={next => !next && onKeep()}>
-    <DialogContent role="alertdialog" className="sm:max-w-md">
-      <DialogHeader className="text-start"><DialogTitle>{translate("SuppliersDiscardTitle")}</DialogTitle><DialogDescription>{translate("SuppliersDiscardBody")}</DialogDescription></DialogHeader>
-      <DialogFooter className="gap-2"><Button variant="outline" onClick={onKeep}>{translate("SuppliersKeepEditing")}</Button><Button variant="destructive" onClick={onDiscard}>{translate("SuppliersDiscard")}</Button></DialogFooter>
-    </DialogContent>
-  </Dialog>;
+  if (!open) return null;
+  return (
+    <SupplierDialogFrame role="alertdialog" title={translate("SuppliersDiscardTitle")} note={translate("SuppliersDiscardBody")} busy={false} onClose={onKeep}>
+      <div className="flex flex-wrap gap-2.5">
+        <button type="button" onClick={onKeep} className={mainButton}>{translate("SuppliersKeepEditing")}</button>
+        <button type="button" onClick={onDiscard} className={outlineButton}>{translate("SuppliersDiscard")}</button>
+      </div>
+    </SupplierDialogFrame>
+  );
 }

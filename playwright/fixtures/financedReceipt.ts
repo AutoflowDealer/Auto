@@ -2,11 +2,17 @@ import { expect, type Page } from "@playwright/test";
 import type { ConvexHttpClient } from "convex/browser";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
-import { getDictionary } from "../../lib/i18n/dictionaries";
 import { authenticatedConvexClient, testDataSuffix } from "../utils";
 
+// Each page's English words are written out: the dictionary of a branch that type-checks this may hold only one set.
+const OLD_ADD = "Add Bank Account";
+const NEW_ADD = "Add a bank account";
+
+/**
+ * Adds a receiving bank on the cash page before and after its new design (SCRUM-1207). The trusted browser run takes its
+ * scripts from main, and meets pull requests with either page. The old way goes once the new page is on main.
+ */
 export async function createReceivingBank(page: Page, orgId: Id<"organizations">) {
-  const copy = getDictionary("en");
   await page.goto(`/${orgId}/accounting/cash`);
 
   const client = await authenticatedConvexClient(page);
@@ -15,12 +21,26 @@ export async function createReceivingBank(page: Page, orgId: Id<"organizations">
   if (!currency) throw new Error("The test organization needs a configured currency.");
   const name = `QA TEST Deal Receipt ${testDataSuffix()}`;
 
-  await page.getByRole("button", { name: copy.CreateBankAccount, exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: copy.CreateBankAccount });
-  await dialog.getByPlaceholder("e.g. Main Operating Account").fill(name);
-  await expect(dialog.locator("input[maxlength='3']")).toHaveValue(currency);
-  await expect(dialog.getByRole("spinbutton")).toHaveValue("0");
-  await dialog.getByRole("button", { name: copy.CreateBankAccount }).click();
+  const oldAdd = page.getByRole("button", { name: OLD_ADD, exact: true });
+  const newAdd = page.getByRole("button", { name: NEW_ADD, exact: true });
+  // An action's time limit, as for a direct press on the button. Asked only after this wait: one of the two is there.
+  await oldAdd.or(newAdd).waitFor({ state: "visible" });
+  if (await newAdd.isVisible()) {
+    await newAdd.click();
+    const dialog = page.getByRole("dialog", { name: NEW_ADD });
+    await dialog.getByLabel("Account name").fill(name);
+    await expect(dialog.getByLabel("Currency")).toHaveValue(currency);
+    await expect(dialog.getByLabel("Balance on the last statement")).toHaveValue("0");
+    await dialog.getByRole("button", { name: "Add it", exact: true }).click();
+    await expect(dialog).toBeHidden();
+  } else {
+    await oldAdd.click();
+    const dialog = page.getByRole("dialog", { name: OLD_ADD });
+    await dialog.getByPlaceholder("e.g. Main Operating Account").fill(name);
+    await expect(dialog.locator("input[maxlength='3']")).toHaveValue(currency);
+    await expect(dialog.getByRole("spinbutton")).toHaveValue("0");
+    await dialog.getByRole("button", { name: OLD_ADD }).click();
+  }
   await expect(page.getByText(name, { exact: true })).toBeVisible();
 
   const accounts = await client.query(api.bankAccounts.list, { orgId });

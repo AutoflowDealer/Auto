@@ -37,7 +37,6 @@ vi.mock("@/hooks/useCurrencyFormatter", () => ({
   useCurrencyFormatterInCurrency: () => (n: number) => `${n} JOD`,
 }));
 vi.mock("@/hooks/useCommandIdentity", () => ({ useCommandIdentity: () => ({ for: () => "key1", retire: () => {} }) }));
-vi.mock("@/components/accounting/collections/CashDrawerPanel", () => ({ CashDrawerPanel: () => null }));
 vi.mock("@/components/accounting/collections/PaymentLinksPanel", () => ({ PaymentLinksPanel: () => null }));
 vi.mock("@/components/accounting/collections/InstallmentCalendar", () => ({ InstallmentCalendar: () => null }));
 vi.mock("./reports/TrialBalanceReport", () => ({ TrialBalanceReport: () => <div>trial-balance-body</div> }));
@@ -64,7 +63,7 @@ vi.mock("convex/react", async () => {
 
 import { CollectionsTab } from "./CollectionsTab";
 import { FinancialReportsTab } from "./FinancialReportsTab";
-import { GeneralLedgerTab } from "./GeneralLedgerTab";
+import { JournalPage } from "./journal/JournalPage";
 
 beforeAll(() => {
   Element.prototype.scrollIntoView = () => {};
@@ -229,32 +228,35 @@ describe("Collections report dates (SCRUM-1210)", () => {
   });
 });
 
-describe("Transaction register dates (SCRUM-1210)", () => {
+describe("Dates of what came in and went out (SCRUM-1210)", () => {
   const LIST = "transactions:list";
+  const asked = () => stubs.calls.filter((call) => call.name === LIST).length;
+  const pressDates = (name = "JourPickDates") => fireEvent.click(screen.getByRole("button", { name }));
 
-  function open(filter = true) {
+  function open() {
     stubs.results.set(LIST, [
       { _id: "t1", type: "IN", amount: 900, date: dayStart(2026, 10, 5), category: "OTHER", description: "Walk-in receipt" },
     ]);
-    render(<GeneralLedgerTab />);
-    fireEvent.click(screen.getByRole("button", { name: "TransactionRegister" }));
+    render(<JournalPage />);
+    fireEvent.click(screen.getByRole("button", { name: "JourMoves" }));
+    pressDates();
     setDate(0, "2026-10-01");
     setDate(1, "2026-10-31");
-    if (filter) fireEvent.click(screen.getByRole("button", { name: "ApplyFilter" }));
   }
 
   test.each([
     ["an emptied start", 0, "", "2026-10-01", "ReportRangeNotValid"],
     ["an emptied end", 1, "", "2026-10-31", "ReportRangeNotValid"],
     ["a start after the end", 0, "2026-11-01", "2026-10-01", "ReportRangeReversed"],
-  ])("%s shows the reason and no rows, totals or empty text, then comes back", (_label, field, broken, value, reason) => {
+  ])("%s shows the reason and no rows or empty text, is not asked, then comes back", (_label, field, broken, value, reason) => {
     open();
+    const before = asked();
     setDate(field, broken);
-    expect(lastArgs(LIST)).toBe("skip");
+    expect(asked()).toBe(before);
     expect(alertText()).toBe(reason);
-    expect(screen.queryByRole("table")).toBeNull();
-    expect(screen.queryByText(/TxNet/)).toBeNull();
-    expect(screen.queryByText("NoTransactionsFound")).toBeNull();
+    expect(screen.queryByTestId("move-row")).toBeNull();
+    expect(screen.queryByText("JourNoMoves")).toBeNull();
+    expect(screen.queryByTestId("moves-all-loaded")).toBeNull();
     expect(screen.queryByText("Loading")).toBeNull();
     setDate(field, value);
     expect(lastArgs(LIST)).toEqual({ orgId: "org1", startDate: dayStart(2026, 10, 1), endDate: dayEnd(2026, 10, 31) });
@@ -269,24 +271,24 @@ describe("Transaction register dates (SCRUM-1210)", () => {
     expect(alertText()).toBeNull();
   });
 
-  test("with no date filter, emptied fields do not matter, and clearing the filter brings the rows back", () => {
-    open(false);
+  test("with the dates let go, an emptied field does not matter and the rows are back", () => {
+    open();
     setDate(0, "");
+    expect(alertText()).toBe("ReportRangeNotValid");
+    pressDates();
     expect(lastArgs(LIST)).toEqual({ orgId: "org1", startDate: undefined, endDate: undefined });
     expect(alertText()).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "ApplyFilter" }));
-    expect(lastArgs(LIST)).toBe("skip");
-    fireEvent.click(screen.getByRole("button", { name: "ClearFilter" }));
-    expect(lastArgs(LIST)).toEqual({ orgId: "org1", startDate: undefined, endDate: undefined });
     expect(screen.getByText("Walk-in receipt")).toBeTruthy();
+    pressDates();
+    expect(alertText()).toBe("ReportRangeNotValid");
   });
 
   test("Arabic: the reason is read in Arabic", () => {
     stubs.locale = "ar";
-    render(<GeneralLedgerTab />);
-    fireEvent.click(screen.getByRole("button", { name: "سجل الحركات" }));
+    render(<JournalPage />);
+    fireEvent.click(screen.getByRole("button", { name: "الداخل والطالع" }));
+    pressDates("اختار الأيام");
     setDate(0, "");
-    fireEvent.click(screen.getByRole("button", { name: "تطبيق الفلتر" }));
     expect(alertText()).toBe("أدخل تاريخ بداية وتاريخ نهاية صحيحين.");
   });
 });

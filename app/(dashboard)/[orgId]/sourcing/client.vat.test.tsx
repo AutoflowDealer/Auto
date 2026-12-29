@@ -4,7 +4,7 @@
  * (`vatReclassAllowed`); this screen only follows it, and shows a coded refusal in the user's language.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { dictionaries } from "@/lib/i18n/dictionaries";
 
@@ -34,18 +34,27 @@ const rows = [
   { ...basePayable, _id: "pay_opening", vehicleDesc: "Opening balance", sourcedFromName: "Opening liability", vatReclassAllowed: false },
 ];
 
+const answers: Record<string, unknown> = {
+  "sourcingPayables:list": rows,
+  "sourcingPayables:listPipeline": [],
+  "sourcingPayables:listPaymentBankOptions": { banks: [], truncated: false },
+  "supplierCostRecoveries:list": { items: [], complete: true },
+  "orgSettings:get": { currency: "JOD" },
+};
 vi.mock("convex/react", () => ({
   useMutation: () => markPaid,
-  useQuery: (ref: { name?: string }) => {
-    const name = String(ref?.name ?? "");
-    if (name.includes("listPipeline")) return [];
-    if (name.includes("listPaymentBankOptions")) return { banks: [], truncated: false };
-    if (name.includes("sourcingPayables:list")) return rows;
-    return undefined;
-  },
+  useQuery: (ref: { name: string }, args: unknown) => (args === "skip" ? undefined : answers[ref.name]),
+  useQueries: (requests: Record<string, { query: { name: string } }>) =>
+    Object.fromEntries(Object.entries(requests).map(([key, { query }]) => [key, answers[query.name]])),
 }));
 vi.mock("@/convex/_generated/api", () => ({
   api: {
+    orgSettings: { get: { name: "orgSettings:get" } },
+    supplierCostRecoveries: {
+      list: { name: "supplierCostRecoveries:list" },
+      listReceiptBankOptions: { name: "supplierCostRecoveries:listReceiptBankOptions" },
+      recordReceipt: { name: "supplierCostRecoveries:recordReceipt" },
+    },
     sourcingPayables: {
       list: { name: "sourcingPayables:list" },
       listPipeline: { name: "sourcingPayables:listPipeline" },
@@ -63,11 +72,11 @@ vi.mock("@/hooks/use-permissions", () => ({
 vi.mock("@/components/providers/LanguageProvider", () => ({
   useLanguage: () => ({
     locale,
+    isRtl: locale === "ar",
     t: (key: string) => (dictionaries[locale] as Record<string, string>)[key] ?? key,
   }),
 }));
 vi.mock("@/components/ui/sonner", () => ({ toast: { error: (m: string) => toastError(m), success: (m: string) => toastSuccess(m) } }));
-vi.mock("@/components/sourcing/SupplierCostRecoveriesSection", () => ({ SupplierCostRecoveriesSection: () => null }));
 vi.mock("@/components/payments/PaymentMethodSelect", () => ({ PaymentMethodSelect: () => null }));
 
 import { SourcingClient } from "./client";
@@ -75,8 +84,11 @@ import { SourcingClient } from "./client";
 const enText = (key: string) => (dictionaries.en as Record<string, string>)[key];
 const arText = (key: string) => (dictionaries.ar as Record<string, string>)[key];
 
-function openPay(index: number) {
-  fireEvent.click(screen.getAllByRole("button", { name: dictionaries[locale].MarkPaid as string })[index]);
+/** Opens the car's line, then the payment in it. */
+async function openPay(index: number) {
+  const line = screen.getByText(rows[index].vehicleDesc, { selector: "summary bdi" }).closest("li")!;
+  fireEvent.click(line.querySelector("summary")!);
+  fireEvent.click(await within(line).findByRole("button", { name: dictionaries[locale].OrdPay as string }));
 }
 
 beforeEach(() => {
@@ -93,7 +105,7 @@ describe.each(["en", "ar"] as const)("SCRUM-781 supplier payable pay screen (%s)
 
   test("a consigned payable shows no VAT field, says why, and submits taxAmount 0", async () => {
     render(<SourcingClient />);
-    openPay(0);
+    await openPay(0);
     expect(screen.queryByRole("spinbutton")).toBeNull();
     expect(screen.queryByText(new RegExp(`^${dictionaries[locale].VatAmount as string}`))).toBeNull();
     expect(screen.getByText(dictionaries[locale].PayableNoVatReclass as string)).toBeTruthy();
@@ -105,7 +117,7 @@ describe.each(["en", "ar"] as const)("SCRUM-781 supplier payable pay screen (%s)
 
   test("a non-consigned ineligible payable gets neutral wording, no VAT field, and submits taxAmount 0", async () => {
     render(<SourcingClient />);
-    openPay(2);
+    await openPay(2);
     expect(screen.queryByRole("spinbutton")).toBeNull();
     const note = screen.getByRole("note");
     expect(note.textContent).toBe(language === "ar" ? "لا يمكن إعادة تصنيف ضريبة القيمة المضافة على هذه الذمة." : "VAT cannot be reclassified on this payable.");
@@ -118,7 +130,7 @@ describe.each(["en", "ar"] as const)("SCRUM-781 supplier payable pay screen (%s)
 
   test("an owned payable keeps the VAT field and submits what was typed", async () => {
     render(<SourcingClient />);
-    openPay(1);
+    await openPay(1);
     const vat = screen.getByRole("spinbutton");
     fireEvent.change(vat, { target: { value: "1000" } });
     fireEvent.click(screen.getByRole("button", { name: dictionaries[locale].ConfirmPayment as string }));
@@ -131,12 +143,14 @@ describe.each(["en", "ar"] as const)("SCRUM-781 supplier payable pay screen (%s)
       new ConvexError({ code: "CONSIGNED_PAYABLE_VAT_REFUSED", message: enText("ServerError_CONSIGNED_PAYABLE_VAT_REFUSED") })
     );
     render(<SourcingClient />);
-    openPay(1);
+    await openPay(1);
     fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "1000" } });
     fireEvent.click(screen.getByRole("button", { name: dictionaries[locale].ConfirmPayment as string }));
-    await waitFor(() => expect(toastError).toHaveBeenCalledOnce());
-    expect(toastError.mock.calls[0][0]).toBe(
+    // In the window, beside what was typed, and not in a note that goes away.
+    expect((await screen.findByRole("alert")).textContent).toBe(
       language === "ar" ? arText("ServerError_CONSIGNED_PAYABLE_VAT_REFUSED") : enText("ServerError_CONSIGNED_PAYABLE_VAT_REFUSED")
     );
+    expect(toastError).not.toHaveBeenCalled();
+    expect(toastSuccess).not.toHaveBeenCalled();
   });
 });

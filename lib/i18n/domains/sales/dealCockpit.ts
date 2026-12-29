@@ -267,10 +267,6 @@ const dealSettlementMessages = defineBilingualMessages({
     "No expected payment is registered on this closed deal. Register it to confirm the disbursement.",
     "لا توجد دفعة متوقعة مسجّلة على هذه الصفقة المغلقة. سجّلها لتأكيد الصرف.",
   ],
-  FcDrawerLine: ["Drawer: {name}", "الساحب: {name}"],
-  FcDrawerUnverified: ["Drawer unverified", "الساحب غير موثّق"],
-  FcChequeBadge: ["Finance company cheque", "شيك شركة تمويل"],
-  FcHandledFromDeal: ["Handled from the deal", "يُعالج من الصفقة"],
   FcSaleCancelFromDeal: [
     "This sale belongs to a financed deal. Cancel the deal from the deal screen.",
     "هذا البيع تابع لصفقة ممولة. ألغِ الصفقة من شاشة الصفقة.",

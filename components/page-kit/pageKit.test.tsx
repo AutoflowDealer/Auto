@@ -94,7 +94,18 @@ test.each([
   expect(screen.getByLabelText<HTMLInputElement>("Reply").value).toBe(left);
 });
 
-test("a row's action is a link, a button that opens a dialog in place, or absent", () => {
+test("a closed row inside an opened one does not show itself as open", () => {
+  render(
+    <ClosedRow title="Other cheques" startOpen>
+      <ClosedRow title="Sami">Details</ClosedRow>
+    </ClosedRow>,
+  );
+  const arrowIsTurned = (title: string) =>
+    [...screen.getByText(title).closest("summary")!.querySelector("svg")!.classList].some((name) => name.endsWith("rotate-180"));
+  expect([arrowIsTurned("Other cheques"), arrowIsTurned("Sami")]).toEqual([true, false]);
+});
+
+test("a row's action is a link,a button that opens a dialog in place, or absent", () => {
   function Rows() {
     const [open, setOpen] = useState(false);
     return (

@@ -11,17 +11,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Id } from "@/convex/_generated/dataModel";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { mainButton, outlineButton } from "@/components/page-kit/styles";
 import { toast } from "@/components/ui/sonner";
+import { cn } from "@/lib/utils";
 import { describeSupplierError, useSupplierCreateFlow } from "../useSupplierCreateFlow";
+import { SupplierDialogFrame } from "./SupplierDialogFrame";
 import { SupplierDiscardDialog, useSupplierNavigationGuard, closeSupplierEditorBeforeNavigation } from "./SupplierDiscardDialog";
 import {
   createFieldsFrom,
@@ -85,18 +79,19 @@ function SupplierCreateDialogBody({
   const busy = flow.creating;
   return (
     <>
-    <Dialog open onOpenChange={(next) => !next && requestClose()}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl" onClickCapture={event => {
-        const anchor = event.target instanceof Element ? event.target.closest("a") : null;
-        if (anchor && (dirty || busy)) {
-          event.preventDefault();
-          if (!busy) { setPendingHref(anchor.getAttribute("href")); setConfirmDiscard(true); }
-        }
-      }}>
-        <DialogHeader className="text-start">
-          <DialogTitle>{translate("SuppliersCreateTitle")}</DialogTitle>
-          <DialogDescription>{translate("SuppliersCreateDescription")}</DialogDescription>
-        </DialogHeader>
+      <SupplierDialogFrame
+        title={translate("SuppliersCreateTitle")}
+        note={translate("SuppliersCreateDescription")}
+        busy={busy}
+        onClose={requestClose}
+        onClickCapture={event => {
+          const anchor = event.target instanceof Element ? event.target.closest("a") : null;
+          if (anchor && (dirty || busy)) {
+            event.preventDefault();
+            if (!busy) { setPendingHref(anchor.getAttribute("href")); setConfirmDiscard(true); }
+          }
+        }}
+      >
         <form
           className="space-y-4"
           noValidate
@@ -131,22 +126,19 @@ function SupplierCreateDialogBody({
             />
           )}
           {flow.error !== null && (
-            <p role="alert" className="text-sm text-destructive">
-              {describeSupplierError(flow.error, translate)}
-            </p>
+            <p role="alert" className="font-bold text-(--show-accent-text)">{describeSupplierError(flow.error, translate)}</p>
           )}
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button type="button" variant="outline" disabled={busy} onClick={requestClose}>
-              {translate("SuppliersCancel")}
-            </Button>
-            <Button type="submit" disabled={busy}>
+          <div className="flex flex-wrap gap-2.5">
+            <button type="submit" disabled={busy} className={cn(mainButton, "disabled:opacity-60 max-sm:flex-1")}>
               {busy ? translate("SuppliersCreating") : translate("SuppliersCreateSubmit")}
-            </Button>
-          </DialogFooter>
+            </button>
+            <button type="button" disabled={busy} onClick={requestClose} className={cn(outlineButton, "disabled:opacity-60")}>
+              {translate("SuppliersCancel")}
+            </button>
+          </div>
         </form>
-      </DialogContent>
-    </Dialog>
-    <SupplierDiscardDialog open={confirmDiscard} onKeep={() => { setConfirmDiscard(false); setPendingHref(null); }} onDiscard={() => closeSupplierEditorBeforeNavigation(() => onOpenChange(false), () => { if (pendingHref) router.push(pendingHref); })} />
+      </SupplierDialogFrame>
+      <SupplierDiscardDialog open={confirmDiscard} onKeep={() => { setConfirmDiscard(false); setPendingHref(null); }} onDiscard={() => closeSupplierEditorBeforeNavigation(() => onOpenChange(false), () => { if (pendingHref) router.push(pendingHref); })} />
     </>
   );
 }

@@ -8,14 +8,12 @@ import { useEffect, useId, useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { outlineButton } from "@/components/page-kit/styles";
 import { toast } from "@/components/ui/sonner";
 import { interpolate } from "@/lib/i18n/interpolate";
+import { cn } from "@/lib/utils";
 import { describeSupplierError } from "../useSupplierCreateFlow";
-import { useTranslate } from "./shared";
+import { SupplierField, useTranslate } from "./shared";
 
 export interface AliasRow {
   _id: Id<"supplierAliases">;
@@ -57,36 +55,33 @@ export function SupplierAliasesSection({
   }
 
   return (
-    <section aria-labelledby={titleId} className="space-y-3 rounded-lg border p-4">
-      <div className="space-y-1">
-        <h2 id={titleId} className="text-lg font-semibold">
-          {translate("SuppliersAliasesTitle")}
-        </h2>
-        <p className="text-sm text-muted-foreground">{translate("SuppliersAliasesHint")}</p>
+    <section aria-labelledby={titleId} className="space-y-3 border-t pt-5">
+      <div>
+        <h3 id={titleId} className="text-lg font-extrabold">{translate("SuppliersAliasesTitle")}</h3>
+        <p className="text-muted-foreground">{translate("SuppliersAliasesHint")}</p>
       </div>
       {aliases.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{translate("SuppliersAliasEmpty")}</p>
+        <p>{translate("SuppliersAliasEmpty")}</p>
       ) : (
-        <ul className="divide-y rounded-md border">
+        <ul>
           {aliases.map((alias) => (
-            <li key={alias._id} className="flex items-center justify-between gap-3 p-2.5">
-              <span className={alias.status === "RETIRED" ? "text-sm text-muted-foreground line-through" : "text-sm"}>
-                <bdi>{alias.alias}</bdi>
-              </span>
+            <li key={alias._id} className="flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b py-2">
+              <bdi className={alias.status === "RETIRED" ? "min-w-0 text-muted-foreground line-through" : "min-w-0 font-bold"}>
+                {alias.alias}
+              </bdi>
               {alias.status === "RETIRED" ? (
-                <Badge variant="secondary">{translate("SuppliersAliasRetired")}</Badge>
+                <span className="text-muted-foreground">{translate("SuppliersAliasRetired")}</span>
               ) : (
                 canManage && (
-                  <Button
+                  <button
                     type="button"
-                    size="sm"
-                    variant="outline"
+                    className={cn(outlineButton, "disabled:opacity-60")}
                     disabled={busy}
                     aria-label={interpolate(translate("SuppliersAliasRetireLabel"), { alias: alias.alias })}
                     onClick={() => void run(() => retireAlias({ orgId, aliasId: alias._id }), "SuppliersAliasRetiredToast")}
                   >
                     {translate("SuppliersAliasRetire")}
-                  </Button>
+                  </button>
                 )
               )}
             </li>
@@ -95,7 +90,7 @@ export function SupplierAliasesSection({
       )}
       {canManage && (
         <form
-          className="flex flex-col gap-2 sm:flex-row sm:items-end"
+          className="grid items-end gap-3 sm:grid-cols-[1fr_auto]"
           onSubmit={(event) => {
             event.preventDefault();
             if (text.trim() === "") return;
@@ -104,20 +99,20 @@ export function SupplierAliasesSection({
             });
           }}
         >
-          <div className="flex-1 space-y-1.5">
-            <Label htmlFor={fieldId}>{translate("SuppliersAliasLabel")}</Label>
-            <Input id={fieldId} value={text} onChange={(e) => setText(e.target.value)} maxLength={200} disabled={busy} />
-          </div>
-          <Button type="submit" disabled={busy || text.trim() === ""}>
+          <SupplierField
+            id={fieldId}
+            label={translate("SuppliersAliasLabel")}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            maxLength={200}
+            disabled={busy}
+          />
+          <button type="submit" disabled={busy || text.trim() === ""} className={cn(outlineButton, "disabled:opacity-60")}>
             {translate("SuppliersAliasAdd")}
-          </Button>
+          </button>
         </form>
       )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      {error && <p role="alert" className="font-bold text-(--show-accent-text)">{error}</p>}
     </section>
   );
 }

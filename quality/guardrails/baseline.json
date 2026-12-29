@@ -4,7 +4,6 @@
   "sizeCeilings": {
     "app/(dashboard)/[orgId]/commissions/page.tsx": 1204,
     "app/(dashboard)/[orgId]/reports/page.tsx": 1349,
-    "app/(dashboard)/[orgId]/sourcing/client.tsx": 632,
     "app/dealer-site/[[...slug]]/page.tsx": 1227,
     "app/dealer-site/[[...slug]]/themes/avant-theme.tsx": 1313,
     "app/dealer-site/[[...slug]]/themes/kinetic-inventory.tsx": 840,
@@ -31,11 +30,8 @@
     "apps/mobile/src/features/workspace/modules/vehicles.tsx": 1267,
     "apps/mobile/src/features/workspace/modules/website.tsx": 769,
     "apps/mobile/src/features/workspace/salesWizard/SalesWizardScreen.tsx": 2619,
-    "components/accounting/CollectionsTab.tsx": 802,
-    "components/accounting/FixedAssetsTab.tsx": 921,
     "components/accounting/PartnerEquityTab.tsx": 816,
     "components/accounting/PrepaidExpensesTab.tsx": 1402,
-    "components/accounting/collections/CashDrawerPanel.tsx": 647,
     "components/accounting/collections/PaymentLinksPanel.tsx": 731,
     "components/accounting/setup/OpeningAllocationEditor.tsx": 942,
     "components/accounting/setup/OpeningBalanceApprovalPanel.tsx": 870,
@@ -47,15 +43,12 @@
     "components/applications/cockpit/ResolveGapDialog.tsx": 725,
     "components/applications/cockpit/UnwindDealDialog.tsx": 945,
     "components/deposits/QuoteDepositManager.tsx": 611,
-    "components/expenses/ExpenseDialog.tsx": 957,
     "components/import/ImportWizard.tsx": 652,
     "components/marketing/home/CreativeMarketingPage.tsx": 997,
     "components/marketing/home/content.ts": 801,
     "components/sales/QuoteDialog.tsx": 618,
     "components/sales/SaleDialog.tsx": 888,
     "components/sales/wizard/steps/Step4QuoteSuccess.tsx": 739,
-    "components/suppliers/management/SupplierDetailScreen.tsx": 681,
-    "components/suppliers/management/SupplierStatementSection.tsx": 614,
     "components/vehicles/VehicleDialog.tsx": 1690,
     "components/vehicles/VehicleImportDialog.tsx": 1235,
     "convex/accounting/accountSnapshots.ts": 937,
@@ -134,11 +127,6 @@
     },
     {
       "rule": "components-no-convex-utils",
-      "from": "components/accounting/BankAccountsTab.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
       "from": "components/accounting/ClaimsTab.tsx",
       "to": "convex/utils/permissions"
     },
@@ -154,22 +142,7 @@
     },
     {
       "rule": "components-no-convex-utils",
-      "from": "components/accounting/CollectionsTab.tsx",
-      "to": "convex/utils/postDeliveryDoorContainment"
-    },
-    {
-      "rule": "components-no-convex-utils",
       "from": "components/accounting/FinancialReportsTab.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/accounting/FixedAssetsTab.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/accounting/GeneralLedgerTab.tsx",
       "to": "convex/utils/permissions"
     },
     {
@@ -200,11 +173,6 @@
     {
       "rule": "components-no-convex-utils",
       "from": "components/accounting/PrepaidExpensesTab.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/accounting/collections/CashDrawerPanel.tsx",
       "to": "convex/utils/permissions"
     },
     {
@@ -374,16 +342,6 @@
     },
     {
       "rule": "components-no-convex-utils",
-      "from": "components/sourcing/SupplierCostRecoveriesSection.tsx",
-      "to": "convex/utils/money"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/sourcing/SupplierCostRecoveriesSection.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
       "from": "components/sourcing/SupplierPaymentDialog.tsx",
       "to": "convex/utils/supplierSettlementContainment"
     },
@@ -394,38 +352,8 @@
     },
     {
       "rule": "components-no-convex-utils",
-      "from": "components/suppliers/management/SupplierBalancesScreen.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/suppliers/management/SupplierBalancesScreen.tsx",
-      "to": "convex/utils/supplierDueDates"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/suppliers/management/SupplierDetailScreen.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/suppliers/management/SupplierListScreen.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/suppliers/management/SupplierStatementSection.tsx",
-      "to": "convex/utils/permissions"
-    },
-    {
-      "rule": "components-no-convex-utils",
       "from": "components/suppliers/management/SupplierStatementSection.tsx",
       "to": "convex/utils/supplierDueDates"
-    },
-    {
-      "rule": "components-no-convex-utils",
-      "from": "components/suppliers/management/SupplierSummaryTiles.tsx",
-      "to": "convex/utils/permissions"
     },
     {
       "rule": "components-no-convex-utils",

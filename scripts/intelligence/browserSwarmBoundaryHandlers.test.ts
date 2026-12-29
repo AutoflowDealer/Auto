@@ -2,12 +2,20 @@ import type { Page } from "@playwright/test";
 import type { ConvexHttpClient } from "convex/browser";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { BrowserOracleKind } from "./browserAttackSwarm";
 import type { BrowserMissionExecutionContext } from "./browserAttackSwarmExecutor";
 import { createBoundaryAttackHandlers } from "./browserSwarmBoundaryAttacks";
 import { BrowserSwarmOracleInconclusiveError } from "./browserSwarmEconomicOracle";
 import type { MissionBrowser, MissionBrowserRuntime, MissionSeat } from "./browserSwarmEconomicAttacks";
+import {
+  describeBothScreens,
+  expenseReversalWindow,
+  expenseRow,
+  openButton,
+  showExpenseScreen,
+  timeout,
+} from "./browserSwarmExpenseScreenFixture";
 import { ALL_PERMISSIONS, PERMISSIONS } from "../../convex/utils/permissions";
 
 /**
@@ -398,8 +406,6 @@ class World {
   }
 }
 
-const timeout = (what: string) => new Error(`Timeout 10000ms exceeded waiting for ${what}`);
-
 class FakePage {
   readonly visited: string[] = [];
   searchText = "";
@@ -520,59 +526,43 @@ class FakePage {
     }
   }
 
-  private dialog() {
-    const open = () => this.deleteTarget !== null || this.roleTarget !== null;
-    const button = (name: string) => ({
-      click: async () => {
-        if (!open()) throw timeout(`the "${name}" button`);
-        if (name === "Delete Permanently") await this.clickDelete();
-        else if (name === "Reverse & Delete") await this.clickReverse();
-        else if (name === "Save") await this.clickSaveRole();
-        else throw timeout(`the "${name}" button`);
-      },
+  private expenseDialog() {
+    return expenseReversalWindow({
+      phase: () => (this.deleteTarget === null ? "closed" : this.needsReversal ? "reversal" : "confirm"),
+      remove: () => this.clickDelete(),
+      reverse: () => this.clickReverse(),
+      type: (reason) => void (this.reason = reason),
     });
+  }
+
+  private roleDialog() {
+    const open = () => this.roleTarget !== null;
     return {
-      getByRole: (_role: string, options: { name: string }) => button(options.name),
+      getByRole: (_role: string, { name }: { name: string }) => ({
+        click: async () => {
+          if (!open() || name !== "Save") throw timeout(`the "${name}" button`);
+          await this.clickSaveRole();
+        },
+      }),
       getByTestId: (testId: string) => ({
         click: async () => {
           this.pickedRole = testId.replace("searchable-option-", "");
         },
       }),
-      locator: (selector: string) => {
-        if (selector === "#reversal-reason") {
-          return {
-            waitFor: async () => {
-              if (!this.needsReversal) throw timeout("the reversal reason field");
-            },
-            fill: async (value: string) => {
-              this.reason = value;
-            },
-          };
-        }
-        return { first: () => ({ click: async () => undefined }) };
-      },
-      waitFor: async ({ state }: { state: "hidden" | "visible" }) => {
-        if ((state === "hidden") === open()) throw timeout(`the dialog to be ${state}`);
-      },
+      locator: () => ({ first: () => ({ click: async () => undefined }) }),
       isVisible: async () => open(),
     };
   }
 
   private expenseRow(id: string) {
-    const exists = () => this.world.expenses.has(id) && !this.world.deletedExpenses.has(id) && !this.world.faults.uiNoRow;
-    return {
-      waitFor: async () => {
-        if (!exists()) throw timeout(`the row of expense ${id}`);
+    const isKept = () => this.world.expenses.has(id) && !this.world.deletedExpenses.has(id) && !this.world.faults.uiNoRow;
+    return expenseRow({
+      isListed: () => isKept() && this.visited.at(-1)?.endsWith("?highlightId=" + id) === true, // a long list: only by its link
+      remove: () => {
+        this.deleteTarget = id;
+        this.needsReversal = false;
       },
-      getByRole: () => ({
-        last: () => ({
-          click: async () => {
-            this.deleteTarget = id;
-            this.needsReversal = false;
-          },
-        }),
-      }),
-    };
+    });
   }
 
   private teamRow(hasText: string) {
@@ -647,8 +637,9 @@ class FakePage {
   // The "Load more" buttons are deliberately not exposed: the mobile and desktop
   // layouts each render their own and only one is visible, so a page that is
   // still partial must be recognised from its own label instead.
-  getByRole(role?: string) {
-    if (role === "dialog") return this.dialog();
+  getByRole(role?: string, options?: { name?: string | RegExp }) {
+    if (role === "dialog") return this.roleTarget === null ? this.expenseDialog() : this.roleDialog();
+    if (role && this.visited.at(-1)?.split("?")[0]?.endsWith("/expenses")) return openButton(role, options, () => true, () => undefined);
     const control = { waitFor: async () => undefined, isVisible: async () => false };
     return { ...control, first: () => control };
   }
@@ -723,6 +714,8 @@ const tenant = (faults?: Faults) => harness("TENANT_ESCAPE", "TENANT_ISOLATION",
 const auth = (faults?: Faults) => harness("AUTHORIZATION_ABUSE", "AUTHORIZATION", faults);
 const completeness = (faults?: Faults) => harness("COMPLETENESS_BOUNDARY", "LIST_COMPLETENESS", faults);
 const lifecycle = (faults?: Faults) => harness("LIFECYCLE_REVERSAL", "REVERSAL_RECONCILIATION", faults);
+
+beforeEach(() => showExpenseScreen("before"));
 
 describe("SCRUM-350 boundary handlers: shared mission contract", () => {
   const cases = [
@@ -987,7 +980,14 @@ describe("SCRUM-350 COMPLETENESS_BOUNDARY handler", () => {
   });
 });
 
-describe("SCRUM-350 LIFECYCLE_REVERSAL handler", () => {
+it("a screen with neither of its names fails the LIFECYCLE_REVERSAL mission, it never passes one", async () => {
+  showExpenseScreen("neither");
+  const h = lifecycle();
+  await expect(h.run()).rejects.toThrow(/Timeout .*Record an expense/);
+  expect(h.world.expenses.size).toBe(0);
+});
+
+describeBothScreens("SCRUM-350 LIFECYCLE_REVERSAL handler", () => {
   it("rewrites nothing, reverses once through the expense screen, and a repeated request adds nothing", async () => {
     const h = lifecycle();
     const result = await h.run();

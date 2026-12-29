@@ -22,6 +22,7 @@ vi.mock("convex/react", async () => {
       if (name === "orgSettings:get") return { currency: "JOD" };
       return undefined;
     },
+    useQueries: () => ({}),
     usePaginatedQuery: () => ({ results: [], status: "Exhausted", loadMore: vi.fn() }),
     useMutation: () => network.mutate,
   };
@@ -48,21 +49,19 @@ afterEach(() => {
 });
 
 describe("P4b distinct expense parties", () => {
-  test.each([
-    ["en", "Supplier bearing the cost"],
-    ["ar", "المورّد المتحمل للتكلفة"],
-  ] as const)("%s names the vehicle supplier separately from the selected payee in a read-only field", async (locale, label) => {
+  test.each(["en", "ar"] as const)("%s names the vehicle supplier separately from the selected payee, as text", async (locale) => {
     localStorage.setItem("autoflow-locale", locale);
     network.vehicles = [{ _id: pendingExpense.vehicleId, sourceType: "SOURCED", sourcedSupplierId: "supplier_bearer" as Id<"suppliers">,
       sourcedFromName: "Vehicle supplier snapshot", make: "Toyota", model: "Camry", year: 2024 }];
     render(<LanguageProvider><ExpenseDialog open onOpenChange={() => undefined} expense={pendingExpense} /></LanguageProvider>);
-    const bearer = await screen.findByRole("textbox", { name: label });
-    expect(bearer).toHaveProperty("value", "Vehicle supplier snapshot");
-    expect(bearer).toHaveProperty("readOnly", true);
-    const picker = screen.getByRole("combobox", { name: dictionaries[locale].ExpenseServicePayee });
+    const copy = dictionaries[locale] as Record<string, string>;
+    const bearer = (await screen.findByText(copy.SpendSupplierName)).parentElement!;
+    expect(bearer.textContent).toContain("Vehicle supplier snapshot");
+    expect(bearer.querySelector("input, select, textarea, button")).toBeNull();
+    const picker = screen.getByRole("combobox", { name: copy.SpendSupplierPayee });
     fireEvent.click(picker);
     fireEvent.click(await screen.findByRole("option", { name: "Garage" }));
-    expect(bearer).toHaveProperty("value", "Vehicle supplier snapshot");
+    expect(bearer.textContent).toContain("Vehicle supplier snapshot");
     expect(document.documentElement.dir).toBe(locale === "ar" ? "rtl" : "ltr");
   });
 
@@ -74,11 +73,11 @@ describe("P4b distinct expense parties", () => {
     network.mutate.mockResolvedValue(null);
     render(<LanguageProvider><ExpenseDialog open onOpenChange={() => undefined} expense={pendingExpense} /></LanguageProvider>);
     const copy = dictionaries[locale] as Record<string, string>;
-    const picker = await screen.findByRole("combobox", { name: copy.ExpenseServicePayee ?? "Service provider / payee" });
+    const picker = await screen.findByRole("combobox", { name: copy.SpendSupplierPayee });
     fireEvent.click(picker);
     fireEvent.click(await screen.findByRole("option", { name: "Garage" }));
-    expect(screen.getByText(copy.ExpenseBearerExplanation ?? "Recovered from the vehicle supplier, not the payee.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: dictionaries[locale].SaveChanges }));
+    expect(screen.getByText(copy.SpendSupplierPayeeHint)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: copy.SpendSave }));
     await waitFor(() => expect(network.mutate).toHaveBeenCalledTimes(1));
     const payload = network.mutate.mock.calls[0][0];
     expect(payload.vendorSupplierId).toBe("garage_p4b");
@@ -92,7 +91,7 @@ describe("P4b distinct expense parties", () => {
     render(<LanguageProvider><ExpenseDialog open onOpenChange={() => undefined} expense={{ ...pendingExpense, vehicleId: undefined, costBearer: "SHOWROOM", vendor: "Office shop" }} /></LanguageProvider>);
     expect(await screen.findByDisplayValue("Office shop")).toBeTruthy();
     const copy = dictionaries[locale] as Record<string, string>;
-    expect(screen.queryByRole("combobox", { name: copy.ExpenseServicePayee ?? "Service provider / payee" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: copy.SpendSupplierPayee })).toBeNull();
   });
 
   test.each(["en", "ar"] as const)("%s locks a paid payee and leaves legacy notes edits free of unchanged vehicle assignment", async locale => {
@@ -102,11 +101,12 @@ describe("P4b distinct expense parties", () => {
     network.mutate.mockResolvedValue(null);
     render(<LanguageProvider><ExpenseDialog open onOpenChange={() => undefined} expense={{ ...pendingExpense, status: "PAID", vendor: "Historical garage", vendorSupplierId: "garage_p4b" as Id<"suppliers"> }} /></LanguageProvider>);
     const copy = dictionaries[locale] as Record<string, string>;
-    const picker = await screen.findByRole("combobox", { name: copy.ExpenseServicePayee });
+    const picker = await screen.findByRole("combobox", { name: copy.SpendSupplierPayee });
     expect(picker.hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText(copy.ExpensePayeeLocked)).toBeTruthy();
-    fireEvent.change(screen.getByPlaceholderText(copy.AnyExtraDetails), { target: { value: "History note" } });
-    fireEvent.click(screen.getByRole("button", { name: copy.SaveChanges }));
+    // Said under who was paid, and under who bears it.
+    expect(screen.getAllByText(copy.SpendPayeeFixed)).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText(copy.SpendNote, { exact: false }), { target: { value: "History note" } });
+    fireEvent.click(screen.getByRole("button", { name: copy.SpendSave }));
     await waitFor(() => expect(network.mutate).toHaveBeenCalledTimes(1));
     expect(network.mutate.mock.calls[0][0]).toMatchObject({ notes: "History note", vehicleId: undefined, paymentMethod: undefined, date: undefined });
   });
