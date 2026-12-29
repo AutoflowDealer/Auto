@@ -8,6 +8,7 @@ import { accountingDrawerStandard } from "./accountingDrawer";
 import { accountingDuesStandard } from "./accountingDues";
 import { accountingFrontStandard } from "./accountingFront";
 import { accountingJournalStandard } from "./accountingJournal";
+import { accountingMatchStandard } from "./accountingMatch";
 import { adsStandard } from "./ads";
 import { aiAdminStandard } from "./aiAdmin";
 import { alertsStandard } from "./alerts";
@@ -123,6 +124,7 @@ export const standardArabic: Readonly<Record<string, string>> = {
   ...accountingChequesStandard,
   ...accountingCashStandard,
   ...accountingDrawerStandard,
+  ...accountingMatchStandard,
   ...accountingJournalStandard,
   ...accountingAssetsStandard,
   ...aiAdminStandard,
@@ -175,6 +177,13 @@ export const standardArabic: Readonly<Record<string, string>> = {
   LotRequests_many: "[{n} طلبًا] بشأن سياراتك بانتظار موافقتك",
   ManWaiting_many: "[{n} قيدًا] ينتظر القرار.",
   ManYours_many: "[{n} قيدًا] ينتظر قرارك.",
+  MatchBlankLines_many: "{n} سطرًا خانة المبلغ فيها فارغة، وستُرفع بقيمة صفر. راجع عمود المبلغ.",
+  MatchLeft_many: "بقي [{n} سطرًا] عند {bank}.",
+  MatchLines_many: "{n} سطرًا",
+  MatchSameLines_many: "منها {n} سطرًا موجودة هنا من قبل. إذا رفعتها، فستُضاف مرة ثانية.",
+  MatchUnreadLines_many: "{n} سطرًا تعذّرت علينا قراءة تاريخها أو مبلغها، ولن تُرفع.",
+  MatchWasUploaded_many: "رُفع {n} سطرًا.",
+  MatchWillAdd_many: "سيُرفع {n} سطرًا.",
   ProspectDays_many: "{n} يومًا",
   ProspectQuoteCount_many: "{n} عرضًا",
   ProspectSaidGiven_many: "أُسند {n} عميلًا محتملًا إلى البائع",

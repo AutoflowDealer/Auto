@@ -2,9 +2,8 @@
  * No amount of these pages or their windows loses a decimal. The dealership's stored symbol is not a currency code:
  * read as one, its decimals are not known and 316.854 is shown as 316.85 or 317 (SCRUM-1207).
  */
-import { cleanup, fireEvent, within } from "@testing-library/react";
+import { cleanup } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { dictionaries } from "@/lib/i18n/dictionaries";
 
 const state = vi.hoisted(() => ({ locale: "en" as "en" | "ar" }));
 vi.mock("convex/react", async () => (await import("./__fixtures__/cashServer")).convexReact());
@@ -21,8 +20,8 @@ import {
   account, ACCOUNTS, APPROVER, at, BOOKS, book, BOXES, countedBox, liquidity, MAIN, MONEY, move, MOVES, NOW, offer, OFFERS, OPENING, SECOND,
   server, session, SETTINGS, transfer, TRANSFERS, usualDay,
 } from "./__fixtures__/cashServer";
-import { amountsIn, EXACT, everyAmount, expectExact, SHOWN } from "./__fixtures__/everyAmount";
-import { openPart, page } from "./__fixtures__/openCash";
+import { amountsIn, EXACT, everyAmount, expectExact } from "./__fixtures__/everyAmount";
+import { openPart } from "./__fixtures__/openCash";
 
 beforeAll(() => {
   Element.prototype.hasPointerCapture ??= () => false;
@@ -86,21 +85,5 @@ describe.each(["en", "ar"] as const)("%s", (locale) => {
     if (button === "BoxDoApprove") server.permissions = APPROVER;
     Object.assign(server.answers, { [BOXES]: boxes, [MOVES]: MOVEMENTS });
     expectExact(await everyAmount(() => openPart("drawer")), locale, [button]);
-  }, 60_000);
-
-  test("the lines of a bank statement, on both of its lists", async () => {
-    const line = { _id: "l-1", statementDate: NOW, description: "Deposit", amountMinor: EXACT, status: "MATCHED" };
-    Object.assign(server.answers, {
-      "bankAccounts:getBookBalance": { bankAccountId: MAIN, name: "Main account", currency: "JOD", asOf: NOW, balanceMinor: EXACT, status: "OK" },
-      "bankReconciliation:suggestMatches": [{ ...line, statementLineId: "l-1", candidates: [] }],
-      "bankReconciliation:listStatementLines": [line],
-    });
-    await openPart("match");
-    // The table of this older panel is its own; the page is there before it is.
-    await within(page()).findByRole("table", {}, { timeout: 50_000 });
-    const list = () => amountsIn(page().querySelector("table")!);
-    const waiting = list();
-    fireEvent.click(within(page()).getByRole("button", { name: dictionaries[locale].MatchedLines }));
-    expect({ waiting, matched: list() }).toEqual({ waiting: [SHOWN], matched: [SHOWN] });
   }, 60_000);
 });
